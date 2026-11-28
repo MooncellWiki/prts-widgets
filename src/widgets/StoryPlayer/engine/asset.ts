@@ -52,7 +52,12 @@ function encodePathSegments(path: string): string {
 
 function audioUrlFromValue(value: string): string {
   const assetsBase = `${TORAPPU_ORIGIN}/assets/`;
-  return `${value.toLowerCase().replace("sound_beta_2", `${assetsBase}audio`)}.mp3`;
+  // Torappu's audio extractor writes bundle path hashes as double underscores.
+  const path = value
+    .toLowerCase()
+    .replace("sound_beta_2", `${assetsBase}audio`)
+    .replaceAll("#", "__");
+  return `${path}.mp3`;
 }
 
 function normalizeAssetPath(rawPath: string): string {
