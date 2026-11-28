@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   resolveAssetUrl,
   resolveStoryAssetByKey,
+  resolveStoryAudioByKey,
   resolveStoryVideoByKey,
 } from "@/widgets/StoryPlayer/engine/asset";
 
@@ -58,6 +59,23 @@ describe("cutin bundle paths", () => {
     expect(resolveStoryAssetByKey(raw, "cutin")).toBe(
       `https://torappu.prts.wiki/assets/avg/cutin/${path}.png`,
     );
+  });
+});
+
+describe("story audio resolver", () => {
+  it("maps bundle hashes to Torappu's extracted audio filenames", () => {
+    const url = resolveStoryAudioByKey("$MH_dragonblind", {
+      mh_dragonblind:
+        "Sound_Beta_2/CustomSE/act24side#retro/act24side_e_atk_MHdragonblind",
+    });
+    expect(url).toBe(
+      "https://torappu.prts.wiki/assets/audio/customse/act24side__retro/act24side_e_atk_mhdragonblind.mp3",
+    );
+  });
+
+  it("preserves fragments in explicit HTTP audio URLs", () => {
+    const url = "https://example.com/sound.mp3#t=2";
+    expect(resolveStoryAudioByKey(url)).toBe(url);
   });
 });
 
