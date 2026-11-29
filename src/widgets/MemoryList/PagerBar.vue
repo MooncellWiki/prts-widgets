@@ -24,7 +24,7 @@ const emit = defineEmits<{
 }>();
 
 const sizeOptions = computed(() =>
-  props.pageSizes.map((size) => ({ label: `每页 ${size}`, value: size })),
+  props.pageSizes.map((size) => ({ label: `每页 ${size} 干员`, value: size })),
 );
 
 function onSize(value: SelectValue | null | undefined) {

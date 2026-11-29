@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useTemplateRef, watch } from "vue";
 
-import { AkEmpty, AkScope } from "@mooncellwiki/prts-design-vue";
+import {
+  AkButton,
+  AkEmpty,
+  AkScope,
+  AkSpinner,
+} from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 import { useElementSize } from "@vueuse/core";
 import { debounce } from "lodash-es";
@@ -23,9 +28,11 @@ const states = ref<string[]>([]);
 const sorting = ref("lmmr");
 const order = ref(-1);
 const searchTerm = ref("");
-const { data } = useQuery(memoryQuery);
+const { data, status, isLoading, refetch } = useQuery(memoryQuery);
 const charMemoryData = computed(() => data.value ?? []);
 const isLoaded = computed(() => !!data.value);
+/** 取数失败且不在重取中：结果区给失败提示和「重新读取」 */
+const failed = computed(() => status.value === "error" && !isLoading.value);
 
 /* 排布看内容区自己的宽度，不看视口：窄了分页条另起一行、卡片文字收小 */
 const root = useTemplateRef<HTMLElement>("root");
@@ -157,6 +164,7 @@ watch(data, () => _calcMemory(), { immediate: true });
         />
 
         <PagerBar
+          v-if="isLoaded"
           :page="pagination.page"
           :page-count="pageCount"
           :page-size="pagination.pageSize"
@@ -168,7 +176,18 @@ watch(data, () => _calcMemory(), { immediate: true });
           @update:page-size="onUpdatePageSize"
         />
 
-        <div class="ml-result">
+        <AkEmpty v-if="failed" title="密录数据读取失败">
+          <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+        </AkEmpty>
+        <div v-else-if="!data" class="ml-status">
+          <AkSpinner description="正在读取密录数据…" />
+        </div>
+        <AkEmpty
+          v-else-if="shownMemory.length === 0"
+          title="无结果"
+          icon="search"
+        />
+        <div v-else class="ml-result">
           <Memory
             v-for="charm in shownMemory"
             :key="charm.char"
@@ -178,9 +197,8 @@ watch(data, () => _calcMemory(), { immediate: true });
           </Memory>
         </div>
 
-        <AkEmpty v-if="shownMemory.length === 0" title="无结果" icon="search" />
-
         <PagerBar
+          v-if="isLoaded"
           :page="pagination.page"
           :page-count="pageCount"
           :page-size="pagination.pageSize"
@@ -222,6 +240,13 @@ watch(data, () => _calcMemory(), { immediate: true });
   .ml-layout {
     max-width: 90rem;
   }
+}
+
+.ml-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ak-space-12) var(--ak-space-4);
 }
 
 .ml-root {

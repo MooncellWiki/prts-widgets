@@ -73,7 +73,11 @@ const toggleShow = (c: CharEquips) => {
       </div>
     </div>
     <div v-if="showInfo" class="sub-avatar__meta">
-      <Equip :name="char.char.name" :data="char.equips"></Equip>
+      <Equip
+        :key="char.equips.map((equip) => equip.name).join('|')"
+        :name="char.char.name"
+        :data="char.equips"
+      ></Equip>
     </div>
   </div>
 </template>

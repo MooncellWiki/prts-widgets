@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from "vue";
 
-import { AkButton, AkEmpty, AkScope } from "@mooncellwiki/prts-design-vue";
+import {
+  AkButton,
+  AkEmpty,
+  AkScope,
+  AkSpinner,
+} from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 import { useElementSize } from "@vueuse/core";
 
@@ -44,7 +49,8 @@ const { isDark } = useTheme();
 const scopeTheme = useHostTheme();
 const locale = getLanguage();
 const store = useEquipListStore();
-const { data } = useQuery(equipListQuery);
+const { data, status, isLoading, refetch } = useQuery(equipListQuery);
+const failed = computed(() => status.value === "error" && !isLoading.value);
 
 const rawEquipData = computed(() => data.value?.chars ?? []);
 /** 数据没到（含取数失败）和模组卡片还在处理时，筛选控件禁用 */
@@ -70,6 +76,7 @@ const advancedOpen = ref(false);
 const operatorSelection = ref<OperatorSelection>(createOperatorSelection());
 const filterSelection = ref<EquipFilterSelection>(createEquipFilterSelection());
 const searchQuery = ref("");
+const tablePageSize = ref(10);
 const sort = ref<EquipSort>({ ...DEFAULT_SORT });
 const advancedCount = computed(() => selectionCount(filterSelection.value));
 
@@ -244,7 +251,16 @@ const clearAdvancedFilters = () => {
         </div>
 
         <AkScope tag="div" class="ep-result" :theme="scopeTheme">
-          <AkEmpty v-if="CharEquipList.length === 0" title="没有符合条件的模组">
+          <AkEmpty v-if="failed" title="模组数据读取失败">
+            <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+          </AkEmpty>
+          <div v-else-if="!data" class="ep-loading">
+            <AkSpinner description="正在读取模组数据…" />
+          </div>
+          <AkEmpty
+            v-else-if="CharEquipList.length === 0"
+            title="没有符合条件的模组"
+          >
             放宽几项筛选条件，或者<AkButton
               variant="link"
               @click="resetAllFilters"
@@ -253,7 +269,10 @@ const clearAdvancedFilters = () => {
             >。
           </AkEmpty>
           <div v-else-if="view === View.TABLE">
-            <EquipTable :data="CharEquipList" />
+            <EquipTable
+              v-model:page-size="tablePageSize"
+              :data="CharEquipList"
+            />
           </div>
           <div v-else>
             <EquipGroup :data="filteredEquipData" :group="group" />
@@ -293,6 +312,14 @@ const clearAdvancedFilters = () => {
     font: 700 var(--ak-fs-h3) / 1 var(--ak-font-label);
     font-variant-numeric: tabular-nums;
   }
+}
+
+.ep-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  padding: var(--ak-space-4) 0;
 }
 
 @media (min-width: 768px) {

@@ -32,7 +32,7 @@ const { width } = useElementSize(
 );
 const narrow = computed(() => width.value < 480);
 const page = ref(1);
-const pageSize = ref(10);
+const pageSize = defineModel<number>("pageSize", { default: 10 });
 /** 展开着的模组：operator.name */
 const expanded = reactive(new Set<string>());
 
@@ -50,7 +50,7 @@ const pageData = computed(() =>
 watch(
   [() => props.data.length, pageSize],
   () => {
-    if (page.value > pageCount.value) page.value = pageCount.value;
+    if (page.value > pageCount.value) page.value = 1;
   },
   { flush: "post" },
 );
@@ -121,7 +121,7 @@ function toggleRow(row: EquipRow) {
                   <img
                     :src="getImagePath(`头像_${row.operator}_2.png`)"
                     width="60"
-                    alt=""
+                    :alt="row.operator"
                   />
                 </a>
                 <a :href="`/w/${row.operator}#${row.name}`">
@@ -129,13 +129,14 @@ function toggleRow(row: EquipRow) {
                     :class="['ep-table__type']"
                     :src="`${TORAPPU_ENDPOINT}/assets/uniequip_direction/${row.data.typeIcon?.toLowerCase()}.png`"
                     width="60"
-                    alt=""
+                    :alt="row.type"
                   />
                 </a>
               </div>
             </td>
             <td class="ep-table__data">
               <Equip
+                :key="row.name"
                 :name="row.operator"
                 :data="[row.data]"
                 simple
@@ -146,7 +147,7 @@ function toggleRow(row: EquipRow) {
 
           <tr v-if="isExpanded(row)" class="ep-table__detail">
             <td colspan="3">
-              <Equip :name="row.operator" :data="[row.data]" />
+              <Equip :key="row.name" :name="row.operator" :data="[row.data]" />
             </td>
           </tr>
         </tbody>

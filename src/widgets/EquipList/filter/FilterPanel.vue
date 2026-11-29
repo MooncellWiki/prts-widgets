@@ -78,13 +78,13 @@ const onToggle = (id: OperatorFilterId, value: string) =>
         'ep-more',
         { 'has-active': advancedCount > 0, 'is-open': advancedOpen },
       ]"
+      @click="advancedOpen = !advancedOpen"
     >
       <button
         type="button"
         class="ep-more__toggle"
         :aria-expanded="advancedOpen"
         :aria-controls="advancedId"
-        @click="advancedOpen = !advancedOpen"
       >
         <span>高级筛选</span>
         <AkTag v-if="advancedCount" size="sm" variant="accent-soft">
@@ -96,7 +96,7 @@ const onToggle = (id: OperatorFilterId, value: string) =>
         variant="link"
         size="sm"
         class="ep-more__clear"
-        @click="emit('clearAdvanced')"
+        @click.stop="emit('clearAdvanced')"
       >
         清除
       </AkButton>
@@ -135,6 +135,8 @@ const onToggle = (id: OperatorFilterId, value: string) =>
   border-left: var(--ak-bar-w) solid var(--ak-border-strong);
   font-weight: 700;
   font-size: var(--ak-fs-sm);
+  cursor: pointer;
+  user-select: none;
 
   &:hover {
     background: var(--ak-bg-hover);
