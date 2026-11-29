@@ -111,6 +111,16 @@ const dateTime = computed(() => date.value.toISOString());
     align-items: center;
     gap: 8px;
     min-width: 0;
+
+    :deep(.ak-subprof) {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    :deep(.ak-subprof > img) {
+      display: block;
+    }
   }
 
   &__head-icon {
