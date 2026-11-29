@@ -300,7 +300,7 @@ function toggleRow(row: EquipRow) {
   }
 }
 
-.ep-table.top,
+.ep-table-top,
 .ep-table-foot {
   display: flex;
   flex-wrap: wrap;
