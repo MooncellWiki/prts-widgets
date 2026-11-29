@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import SubContainer from "../src/widgets/EquipList/components/SubContainer.vue";
 import { useEquipListStore } from "../src/widgets/EquipList/store";
-import { parseMaterials } from "../src/widgets/EquipList/utils";
+import {
+  normalizeEquipType,
+  parseMaterials,
+} from "../src/widgets/EquipList/utils";
 
 import type { CharEquips } from "../src/widgets/EquipList/types";
 
@@ -104,5 +107,14 @@ describe("模组一览：展开 / 收起", () => {
     host.querySelector<HTMLElement>(".el-sub__collapse")!.click();
     await nextTick();
     expect(store.shown.size).toBe(0);
+  });
+});
+
+describe("模组类型规范化", () => {
+  it("把后缀的拉丁字母转换成希腊字母", () => {
+    expect(normalizeEquipType("SWO-A")).toBe("SWO-α");
+    expect(normalizeEquipType("SWO-B")).toBe("SWO-β");
+    expect(normalizeEquipType("SWO-D")).toBe("SWO-Δ");
+    expect(normalizeEquipType("SWO-X")).toBe("SWO-X");
   });
 });

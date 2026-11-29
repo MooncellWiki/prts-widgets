@@ -12,7 +12,7 @@ import ListPager from "@/components/list/ListPager.vue";
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
 import { getImagePath, isMobile } from "@/utils/utils";
 
-import { customLabel } from "../consts";
+import { colorMap, customLabel } from "../consts";
 import { useEquipListStore } from "../store";
 
 import Equip from "./Equip.vue";
@@ -31,6 +31,7 @@ const { width } = useElementSize(
   { box: "border-box" },
 );
 const narrow = computed(() => width.value < 480);
+const cards = computed(() => width.value < 640);
 const page = ref(1);
 const pageSize = defineModel<number>("pageSize", { default: 10 });
 /** 展开着的模组：operator.name */
@@ -91,7 +92,7 @@ function toggleRow(row: EquipRow) {
         @update:page="page = $event"
       />
     </div>
-    <div class="ep-table-scroll">
+    <div v-if="!cards" class="ep-table-scroll">
       <table
         :class="['ak-table', 'ep-table', { 'ak-table--compact': isMobile() }]"
         aria-label="模组列表"
@@ -126,7 +127,7 @@ function toggleRow(row: EquipRow) {
                 </a>
                 <a :href="`/w/${row.operator}#${row.name}`">
                   <img
-                    :class="['ep-table__type']"
+                    class="ep-table__type"
                     :src="`${TORAPPU_ENDPOINT}/assets/uniequip_direction/${row.data.typeIcon?.toLowerCase()}.png`"
                     width="60"
                     :alt="row.type"
@@ -154,6 +155,64 @@ function toggleRow(row: EquipRow) {
       </table>
     </div>
 
+    <div v-else class="ep-cards">
+      <article v-for="row in pageData" :key="rowKey(row)" class="ep-card">
+        <div class="ep-card__head">
+          <AkButton
+            :class="['ep-card__toggle', { 'is-open': isExpanded(row) }]"
+            variant="ghost"
+            size="xs"
+            icon="chevron-right"
+            :label="isExpanded(row) ? '收起模组详情' : '展开模组详情'"
+            :aria-expanded="isExpanded(row)"
+            @click="toggleRow(row)"
+          />
+          <a class="ep-card__avatar" :href="`/w/${row.operator}`">
+            <img
+              :src="getImagePath(`头像_${row.operator}_2.png`)"
+              width="40"
+              :alt="row.operator"
+            />
+          </a>
+          <div class="ep-card__info">
+            <a class="ep-card__name" :href="`/w/${row.operator}#${row.name}`">
+              {{ row.name }}
+            </a>
+            <div class="ep-card__meta">
+              <span
+                class="ak-module__type ep-card__type"
+                :style="{ '--_bar': colorMap[row.data.color] ?? colorMap.grey }"
+              >
+                <img
+                  v-if="row.data.typeIcon"
+                  :src="`${TORAPPU_ENDPOINT}/assets/uniequip_type/${row.data.typeIcon.toLowerCase()}.png`"
+                  alt=""
+                />
+                {{ row.type }}
+              </span>
+              <span v-if="row.data.latest === 'yes'" class="ep-card__latest">
+                {{ customLabel.equipString.latest }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="!isExpanded(row)" class="ep-card__content">
+          <Equip
+            :key="row.name"
+            :name="row.operator"
+            :data="[row.data]"
+            simple
+            :simplemode="store.simple"
+          />
+        </div>
+
+        <div v-if="isExpanded(row)" class="ep-card__detail">
+          <Equip :key="row.name" :name="row.operator" :data="[row.data]" />
+        </div>
+      </article>
+    </div>
+
     <div class="ep-table-foot">
       <AkSelect
         class="ep-table__page-size"
@@ -177,6 +236,133 @@ function toggleRow(row: EquipRow) {
 .ep-table-wrap {
   width: 100%;
   min-width: 0;
+}
+
+.ep-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ak-space-2);
+}
+
+.ep-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 5px;
+  background: var(--ak-bg-surface);
+  border: 1px solid var(--ak-border);
+
+  &__toggle {
+    flex: none;
+    padding: 0;
+
+    :deep(.ak-icon) {
+      transition: transform var(--ak-dur-fast);
+    }
+
+    &.is-open :deep(.ak-icon) {
+      transform: rotate(90deg);
+    }
+  }
+
+  &__meta {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  &__latest {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 24px;
+    padding: 0 6px;
+    background: var(--ak-orange-500);
+    color: #fff;
+    font-size: var(--ak-fs-xs);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  &__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  &__avatar {
+    display: block;
+    flex: none;
+    width: 48px;
+    height: 48px;
+
+    img {
+      display: block;
+      width: 48px;
+      height: 48px;
+      object-fit: cover;
+    }
+  }
+
+  &__info {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  &__type {
+    align-self: flex-start;
+    flex: none;
+    height: 24px;
+    padding: 0 6px;
+    font-family: var(--ak-font-body);
+    font-size: var(--ak-fs-xs);
+    line-height: 1;
+    text-transform: none;
+
+    img {
+      height: 16px;
+      width: auto;
+    }
+  }
+
+  &__name {
+    width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--ak-fs-h4);
+    font-weight: 700;
+    line-height: 1.5;
+    color: var(--ak-fg) !important;
+    text-decoration: none;
+
+    &:hover {
+      color: var(--ak-link-hover);
+      text-decoration: underline;
+    }
+  }
+
+  &__content {
+    min-width: 0;
+
+    :deep(.modbody-latest) {
+      display: none;
+    }
+  }
+
+  &__detail {
+    padding-top: 4px;
+    margin-top: 6px;
+    border-top: 1px solid var(--ak-border);
+
+    :deep(.modbody-latest) {
+      display: none;
+    }
+  }
 }
 
 .ep-table-scroll {

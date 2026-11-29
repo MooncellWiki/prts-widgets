@@ -33,6 +33,7 @@ const items = computed(() => parseMaterials(props.html));
 
   :deep(.ak-item__count) {
     bottom: 2px;
+    font-family: var(--ak-font-body);
     font-size: calc(var(--_s) * 0.32);
   }
 }

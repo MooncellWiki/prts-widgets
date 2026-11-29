@@ -359,6 +359,7 @@ const modeMission = () => props.simplemode === "mission";
 </template>
 
 <style scoped>
+/* 外层容器 */
 :deep(.modbody) {
   display: flex;
   width: 100%;
@@ -390,14 +391,42 @@ const modeMission = () => props.simplemode === "mission";
   box-sizing: border-box;
   flex-flow: column;
 }
+:deep(.modbody-latest) {
+  margin: 0 !important;
+  text-align: center;
+  background: var(--ak-orange-500);
+}
+:deep(.modbody-latest__title) {
+  width: 100%;
+  color: #fff;
+  font-weight: 700;
+}
+/* 类型与名称 */
 :deep(.modtype) {
-  display: flex;
-  flex-flow: column;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
   flex: 25 25 25%;
   min-width: 60px;
-  justify-content: center;
+  justify-items: center;
   align-items: center;
   height: 60px;
+  padding: 2px 0;
+}
+:deep(.modtype__icon) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  line-height: 0;
+}
+:deep(.modtype__name) {
+  align-self: end;
+  flex: none;
+  color: #fff;
+  font-weight: 700;
+  line-height: 1.6;
+  text-align: center;
 }
 :deep(.modname) {
   display: flex;
@@ -406,6 +435,10 @@ const modeMission = () => props.simplemode === "mission";
   flex: 75 75 75%;
   height: 60px;
 }
+:deep(.modname__link) {
+  font-weight: 700;
+}
+/* 等级 / 行布局 */
 :deep(.rankicon) {
   flex: 10 10 10%;
   display: flex;
@@ -434,15 +467,28 @@ const modeMission = () => props.simplemode === "mission";
   flex-wrap: wrap;
   align-content: center;
 }
+:deep(.rankstat) {
+  margin-inline: 0.5em;
+  white-space: nowrap;
+}
 :deep(.linebox) {
   display: flex;
   width: 100%;
   flex-wrap: wrap;
   margin: 5px 0;
 }
+:deep(.linebox--col) {
+  flex-direction: column;
+}
 :deep(.lineparta) {
   flex: 75 75 75%;
   display: flex;
+}
+:deep(.lineparta--col) {
+  flex-direction: column;
+}
+:deep(.lineparta--wrap) {
+  flex-wrap: wrap;
 }
 :deep(.linepartb) {
   flex: 50 50 50%;
@@ -456,11 +502,29 @@ const modeMission = () => props.simplemode === "mission";
   align-items: center;
   min-width: 140px;
   text-align: center;
+  font-weight: 700;
 }
+/* 消耗 */
 :deep(.consume) {
   display: flex;
   align-items: center;
   margin: 5px;
+}
+.consume__row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.consume__items {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+:deep(.consume__rankpic) {
+  margin: 4px;
 }
 :deep(.basicbox) {
   display: flex;
@@ -490,6 +554,10 @@ const modeMission = () => props.simplemode === "mission";
   display: flex;
   align-items: center;
 }
+:deep(.talent__label) {
+  font-weight: 700;
+}
+/* 分隔线与深色 */
 :deep(.majorsep) {
   height: 1px;
   background-color: black;
@@ -573,55 +641,5 @@ const modeMission = () => props.simplemode === "mission";
     2px -2px 4px rgba(0, 0, 0, 0.9),
     -2px 2px 4px rgba(0, 0, 0, 0.9),
     2px 2px 4px rgba(0, 0, 0, 0.9) !important;
-}
-:deep(.modbody-latest) {
-  margin: 0 !important;
-  text-align: center;
-  background: var(--ak-orange-500);
-}
-:deep(.modbody-latest__title) {
-  width: 100%;
-  color: #fff;
-  font-weight: 700;
-}
-:deep(.modtype__icon),
-:deep(.modtype__name) {
-  flex: none;
-}
-:deep(.modtype__name) {
-  color: #fff;
-  font-weight: 700;
-}
-:deep(.modname__link),
-:deep(.talent__label),
-:deep(.descr) {
-  font-weight: 700;
-}
-:deep(.rankstat) {
-  margin-inline: 0.5em;
-  white-space: nowrap;
-}
-:deep(.lineparta--col),
-:deep(.linebox--col) {
-  flex-direction: column;
-}
-:deep(.lineparta--wrap) {
-  flex-wrap: wrap;
-}
-.consume__row {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-}
-.consume__items {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  min-width: 0;
-  gap: 2px;
-}
-:deep(.consume__rankpic) {
-  margin: 4px;
 }
 </style>
