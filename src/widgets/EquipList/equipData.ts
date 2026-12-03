@@ -1,6 +1,6 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { recoverHTML } from "./utils";
+import { normalizeEquipType, recoverHTML } from "./utils";
 
 import type { CargoEquip, CharEquips, EquipTime } from "./types";
 
@@ -47,7 +47,7 @@ async function getEquipDataAll(): Promise<
         return {
           opt: e.opt,
           name: e.name,
-          type: e.type,
+          type: normalizeEquipType(e.type),
           color: e.color,
           hp: hp[0] ?? "",
           hp2: hp[1] ?? "",
