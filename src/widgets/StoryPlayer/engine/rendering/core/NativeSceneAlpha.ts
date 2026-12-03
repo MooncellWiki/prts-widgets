@@ -24,7 +24,7 @@ export function installSceneAlphaBlends(
   installed.add(renderer);
 
   if (renderer instanceof WebGLRenderer) {
-    // Pixi 8.22 rebuilds this per-renderer table after context restoration.
+    // Pixi rebuilds this per-renderer table after context restoration.
     const contextChange = () => {
       const gl = renderer.gl;
       const { blendModesMap: modes } = renderer.state as unknown as {
@@ -73,14 +73,19 @@ export function installSceneAlphaBlends(
     ],
   ]);
   const getTargets = renderer.state.getColorTargets.bind(renderer.state);
-  renderer.state.getColorTargets = (state, count, format) => {
-    const targets = getTargets(state, count, format);
+  renderer.state.getColorTargets = (state, formats) => {
+    const targets = getTargets(state, formats);
     const blend = blends.get(state.blendMode);
-    if (blend) for (const target of targets) target.blend = blend;
+    if (blend) {
+      for (const target of targets) {
+        // Pixi omits blending for integer attachments or when the state disables it.
+        if (target.blend) target.blend = blend;
+      }
+    }
     return targets;
   };
 
-  // Pixi 8.22 assigns unrecognized names the same cache ID as "normal".
+  // Pixi assigns unrecognized names the same cache ID as "normal".
   // Reserve distinct IDs after the built-in 0..10 for this renderer only.
   const getPipeline = renderer.pipeline.getPipeline.bind(renderer.pipeline);
   renderer.pipeline.getPipeline = (geometry, program, state, ...options) => {

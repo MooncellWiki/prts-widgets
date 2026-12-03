@@ -1,8 +1,8 @@
 import { buildLogDocument } from "./document";
 import { analyzeStoryFlow } from "./symbolicFlow";
 
-import type { LogDocument } from "./types";
 import type { ParsedLine } from "../types";
+import type { LogDocument } from "./types";
 
 /**
  * Log All 分析入口。
