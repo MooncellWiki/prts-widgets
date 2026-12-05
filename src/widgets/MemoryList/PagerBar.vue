@@ -59,7 +59,7 @@ function onSize(value: SelectValue | null | undefined) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: right;
+  justify-content: flex-end;
   gap: 8px;
   margin: 0 0 var(--ak-space-3);
 

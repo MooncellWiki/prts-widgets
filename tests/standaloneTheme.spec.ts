@@ -3,7 +3,7 @@ import { effectScope, type EffectScope } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { usePageTheme } from "../src/pages/usePageTheme";
-import { useHostTheme } from "../src/utils/useHostTheme";
+import { useHostTheme, useWikiDark } from "../src/utils/useHostTheme";
 
 let scope: EffectScope | undefined;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -115,4 +115,25 @@ it("tracks and releases the wiki theme listener on legacy MediaQueryList", () =>
   expect(theme.value).toBe("dark");
   scope.stop();
   expect(system.removeListener).toHaveBeenCalledWith(sync);
+});
+
+it("tracks wiki night mode via useWikiDark even on skin-arknights", async () => {
+  const setSystemDark = mockSystemTheme(false);
+  document.body.classList.add("skin-arknights");
+  document.documentElement.className = "skin-theme-clientpref-os";
+  scope = effectScope();
+  try {
+    const isDark = scope.run(useWikiDark)!;
+    const hostTheme = scope.run(useHostTheme)!;
+    expect(hostTheme.value).toBeUndefined();
+    expect(isDark.value).toBe(false);
+    setSystemDark(true);
+    await flush();
+    expect(isDark.value).toBe(true);
+    document.documentElement.className = "skin-theme-clientpref-day";
+    await flush();
+    expect(isDark.value).toBe(false);
+  } finally {
+    document.body.classList.remove("skin-arknights");
+  }
 });

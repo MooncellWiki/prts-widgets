@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onBeforeMount, onBeforeUpdate, onMounted, ref } from "vue";
+import { onBeforeMount, onBeforeUpdate, onMounted, ref, watch } from "vue";
 
 import { AkSpinner } from "@mooncellwiki/prts-design-vue";
 
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { useTheme } from "@/utils/theme";
+import { useWikiDark } from "@/utils/useHostTheme";
 import { getImagePath, isMobile } from "@/utils/utils";
 
 import { colorMap, customLabel, statsStyleMap } from "../consts";
@@ -33,7 +33,7 @@ const props = withDefaults(
 const content = ref<Record<string, string>[]>([]);
 const loading = ref(false);
 const store = useEquipListStore();
-const { isDark } = useTheme();
+const isDark = useWikiDark();
 const handleDark = () => {
   const seps = document.querySelectorAll(
     ".majorsep,.minorsep,.term,.iconfilter",
@@ -42,6 +42,7 @@ const handleDark = () => {
     ele.classList.toggle("dark", isDark.value);
   }
 };
+watch(isDark, handleDark);
 onBeforeMount(async () => {
   loading.value = true;
   store.processing += 1;

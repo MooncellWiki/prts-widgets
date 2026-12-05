@@ -59,6 +59,7 @@ async function getMemoryData() {
         tables: "char_memory,chara",
         join_on: "char_memory._pageName=chara._pageName",
         limit: "5000",
+        offset: String(offset),
         fields:
           "char_memory._pageName=page,elite,level,favor,storySetName,storyIntro,storyTxt,storyIndex,medal,charIndex=charID,eid=charEID,rarity",
       })}`,

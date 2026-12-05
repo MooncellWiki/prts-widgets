@@ -480,7 +480,7 @@ function toggleRow(row: EquipRow) {
     overflow-wrap: anywhere;
   }
 
-  .ep-table.top,
+  .ep-table-top,
   .ep-table-foot {
     gap: 6px;
   }

@@ -225,10 +225,10 @@ export function isFilterModeActive(values: readonly string[]): boolean {
   return values.some((value) => value.trim() !== "");
 }
 
-/** 已选值的总数（高级筛选钮 / 页签上的角标）。 */
+/** 已选值的总数（高级筛选钮 / 页签上的角标，纯空白文本不计入）。 */
 export function selectionCount(selection: EquipFilterSelection): number {
   return Object.values(selection).reduce(
-    (sum, values) => sum + values.length,
+    (sum, values) => sum + values.filter((value) => value.trim() !== "").length,
     0,
   );
 }

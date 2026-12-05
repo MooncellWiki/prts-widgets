@@ -71,7 +71,8 @@ function skinIndexes(
 ): Map<string, string> {
   const byChar = new Map<string, Skin[]>();
   for (const skin of skins) {
-    const charId = portraitChar(skin.portraitId, ids) || skin.charId;
+    const charId =
+      (skin.portraitId && portraitChar(skin.portraitId, ids)) || skin.charId;
     byChar.set(charId, [...(byChar.get(charId) || []), skin]);
   }
   const index = new Map<string, string>();

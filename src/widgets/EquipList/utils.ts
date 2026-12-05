@@ -14,8 +14,8 @@ const EQUIP_TYPE_SUFFIX: Record<string, string> = {
 };
 
 /** 模组后缀可能是拉丁字母，统一成游戏里使用的希腊字母。 */
-export function normalizeEquipType(type: string): string {
-  return type.replace(/-([abd])$/i, (_, suffix: string) => {
+export function normalizeEquipType(type: string | null | undefined): string {
+  return (type ?? "").replace(/-([abd])$/i, (_, suffix: string) => {
     return `-${EQUIP_TYPE_SUFFIX[suffix.toLowerCase()]}`;
   });
 }

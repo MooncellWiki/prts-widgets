@@ -46,7 +46,11 @@ const currentTab = ref(EQUIP_ADVANCED_TABS[0].id);
 const timeOpen = ref(false);
 
 const countOf = (tab: EquipAdvancedTab) =>
-  tab.modes.reduce((sum, mode) => sum + selection.value[mode].length, 0);
+  tab.modes.reduce(
+    (sum, mode) =>
+      sum + selection.value[mode].filter((value) => value.trim() !== "").length,
+    0,
+  );
 
 const kindOf = (mode: ActiveEquipFilterMode): FilterValueKind =>
   filterModeDef(mode).kind;

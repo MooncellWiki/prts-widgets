@@ -116,5 +116,7 @@ describe("模组类型规范化", () => {
     expect(normalizeEquipType("SWO-B")).toBe("SWO-β");
     expect(normalizeEquipType("SWO-D")).toBe("SWO-Δ");
     expect(normalizeEquipType("SWO-X")).toBe("SWO-X");
+    expect(normalizeEquipType(null)).toBe("");
+    expect(normalizeEquipType(undefined)).toBe("");
   });
 });

@@ -12,6 +12,7 @@ import {
   DEFAULT_SORT,
   GroupBy,
   RARITY_FILTER_OPTIONS,
+  selectionCount,
   TYPE_FILTER_OPTIONS,
   View,
   type EquipFilterSelection,
@@ -470,5 +471,16 @@ describe("工具条", () => {
     mission.click();
     await nextTick();
     expect(store.simple).toBe("mission");
+  });
+
+  it("mission2opt 忽略纯空白计数并对首尾空白做 trim 匹配", () => {
+    const blank = { ...createEquipFilterSelection(), mission2opt: ["   "] };
+    expect(selectionCount(blank)).toBe(0);
+    expect(matchesFilter({ mission2opt: "1-7" }, "mission2opt", ["   "])).toBe(
+      true,
+    );
+    expect(
+      matchesFilter({ mission2opt: "主线 1-7" }, "mission2opt", [" 1-7 "]),
+    ).toBe(true);
   });
 });
