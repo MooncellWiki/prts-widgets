@@ -1141,6 +1141,7 @@ export class StoryRuntime {
     this.renderer.resetCharacters();
     this.cameraEffectExecutor.reset();
     this.characterCutinPanel.reset();
+    void this.spellStickerPanel.reset();
     // Native end-of-story reset destroys a lingering show-item slot
     // (AVGShowItemPanel._Reset) instead of leaving the item on screen.
     this.showItemPanel.reset();

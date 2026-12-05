@@ -632,4 +632,40 @@ describe("StoryRuntime", () => {
     ]);
     expect(runtime.getState()).toBe("waiting_input");
   });
+
+  it("reads explicit null as 0 in largebg and largebgtween like native GetFloat", async () => {
+    const renderer = new FakeRenderer();
+    const runtime = new StoryRuntime(
+      createContext([
+        '[largebg(imagegroup="a/b",solidwidth="16/16",solidheight=16,xScale=null,yScale=null,x=null,y=null)]',
+        "[largebgtween(xFrom=null,xTo=null,xScaleFrom=null,yScaleTo=null,duration=1)]",
+        '[name="A"]ok',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+
+    await runtime.start();
+
+    expect(renderer.gridBackgroundCalls).toEqual([
+      expect.objectContaining({
+        scaleX: 0,
+        scaleY: 0,
+        x: 0,
+        y: 0,
+      }),
+    ]);
+    expect(renderer.largeBackgroundTweenCalls).toEqual([
+      expect.objectContaining({
+        xFrom: 0,
+        xScaleFrom: 0,
+        xScaleTo: undefined,
+        xTo: 0,
+        yFrom: undefined,
+        yScaleFrom: undefined,
+        yScaleTo: 0,
+        yTo: undefined,
+      }),
+    ]);
+  });
 });

@@ -841,10 +841,32 @@ describe("StoryRuntime", () => {
     expect(renderer.timerClearCalls).toEqual([{ durationMs: 0 }]);
     expect(renderer.stickersClearCalls).toEqual([0]);
     expect(renderer.subtitleClearCalls).toEqual([0]);
-    expect(renderer.spellStickerClearCount).toBe(0);
+    expect(renderer.spellStickerClearCount).toBe(1);
     expect(clearCharacterCutin).toHaveBeenCalledExactlyOnceWith();
     expect(clearInterludes).toHaveBeenCalledExactlyOnceWith();
     expect(clearCharacterCutin).toHaveBeenCalledBefore(clearInterludes);
+  });
+
+  it("clears active spell stickers at natural story end", async () => {
+    const renderer = new FakeRenderer();
+    renderer.frames.manual = true;
+    const runtime = new StoryRuntime(
+      createContext(['[spellsticker(id="s1",block=false)]符文']),
+      renderer,
+      new FakeAudio(),
+    );
+
+    try {
+      const started = runtime.start();
+      await setImmediate();
+      await renderer.frames.advance(16, 200);
+      await started;
+
+      expect(runtime.getState()).toBe("finished");
+      expect(renderer.spellStickerClearCount).toBe(1);
+    } finally {
+      runtime.destroy();
+    }
   });
 
   it("cancels the natural end wait and clears displayables once when skipping the story", async () => {

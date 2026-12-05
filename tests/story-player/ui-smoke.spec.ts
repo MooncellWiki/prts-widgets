@@ -1,7 +1,8 @@
-import { createApp } from "vue";
+import { createApp, nextTick } from "vue";
 
 import { describe, expect, it, vi } from "vitest";
 
+import AssetListModal from "@/widgets/StoryPlayer/components/AssetListModal.vue";
 import LogAllList from "@/widgets/StoryPlayer/components/LogAllList.vue";
 import LogAllPanel from "@/widgets/StoryPlayer/components/LogAllPanel.vue";
 import {
@@ -188,5 +189,39 @@ describe("LogAllList UI smoke", () => {
     );
     expect(convergeBlock?.classList.contains("log-branch--off")).toBe(false);
     app.unmount();
+  });
+
+  it("closes AssetListModal on Escape when AkDialog runs in fallback mode without showModal", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const updateShow = vi.fn();
+    const originalShowModal = HTMLDialogElement.prototype.showModal;
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+      configurable: true,
+      value: undefined,
+    });
+    const app = createApp(AssetListModal, {
+      faceAssets: [],
+      "onUpdate:show": updateShow,
+      show: true,
+      urls: [],
+    });
+    try {
+      app.mount(host);
+      await nextTick();
+      const dialog = host.querySelector("dialog")!;
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }),
+      );
+      await nextTick();
+      expect(updateShow).toHaveBeenCalledWith(false);
+    } finally {
+      app.unmount();
+      host.remove();
+      Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+        configurable: true,
+        value: originalShowModal,
+      });
+    }
   });
 });

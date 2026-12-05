@@ -115,13 +115,7 @@ async function downloadImage(): Promise<void> {
 </script>
 
 <template>
-  <AkDialog
-    v-model="show"
-    class="asset-image-dialog"
-    size="lg"
-    :title="name"
-    @keydown.esc.stop
-  >
+  <AkDialog v-model="show" class="asset-image-dialog" size="lg" :title="name">
     <div
       v-if="show"
       ref="viewport"

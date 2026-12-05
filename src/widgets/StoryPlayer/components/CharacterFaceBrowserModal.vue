@@ -99,7 +99,6 @@ async function downloadFace(): Promise<void> {
     class="character-face-dialog"
     size="lg"
     :title="title"
-    @keydown.esc.stop
   >
     <template v-if="show">
       <div v-if="selectedFace" class="character-face-browser">
