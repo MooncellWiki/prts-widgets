@@ -2,6 +2,11 @@ name: Prune unused files
 
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (list obsolete files without deleting)"
+        type: boolean
+        default: true
 
 jobs:
   prune:
@@ -30,3 +35,4 @@ jobs:
           ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
           BUCKET: ${{ secrets.OSS_BUCKET }}
           REMOTE_PATH: ${{ secrets.OSS_REMOTE_PATH }}
+          DRY_RUN: ${{ inputs.dry_run }}

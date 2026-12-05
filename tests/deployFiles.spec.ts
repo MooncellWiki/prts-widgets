@@ -7,7 +7,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   cacheControlFor,
+  collectOwnedSubdirs,
   collectPublishFiles,
+  listPruneRemoteFiles,
   listRemoteFiles,
   obsoleteFiles,
   remotePrefix,
@@ -106,13 +108,41 @@ describe("standalone deployment", () => {
     },
   );
 
-  it("only removes obsolete objects within the exact prefix, retaining legacy assets and maps", () => {
+  it("only lists top-level objects and build-owned subdirectories during prune", async () => {
+    const listV2 = vi
+      .fn()
+      .mockResolvedValueOnce({
+        objects: [{ name: "widgets/production/old.js" }],
+        isTruncated: false,
+      })
+      .mockResolvedValueOnce({
+        objects: [{ name: "widgets/production/pages/Old.html" }],
+        isTruncated: false,
+      });
+
+    const owned = collectOwnedSubdirs(["main.js", "pages/StoryPlayer.html"]);
+    expect([...owned]).toEqual(["pages"]);
+    expect(
+      await listPruneRemoteFiles({ listV2 }, "widgets/production/", owned),
+    ).toEqual([
+      "widgets/production/old.js",
+      "widgets/production/pages/Old.html",
+    ]);
+    expect(listV2.mock.calls).toEqual([
+      [{ prefix: "widgets/production/", delimiter: "/", "max-keys": 1000 }],
+      [{ prefix: "widgets/production/pages/", "max-keys": 1000 }],
+    ]);
+  });
+
+  it("only removes obsolete objects within the exact prefix and owned subdirs, retaining legacy and external subdir assets", () => {
     const prefix = "widgets/production/";
+    const owned = collectOwnedSubdirs(["pages/StoryPlayer.html"]);
     expect(
       obsoleteFiles(
         [
           `${prefix}pages/StoryPlayer.html`,
           `${prefix}pages/Old.html`,
+          `${prefix}manual/keep.png`,
           `${prefix}old.js`,
           `${prefix}legacy.js`,
           `${prefix}legacy.js.map`,
@@ -124,6 +154,7 @@ describe("standalone deployment", () => {
         prefix,
         new Set(["pages/StoryPlayer.html"]),
         new Set(["legacy.js"]),
+        owned,
       ),
     ).toEqual([`${prefix}pages/Old.html`, `${prefix}old.js`]);
   });

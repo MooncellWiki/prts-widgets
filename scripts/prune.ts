@@ -5,8 +5,9 @@ import OSS from "ali-oss";
 import { config as loadEnv } from "dotenv";
 
 import {
+  collectOwnedSubdirs,
   collectPublishFiles,
-  listRemoteFiles,
+  listPruneRemoteFiles,
   obsoleteFiles,
   remotePrefix,
 } from "./deploy/files";
@@ -59,15 +60,32 @@ const store = new OSS({
   bucket: BUCKET,
 });
 
+const dryRun =
+  process.argv.includes("--dry-run") ||
+  process.env.DRY_RUN === "true" ||
+  process.env.DRY_RUN === "1";
+
 const prefix = remotePrefix(REMOTE_PATH);
-const remoteFiles = await listRemoteFiles(store, prefix);
+const ownedSubdirs = collectOwnedSubdirs(distSet);
+console.log("[INFO] Owned subdirs:", [...ownedSubdirs]);
+const remoteFiles = await listPruneRemoteFiles(store, prefix, ownedSubdirs);
 console.log("[INFO] List result:", remoteFiles);
-const removingFiles = obsoleteFiles(remoteFiles, prefix, distSet, legacySet);
+const removingFiles = obsoleteFiles(
+  remoteFiles,
+  prefix,
+  distSet,
+  legacySet,
+  ownedSubdirs,
+);
 
 console.log("[INFO] Removing files:", removingFiles);
 
 if (removingFiles.length === 0) {
   console.log("[INFO] No files to remove.");
+} else if (dryRun) {
+  console.log(
+    `[INFO] Dry run enabled — skipped deleting ${removingFiles.length} file(s).`,
+  );
 } else {
   // OSS DeleteMultipleObjects 单次最多 1000 个对象。
   for (let offset = 0; offset < removingFiles.length; offset += 1000) {

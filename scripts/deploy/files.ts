@@ -35,6 +35,19 @@ export function remotePrefix(remotePath: string): string {
   return `${prefix}/`;
 }
 
+/** 本仓库构建明确拥有的子目录；即使某次构建清空，也允许 prune 回收。 */
+export const PRUNE_SUBDIRS = ["pages"] as const;
+
+/** 合并默认拥有子目录与本次发布清单中的顶层子目录，避免误删前缀下的外部子目录。 */
+export function collectOwnedSubdirs(published: Iterable<string>): Set<string> {
+  const dirs = new Set<string>(PRUNE_SUBDIRS);
+  for (const file of published) {
+    const slash = file.indexOf("/");
+    if (slash > 0) dirs.add(file.slice(0, slash));
+  }
+  return dirs;
+}
+
 type ObjectLister = {
   listV2: (
     query: OSS.ListV2ObjectsQuery,
@@ -46,10 +59,11 @@ type ObjectLister = {
   >;
 };
 
-/** 不传 delimiter，列出所有子目录；收齐清单后才允许进入删除阶段。 */
+/** 收齐 OSS 对象清单后才允许进入删除阶段；可选传 delimiter 仅列当前目录。 */
 export async function listRemoteFiles(
   store: ObjectLister,
   prefix: string,
+  options?: { delimiter?: string },
 ): Promise<string[]> {
   const names: string[] = [];
   let token: string | undefined;
@@ -58,6 +72,7 @@ export async function listRemoteFiles(
     const result = await store.listV2({
       prefix,
       "max-keys": 1000,
+      ...(options?.delimiter ? { delimiter: options.delimiter } : {}),
       ...(token ? { "continuation-token": token } : {}),
     });
     names.push(...(result.objects ?? []).map((object) => object.name));
@@ -71,15 +86,38 @@ export async function listRemoteFiles(
   }
 }
 
+/** 仅列举顶层对象及本仓库拥有的子目录，不递归扫描前缀下的外部子目录。 */
+export async function listPruneRemoteFiles(
+  store: ObjectLister,
+  prefix: string,
+  ownedSubdirs: Iterable<string>,
+): Promise<string[]> {
+  const names = await listRemoteFiles(store, prefix, { delimiter: "/" });
+  const subdirs = [...new Set(ownedSubdirs)]
+    .map((dir) => dir.replace(/^\/+|\/+$/g, ""))
+    .filter(Boolean)
+    .sort();
+  for (const subdir of subdirs) {
+    names.push(...(await listRemoteFiles(store, `${prefix}${subdir}/`)));
+  }
+  return names;
+}
+
 export function obsoleteFiles(
   remoteNames: readonly string[],
   prefix: string,
   published: ReadonlySet<string>,
   legacy: ReadonlySet<string>,
+  ownedSubdirs?: ReadonlySet<string>,
 ): string[] {
   return remoteNames.filter((name) => {
     if (!name.startsWith(prefix) || name.endsWith("/")) return false;
     const relative = name.slice(prefix.length);
+    const slash = relative.indexOf("/");
+    if (slash !== -1 && ownedSubdirs) {
+      const topDir = relative.slice(0, slash);
+      if (!ownedSubdirs.has(topDir)) return false;
+    }
     return (
       !published.has(relative) && !legacy.has(relative.replace(/\.map$/, ""))
     );
