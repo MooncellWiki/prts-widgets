@@ -1,4 +1,10 @@
-import { Container } from "pixi.js";
+import {
+  Container,
+  GpuStateSystem,
+  Sprite,
+  Texture,
+  WebGPURenderer,
+} from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { SceneEffectManager } from "@/widgets/StoryPlayer/engine/rendering/SceneEffectManager";
@@ -258,5 +264,44 @@ describe("SceneEffectManager", () => {
     );
     step?.(0.5);
     expect(focusAmount(effects, next)).toBe(0.5);
+  });
+
+  it("destroys a target's FocusGhost immediately on releaseFixedFocusTarget before host texture teardown", () => {
+    const layers = new LayerGraph();
+    const effects = createSceneEffects(undefined, layers);
+    const parent = new Container();
+    const target = new Container();
+    const texture = new Texture({ label: "darkened" });
+    const sprite = new Sprite(texture);
+    target.addChild(sprite);
+    parent.addChild(target);
+
+    effects.setImageFocusTargets("m", target);
+    void effects.setFocusOut(
+      input({ durationMs: 0, id: "", to: 1, type: "char" }),
+    );
+    const fakeRenderer = Object.assign(
+      Object.create(WebGPURenderer.prototype),
+      {
+        pipeline: { getPipeline: vi.fn() },
+        state: new GpuStateSystem(),
+      },
+    ) as WebGPURenderer;
+    layers.sceneCamera.onRender?.(fakeRenderer);
+
+    expect(sprite.children).toHaveLength(1);
+    const [ghost] = sprite.children;
+    const order: string[] = [];
+    ghost.once("destroyed", () => order.push("ghost"));
+    sprite.once("destroyed", () => {
+      order.push("sprite");
+      texture.destroy(true);
+    });
+
+    effects.releaseFixedFocusTarget(target);
+    target.destroy({ children: true });
+
+    expect(ghost.destroyed).toBe(true);
+    expect(order).toEqual(["ghost", "sprite"]);
   });
 });

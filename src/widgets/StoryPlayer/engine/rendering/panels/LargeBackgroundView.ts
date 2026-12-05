@@ -102,10 +102,6 @@ export class LargeBackgroundView {
     onComplete?: () => void,
   ): ExecutionHandle | void {
     const transition = this.beginTransition(onComplete);
-    // Native _ResetImages runs before _LoadImage and reveals the new
-    // puzzle over an empty layer.
-    this.resetImages();
-
     const textures = input.imageKeys.map((key) =>
       this.options.loadTexture(key, input.assetKind ?? "background"),
     );
@@ -113,7 +109,8 @@ export class LargeBackgroundView {
       return this.mountPuzzle(input, textures, transition);
 
     // Web preparation shares the frame wait with the fade, so a skip can
-    // cancel an unresolved load without leaving the command loop pending.
+    // cancel an unresolved load without leaving the command loop pending
+    // or discarding the currently visible puzzle prematurely.
     const animation = createExecutionHandle(true);
     transition.animation = animation;
     transition.preparing = true;
@@ -213,6 +210,9 @@ export class LargeBackgroundView {
     if (this.transition !== transition) return;
     transition.preparing = false;
     this.resumeFadeCallbacks(transition);
+    // Native _ResetImages runs before _LoadImage and reveals the new
+    // puzzle over an empty layer.
+    this.resetImages();
 
     if (textures.some((texture) => !texture)) {
       this.layer.alpha = 0;

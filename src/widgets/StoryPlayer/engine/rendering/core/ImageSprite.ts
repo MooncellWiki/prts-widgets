@@ -27,7 +27,10 @@ export function createImageSprite(
   // Simple sprites keep their original 0..1 UVs.
   let sprite: Sprite | TilingSprite;
   if (input?.tiled) {
-    texture.source.style.addressMode = "repeat";
+    if (texture.source.style.addressMode !== "repeat") {
+      texture.source.style.addressMode = "repeat";
+      texture.source.style.update();
+    }
     sprite = new TilingSprite({ texture });
   } else {
     sprite = new Sprite(texture);

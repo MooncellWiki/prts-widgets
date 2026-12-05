@@ -296,8 +296,11 @@ export class TweenRunner {
     let stopped = false;
     const tick = () => {
       if (stopped) return;
-      this.update(0);
-      if (!stopped) frame = clock.requestFrame(tick);
+      try {
+        this.update(0);
+      } finally {
+        if (!stopped) frame = clock.requestFrame(tick);
+      }
     };
     let frame = clock.requestFrame(tick);
     return () => {
