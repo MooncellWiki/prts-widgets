@@ -125,6 +125,7 @@ function computeDisplayResolution(host: HTMLElement): number {
  */
 export class PixiStoryRenderer implements StoryRenderer {
   private app: Application | null = null;
+  private mountGeneration = 0;
   private releaseClickGuard: (() => void) | null = null;
   private resizeHost: HTMLElement | null = null;
   private resizeListener: (() => void) | null = null;
@@ -326,6 +327,7 @@ export class PixiStoryRenderer implements StoryRenderer {
 
   async mount(host: HTMLElement): Promise<void> {
     if (this.app) return;
+    const generation = ++this.mountGeneration;
 
     const app = new Application();
     await app.init({
@@ -337,6 +339,10 @@ export class PixiStoryRenderer implements StoryRenderer {
       resolution: this.getDisplayResolution(host),
       width: STORY_WIDTH,
     });
+    if (generation !== this.mountGeneration) {
+      app.destroy(true, { children: true });
+      return;
+    }
 
     host.innerHTML = "";
     host.style.position = "relative";
@@ -366,6 +372,7 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.syncDisplayResolution(true);
 
     await this.createUi();
+    if (generation !== this.mountGeneration || this.app !== app) return;
     this.layers.attach(app.stage);
   }
 
@@ -474,6 +481,7 @@ export class PixiStoryRenderer implements StoryRenderer {
   }
 
   destroy(): void {
+    this.mountGeneration += 1;
     this.videoPanel.destroy();
     this.decisionView.destroy();
     this.cutinPanel.destroy();
@@ -1061,7 +1069,8 @@ export class PixiStoryRenderer implements StoryRenderer {
   resetCameraEffects(): void {
     // AVGCameraEffect.OnReset clears scene-root shakes and camera effects;
     // ShouldResetOnSkip (2791 @ 0x184186430) leaves them live at segment jumps.
-    this.stopCameraShake();
+    this.endCameraShake("reset");
+    this.sceneLayer.position.set(0, 0);
     // AVGController.OnStoryCommitted (2791 @ 0x18416B750) disposes the
     // scene effect manager, which owns focus tweens and PostDisplay bindings.
     this.sceneEffects.reset();
@@ -1169,12 +1178,13 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.sceneLayer.position.set(0, 0);
   }
 
-  private endCameraShake(reason: "complete" | "force_end"): void {
+  private endCameraShake(reason: "complete" | "force_end" | "reset"): void {
     const shake = this.cameraShake;
     if (!shake) return;
     this.cameraShake = undefined;
     // TweenManager.Complete (2791 @ 0x184462630) skips infinite loops.
-    if (reason === "force_end" && shake.infinite) {
+    if (reason === "reset" || (reason === "force_end" && shake.infinite)) {
+      if (reason === "reset") this.sceneLayer.position.set(0, 0);
       shake.animation.end(reason);
       return;
     }

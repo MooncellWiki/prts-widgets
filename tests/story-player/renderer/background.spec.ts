@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 
 import {
+  Application,
   Assets,
   Container,
   type Sprite,
@@ -11,6 +12,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 import type { ExecutionHandle } from "@/widgets/StoryPlayer/engine/execution";
+import { createImageSprite } from "@/widgets/StoryPlayer/engine/rendering/core/ImageSprite";
 
 import {
   createContext,
@@ -1296,5 +1298,56 @@ describe("ImagePanel frame order", () => {
     expect(loading.endReason).toBe("reset");
     expect(renderer.layers.images.children).toHaveLength(0);
     expect(renderer.layers.images.angle).toBe(0);
+  });
+
+  it("updates TextureStyle when switching a previously drawn texture to tiled mode", () => {
+    const texture = new Texture({
+      source: new TextureSource({ height: 64, width: 64 }),
+    });
+    const onChange = vi.fn();
+    texture.source.style.on("change", onChange);
+    // Prime the cached resource id as a non-tiled sprite first.
+    const beforeId = texture.source.style._resourceId;
+
+    const tiled = createImageSprite(texture, {
+      block: false,
+      fadeMs: 0,
+      scaleX: 1,
+      scaleY: 1,
+      tiled: true,
+      x: 0,
+      y: 0,
+    });
+    expect(tiled).toBeInstanceOf(TilingSprite);
+    expect(texture.source.style.addressMode).toBe("repeat");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(texture.source.style._resourceId).not.toBe(beforeId);
+    texture.destroy(true);
+  });
+
+  it("tears down a newly initialized Application if destroy runs while mount is awaiting init", async () => {
+    const renderer = createRenderer();
+    const initDeferred = Promise.withResolvers<void>();
+    const initSpy = vi
+      .spyOn(Application.prototype, "init")
+      .mockReturnValue(initDeferred.promise);
+    const destroySpy = vi
+      .spyOn(Application.prototype, "destroy")
+      .mockImplementation(() => {});
+    const host = document.createElement("div");
+
+    try {
+      const mounting = renderer.mount(host);
+      renderer.destroy();
+      initDeferred.resolve();
+      await mounting;
+
+      expect(destroySpy).toHaveBeenCalledTimes(1);
+      expect(renderer.app).toBeNull();
+      expect(host.children).toHaveLength(0);
+    } finally {
+      initSpy.mockRestore();
+      destroySpy.mockRestore();
+    }
   });
 });

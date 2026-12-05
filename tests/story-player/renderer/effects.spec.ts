@@ -1465,4 +1465,34 @@ describe("StoryPlayer blocker and curtain playback", () => {
       renderer.destroy();
     }
   });
+
+  it("cancels an active finite camera shake as reset without firing onComplete on resetCameraEffects", () => {
+    const renderer = createRenderer();
+    renderer.app = {};
+    renderer.frames.manual = true;
+    const onComplete = vi.fn();
+    const handle = renderer.shakeCamera(
+      {
+        block: true,
+        durationMs: 500,
+        fadeOut: true,
+        infinite: false,
+        randomness: 90,
+        stop: false,
+        vibrato: 10,
+        xStrength: 10,
+        yStrength: 10,
+      },
+      onComplete,
+    );
+
+    renderer.frames.step(100);
+    renderer.resetCameraEffects();
+
+    expect(handle?.endReason).toBe("reset");
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(renderer.sceneLayer.position).toMatchObject({ x: 0, y: 0 });
+    renderer.app = null;
+    renderer.destroy();
+  });
 });

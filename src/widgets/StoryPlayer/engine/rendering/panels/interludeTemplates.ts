@@ -366,6 +366,16 @@ function drawMaskRect(g: Graphics, width: number, height: number): void {
 }
 
 /**
+ * Pixi updates only the last batched draw of a shared Graphics mask.
+ * Keep template masks unbatched so every reader follows open/close transforms.
+ */
+function createMaskGraphics(): Graphics {
+  const maskGraphics = new Graphics();
+  maskGraphics.context.batchMode = "no-batch";
+  return maskGraphics;
+}
+
+/**
  * 按原生 prefab 层级建模板。缺少相应 prefab 时返回 null。
  * 返回时尺寸为 prefab 默认值,面板按命令 `size`(≈0 时保持默认)调用 `resize`。
  */
@@ -384,7 +394,7 @@ export function buildTemplate(
     const backShadow = slicedImage(tex.iconBack, 320, 760, 20);
     const gradient = centeredSprite(verticalGradient, 320 - 36, 760 - 36);
     const maskNode = new Container();
-    const maskGraphics = new Graphics();
+    const maskGraphics = createMaskGraphics();
     maskNode.addChild(maskGraphics);
     scaleNode.addChild(backShadow, gradient, maskNode);
     const unknown = centeredSprite(tex.unknownVertical, 283, 720);
@@ -429,7 +439,7 @@ export function buildTemplate(
     const gradient = centeredSprite(squareGradient, 214, 214);
     const unknown = centeredSprite(tex.unknownSquare, 214, 214);
     const maskNode = new Container();
-    const maskGraphics = new Graphics();
+    const maskGraphics = createMaskGraphics();
     maskNode.addChild(maskGraphics);
     backShadowGroup.addChild(backShadow, gradient, unknown, maskNode);
     root.addChild(backShadowGroup);
@@ -471,12 +481,7 @@ export function buildTemplate(
     const vertical = maskId === "ui_cutin_mask_vertical";
     const angled = maskId === "ui_cutin_mask_angle";
     const maskNode = new Container();
-    const maskGraphics = new Graphics();
-    if (horizon) {
-      // Pixi updates only the last batched draw of a shared Graphics mask.
-      // Draw the mask separately so every reader follows the open/close clip.
-      maskGraphics.context.batchMode = "no-batch";
-    }
+    const maskGraphics = createMaskGraphics();
     maskNode.addChild(maskGraphics);
     root.addChild(maskNode);
     const edges: Array<{ sprite: Sprite; side: number; height: number }> = [];
@@ -563,7 +568,7 @@ export function buildTemplate(
           { x: 225.193, y: -27.39 },
           { x: 132.746, y: 161.44 },
         ];
-    const maskGraphics = new Graphics().poly(outline).fill(0xff_ff_ff);
+    const maskGraphics = createMaskGraphics().poly(outline).fill(0xff_ff_ff);
     charMask.addChild(maskGraphics);
     const bgSize = right ? { x: 620.42, y: 590.9 } : { x: 550, y: 570 };
     const bgImage = centeredSprite(tex.dialogGrad, bgSize.x, bgSize.y);
