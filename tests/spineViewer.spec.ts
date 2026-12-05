@@ -17,6 +17,7 @@ import {
   normalizeHex,
 } from "../src/widgets/SpineViewer/engine/color";
 import { encodeGif, planGif } from "../src/widgets/SpineViewer/engine/gif";
+import { parseZoomPercent } from "../src/widgets/SpineViewer/engine/zoom";
 
 const anim = (name: string, duration = 1) => summarize(name, duration, []);
 const names = (list: { name: string }[]) => list.map((a) => a.name);
@@ -363,5 +364,41 @@ describe("encodeGif", () => {
     expect(gif.frames).toBe(4);
     expect(gif.loops).toBeNull();
     expect(gif.transparent).toEqual([true, true, true, true]);
+  });
+});
+
+describe("parseZoomPercent", () => {
+  it("解析正十进制百分比、全角字符、小数逗号与千分位逗号", () => {
+    expect(parseZoomPercent("100")).toBe(100);
+    expect(parseZoomPercent(" 150.5 % ")).toBe(150.5);
+    expect(parseZoomPercent("１２５％")).toBe(125);
+    expect(parseZoomPercent("150,5")).toBe(150.5);
+    expect(parseZoomPercent("0,125")).toBe(0.125);
+    expect(parseZoomPercent("1,000")).toBe(1000);
+    expect(parseZoomPercent("1,200.5%")).toBe(1200.5);
+  });
+
+  it("拒绝零、负数、非十进制字面量与畸形逗号输入", () => {
+    for (const bad of [
+      null,
+      undefined,
+      "",
+      "   ",
+      "%",
+      "0",
+      "0.0",
+      "-50",
+      "0x64",
+      "0b101000",
+      "0o77",
+      "1e2",
+      "Infinity",
+      "NaN",
+      "1,2,3",
+      "1.2.3",
+      "abc",
+    ]) {
+      expect(parseZoomPercent(bad)).toBeNull();
+    }
   });
 });

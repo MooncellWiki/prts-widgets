@@ -53,6 +53,7 @@ import {
   type Rgba,
   type View,
 } from "./engine/stage";
+import { parseZoomPercent } from "./engine/zoom";
 
 import type { SpineMeta } from "./types";
 
@@ -566,15 +567,9 @@ function zoomBy(cx: number, cy: number, factor: number) {
   if (stage) zoomAt(cx, cy, stage.view.z * factor);
 }
 function applyZoomInput() {
-  const text = zoomDraft.value
-    ?.normalize("NFKC")
-    .trim()
-    .replace(/\s*%$/, "")
-    .replace(",", ".");
+  const pct = parseZoomPercent(zoomDraft.value);
   zoomDraft.value = null;
-  if (!stage || !canEditZoom.value || !text) return;
-  const pct = Number(text);
-  if (!Number.isFinite(pct)) return;
+  if (!stage || !canEditZoom.value || pct === null) return;
   // 以导出取景框的中心为锚点，保持中心对准的内容。
   const { x, y, s } = stage.box;
   zoomAt(x + s / 2, y + s / 2, (s / RULER) * (pct / 100));

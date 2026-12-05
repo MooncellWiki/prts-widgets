@@ -309,4 +309,16 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
     max-height: 26vh;
   }
 }
+
+@media (max-width: 767px) and (orientation: landscape) {
+  .sv.is-max .sv__list {
+    order: 0;
+    border-left: 1px solid var(--ak-border);
+    border-top: 0;
+  }
+
+  .sv.is-max .sv__anims {
+    max-height: none;
+  }
+}
 </style>
