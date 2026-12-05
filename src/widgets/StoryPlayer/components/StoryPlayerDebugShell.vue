@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -230,6 +231,11 @@ function exposeSeekPlan(
       degraded,
       target,
     };
+}
+
+function onLineEnter(): void {
+  // AkInputNumber 的 Enter commit 挂在组件内部，排在父级监听器之后。
+  void nextTick(() => onSeek());
 }
 
 function onSeek(target?: number): void {
@@ -507,7 +513,7 @@ function scriptLineClasses(lineNumber: number): string[] {
         placeholder="行号"
         :min="1"
         :disabled="loading"
-        @keydown.enter="onSeek()"
+        @keydown.enter="onLineEnter"
       />
       <AkButton :disabled="!scriptText" @click="onSeek()">
         跳转到该行

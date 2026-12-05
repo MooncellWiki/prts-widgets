@@ -1,9 +1,8 @@
 import {
   exactArg,
   getBool,
+  getFiniteFloat,
   hasTweenDuration,
-  toNumber,
-  toOptionalNumber,
   toString,
 } from "./commandParams";
 
@@ -24,22 +23,11 @@ export function resolvePuzzleAssets(
   };
 }
 
-export function parsePuzzleDimensions(value: unknown): number[] {
-  if (typeof value === "number" && Number.isFinite(value)) return [value];
-  if (typeof value !== "string") return [];
-
-  return value
-    .split("/")
-    .map((part) => Number(part.trim().replaceAll(",", "")))
-    .filter(Number.isFinite);
-}
-
 /** LargeBackgroundPanel._ExecuteImageTween uses literal seconds and exact keys. */
 export function parsePuzzleTween(
   args: StoryCommandArgs,
 ): LargeBackgroundTweenInput {
-  const read = (key: string) => exactArg(args, key);
-  const seconds = Math.max(0, toNumber(read("duration")));
+  const seconds = Math.max(0, getFiniteFloat(args, "duration") ?? 0);
   const timed = hasTweenDuration(seconds);
   const loop = getBool(args, "loop");
   return {
@@ -47,15 +35,15 @@ export function parsePuzzleTween(
     // _ExecuteImageTween calls Complete for a near-zero duration. DOTween
     // skips that operation on an infinite loop.
     durationMs: timed || loop ? seconds * 1000 : 0,
-    ease: toString(read("ease"), "Linear"),
+    ease: toString(exactArg(args, "ease"), "Linear"),
     loop,
-    xFrom: toOptionalNumber(read("xFrom")),
-    xScaleFrom: toOptionalNumber(read("xScaleFrom")),
-    xScaleTo: toOptionalNumber(read("xScaleTo")),
-    xTo: toOptionalNumber(read("xTo")),
-    yFrom: toOptionalNumber(read("yFrom")),
-    yScaleFrom: toOptionalNumber(read("yScaleFrom")),
-    yScaleTo: toOptionalNumber(read("yScaleTo")),
-    yTo: toOptionalNumber(read("yTo")),
+    xFrom: getFiniteFloat(args, "xFrom"),
+    xScaleFrom: getFiniteFloat(args, "xScaleFrom"),
+    xScaleTo: getFiniteFloat(args, "xScaleTo"),
+    xTo: getFiniteFloat(args, "xTo"),
+    yFrom: getFiniteFloat(args, "yFrom"),
+    yScaleFrom: getFiniteFloat(args, "yScaleFrom"),
+    yScaleTo: getFiniteFloat(args, "yScaleTo"),
+    yTo: getFiniteFloat(args, "yTo"),
   };
 }

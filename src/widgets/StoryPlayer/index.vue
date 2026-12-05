@@ -238,6 +238,11 @@ async function closeLogAll(): Promise<void> {
   (logTrigger.value?.$el as HTMLElement | undefined)?.focus();
 }
 
+function toggleLogAll(): void {
+  if (showLogAll.value) void closeLogAll();
+  else openLogAll();
+}
+
 async function seekFromLog(target: number, audience: number): Promise<void> {
   if (isPreloading.value || logSeekActive.value) return;
 
@@ -852,7 +857,7 @@ defineExpose({
               icon="list"
               :disabled="!hasScript"
               :aria-expanded="showLogAll"
-              @click="openLogAll"
+              @click="toggleLogAll"
             >
               文本
             </AkButton>

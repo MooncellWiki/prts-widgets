@@ -43,9 +43,9 @@ function parseInterludeType(value: unknown): InterludeElementType {
 /** DotNetExtensionMethods.GetFloat reads the boxed value using the invariant culture. */
 function getFloat(args: StoryCommandArgs, key: string): number | undefined {
   const value = exactArg(args, key);
-  return value === undefined
-    ? undefined
-    : (tryConvertToSingle(value) ?? undefined);
+  if (value === undefined) return undefined;
+  const parsed = tryConvertToSingle(value);
+  return parsed !== null && Number.isFinite(parsed) ? parsed : undefined;
 }
 
 const CUTIN_ALIGN = { HORIZONTAL: 0, VERTICAL: 1 } as const;
@@ -58,7 +58,9 @@ function interludeVector(value: unknown): { x: number; y: number } | undefined {
   const x = tryConvertToSingle(first);
   const y = tryConvertToSingle(second);
   // A nonempty parameter enables the track even when Single.TryParse fails.
-  return x === null || y === null ? { x: 0, y: 0 } : { x, y };
+  return x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)
+    ? { x: 0, y: 0 }
+    : { x, y };
 }
 
 /** Native port: Torappu.AVG.AVGCharacterCutinPanel (2791 GetExecutors @ 0x18419E7E0). */
@@ -97,9 +99,10 @@ export class CharacterCutinPanel extends ExecutorComponent {
   private fadeMs(args: StoryCommandArgs, key: string, fallback = 0): number {
     // AVGUtils.CalculateFadetime (2791 @ 0x184195010) multiplies two Singles.
     const seconds = getFloat(args, key) ?? Math.fround(fallback);
-    return Math.fround(
+    const ms = Math.fround(
       Math.fround(seconds * Math.fround(this.playback.animateRatio())) * 1000,
     );
+    return Number.isFinite(ms) ? ms : 0;
   }
 
   private executeCharacterCutin(
