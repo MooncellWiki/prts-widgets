@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import { useQuery } from "@pinia/colada";
 
 import { media, onImageError } from "@/utils/charImage";
-import { useTheme } from "@/utils/theme";
+import { useWikiDark } from "@/utils/useHostTheme";
 
 import Card from "./Card.vue";
 import Carousel from "./Carousel.vue";
@@ -15,7 +15,7 @@ const props = withDefaults(defineProps<{ brand?: string; mode?: string }>(), {
   brand: "",
   mode: "gallery",
 });
-const { isDark } = useTheme();
+const isDark = useWikiDark();
 const { data, error, refetch } = useQuery(galleryQuery);
 const selected = ref("");
 const brands = computed(() =>

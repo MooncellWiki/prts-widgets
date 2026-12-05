@@ -18,7 +18,9 @@ export function matchesFilter(
 ): boolean {
   if (!isFilterModeActive(values)) return true;
   const { kind } = filterModeDef(mode);
-  const selected = values.filter((value) => value !== "");
+  const selected = values
+    .map((value) => value.trim())
+    .filter((value) => value !== "");
   if (selected.length === 0) return true;
 
   switch (mode) {

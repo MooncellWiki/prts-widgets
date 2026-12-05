@@ -148,6 +148,23 @@ describe("时装回廊迁移", () => {
     expect(buildCards(table, {})[0].charName).toBe("char_002_amiya");
   });
 
+  it("portraitId 为空值时回退到 charId，不抛异常", () => {
+    const table: SkinTable = {
+      brandList: { summer: brand() },
+      charSkins: {
+        a: {
+          ...skin("a", "无半身像", "char_2014_nian"),
+          portraitId: null as unknown as string,
+        },
+      },
+    };
+    const [card] = buildCards(table, names);
+    expect(card.charId).toBe("char_2014_nian");
+    expect(card.charName).toBe("年");
+    expect(card.portraitId).toBeUndefined();
+    expect(card.skinIndex).toBe("1");
+  });
+
   it("半身像序号按同一形态的获取时间排序", () => {
     const table: SkinTable = {
       brandList: { summer: brand() },

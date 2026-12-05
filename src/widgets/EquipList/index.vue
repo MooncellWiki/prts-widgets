@@ -11,7 +11,6 @@ import { useQuery } from "@pinia/colada";
 import { useElementSize } from "@vueuse/core";
 
 import { getLanguage } from "@/utils/i18n";
-import { useTheme } from "@/utils/theme";
 import { useHostTheme } from "@/utils/useHostTheme";
 
 import Toolbar from "./Toolbar.vue";
@@ -45,7 +44,6 @@ import { useEquipListStore } from "./store";
 
 import type { CharEquips, EquipRow } from "./types";
 
-const { isDark } = useTheme();
 const scopeTheme = useHostTheme();
 const locale = getLanguage();
 const store = useEquipListStore();
@@ -212,7 +210,7 @@ const clearAdvancedFilters = () => {
 
 <template>
   <AkScope class="ep ak-not-prose" :theme="scopeTheme">
-    <div :class="['ep-page', isDark && 'prts-widget-dark']">
+    <div class="ep-page">
       <div ref="root" :class="['ep-root', { 'ep--narrow': width < 640 }]">
         <FilterPanel
           v-model:advanced-open="advancedOpen"
@@ -282,10 +280,6 @@ const clearAdvancedFilters = () => {
     </div>
   </AkScope>
 </template>
-
-<style scoped>
-@import "@/styles/dark-mode.scss";
-</style>
 
 <style scoped lang="scss">
 // 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
