@@ -3,14 +3,17 @@ import { setImmediate } from "node:timers/promises";
 import {
   Application,
   Assets,
+  BufferImageSource,
   Container,
   type Sprite,
   Texture,
   TextureSource,
+  Ticker,
   TilingSprite,
 } from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
 
+import { DIALOG_FRAME_URL } from "@/widgets/StoryPlayer/assets";
 import type { ExecutionHandle } from "@/widgets/StoryPlayer/engine/execution";
 import { createImageSprite } from "@/widgets/StoryPlayer/engine/rendering/core/ImageSprite";
 
@@ -319,10 +322,10 @@ describe("PixiStoryRenderer", () => {
     expect(renderer.backgroundSprite.width).toBeCloseTo(1.4653, 3);
     expect(renderer.backgroundSprite.height).toBeCloseTo(1.4653, 3);
     expect(renderer.backgroundSprite.tileScale.x).toBeCloseTo(1.4652778, 6);
-    expect(Texture.EMPTY.source.style.addressMode).toBe("repeat");
-    // Restore the shared EMPTY texture so the address mode does not leak into
-    // the other specs.
-    Texture.EMPTY.source.style.addressMode = "clamp-to-edge";
+    expect(renderer.backgroundSprite.texture.source.style.addressMode).toBe(
+      "repeat",
+    );
+    expect(Texture.EMPTY.source.style.addressMode).toBe("clamp-to-edge");
   });
 
   it("keeps an image at its asset size when screenadapt is omitted", () => {
@@ -708,9 +711,6 @@ describe("PixiStoryRenderer", () => {
     // The tiling rect is the final sizeDelta (native x multipliers x adapt).
     expect(renderer.layers.images.children.at(-1).children[0].width).toBe(1280);
     expect(renderer.layers.images.children.at(-1).children[0].height).toBe(720);
-    // Restore the shared EMPTY texture so the address mode does not leak into
-    // the other specs.
-    Texture.EMPTY.source.style.addressMode = "clamp-to-edge";
   });
 
   it("keeps an in-flight imagerotate tween running across swaps and clears", () => {
@@ -1300,29 +1300,44 @@ describe("ImagePanel frame order", () => {
     expect(renderer.layers.images.angle).toBe(0);
   });
 
-  it("updates TextureStyle when switching a previously drawn texture to tiled mode", () => {
+  it("keeps plain sprites clamped when the same texture is also tiled", () => {
+    const resource = new Uint8Array(64 * 32 * 4);
     const texture = new Texture({
-      source: new TextureSource({ height: 64, width: 64 }),
+      source: new BufferImageSource({ height: 32, resource, width: 64 }),
     });
-    const onChange = vi.fn();
-    texture.source.style.on("change", onChange);
-    // Prime the cached resource id as a non-tiled sprite first.
-    const beforeId = texture.source.style._resourceId;
-
-    const tiled = createImageSprite(texture, {
+    const input = {
       block: false,
       fadeMs: 0,
       scaleX: 1,
       scaleY: 1,
-      tiled: true,
+      tiled: false,
       x: 0,
       y: 0,
-    });
+    };
+    const onStyleChange = vi.fn();
+    texture.source.style.on("change", onStyleChange);
+
+    const plain = createImageSprite(texture, input);
+    const tiled = createImageSprite(texture, { ...input, tiled: true });
+    const tiledAgain = createImageSprite(texture, { ...input, tiled: true });
+
+    // _LoadImage only switches Image.type; the cached texture's sampler,
+    // which the plain Sprite reads, stays clamp-to-edge.
+    expect(plain.texture).toBe(texture);
+    expect(texture.source.style.addressMode).toBe("clamp-to-edge");
+    expect(onStyleChange).not.toHaveBeenCalled();
     expect(tiled).toBeInstanceOf(TilingSprite);
-    expect(texture.source.style.addressMode).toBe("repeat");
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(texture.source.style._resourceId).not.toBe(beforeId);
+    expect(tiled.texture.source).not.toBe(texture.source);
+    expect(tiled.texture.source.uploadMethodId).toBe("buffer");
+    expect(tiled.texture.source.resource).toBe(resource);
+    expect(tiled.texture.source.style.addressMode).toBe("repeat");
+    expect(tiled.texture.width).toBe(64);
+    expect(tiled.texture.height).toBe(32);
+    // Later tiled draws reuse one upload per cached texture.
+    expect(tiledAgain.texture).toBe(tiled.texture);
+
     texture.destroy(true);
+    expect(tiled.texture.destroyed).toBe(true);
   });
 
   it("tears down a newly initialized Application if destroy runs while mount is awaiting init", async () => {
@@ -1348,6 +1363,51 @@ describe("ImagePanel frame order", () => {
     } finally {
       initSpy.mockRestore();
       destroySpy.mockRestore();
+    }
+  });
+
+  it("adds no UI nodes when destroy runs while mount loads the dialog frame", async () => {
+    const renderer = createRenderer();
+    const frame = Promise.withResolvers<Texture>();
+    const initSpy = vi
+      .spyOn(Application.prototype, "init")
+      .mockImplementation(async function (this: Application) {
+        Object.assign(this, {
+          renderer: {
+            canvas: document.createElement("canvas"),
+            resize: vi.fn(),
+            resolution: 1,
+          },
+          ticker: new Ticker(),
+        });
+      });
+    const destroySpy = vi
+      .spyOn(Application.prototype, "destroy")
+      .mockImplementation(() => {});
+    const load = vi
+      .spyOn(Assets, "load")
+      .mockReturnValue(frame.promise as never);
+    const ui: Container = renderer.layers.ui;
+
+    try {
+      const mounting = renderer.mount(document.createElement("div"));
+      await vi.waitFor(() =>
+        expect(load).toHaveBeenCalledWith(DIALOG_FRAME_URL),
+      );
+      renderer.destroy();
+      const children = [...ui.children];
+      frame.resolve(Texture.WHITE);
+      await mounting;
+
+      // Neither DialogView nor SubtitleView writes into the destroyed UI.
+      expect(ui.children).toEqual(children);
+      expect(renderer.dialogView.root).toBeNull();
+      expect(renderer.subtitleView.text).toBeNull();
+      expect(ui.parent).toBeNull();
+    } finally {
+      initSpy.mockRestore();
+      destroySpy.mockRestore();
+      load.mockRestore();
     }
   });
 });

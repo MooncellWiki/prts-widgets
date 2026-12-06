@@ -1,6 +1,61 @@
-import { Sprite, TilingSprite, type Texture } from "pixi.js";
+import {
+  Sprite,
+  Texture,
+  TilingSprite,
+  type TextureSource,
+  type TextureSourceOptions,
+} from "pixi.js";
 
 import { STORY_HEIGHT, STORY_WIDTH, type BackgroundInput } from "../../types";
+
+const tiledTextures = new WeakMap<Texture, Texture>();
+
+/**
+ * Pixi keeps the sampler on the shared `TextureSource`, and TilingSpritePipe
+ * switches a batched tiling source to `repeat`. Native `_LoadImage` only
+ * changes `Image.type`; the texture's wrapMode stays as imported. Tiled
+ * draws therefore sample a second source over the same resource, so plain
+ * sprites of the cached texture keep clamped edges under linear filtering.
+ */
+function getTiledTexture(texture: Texture): Texture {
+  const cached = tiledTextures.get(texture);
+  if (cached && !cached.destroyed) return cached;
+
+  const { source } = texture;
+  const { style } = source;
+  const SourceType = source.constructor as new (
+    options: TextureSourceOptions,
+  ) => TextureSource;
+  const tiledSource = new SourceType({
+    addressMode: "repeat",
+    alphaMode: source.alphaMode,
+    autoGenerateMipmaps: source.autoGenerateMipmaps,
+    format: source.format,
+    height: source.height,
+    label: source.label,
+    magFilter: style.magFilter,
+    maxAnisotropy: style.maxAnisotropy,
+    minFilter: style.minFilter,
+    mipmapFilter: style.mipmapFilter,
+    resolution: source.resolution,
+    resource: source.resource,
+    width: source.width,
+  });
+  const tiled = new Texture({
+    defaultAnchor: texture.defaultAnchor,
+    defaultBorders: texture.defaultBorders,
+    frame: texture.noFrame ? undefined : texture.frame,
+    label: texture.label,
+    orig: texture.orig === texture.frame ? undefined : texture.orig,
+    rotate: texture.rotate,
+    source: tiledSource,
+    trim: texture.trim,
+  });
+  // Assets.unload destroys the cached source; release its tiling copy too.
+  source.once("destroy", () => tiled.destroy(true));
+  tiledTextures.set(texture, tiled);
+  return tiled;
+}
 
 /** Unity Image.SetNativeSize uses sprite.rect / ppu with a canvas reference PPU of 100. */
 export function nativeSpriteRect(
@@ -23,15 +78,9 @@ export function createImageSprite(
   input?: BackgroundInput,
   nativeRect?: readonly [number, number],
 ): Sprite | TilingSprite {
-  // PIXI's repeat addressing also applies to other users of this texture.
-  // Simple sprites keep their original 0..1 UVs.
   let sprite: Sprite | TilingSprite;
   if (input?.tiled) {
-    if (texture.source.style.addressMode !== "repeat") {
-      texture.source.style.addressMode = "repeat";
-      texture.source.style.update();
-    }
-    sprite = new TilingSprite({ texture });
+    sprite = new TilingSprite({ texture: getTiledTexture(texture) });
   } else {
     sprite = new Sprite(texture);
   }

@@ -339,6 +339,8 @@ export class PixiStoryRenderer implements StoryRenderer {
       resolution: this.getDisplayResolution(host),
       width: STORY_WIDTH,
     });
+    const isCurrent = () =>
+      generation === this.mountGeneration && this.app === app;
     if (generation !== this.mountGeneration) {
       app.destroy(true, { children: true });
       return;
@@ -371,8 +373,8 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.watchDisplayResolution(host);
     this.syncDisplayResolution(true);
 
-    await this.createUi();
-    if (generation !== this.mountGeneration || this.app !== app) return;
+    await this.createUi(isCurrent);
+    if (!isCurrent()) return;
     this.layers.attach(app.stage);
   }
 
@@ -500,6 +502,9 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.blockerView.reset();
     this.curtainView.reset();
     this.characterView.destroy();
+    // Web teardown: drop a live shake without its OnComplete, so a destroyed
+    // player does not finish the blocking command.
+    this.endCameraShake("reset");
     this.resetCameraEffects();
     this.backgroundRoot = null;
     this.backgroundSprite = null;
@@ -1067,10 +1072,11 @@ export class PixiStoryRenderer implements StoryRenderer {
   }
 
   resetCameraEffects(): void {
-    // AVGCameraEffect.OnReset clears scene-root shakes and camera effects;
+    // AVGCameraEffect.OnReset (2791 @ 0x184186390) runs DOKill(_sceneRoot,
+    // complete: true) like ForceCommandEnd: a finite shake still runs its
+    // OnComplete (block -> FinishCommand), an infinite one is just killed.
     // ShouldResetOnSkip (2791 @ 0x184186430) leaves them live at segment jumps.
-    this.endCameraShake("reset");
-    this.sceneLayer.position.set(0, 0);
+    this.stopCameraShake();
     // AVGController.OnStoryCommitted (2791 @ 0x18416B750) disposes the
     // scene effect manager, which owns focus tweens and PostDisplay bindings.
     this.sceneEffects.reset();
@@ -1168,8 +1174,10 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.timerView.show(input);
   }
 
-  private async createUi(): Promise<void> {
-    await this.dialogView.mount();
+  private async createUi(isCurrent: () => boolean): Promise<void> {
+    await this.dialogView.mount(isCurrent);
+    // destroy() may run while the dialog frame loads.
+    if (!isCurrent()) return;
     this.subtitleView.mount();
   }
 
@@ -1184,7 +1192,6 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.cameraShake = undefined;
     // TweenManager.Complete (2791 @ 0x184462630) skips infinite loops.
     if (reason === "reset" || (reason === "force_end" && shake.infinite)) {
-      if (reason === "reset") this.sceneLayer.position.set(0, 0);
       shake.animation.end(reason);
       return;
     }
