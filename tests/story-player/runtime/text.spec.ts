@@ -230,7 +230,8 @@ describe("StoryRuntime", () => {
         await renderer.frames.advance(16, 16, 200);
         await skipping;
         await advancing;
-        expect(clear).toHaveBeenCalledExactlyOnceWith();
+        // Once in _ResetComponentsOnSkip, once in AVGController.OnStoryEnd.
+        expect(clear).toHaveBeenCalledTimes(2);
         expect(renderer.spellStickerHideCalls).toEqual(["s"]);
       } finally {
         runtime.destroy();

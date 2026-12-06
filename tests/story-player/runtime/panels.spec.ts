@@ -945,4 +945,53 @@ describe("StoryRuntime", () => {
       { block: false, ease: "Linear", fadeMs: 2000, key: undefined },
     ]);
   });
+
+  it("drops non-finite floats and vectors in charactercutin and interlude without overflowing finite Single durations", async () => {
+    const renderer = new FakeRenderer();
+    const runtime = new StoryRuntime(
+      createContext([
+        '[charactercutin(widgetID="c1",name="char_002_amiya",fadetime=Infinity,zoom=NaN,offsetx=1e40,block=true)]',
+        '[interlude(channel=1,maskid="square",duration=Infinity,aduration=NaN,tsduration=1e36,offset="NaN,10",pfrom="Infinity,0",pto="1,2",block=true)]',
+        '[name="A"]ok',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+
+    expect(renderer.characterCutinCalls).toHaveLength(1);
+    expect(renderer.characterCutinCalls[0]).toMatchObject({
+      fadeMs: 400,
+      offsetX: undefined,
+      zoom: undefined,
+    });
+    expect(renderer.interludeCalls).toHaveLength(1);
+    expect(renderer.interludeCalls[0]).toMatchObject({
+      alphaDurationMs: 0,
+      durationMs: 0,
+      offset: { x: 0, y: 0 },
+      positionFrom: { x: 0, y: 0 },
+      positionTo: { x: 1, y: 2 },
+      templateSizeDurationMs: Math.fround(1e36) * 1000,
+    });
+    expect(runtime.getState()).toBe("waiting_input");
+
+    const overflowRenderer = new FakeRenderer();
+    const overflowRuntime = new StoryRuntime(
+      createContext([
+        '[interlude(channel=1,maskid="square",tsduration=1e38,block=true)]',
+        '[name="A"]ok',
+      ]),
+      overflowRenderer,
+      new FakeAudio(),
+      { animateRatio: 10 },
+    );
+    await overflowRuntime.start();
+
+    expect(overflowRenderer.interludeCalls).toHaveLength(1);
+    expect(overflowRenderer.interludeCalls[0]).toMatchObject({
+      templateSizeDurationMs: 0,
+    });
+    expect(overflowRuntime.getState()).toBe("waiting_input");
+  });
 });

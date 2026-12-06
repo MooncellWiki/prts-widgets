@@ -6,8 +6,8 @@ import {
 import {
   exactArg,
   getBool,
+  getFiniteFloat,
   hasTweenDuration,
-  toNumber,
   toString,
   tryConvertToSingle,
 } from "../commandParams";
@@ -71,7 +71,7 @@ export class LargeBackgroundPanel extends ExecutorComponent {
     const assets = resolvePuzzleAssets(args);
     // _ExecuteImage / _ExecuteVerticalBG / _ExecuteGridBG forward fadetime
     // directly to DOFade. MathUtil.LE only changes whether the command waits.
-    const seconds = Math.max(0, toNumber(exactArg(args, "fadetime")));
+    const seconds = Math.max(0, getFiniteFloat(args, "fadetime") ?? 0);
     const fadeMs = seconds * 1000;
     const block = hasTweenDuration(seconds) && getBool(args, "block");
     // The DOFade OnKill callback calls FinishCommand when block is set.
@@ -130,12 +130,12 @@ export class LargeBackgroundPanel extends ExecutorComponent {
         fadeMs,
         initPositionMode,
         layout,
-        scaleX: toNumber(exactArg(args, "xScale"), 1),
-        scaleY: toNumber(exactArg(args, "yScale"), 1),
+        scaleX: getFiniteFloat(args, "xScale") ?? 1,
+        scaleY: getFiniteFloat(args, "yScale") ?? 1,
         solidHeights,
         solidWidths,
-        x: toNumber(exactArg(args, "x")),
-        y: toNumber(exactArg(args, "y")),
+        x: getFiniteFloat(args, "x") ?? 0,
+        y: getFiniteFloat(args, "y") ?? 0,
       },
       onComplete,
     );

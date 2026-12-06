@@ -97,4 +97,32 @@ describe("StoryPlayerDebugShell UI smoke", () => {
     // 卸载时注销订阅
     expect(stub.listeners.size).toBe(0);
   });
+
+  it("commits cleared line input before running onSeek on Enter", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StoryPlayerDebugShell);
+    app.mount(host);
+
+    await vi.advanceTimersByTimeAsync(0);
+    const lineInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="目标行号"]',
+    )!;
+    lineInput.value = "2";
+    lineInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    // 清空输入框后回车，应先由 AkInputNumber 提交 null，再报错提示而非用旧值 2 跳行
+    lineInput.value = "";
+    lineInput.dispatchEvent(new Event("input", { bubbles: true }));
+    lineInput.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(host.textContent).toContain("请输入有效的行号");
+    expect(host.textContent).not.toContain("正在定位第 2 行");
+    app.unmount();
+    host.remove();
+  });
 });

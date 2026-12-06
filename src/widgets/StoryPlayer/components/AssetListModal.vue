@@ -95,12 +95,7 @@ function openImage(asset: AssetListItem): void {
 </script>
 
 <template>
-  <AkDialog
-    v-model="show"
-    class="story-asset-dialog"
-    size="lg"
-    @keydown.esc.stop
-  >
+  <AkDialog v-model="show" class="story-asset-dialog" size="lg">
     <template #header>
       资源列表 <span class="asset-count">共 {{ assetItems.length }} 项</span>
     </template>
