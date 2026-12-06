@@ -4,7 +4,7 @@ import "virtual:uno.css";
 import { useHostTheme } from "@/utils/useHostTheme";
 import StoryPlayer from "@/widgets/StoryPlayer/index.vue";
 
-// 同页的旧版剧情模拟器会加载 krliov.toolbox.js
+// Wiki 模板切换前，同页的旧版剧情模拟器仍会加载 krliov.toolbox.js
 // （static.prts.wiki/assets/scenario/krliov.toolbox.js），其中用裸赋值给各原型
 // 挂了一组可枚举补丁。pixi 的 AbstractRenderer._addSystems 以 for...in 遍历
 // system 数组，Array.prototype 上的补丁函数会被当成 system 类（val.value ===
@@ -31,7 +31,7 @@ for (const [proto, keys] of toolboxPrototypePatches) {
 }
 
 const ele = document.querySelector<HTMLElement>("#root");
-// 剧情 txt 已由页面内嵌进 #datas_txt，不再按 path 单独请求
+// Wiki 切换期间，新旧微件都通过 #datas_txt 提供剧情文本。
 const script =
   document.querySelector<HTMLElement>("#datas_txt")?.textContent?.trim() ?? "";
 if (ele && script) {

@@ -81,8 +81,6 @@ const buttonSpeedLevel = ref(0);
 const quickSpeedLevel = ref(0);
 const preloadPercent = computed(() => Math.round(preloadProgress.value * 100));
 const viewMode = ref<"lobby" | "text" | "player">("lobby");
-// 旧版播放器接管后整个组件 UI 都要让位，没有返回入口
-const legacyPlayerActive = ref(false);
 
 const showLogAll = ref(false);
 // 全文显示和跳转规划共用分析结果，保留其中的 ConditionStore 实例。
@@ -533,20 +531,6 @@ async function initAndPreload(): Promise<StoryPlayer | null> {
   }
 }
 
-function onLoadLegacyPlayer(): void {
-  const legacyRoot = document.querySelector<HTMLElement>("#old-player");
-  if (!legacyRoot || !window.data?.init || !window.system?.disabled?.init) {
-    preloadError.value =
-      "旧版播放器不可用（页面缺少 #sys_fullscreen 或全局脚本）";
-    return;
-  }
-
-  destroyClosingPlayer();
-  clearLogSeek();
-  legacyPlayerActive.value = true;
-  legacyRoot.style.removeProperty("display");
-}
-
 async function onStartPlay(): Promise<StoryPlayer | null> {
   if (!scriptText.value) return null;
   destroyClosingPlayer();
@@ -654,7 +638,6 @@ defineExpose({
 
 <template>
   <div
-    v-show="!legacyPlayerActive"
     ref="fullscreenRootRef"
     class="story-player ak-scope ak-not-prose"
     :class="{
@@ -696,15 +679,6 @@ defineExpose({
           <p>阅读全部对话与分支，无需下载图片和音频。</p>
         </div>
       </div>
-      <AkButton
-        class="story-legacy"
-        variant="ghost"
-        size="sm"
-        :disabled="!hasScript"
-        @click="onLoadLegacyPlayer"
-      >
-        加载旧版播放器
-      </AkButton>
     </AkPanel>
 
     <!-- 只加载文本时不传当前行与选择历史 -->
@@ -956,10 +930,6 @@ defineExpose({
 
 .story-lobby :deep(.ak-message) {
   margin-bottom: var(--ak-space-3);
-}
-
-.story-legacy {
-  margin-top: var(--ak-space-3);
 }
 
 .story-transcript {
