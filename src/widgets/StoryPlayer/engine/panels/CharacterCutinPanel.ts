@@ -40,7 +40,11 @@ function parseInterludeType(value: unknown): InterludeElementType {
   return tryParseInt32(raw) ?? 0;
 }
 
-/** DotNetExtensionMethods.GetFloat reads the boxed value using the invariant culture. */
+/**
+ * DotNetExtensionMethods.GetFloat reads the boxed value using the invariant
+ * culture. Native preserves parsed NaN / ±Infinity; Web drops non-finite values
+ * to caller defaults for fault tolerance.
+ */
 function getFloat(args: StoryCommandArgs, key: string): number | undefined {
   const value = exactArg(args, key);
   if (value === undefined) return undefined;
@@ -58,6 +62,7 @@ function interludeVector(value: unknown): { x: number; y: number } | undefined {
   const x = tryConvertToSingle(first);
   const y = tryConvertToSingle(second);
   // A nonempty parameter enables the track even when Single.TryParse fails.
+  // Native _ParseVector keeps NaN / ±Infinity; Web resets them to (0, 0).
   return x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)
     ? { x: 0, y: 0 }
     : { x, y };
@@ -97,12 +102,17 @@ export class CharacterCutinPanel extends ExecutorComponent {
   }
 
   private fadeMs(args: StoryCommandArgs, key: string, fallback = 0): number {
-    // AVGUtils.CalculateFadetime (2791 @ 0x184195010) multiplies two Singles.
+    // AVGUtils.CalculateFadetime (2791 @ 0x184195010) multiplies two Singles
+    // in seconds. Only check finiteness on the Single-precision seconds product
+    // so converting large finite Singles (e.g. 1e36 s) to ms doesn't overflow.
     const seconds = getFloat(args, key) ?? Math.fround(fallback);
-    const ms = Math.fround(
-      Math.fround(seconds * Math.fround(this.playback.animateRatio())) * 1000,
+    const scaledSeconds = Math.fround(
+      seconds * Math.fround(this.playback.animateRatio()),
     );
-    return Number.isFinite(ms) ? ms : 0;
+    if (!Number.isFinite(scaledSeconds)) return 0;
+    const ms = scaledSeconds * 1000;
+    const roundedMs = Math.fround(ms);
+    return Number.isFinite(roundedMs) ? roundedMs : ms;
   }
 
   private executeCharacterCutin(
