@@ -156,6 +156,7 @@ export class SceneEffectManager {
   }
 
   releaseFixedFocusTarget(target: Container): void {
+    this.destroyGhostFor(target);
     this.focus.releaseFixedTarget(target);
   }
 
@@ -168,6 +169,7 @@ export class SceneEffectManager {
   }
 
   releaseCgItem(id: string, target: Container): void {
+    this.destroyGhostFor(target);
     this.focus.releaseCgItem(id, target);
   }
 
@@ -218,6 +220,15 @@ export class SceneEffectManager {
       ghost.destroy();
       this.ghosts.delete(image);
     }
+  }
+
+  private destroyGhostFor(target: Container): void {
+    const image = findImage(target);
+    if (!image) return;
+    const ghost = this.ghosts.get(image);
+    if (!ghost) return;
+    this.ghosts.delete(image);
+    ghost.destroy();
   }
 
   private disableFocus(): void {

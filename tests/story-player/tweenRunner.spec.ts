@@ -261,4 +261,25 @@ describe("TweenRunner OnKill", () => {
     expect(onComplete).not.toHaveBeenCalled();
     expect(onKill).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps scheduling animation frames after a frame callback throws", () => {
+    const manual = createManualClock();
+    const runner = new TweenRunner(() => true, manual.clock);
+    const survivor = vi.fn();
+    runner.start(16, () => {}, {
+      onComplete: () => {
+        throw new Error("boom");
+      },
+    });
+    runner.start(32, survivor);
+
+    expect(() => manual.advance(16)).toThrow("boom");
+    manual.advance(16);
+    expect(survivor).toHaveBeenCalledWith(1);
+
+    const next = vi.fn();
+    runner.start(16, next);
+    manual.advance(16);
+    expect(next).toHaveBeenCalledWith(1);
+  });
 });

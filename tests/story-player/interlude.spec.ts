@@ -1166,20 +1166,29 @@ describe("InterludePanel", () => {
     }
   });
 
-  it("keeps the animated horizon mask unbatched across its readers", () => {
+  it.each([
+    "group_interclude_vertical_common",
+    "group_interclude_square_common",
+    "ui_cutin_mask_vertical",
+    "ui_cutin_mask_horizon",
+    "ui_cutin_mask_angle",
+    "interlude_dialog_left",
+    "interlude_dialog_right",
+  ])("keeps the shared %s mask unbatched across its readers", (maskId) => {
     const panel = createPanel(
       new Container(),
       () => Texture.WHITE,
       createInstantTweenRunner(),
     );
-    panel.run(
-      input({ block: false, maskId: "ui_cutin_mask_horizon", style: 3 }),
-    );
+    panel.run(input({ block: false, maskId, style: 3 }));
     panel.run(input({ block: false, name: "cutin_char_21", type: 1 }));
     panel.run(input({ block: false, name: "64_g16_jindadike_l", type: 2 }));
 
     const { elements, template } = channel(panel);
-    expect(elements.get("\u0000bg").node.mask).toBe(template.maskGraphics);
+    const primaryReader = template.dialog
+      ? template.dialog.bgImage.parent
+      : elements.get("\u0000bg").node;
+    expect(primaryReader.mask).toBe(template.maskGraphics);
     expect(elements.get("m").node.mask).toBe(template.maskGraphics);
     expect(template.maskGraphics.context.batchMode).toBe("no-batch");
   });

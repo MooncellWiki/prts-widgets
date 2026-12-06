@@ -1465,4 +1465,78 @@ describe("StoryPlayer blocker and curtain playback", () => {
       renderer.destroy();
     }
   });
+
+  function startShake(
+    renderer: any,
+    infinite: boolean,
+    onComplete: () => void,
+  ) {
+    return renderer.shakeCamera(
+      {
+        block: !infinite,
+        durationMs: infinite ? 10_000 : 500,
+        fadeOut: true,
+        infinite,
+        randomness: 90,
+        stop: false,
+        vibrato: 10,
+        xStrength: 10,
+        yStrength: 10,
+      },
+      onComplete,
+    );
+  }
+
+  it("completes a finite camera shake on resetCameraEffects like DOKill(complete)", () => {
+    const renderer = createRenderer();
+    renderer.app = {};
+    renderer.frames.manual = true;
+    const onComplete = vi.fn();
+    const handle = startShake(renderer, false, onComplete);
+
+    renderer.frames.step(100);
+    expect(renderer.sceneLayer.position).not.toMatchObject({ x: 0, y: 0 });
+    // AVGCameraEffect.OnReset (2791 @ 0x184186390) kills the scene root with
+    // complete=true: the shake's OnComplete resets it and finishes a block.
+    renderer.resetCameraEffects();
+
+    expect(handle?.endReason).toBe("complete");
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(renderer.sceneLayer.position).toMatchObject({ x: 0, y: 0 });
+    renderer.app = null;
+    renderer.destroy();
+  });
+
+  it("drops an infinite camera shake on resetCameraEffects without OnComplete", () => {
+    const renderer = createRenderer();
+    renderer.app = {};
+    renderer.frames.manual = true;
+    const onComplete = vi.fn();
+    const handle = startShake(renderer, true, onComplete);
+
+    renderer.frames.step(100);
+    renderer.resetCameraEffects();
+
+    expect(handle?.endReason).toBe("force_end");
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(renderer.sceneLayer.position).toMatchObject({ x: 0, y: 0 });
+    renderer.app = null;
+    renderer.destroy();
+  });
+
+  it("cancels a finite camera shake without OnComplete when the renderer is destroyed", () => {
+    const renderer = createRenderer();
+    renderer.app = {};
+    renderer.frames.manual = true;
+    const onComplete = vi.fn();
+    const handle = startShake(renderer, false, onComplete);
+
+    renderer.frames.step(100);
+    renderer.app = null;
+    renderer.destroy();
+
+    expect(handle?.endReason).toBe("reset");
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(renderer.sceneLayer.position).toMatchObject({ x: 0, y: 0 });
+  });
 });

@@ -72,13 +72,25 @@ export class DialogView {
     ) => Promise<void>,
   ) {}
 
-  async mount(): Promise<void> {
-    let top: Sprite | null = null;
-    let bottom: Sprite | null = null;
+  /**
+   * @param isCurrent - The renderer's mount check. A destroy during the
+   *   frame load cancels the mount before any node reaches the UI layer.
+   */
+  async mount(isCurrent: () => boolean = () => true): Promise<void> {
+    let texture: Texture | null;
     try {
-      const texture =
+      texture =
         getCachedTexture(DIALOG_FRAME_URL) ??
         (await Assets.load<Texture>(DIALOG_FRAME_URL));
+    } catch {
+      texture = null;
+    }
+    if (!isCurrent()) return;
+    if (!texture) this.warn?.("failed ui: sprite_avg_cutscene");
+
+    let top: Sprite | null = null;
+    let bottom: Sprite | null = null;
+    if (texture) {
       top = new Sprite(texture);
       top.width = STORY_WIDTH;
       top.height = 102;
@@ -94,8 +106,6 @@ export class DialogView {
       bottom.height = DialogView.BOTTOM_HEIGHT;
       bottom.position.set(0, STORY_HEIGHT - DialogView.BOTTOM_HEIGHT);
       bottom.tint = 0x00_00_00;
-    } catch {
-      this.warn?.("failed ui: sprite_avg_cutscene");
     }
 
     const speaker = new Text({

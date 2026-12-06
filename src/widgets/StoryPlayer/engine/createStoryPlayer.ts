@@ -76,8 +76,11 @@ export function createStoryPlayer(context: Context): StoryPlayer {
       ensureRuntime();
       if (mounted) return;
 
-      await renderer!.mount(host);
-      mounted = true;
+      const current = renderer!;
+      await current.mount(host);
+      // destroy() 可能在 Application.init() 等待期间丢弃这个 renderer；被取消的挂载
+      // 不能把之后重建的 renderer 记为已挂载
+      if (renderer === current) mounted = true;
     },
 
     async start(): Promise<void> {

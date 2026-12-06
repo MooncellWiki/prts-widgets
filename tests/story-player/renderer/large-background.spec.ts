@@ -1070,16 +1070,17 @@ describe("LargeBackgroundPanel frame order", () => {
       );
       const delayed = Promise.withResolvers<Texture>();
       const started = runtime.start();
+      const { cgItems, gridBackground } = renderer.layers;
+      const [original] = gridBackground.children;
       const load = vi
         .spyOn(renderer, "textureForImageKey")
         .mockReturnValueOnce(delayed.promise);
       const skipped = runtime.skipNode();
       try {
-        const { cgItems, gridBackground } = renderer.layers;
         await flushAsync();
         app.ticker.update(16);
         app.ticker.update(32);
-        expect(gridBackground.children).toHaveLength(0);
+        expect(gridBackground.children).toEqual([original]);
         expect(cgItems.children).toHaveLength(0);
 
         delayed.resolve(Texture.EMPTY);
@@ -1193,6 +1194,46 @@ describe("LargeBackgroundPanel frame order", () => {
       destroy();
       load.mockRestore();
       await Promise.all([started, skipped]);
+    }
+  });
+
+  it("keeps the previously mounted puzzle when skipping during a cold replacement load", async () => {
+    const { app, destroy, renderer, runtime } = await createRenderedPlayback(
+      [
+        instantShow,
+        '[largebg(imagegroup="cold_left/cold_right",solidwidth="16/16",solidheight=16)]',
+        "[SkipToThis]",
+        '[name="A"]ok',
+      ],
+      () => {},
+    );
+    const delayed = Promise.withResolvers<Texture>();
+    const read = renderer.textureForImageKey.bind(renderer);
+    const load = vi
+      .spyOn(renderer, "textureForImageKey")
+      .mockImplementation((key, kind) =>
+        key === "cold_left" ? delayed.promise : read(key, kind),
+      );
+    const started = runtime.start();
+    const { gridBackground } = renderer.layers;
+    try {
+      expect(gridBackground.children).toHaveLength(1);
+      const [original] = gridBackground.children;
+      const skipped = runtime.skipNode();
+      await flushAsync();
+      app.ticker.update(16);
+      expect(gridBackground.children).toEqual([original]);
+
+      delayed.resolve(new Texture({ label: "cold left" }));
+      await flushAsync();
+      app.ticker.update(32);
+      expect(gridBackground.children).toEqual([original]);
+      await skipped;
+    } finally {
+      delayed.resolve(Texture.EMPTY);
+      destroy();
+      load.mockRestore();
+      await started;
     }
   });
 

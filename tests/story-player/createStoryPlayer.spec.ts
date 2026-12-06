@@ -49,6 +49,32 @@ describe("createStoryPlayer", () => {
     }
   });
 
+  it("mounts the rebuilt renderer after destroy cancels a pending mount", async () => {
+    const player = createPlayer(['[name="A"]第一句']);
+    const host = document.createElement("div");
+    const firstMount = Promise.withResolvers<void>();
+    const mount = vi
+      .spyOn(FakeRenderer.prototype, "mount")
+      .mockImplementationOnce(() => firstMount.promise);
+    try {
+      const cancelled = player.mount(host);
+      // destroy() 在 Application.init() 等待期间丢弃 renderer，init 随后才返回
+      player.destroy();
+      firstMount.resolve();
+      await cancelled;
+      await expect(player.start()).rejects.toThrow("not mounted");
+
+      await player.mount(host);
+      expect(mount).toHaveBeenCalledTimes(2);
+      expect(mount.mock.contexts[1]).not.toBe(mount.mock.contexts[0]);
+      await player.start();
+      expect(player.getDisplayedLineIndex()).toBe(1);
+    } finally {
+      player.destroy();
+      mount.mockRestore();
+    }
+  });
+
   it("replays the current line to a listener that subscribes mid-play", async () => {
     const player = createPlayer(['[name="A"]第一句', '[name="B"]第二句']);
     const seen: Array<number | null> = [];
