@@ -18,16 +18,19 @@ import { useHoverTip } from "@/utils/useHoverTip";
 
 import MapBoard from "./MapBoard.vue";
 import MapLegend from "./MapLegend.vue";
+import PreviewControls from "./PreviewControls.vue";
 import SpawnTable from "./SpawnTable.vue";
 import { createStageMap, stageMapKey, TRAIL_SECONDS } from "./store";
 
 import type { EnemyDatabase } from "./enemies";
 import type { Difficulty, LevelData } from "./level";
+import type { RouteObstacle, Attraction } from "./motionPreview";
+import type { PreviewDispatch } from "./timeline";
 
 /**
  * 关卡地图（PRTS Design 视觉，参考 map.ark-nights.com）：
  * 难度 · 路线显示 → 地图（地形 + 敌人路线 + 预设装置）→ 图例 → 逐组翻看 → 出兵表。
- * 地形、路线、出兵时间都按游戏 2.7.81 的原生逻辑算（寻路见 pathfinding.ts，出兵见 timeline.ts）。
+ * 静态地图与出兵表沿用原规则，预览按本地计算器的单精度寻路与逐帧派发计算。
  * .ak-* 是设计系统组件（样式来自皮肤 / skins.arknights.components），.sm-* 是这页自己的排布。
  * 根节点标 ak-not-prose，不吃皮肤的正文排版。
  */
@@ -36,11 +39,19 @@ const props = defineProps<{
   level: LevelData | null;
   enemyDb?: Promise<EnemyDatabase>;
   stageId?: string;
+  obstacles?: readonly RouteObstacle[];
+  attractions?: (event: PreviewDispatch) => readonly Attraction[];
 }>();
 
 const store = props.level
   ? createStageMap(props.level, {
       stageId: props.stageId,
+      get obstacles() {
+        return props.obstacles;
+      },
+      get attractions() {
+        return props.attractions;
+      },
       enemyDb: props.enemyDb,
     })
   : null;
@@ -121,11 +132,19 @@ const { tip, handlers: tipHandlers } = useHoverTip(
             <AkRadioButton value="flat">俯视</AkRadioButton>
           </AkRadioGroup>
           <AkSwitch
+            v-if="!store.replay.enabled.value"
             v-model="store.state.showAll"
             size="sm"
             :data-ak-tip="`关闭时只画选中那组，和它出发前 ${TRAIL_SECONDS} 秒内出发的`"
           >
             显示全部路线
+          </AkSwitch>
+          <AkSwitch
+            :model-value="store.replay.enabled.value"
+            size="sm"
+            @update:model-value="store.replay.setEnabled"
+          >
+            敌人 / 光标预览
           </AkSwitch>
           <span class="sm-summary">
             敌人 <b>{{ enemyCount }}</b> · 最后一只出现于
@@ -145,8 +164,14 @@ const { tip, handlers: tipHandlers } = useHoverTip(
                 :routes="store.boardRoutes.value"
                 :tokens="store.tokens.value"
                 :mode="store.state.view"
+                :markers="
+                  store.replay.enabled.value
+                    ? store.replay.markers.value
+                    : undefined
+                "
               />
               <MapLegend :board="store.board" />
+              <PreviewControls v-if="store.replay.enabled.value" />
             </AkScope>
           </div>
 

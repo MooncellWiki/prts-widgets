@@ -15,12 +15,22 @@ import {
   type EnemyInfo,
 } from "./enemies";
 import { Board, type Difficulty, type LevelData } from "./level";
+import { motionLines } from "./motionLines";
+import {
+  buildMotionTrack,
+  type MotionTrack,
+  type RouteObstacle,
+  type Attraction,
+} from "./motionPreview";
+import { effectiveSpeed, MapSpawnRandom, add, zero } from "./movement";
 import { PathGrid } from "./pathfinding";
-import { RoutePlanner, type RoutePath, type Steering } from "./routes";
+import { createReplay, routeKey, scopeKey, type ReplayActor } from "./replay";
+import { gridOf, RoutePlanner, type RoutePath, type Steering } from "./routes";
 import {
   availableDifficulties,
   buildTimeline,
   type SpawnGroup,
+  type PreviewDispatch,
 } from "./timeline";
 
 import type { BoardRoute, BoardToken } from "./MapBoard.vue";
@@ -31,13 +41,18 @@ export const TRAIL_SECONDS = 10;
 
 export function createStageMap(
   level: LevelData,
-  options: { stageId?: string; enemyDb?: Promise<EnemyDatabase> },
+  options: {
+    stageId?: string;
+    enemyDb?: Promise<EnemyDatabase>;
+    obstacles?: readonly RouteObstacle[];
+    attractions?: (event: PreviewDispatch) => readonly Attraction[];
+  },
 ) {
   const board = new Board(level.mapData);
   const planner = new RoutePlanner(new PathGrid(board));
   const routeCache = new Map<string, RoutePath | null>();
   /** 一组出兵用的路线数据：波次里的取 routes，分支里的取 extraRoutes */
-  const routeData = (g: SpawnGroup) =>
+  const routeData = (g: Pick<SpawnGroup, "extraRoute" | "routeIndex">) =>
     (g.extraRoute ? level.extraRoutes : level.routes)?.[g.routeIndex] ?? null;
 
   const stageId = options.stageId ?? "";
@@ -61,31 +76,30 @@ export function createStageMap(
     showAll: false,
     /** 立体（同游戏镜头）/ 俯视 */
     view: "persp" as ViewMode,
+    focusedRoute: null as string | null,
+    routeGeometry: "sampled" as "schematic" | "sampled",
   });
 
   const enemies = shallowRef<EnemyIndex | null>(null);
   const refs = new Map((level.enemyDbRefs ?? []).map((r) => [r.id, r]));
   const infoOf = (key: string) => enemies.value?.resolve(key, refs.get(key));
   const START_TILES = new Set(["tile_start", "tile_flystart"]);
+  function bornDelay(key: string, routeIndex: number, extraRoute: boolean) {
+    const prefab = infoOf(key)?.prefab;
+    if (!prefab) return 0;
+    const start = (extraRoute ? level.extraRoutes : level.routes)?.[routeIndex]
+      ?.startPosition;
+    const tile = start && board.tile(start.row, start.col);
+    return prefab.noDelayOnStartTile && tile && START_TILES.has(tile.tileKey)
+      ? 0
+      : prefab.delayToBorn;
+  }
+  const timingOptions = {
+    notCounted: (key: string) => infoOf(key)?.notCountInTotal ?? false,
+    bornDelay,
+  };
   const timeline = computed(() =>
-    buildTimeline(level, state.difficulty, {
-      notCounted: (key) => infoOf(key)?.notCountInTotal ?? false,
-      bornDelay(key, routeIndex, extraRoute) {
-        const prefab = infoOf(key)?.prefab;
-        if (!prefab) return 0;
-        // 带 onlyDelayToBornOnTileStart 的：站在侵入点上出生时不提前。游戏里查的是对象池里那个实例当时所在的格子，
-        // 这里按路线起点算
-        const start = (extraRoute ? level.extraRoutes : level.routes)?.[
-          routeIndex
-        ]?.startPosition;
-        const tile = start && board.tile(start.row, start.col);
-        return prefab.noDelayOnStartTile &&
-          tile &&
-          START_TILES.has(tile.tileKey)
-          ? 0
-          : prefab.delayToBorn;
-      },
-    }),
+    buildTimeline(level, state.difficulty, timingOptions),
   );
   /** 出兵表与逐组翻看的顺序：波次里的按时间排，分支里的接在后面 */
   const groups = computed(() => [
@@ -100,6 +114,10 @@ export function createStageMap(
     const n = groups.value.length;
     if (n === 0) return;
     state.selected = Math.min(Math.max(index, 0), n - 1);
+    if (replay.enabled.value && current.value) {
+      replay.scope.value = scopeKey(current.value.branch);
+      state.focusedRoute = routeKey(current.value);
+    }
   }
   const step = (delta: number) => select(state.selected + delta);
   // 换难度后出兵组变了：从头看
@@ -112,7 +130,7 @@ export function createStageMap(
   );
 
   /** 这组敌人的转向数值；敌人数据还没回来时不知道，按瞬间转向画 */
-  function steeringOf(g: SpawnGroup): Steering | undefined {
+  function steeringOf(g: Pick<SpawnGroup, "key">): Steering | undefined {
     const info = infoOf(g.key);
     if (!info) return undefined;
     return {
@@ -127,7 +145,7 @@ export function createStageMap(
   }
 
   /** 这组敌人的走法：同一条路线、转向数值相同的共用一份 */
-  function pathOf(g: SpawnGroup) {
+  function pathOf(g: Pick<SpawnGroup, "key" | "extraRoute" | "routeIndex">) {
     const steering = steeringOf(g);
     const key = [
       g.extraRoute ? "x" : "",
@@ -141,8 +159,205 @@ export function createStageMap(
     return routeCache.get(key) ?? null;
   }
 
-  /** 地图上画哪些路线：选中（或悬停）那组 + 它出发前 TRAIL_SECONDS 秒内出发的（或者全部） */
-  const boardRoutes = computed<BoardRoute[]>(() => {
+  // 负种子沿用计算器网页端的时钟种子。切换形状、跳帧、数据库加载都复用它。
+  const seed = level.randomSeed;
+  const mapSeed =
+    seed != null && Number.isInteger(seed) && seed >= 0 && seed <= 0x7fffffff
+      ? seed
+      : Date.now() | 0;
+  const candidate = computed(() =>
+    current.value?.chance != null && current.value.chance < 1
+      ? current.value
+      : undefined,
+  );
+  const replayActors = computed<ReplayActor[]>(() => {
+    const tracks = new WeakMap<PreviewDispatch, MotionTrack>();
+    const streams = new Map<string, MapSpawnRandom>();
+    const multiplier =
+      Number.isFinite(level.options.moveMultiplier) &&
+      level.options.moveMultiplier >= 0
+        ? level.options.moveMultiplier
+        : 0.5;
+    function trackOf(e: PreviewDispatch) {
+      const route = routeData(e);
+      if (!route || route.motionMode === "E_NUM") return null;
+      const cached = tracks.get(e);
+      if (cached) return cached;
+      const enemy = e.kind === "enemy";
+      const fly = route.motionMode === "FLY";
+      const info = enemy ? enemyOf(e.key) : null;
+      let jitter = zero;
+      if (enemy) {
+        const scope = scopeKey(e.branch);
+        let rng = streams.get(scope);
+        if (!rng) streams.set(scope, (rng = new MapSpawnRandom(mapSeed)));
+        jitter = rng.offset(route);
+      }
+      const tile = gridOf(
+        add(
+          { x: route.startPosition.col, y: route.startPosition.row },
+          add(route.spawnOffset ?? zero, jitter),
+        ),
+      );
+      const startTile = board.tile(tile.row, tile.col);
+      const delay =
+        info?.prefab.noDelayOnStartTile &&
+        startTile &&
+        START_TILES.has(startTile.tileKey)
+          ? 0
+          : (info?.prefab.delayToBorn ?? 0);
+      const smooth = level.options.steeringEnabled !== false;
+      const track = buildMotionTrack(planner, route, {
+        kind: e.kind,
+        spawnRandomOffset: jitter,
+        obstacles: options.obstacles,
+        attractions: enemy ? options.attractions?.(e) : undefined,
+        steering: info
+          ? {
+              speed: effectiveSpeed(info.moveSpeed, multiplier),
+              factor: smooth ? (fly ? 20 : 8) : 100,
+              maxForce: smooth ? (fly ? 100 : 10) : 100,
+            }
+          : undefined,
+        bornDelay: delay,
+        startFrame: e.frame,
+        waveStartFrame: e.waveStartFrame,
+        fragmentStartFrame: e.fragmentStartFrame,
+      });
+      tracks.set(e, track);
+      return track;
+    }
+    const data = buildTimeline(level, state.difficulty, {
+      ...timingOptions,
+      // 调度始终先扣 prefab 时长，实际 BORN 再检查出生格。
+      bornDelay: (key) => enemyOf(key).prefab.delayToBorn,
+      onSpawn: trackOf,
+      selectedCandidate: candidate.value ?? null,
+      // 先检查已退场实例，再进行当帧的位移更新。
+      enemyLifetime: (e) => {
+        const t = trackOf(e);
+        return t ? t.duration + 1 : 0;
+      },
+    });
+    const list: ReplayActor[] = [];
+    for (const e of data.dispatches) {
+      const track = trackOf(e),
+        route = (e.extraRoute ? level.extraRoutes : level.routes)?.[
+          e.routeIndex
+        ];
+      if (track && route)
+        list.push({
+          event: e,
+          track,
+          fly: route.motionMode === "FLY",
+          label:
+            e.kind === "cursor" ? "路线预告" : enemyOf(e.key).name || e.key,
+        });
+    }
+    return list;
+  });
+  const replay: ReturnType<typeof createReplay> = createReplay(
+    () => replayActors.value,
+    () => current.value,
+    () => {
+      const hover = state.hover == null ? null : groups.value[state.hover];
+      return hover && scopeKey(hover.branch) === replay.scope.value
+        ? routeKey(hover)
+        : state.focusedRoute;
+    },
+  );
+  watch(
+    () => state.difficulty,
+    () => {
+      state.focusedRoute = null;
+      replay.scope.value = "main";
+      replay.seek(0);
+    },
+  );
+  watch(
+    replay.scope,
+    () => {
+      state.focusedRoute = null;
+    },
+    { flush: "sync" },
+  );
+  watch(replay.enabled, (on) => {
+    if (!on) state.focusedRoute = null;
+  });
+  // 光标沿 next 链吸附，不能借用敌人的惯性轨迹。两种画法都按实际光标采样。
+  const replayPaths = computed(() => {
+    const paths = new Map<RoutePath, string>();
+    const cursors = new Map<string, RoutePath>();
+    const seen = new Set<MotionTrack>();
+    const enemyKeys = new Set<string>();
+    const tracks = new Map<RoutePath, MotionTrack>();
+    for (const { event, track, fly } of replayActors.value) {
+      if (scopeKey(event.branch) !== replay.scope.value || seen.has(track))
+        continue;
+      seen.add(track);
+      const key = routeKey(event);
+      const cursor = event.kind === "cursor";
+      if (!cursor && state.routeGeometry === "schematic") {
+        const path = pathOf(event);
+        if (path) {
+          paths.set(path, key);
+          enemyKeys.add(key);
+        }
+        continue;
+      }
+      const lines = motionLines(track);
+      if (!lines.length) continue;
+      const path: RoutePath = {
+        motion: fly ? "FLY" : "WALK",
+        start: lines[0][0],
+        end: lines.at(-1)!.at(-1)!,
+        stops: [],
+        patrol: false,
+        legs: lines
+          .filter((line) => line.length > 1)
+          .map((points) => ({ kind: fly ? "fly" : "walk", points })),
+      };
+      if (cursor) cursors.set(key, path);
+      else {
+        tracks.set(path, track);
+        paths.set(path, key);
+        enemyKeys.add(key);
+      }
+    }
+    return { paths, cursors, enemyKeys, tracks };
+  });
+
+  const boardRoutes = computed<BoardRoute[]>((previous) => {
+    if (replay.enabled.value) {
+      const { paths, cursors, enemyKeys, tracks } = replayPaths.value;
+      const active = replay.highlights.value;
+      const announced = replay.cursorRoutes.value;
+      const routes: BoardRoute[] = [];
+      for (const [path, key] of paths) {
+        if (announced.has(key) && cursors.has(key) && active.has(key)) continue;
+        const track = tracks.get(path);
+        const bright =
+          active.has(key) &&
+          (!track ||
+            !replay.visibleTracks.value.has(key) ||
+            replay.visibleTracks.value.get(key)!.has(track));
+        routes.push({ path, state: bright ? "active" : "dim" });
+      }
+      for (const [key, path] of cursors) {
+        if (!enemyKeys.has(key) || (announced.has(key) && active.has(key)))
+          routes.push({ path, state: active.has(key) ? "active" : "dim" });
+      }
+      // 播放时仅标记坐标变化，避免逐帧重新投影所有路线。
+      if (
+        previous?.length === routes.length &&
+        previous.every(
+          (old, i) =>
+            old.path === routes[i].path && old.state === routes[i].state,
+        )
+      )
+        return previous;
+      return routes;
+    }
     const cur = groups.value[state.hover ?? state.selected];
     const seen = new Set<RoutePath>();
     const out: BoardRoute[] = [];
@@ -211,6 +426,7 @@ export function createStageMap(
 
   return {
     board,
+    mapSeed,
     difficulties,
     state,
     timeline,
@@ -221,6 +437,7 @@ export function createStageMap(
     pathOf,
     routeData,
     boardRoutes,
+    replay,
     tokens,
     enemiesFailed,
     enemyOf,

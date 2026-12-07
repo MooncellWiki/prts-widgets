@@ -1,7 +1,7 @@
 import type { Board, Direction, GridPos, MotionMode } from "./level";
 
 /**
- * 敌人寻路，逐行照 2.7.81 的 Torappu.Battle.SPFA / Route（RVA 见各函数注释）：
+ * 静态地图保留原有方向边与掩码。回放按计算器 engine.js 的通行、代价和拉直规则。
  * 1. SPFA._GenerateNextMapImpl：从目标格反向松弛，四邻接，地面单位每步代价是所在格的 moveCost、飞行单位恒为 1，
  *    得到每格的 next（往目标走的下一格）与 distance；
  * 2. SPFA._PostprocessAndMakeNextMapSmoothly：按行优先就地改写每格的 next，沿 next 链往前看，
@@ -46,12 +46,19 @@ const MASK_BITS = { NONE: 0, WALK_ONLY: 1, FLY_ONLY: 2, ALL: 3 } as const;
 export class PathGrid {
   /** [row][col][mode] → 四个方向的位掩码（Map.GetGotoDirectionalPassableMask 0x87C5C0） */
   private readonly gotoMask: number[][][];
-  constructor(readonly board: Board) {
-    this.gotoMask = Array.from({ length: board.height }, (_, row) =>
-      Array.from({ length: board.width }, (_, col) =>
-        [0, 1].map((motion) => this.directionalMask({ row, col }, motion)),
-      ),
-    );
+  constructor(
+    readonly board: Board,
+    readonly obstacles: ReadonlySet<string> = new Set(),
+    readonly calculator = false,
+    readonly attracted = false,
+  ) {
+    this.gotoMask = calculator
+      ? []
+      : Array.from({ length: board.height }, (_, row) =>
+          Array.from({ length: board.width }, (_, col) =>
+            [0, 1].map((motion) => this.directionalMask({ row, col }, motion)),
+          ),
+        );
   }
 
   private directionalMask(pos: GridPos, motion: number) {
@@ -73,6 +80,19 @@ export class PathGrid {
   /** Tile.IsPassable 0x8BFA60 */
   passable({ row, col }: GridPos, mode: MotionMode) {
     const tile = this.board.tile(row, col);
+    if (this.attracted)
+      return (
+        !!tile &&
+        (mode === "FLY" ||
+          (tile.passableMask === "ALL" && tile.tileKey !== "tile_hole"))
+      );
+    if (this.calculator)
+      return (
+        !!tile &&
+        (mode === "FLY"
+          ? tile.passableMask === "ALL" || tile.passableMask === "FLY_ONLY"
+          : tile.heightType === "LOWLAND" && tile.passableMask === "ALL")
+      );
     return !!tile && (MASK_BITS[tile.passableMask] & motionBit(mode)) > 0;
   }
 
@@ -80,13 +100,26 @@ export class PathGrid {
   passableGoTo(pos: GridPos, mode: MotionMode, dir: number) {
     return (
       this.passable(pos, mode) &&
-      (this.gotoMask[pos.row][pos.col][mode === "FLY" ? 1 : 0] & (1 << dir)) > 0
+      (this.calculator ||
+        (this.gotoMask[pos.row][pos.col][mode === "FLY" ? 1 : 0] & (1 << dir)) >
+          0)
     );
   }
 
-  /** Tile.get_moveCost 0x8ADC40 为 1（放了障碍物时 1000，静态地图上没有）；地穴是 HoleTile */
-  moveCost({ row, col }: GridPos) {
-    return this.board.tile(row, col)?.tileKey === "tile_hole" ? HOLE_COST : 1;
+  // 深水只提高代价，箱子与坑还参与视线检测和避障。
+  obstacle({ row, col }: GridPos) {
+    const key = this.board.tile(row, col)?.tileKey;
+    return (
+      key === "tile_box" ||
+      key === "tile_hole" ||
+      this.obstacles.has(`${col},${row}`)
+    );
+  }
+  moveCost(pos: GridPos) {
+    const key = this.board.tile(pos.row, pos.col)?.tileKey;
+    if (!this.calculator) return key === "tile_hole" ? HOLE_COST : 1;
+    if (key === "tile_hole" || key === "tile_deepwater") return HOLE_COST;
+    return this.obstacle(pos) ? OBSTACLE_COST : 1;
   }
 }
 
@@ -110,7 +143,11 @@ export const isValid = (n: Node) => n.distance >= 0 && n.exists;
 function relax(grid: PathGrid, target: GridPos, mode: MotionMode): NextMap {
   const { board } = grid;
   const map = emptyMap(board);
-  if (!board.contains(target) || !grid.passable(target, mode)) return map;
+  if (
+    !board.contains(target) ||
+    (!grid.calculator && !grid.passable(target, mode))
+  )
+    return map;
 
   const open: GridPos[] = [target];
   map[target.row][target.col].distance = 0;
@@ -153,8 +190,15 @@ function blocked(
   mode: MotionMode,
 ) {
   const node = map[row]?.[col];
-  if (!node || node.distance < 0 || !node.exists) return true;
-  return mode === "WALK" && grid.moveCost(node.pos) >= OBSTACLE_COST;
+  if (!node || !node.exists) return true;
+  if (grid.calculator ? !grid.passable(node.pos, mode) : node.distance < 0)
+    return true;
+  return (
+    mode === "WALK" &&
+    (grid.calculator
+      ? grid.obstacle(node.pos)
+      : grid.moveCost(node.pos) >= OBSTACLE_COST)
+  );
 }
 
 /** Route.Node.IsPassableGoTo 0x8A0CC0 / 0x8A0BF0（方向向量经 MapUtil.GetFourWayDirection 换成四向） */
@@ -182,6 +226,15 @@ function raycastBresenham(
   b: GridPos,
   mode: MotionMode,
 ): boolean {
+  if (grid.calculator && mode === "FLY") return true;
+  const obstructed = (row: number, col: number) => {
+    if (
+      grid.calculator &&
+      ((a.row === row && a.col === col) || (b.row === row && b.col === col))
+    )
+      return false;
+    return blocked(grid, map, row, col, mode);
+  };
   const dy = Math.abs(a.row - b.row);
   const dx = Math.abs(a.col - b.col);
   const steep = dy > dx;
@@ -202,7 +255,7 @@ function raycastBresenham(
         col <= Math.max(a.col, b.col);
         col++
       )
-        if (blocked(grid, map, row, col, mode)) return false;
+        if (obstructed(row, col)) return false;
   }
 
   // (x, y) → 格子：不陡时是 [y][x]，陡时是 [x][y]
@@ -212,20 +265,31 @@ function raycastBresenham(
   let y = y0;
   for (let x = x0; x <= x1; x++) {
     const [r, c] = at(x, y);
-    if (blocked(grid, map, r, c, mode)) return false;
+    if (obstructed(r, c)) return false;
     // 主轴方向上前进一步：不陡时往右，陡时往上（迭代方向已经排成递增）
-    if (!goTo(grid, map, r, c, mode, steep ? UP : RIGHT)) return false;
+    if (!grid.calculator && !goTo(grid, map, r, c, mode, steep ? UP : RIGHT))
+      return false;
     err += 2 * ady;
-    if (x < x1 && err >= 0) {
+    // 计算器沿横轴扫描时，半格固定选全局上侧。负斜率须延迟一次跨行。
+    if (
+      x < x1 &&
+      (err > 0 || (err === 0 && (!grid.calculator || steep || ystep > 0)))
+    ) {
       // 斜着跨一格：拐角两格都不能是障碍，两条边也都要能过
       const [r1, c1] = at(x, y + ystep);
       const [r2, c2] = at(x + 1, y);
-      if (blocked(grid, map, r1, c1, mode)) return false;
-      if (blocked(grid, map, r2, c2, mode)) return false;
+      if (obstructed(r1, c1)) return false;
+      if (obstructed(r2, c2)) return false;
       const sideDir = steep ? colStepDir(ystep) : rowStepDir(ystep);
-      if (!goTo(grid, map, r, c, mode, sideDir)) return false;
-      if (!goTo(grid, map, r2, c2, mode, sideDir)) return false;
-      if (!goTo(grid, map, r1, c1, mode, steep ? UP : RIGHT)) return false;
+      if (!grid.calculator && !goTo(grid, map, r, c, mode, sideDir))
+        return false;
+      if (!grid.calculator && !goTo(grid, map, r2, c2, mode, sideDir))
+        return false;
+      if (
+        !grid.calculator &&
+        !goTo(grid, map, r1, c1, mode, steep ? UP : RIGHT)
+      )
+        return false;
       y += ystep;
       err -= 2 * ddx;
     }
@@ -266,8 +330,9 @@ export function generateNextMap(
   target: GridPos,
   mode: MotionMode,
   allowDiagonal: boolean,
+  raw = false,
 ): NextMap {
   const map = relax(grid, target, mode);
-  smooth(grid, map, mode, allowDiagonal);
+  if (!raw) smooth(grid, map, mode, allowDiagonal);
   return map;
 }

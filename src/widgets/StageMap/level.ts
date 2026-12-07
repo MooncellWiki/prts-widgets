@@ -72,6 +72,7 @@ export interface RouteData {
   allowDiagonalMove: boolean;
   visitEveryTileCenter?: boolean;
   visitEveryNodeCenter?: boolean;
+  visitEveryNodeStably?: boolean;
   visitEveryCheckPoint?: boolean;
 }
 
@@ -108,6 +109,7 @@ export type ActionType =
 export interface ActionData {
   actionType: ActionType;
   managedByScheduler: boolean;
+  isValid?: boolean;
   key: string;
   count: number;
   preDelay: number;
@@ -116,6 +118,7 @@ export interface ActionData {
   useExtraRoute?: boolean;
   blockFragment: boolean;
   autoPreviewRoute?: boolean;
+  autoDisplayEnemyInfo?: boolean;
   isUnharmfulAndAlwaysCountAsKilled: boolean;
   hiddenGroup: string | null;
   randomSpawnGroupKey: string | null;
@@ -175,6 +178,7 @@ export interface LevelOptions {
 }
 
 export interface LevelData {
+  randomSeed?: number;
   options: LevelOptions;
   mapData: MapData;
   routes: (RouteData | null)[] | null;
@@ -212,10 +216,7 @@ export class Board {
 export const samePos = (a: GridPos, b: GridPos) =>
   a.row === b.row && a.col === b.col;
 
-/** 地图标注：行从下往上 A、B、C…，列从左往右 1、2、3…（同 map.ark-nights.com 的写法） */
+/** 格心使用关卡原始坐标，左下角为原点，先列 x、后行 y。 */
 export function gridLabel({ row, col }: GridPos) {
-  let letters = "";
-  for (let n = row; n >= 0; n = Math.floor(n / 26) - 1)
-    letters = String.fromCharCode(65 + (n % 26)) + letters;
-  return `${letters}${col + 1}`;
+  return `(${col}, ${row})`;
 }
