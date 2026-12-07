@@ -49,9 +49,7 @@ const gifTip = (kind: GifKind) => {
 };
 
 const frameNumLen = computed(() => String(props.anim?.frames ?? 0).length);
-const frame = computed(() =>
-  String(Math.round(props.t * FPS)).padStart(frameNumLen.value, "0"),
-);
+const frame = computed(() => Math.round(props.t * FPS));
 const progress = computed(() =>
   props.anim?.duration
     ? `${((props.t / props.anim.duration) * 100).toFixed(2)}%`
@@ -140,7 +138,8 @@ function onSeekInput(e: Event) {
       </div>
       <div class="sv__frame">
         <template v-if="anim">
-          <b>{{ frame }}</b> / {{ anim.frames }} F · {{ t.toFixed(2) }} /
+          <b :style="{ inlineSize: `${frameNumLen}ch` }">{{ frame }}</b> /
+          {{ anim.frames }} F · {{ t.toFixed(2) }} /
           {{ anim.duration.toFixed(2) }} s
         </template>
       </div>
@@ -332,8 +331,10 @@ function onSeekInput(e: Event) {
   white-space: nowrap;
 
   b {
+    display: inline-block;
     font-size: var(--ak-fs-body);
     color: var(--ak-fg);
+    text-align: right;
   }
 }
 
