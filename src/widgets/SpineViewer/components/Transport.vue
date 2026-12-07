@@ -112,12 +112,13 @@ function onSeekInput(e: Event) {
       >
         <div class="sv__track"><div class="sv__fill" /></div>
         <div class="sv__marks">
-          <i
+          <span
             v-for="(m, i) in marks"
             :key="i"
-            :class="m.hit ? 'sv__mark--hit' : 'sv__mark'"
+            class="sv__mark"
+            :class="{ 'sv__mark--hit': m.hit }"
             :style="{ left: m.left }"
-            :title="m.title"
+            :data-ak-tip="m.title"
           />
         </div>
         <div class="sv__playhead" />
@@ -285,27 +286,34 @@ function onSeekInput(e: Event) {
   width: 2px;
   margin-left: -1px;
   background: var(--ak-fg);
+  pointer-events: none;
 }
 
 // 事件帧：OnAttack 是黄菱形（与动作列表里判定次数前的记号同一个），其余细竖线
+// 用外层扩大悬停命中区并挂提示，只旋转里面的菱形
 .sv__mark {
   position: absolute;
   top: 50%;
-  width: 2px;
-  height: 12px;
-  margin: -6px 0 0 -1px;
-  background: var(--ak-fg-muted);
-}
+  width: 12px;
+  height: 16px;
+  margin: -8px 0 0 -6px;
+  display: grid;
+  place-items: center;
 
-.sv__mark--hit {
-  position: absolute;
-  top: 50%;
-  width: 9px;
-  height: 9px;
-  margin: -4.5px 0 0 -4.5px;
-  background: var(--ak-accent-2);
-  transform: rotate(45deg);
-  box-shadow: 0 0 0 1.5px var(--ak-bg-surface-2);
+  &::before {
+    content: "";
+    width: 2px;
+    height: 12px;
+    background: var(--ak-fg-muted);
+  }
+
+  &.sv__mark--hit::before {
+    width: 9px;
+    height: 9px;
+    background: var(--ak-accent-2);
+    transform: rotate(45deg);
+    box-shadow: 0 0 0 1.5px var(--ak-bg-surface-2);
+  }
 }
 
 // 只管键盘与读屏；指针由时间轴自己接
