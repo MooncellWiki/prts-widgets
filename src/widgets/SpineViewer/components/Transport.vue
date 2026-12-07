@@ -48,7 +48,10 @@ const gifTip = (kind: GifKind) => {
   return `尺寸：${n} × ${n}${kind === "gif2x" ? "，导出文件大小约为 GIF 的 3 倍" : ""}`;
 };
 
-const frame = computed(() => Math.round(props.t * FPS));
+const frameNumLen = computed(() => String(props.anim?.frames ?? 0).length);
+const frame = computed(() =>
+  String(Math.round(props.t * FPS)).padStart(frameNumLen.value, "0"),
+);
 const progress = computed(() =>
   props.anim?.duration
     ? `${((props.t / props.anim.duration) * 100).toFixed(2)}%`
@@ -323,7 +326,7 @@ function onSeekInput(e: Event) {
   flex: none;
   min-width: 132px;
   text-align: right;
-  font: 500 var(--ak-fs-xs) / 1 var(--ak-font-label);
+  font: 500 var(--ak-fs-xs) / 1 var(--ak-font-mono);
   color: var(--ak-fg-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
