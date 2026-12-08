@@ -48,7 +48,19 @@ const gifTip = (kind: GifKind) => {
   return `尺寸：${n} × ${n}${kind === "gif2x" ? "，导出文件大小约为 GIF 的 3 倍" : ""}`;
 };
 
+function padSplit(value: string, width: number) {
+  return { pad: "0".repeat(Math.max(0, width - value.length)), value };
+}
+
+const frameWidth = computed(() => String(props.anim?.frames ?? 0).length);
+const durationText = computed(() => (props.anim?.duration ?? 0).toFixed(2));
 const frame = computed(() => Math.round(props.t * FPS));
+const frameText = computed(() =>
+  padSplit(String(frame.value), frameWidth.value),
+);
+const timeText = computed(() =>
+  padSplit(props.t.toFixed(2), durationText.value.length),
+);
 const progress = computed(() =>
   props.anim?.duration
     ? `${((props.t / props.anim.duration) * 100).toFixed(2)}%`
@@ -137,8 +149,16 @@ function onSeekInput(e: Event) {
       </div>
       <div class="sv__frame">
         <template v-if="anim">
-          <b>{{ frame }}</b> / {{ anim.frames }} F · {{ t.toFixed(2) }} /
-          {{ anim.duration.toFixed(2) }} s
+          <b>
+            <span v-if="frameText.pad" class="sv__pad" aria-hidden="true">{{
+              frameText.pad
+            }}</span>{{ frameText.value }}
+          </b>
+          / {{ anim.frames }} F ·
+          <span v-if="timeText.pad" class="sv__pad" aria-hidden="true">{{
+            timeText.pad
+          }}</span>{{ timeText.value }} /
+          <span>{{ durationText }} s</span>
         </template>
       </div>
     </div>
@@ -321,16 +341,24 @@ function onSeekInput(e: Event) {
 
 .sv__frame {
   flex: none;
-  min-width: 132px;
   text-align: right;
   font: 500 var(--ak-fs-xs) / 1 var(--ak-font-label);
   color: var(--ak-fg-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 
+  .sv__pad {
+    color: var(--ak-fg-subtle);
+    opacity: 0.45;
+  }
+
   b {
     font-size: var(--ak-fs-body);
     color: var(--ak-fg);
+
+    .sv__pad {
+      opacity: 0.42;
+    }
   }
 }
 
@@ -399,7 +427,6 @@ function onSeekInput(e: Event) {
   }
 
   .sv__frame {
-    min-width: 0;
     margin-left: auto;
   }
 

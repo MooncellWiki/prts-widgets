@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { h, render } from "vue";
+
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import spine from "../src/spine/runtime/spine-webgl";
+import Transport from "../src/widgets/SpineViewer/components/Transport.vue";
 import {
   chainMembers,
   chainOf,
@@ -67,6 +70,47 @@ describe("summarize", () => {
     expect(a.frames).toBe(75);
     expect(names(a.events)).toEqual(["OnStart", "OnAttack", "OnAttack"]);
     expect(a.hits).toEqual([12, 36]);
+  });
+});
+
+describe("Transport 帧数与时间", () => {
+  it.each([
+    [6, [[0.13, "004 / 180 F · 0.13 / 6.00 s", ["00"]]]],
+    [
+      12,
+      [
+        [0.13, "004 / 360 F · 00.13 / 12.00 s", ["00", "0"]],
+        [9.97, "299 / 360 F · 09.97 / 12.00 s", ["0"]],
+        [10, "300 / 360 F · 10.00 / 12.00 s", []],
+      ],
+    ],
+    [9.996, [[0.13, "004 / 300 F · 00.13 / 10.00 s", ["00", "0"]]]],
+    [0, [[0, "0 / 0 F · 0.00 / 0.00 s", []]]],
+  ] as const)("%s 秒动作按总值的显示位数补零", (duration, samples) => {
+    const host = document.createElement("div");
+    onTestFinished(() => render(null, host));
+    const summary = anim("Idle", duration);
+    for (const [t, text, padding] of samples) {
+      render(
+        h(Transport, {
+          anim: summary,
+          t,
+          playing: false,
+          canWebm: false,
+          transparent: false,
+          loop: false,
+          chain: false,
+          speed: 1,
+        }),
+        host,
+      );
+      const readout = host.querySelector(".sv__frame")!;
+      expect(readout.textContent).toBe(text);
+      const pads = Array.from(readout.querySelectorAll(".sv__pad"));
+      expect(pads.map((pad) => pad.textContent)).toEqual(padding);
+      for (const pad of pads)
+        expect(pad.getAttribute("aria-hidden")).toBe("true");
+    }
   });
 });
 
