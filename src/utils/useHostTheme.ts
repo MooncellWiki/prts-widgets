@@ -1,15 +1,37 @@
-import { ref, type Ref } from "vue";
+import { computed, onScopeDispose, ref, type ComputedRef, type Ref } from "vue";
 
-import { isClient, useMutationObserver } from "@vueuse/core";
+import { isClient, useEventListener, useMutationObserver } from "@vueuse/core";
 
 // 与 src/utils/theme.ts 的 isWikiNight 同义（那边连着 naive-ui 的主题，这里不想把它带进来）
-function isWikiNight() {
+function isWikiNight(prefersDark: boolean) {
   const { classList } = document.documentElement;
   if (classList.contains("skin-theme-clientpref-night")) return true;
-  return (
-    classList.contains("skin-theme-clientpref-os") &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
+  return classList.contains("skin-theme-clientpref-os") && prefersDark;
+}
+
+/**
+ * 监听 Wiki 宿主是否处于夜间模式（不引入 naive-ui，且响应系统配色变化）。
+ */
+export function useWikiDark(): Ref<boolean> {
+  if (!isClient) return ref(false);
+
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
+  const current = () => isWikiNight(system.matches);
+  const isDark = ref(current());
+  const sync = () => {
+    isDark.value = current();
+  };
+  useMutationObserver(document.documentElement, sync, {
+    attributeFilter: ["class"],
+  });
+  if (typeof system.addEventListener === "function") {
+    useEventListener(system, "change", sync);
+  } else {
+    // Safari 12 的 MediaQueryList 只提供 addListener / removeListener。
+    system.addListener(sync);
+    onScopeDispose(() => system.removeListener(sync));
+  }
+  return isDark;
 }
 
 /**
@@ -19,18 +41,10 @@ function isWikiNight() {
  * 而 Vector 对未登录用户不跟随系统——系统是暗色时会在白页面上画出一块暗色组件、浅色字落在白底上。
  * 外壳预渲染（src/prerender/）在 Node 里跑，没有 DOM，也不指定。
  */
-export function useHostTheme(): Ref<"light" | "dark" | undefined> {
+export function useHostTheme(): ComputedRef<"light" | "dark" | undefined> {
   if (!isClient || document.body.classList.contains("skin-arknights"))
-    return ref(undefined);
+    return computed(() => undefined);
 
-  const current = () => (isWikiNight() ? "dark" : "light");
-  const theme = ref<"light" | "dark" | undefined>(current());
-  useMutationObserver(
-    document.documentElement,
-    () => {
-      theme.value = current();
-    },
-    { attributeFilter: ["class"] },
-  );
-  return theme;
+  const isDark = useWikiDark();
+  return computed(() => (isDark.value ? "dark" : "light"));
 }

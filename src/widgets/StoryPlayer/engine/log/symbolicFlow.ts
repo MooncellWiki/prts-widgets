@@ -7,6 +7,7 @@ import {
 } from "./semantics";
 import { buildLineEntry, entryContentKey } from "./textEntry";
 
+import type { ParsedLine } from "../types";
 import type {
   ChoiceEmission,
   DecisionDefinition,
@@ -15,7 +16,6 @@ import type {
   LogLineSource,
   StoryFlowResult,
 } from "./types";
-import type { ParsedLine } from "../types";
 
 /**
  * 符号状态分析器：严格复刻 runtime 的单组 (decisionSelectValue,

@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { h, render } from "vue";
 
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+
+import spine from "../src/spine/runtime/spine-webgl";
+import Transport from "../src/widgets/SpineViewer/components/Transport.vue";
 import {
   chainMembers,
   chainOf,
@@ -16,9 +20,45 @@ import {
   normalizeHex,
 } from "../src/widgets/SpineViewer/engine/color";
 import { encodeGif, planGif } from "../src/widgets/SpineViewer/engine/gif";
+import { parseZoomPercent } from "../src/widgets/SpineViewer/engine/zoom";
 
 const anim = (name: string, duration = 1) => summarize(name, duration, []);
 const names = (list: { name: string }[]) => list.map((a) => a.name);
+
+describe("Spine 骨骼下载", () => {
+  it.each([
+    { handler: "onload", status: 404, body: "<Code>NoSuchKey</Code>" },
+    { handler: "onerror", status: 0, body: "" },
+  ] as const)(
+    "$handler 时把状态 $status 和响应正文交给错误回调",
+    ({ handler, status, body }) => {
+      const request = vi
+        .spyOn(XMLHttpRequest.prototype, "send")
+        .mockImplementation(function (this: XMLHttpRequest) {
+          Object.defineProperty(this, "status", { value: status });
+          Object.defineProperty(this, "response", {
+            value: body ? new TextEncoder().encode(body).buffer : null,
+          });
+          this[handler]?.(new ProgressEvent(handler.slice(2)));
+        });
+      const assets = new spine.AssetManager(vi.fn());
+      const success = vi.fn();
+      const error = vi.fn();
+
+      try {
+        assets.loadBinary("model.skel", success, error);
+        expect(success).not.toHaveBeenCalled();
+        expect(error).toHaveBeenCalledExactlyOnceWith(
+          "model.skel",
+          `Couldn't load binary model.skel: status ${status}${body ? `, ${body}` : ""}`,
+        );
+        expect(assets.isLoadingComplete()).toBe(true);
+      } finally {
+        request.mockRestore();
+      }
+    },
+  );
+});
 
 describe("summarize", () => {
   it("按时间排事件，帧数与判定帧按 30 帧 / 秒取整", () => {
@@ -30,6 +70,47 @@ describe("summarize", () => {
     expect(a.frames).toBe(75);
     expect(names(a.events)).toEqual(["OnStart", "OnAttack", "OnAttack"]);
     expect(a.hits).toEqual([12, 36]);
+  });
+});
+
+describe("Transport 帧数与时间", () => {
+  it.each([
+    [6, [[0.13, "004 / 180 F · 0.13 / 6.00 s", ["00"]]]],
+    [
+      12,
+      [
+        [0.13, "004 / 360 F · 00.13 / 12.00 s", ["00", "0"]],
+        [9.97, "299 / 360 F · 09.97 / 12.00 s", ["0"]],
+        [10, "300 / 360 F · 10.00 / 12.00 s", []],
+      ],
+    ],
+    [9.996, [[0.13, "004 / 300 F · 00.13 / 10.00 s", ["00", "0"]]]],
+    [0, [[0, "0 / 0 F · 0.00 / 0.00 s", []]]],
+  ] as const)("%s 秒动作按总值的显示位数补零", (duration, samples) => {
+    const host = document.createElement("div");
+    onTestFinished(() => render(null, host));
+    const summary = anim("Idle", duration);
+    for (const [t, text, padding] of samples) {
+      render(
+        h(Transport, {
+          anim: summary,
+          t,
+          playing: false,
+          canWebm: false,
+          transparent: false,
+          loop: false,
+          chain: false,
+          speed: 1,
+        }),
+        host,
+      );
+      const readout = host.querySelector(".sv__frame")!;
+      expect(readout.textContent).toBe(text);
+      const pads = Array.from(readout.querySelectorAll(".sv__pad"));
+      expect(pads.map((pad) => pad.textContent)).toEqual(padding);
+      for (const pad of pads)
+        expect(pad.getAttribute("aria-hidden")).toBe("true");
+    }
   });
 });
 
@@ -327,5 +408,41 @@ describe("encodeGif", () => {
     expect(gif.frames).toBe(4);
     expect(gif.loops).toBeNull();
     expect(gif.transparent).toEqual([true, true, true, true]);
+  });
+});
+
+describe("parseZoomPercent", () => {
+  it("解析正十进制百分比、全角字符、小数逗号与千分位逗号", () => {
+    expect(parseZoomPercent("100")).toBe(100);
+    expect(parseZoomPercent(" 150.5 % ")).toBe(150.5);
+    expect(parseZoomPercent("１２５％")).toBe(125);
+    expect(parseZoomPercent("150,5")).toBe(150.5);
+    expect(parseZoomPercent("0,125")).toBe(0.125);
+    expect(parseZoomPercent("1,000")).toBe(1000);
+    expect(parseZoomPercent("1,200.5%")).toBe(1200.5);
+  });
+
+  it("拒绝零、负数、非十进制字面量与畸形逗号输入", () => {
+    for (const bad of [
+      null,
+      undefined,
+      "",
+      "   ",
+      "%",
+      "0",
+      "0.0",
+      "-50",
+      "0x64",
+      "0b101000",
+      "0o77",
+      "1e2",
+      "Infinity",
+      "NaN",
+      "1,2,3",
+      "1.2.3",
+      "abc",
+    ]) {
+      expect(parseZoomPercent(bad)).toBeNull();
+    }
   });
 });

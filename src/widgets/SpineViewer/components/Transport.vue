@@ -48,7 +48,19 @@ const gifTip = (kind: GifKind) => {
   return `尺寸：${n} × ${n}${kind === "gif2x" ? "，导出文件大小约为 GIF 的 3 倍" : ""}`;
 };
 
+function padSplit(value: string, width: number) {
+  return { pad: "0".repeat(Math.max(0, width - value.length)), value };
+}
+
+const frameWidth = computed(() => String(props.anim?.frames ?? 0).length);
+const durationText = computed(() => (props.anim?.duration ?? 0).toFixed(2));
 const frame = computed(() => Math.round(props.t * FPS));
+const frameText = computed(() =>
+  padSplit(String(frame.value), frameWidth.value),
+);
+const timeText = computed(() =>
+  padSplit(props.t.toFixed(2), durationText.value.length),
+);
 const progress = computed(() =>
   props.anim?.duration
     ? `${((props.t / props.anim.duration) * 100).toFixed(2)}%`
@@ -112,12 +124,13 @@ function onSeekInput(e: Event) {
       >
         <div class="sv__track"><div class="sv__fill" /></div>
         <div class="sv__marks">
-          <i
+          <span
             v-for="(m, i) in marks"
             :key="i"
-            :class="m.hit ? 'sv__mark--hit' : 'sv__mark'"
+            class="sv__mark"
+            :class="{ 'sv__mark--hit': m.hit }"
             :style="{ left: m.left }"
-            :title="m.title"
+            :data-ak-tip="m.title"
           />
         </div>
         <div class="sv__playhead" />
@@ -137,8 +150,16 @@ function onSeekInput(e: Event) {
       </div>
       <div class="sv__frame">
         <template v-if="anim">
-          <b>{{ frame }}</b> / {{ anim.frames }} F · {{ t.toFixed(2) }} /
-          {{ anim.duration.toFixed(2) }} s
+          <b>
+            <span v-if="frameText.pad" class="sv__pad" aria-hidden="true">{{
+              frameText.pad
+            }}</span>{{ frameText.value }}
+          </b>
+          / {{ anim.frames }} F ·
+          <span v-if="timeText.pad" class="sv__pad" aria-hidden="true">{{
+            timeText.pad
+          }}</span>{{ timeText.value }} /
+          <span>{{ durationText }} s</span>
         </template>
       </div>
     </div>
@@ -285,27 +306,34 @@ function onSeekInput(e: Event) {
   width: 2px;
   margin-left: -1px;
   background: var(--ak-fg);
+  pointer-events: none;
 }
 
 // 事件帧：OnAttack 是黄菱形（与动作列表里判定次数前的记号同一个），其余细竖线
+// 用外层扩大悬停命中区并挂提示，只旋转里面的菱形
 .sv__mark {
   position: absolute;
   top: 50%;
-  width: 2px;
-  height: 12px;
-  margin: -6px 0 0 -1px;
-  background: var(--ak-fg-muted);
-}
+  width: 12px;
+  height: 16px;
+  margin: -8px 0 0 -6px;
+  display: grid;
+  place-items: center;
 
-.sv__mark--hit {
-  position: absolute;
-  top: 50%;
-  width: 9px;
-  height: 9px;
-  margin: -4.5px 0 0 -4.5px;
-  background: var(--ak-accent-2);
-  transform: rotate(45deg);
-  box-shadow: 0 0 0 1.5px var(--ak-bg-surface-2);
+  &::before {
+    content: "";
+    width: 2px;
+    height: 12px;
+    background: var(--ak-fg-muted);
+  }
+
+  &.sv__mark--hit::before {
+    width: 9px;
+    height: 9px;
+    background: var(--ak-accent-2);
+    transform: rotate(45deg);
+    box-shadow: 0 0 0 1.5px var(--ak-bg-surface-2);
+  }
 }
 
 // 只管键盘与读屏；指针由时间轴自己接
@@ -321,16 +349,24 @@ function onSeekInput(e: Event) {
 
 .sv__frame {
   flex: none;
-  min-width: 132px;
   text-align: right;
   font: 500 var(--ak-fs-xs) / 1 var(--ak-font-label);
   color: var(--ak-fg-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 
+  .sv__pad {
+    color: var(--ak-fg-subtle);
+    opacity: 0.45;
+  }
+
   b {
     font-size: var(--ak-fs-body);
     color: var(--ak-fg);
+
+    .sv__pad {
+      opacity: 0.42;
+    }
   }
 }
 
@@ -399,7 +435,6 @@ function onSeekInput(e: Event) {
   }
 
   .sv__frame {
-    min-width: 0;
     margin-left: auto;
   }
 

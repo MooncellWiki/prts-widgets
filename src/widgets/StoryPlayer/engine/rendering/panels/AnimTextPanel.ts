@@ -9,6 +9,12 @@ import {
 } from "pixi.js";
 
 import { STAMP_ASSETS } from "../../../assets";
+import { tryParseInt32 } from "../../commandParams";
+import {
+  createExecutionHandle,
+  type AnimationPreparation,
+  type ExecutionHandle,
+} from "../../execution";
 import {
   ANIMTEXT_MAIN_FONT_FAMILY,
   ANIMTEXT_MAIN_FONT_WEIGHT,
@@ -21,13 +27,14 @@ import {
   richCharsToTaggedText,
 } from "../../richtext";
 import { STORY_HEIGHT, STORY_WIDTH, type AnimTextInput } from "../../types";
+import { getCachedTexture } from "../core/TextureAsset";
+
+import type { TweenRunner } from "../core/TweenRunner";
 
 const ANIMATION_MS = 5000;
-
-interface StampView {
-  root: Container;
-  sessionId: number;
-}
+type StampPart = keyof typeof STAMP_ASSETS;
+type StampTextures = Record<StampPart, Texture>;
+const stampParts = Object.keys(STAMP_ASSETS) as StampPart[];
 
 function lerpKeyframes(
   time: number,
@@ -79,18 +86,6 @@ function isStartTag(tag: string): boolean {
     tag.startsWith("$") ||
     tag.startsWith(SPLIT_TAG_PREFIX)
   );
-}
-
-/**
- * Native provenance: `System.Int32.TryParse(string, out int)` with its default
- * `NumberStyles.Integer` — leading/trailing white space and a leading sign are
- * accepted, anything else (or Int32 overflow) fails.
- */
-function tryParseInt32(raw: string): number | null {
-  const match = /^[\t\n\v\f\r ]*([+-]?\d+)[\t\n\v\f\r ]*$/.exec(raw);
-  if (!match) return null;
-  const value = Number(match[1]);
-  return value >= -2_147_483_648 && value <= 2_147_483_647 ? value : null;
 }
 
 /**
@@ -245,20 +240,16 @@ export function parseSplitContent(
  * (`_CleanAllTextStamps` on reset / script end).
  */
 export class AnimTextPanel {
-  private readonly stamps: StampView[] = [];
-  private sessionId = 0;
+  private readonly stamps = new Map<Container, ExecutionHandle>();
+  private generation = 0;
 
   constructor(
     private readonly layer: Container,
-    private readonly tween: (
-      durationMs: number,
-      update: (progress: number) => void,
-      complete?: () => void,
-    ) => Promise<void>,
+    private readonly tween: TweenRunner["run"],
     private readonly onWarning?: (detail: string) => void,
   ) {}
 
-  async show(input: AnimTextInput): Promise<void> {
+  show(input: AnimTextInput, onComplete?: () => void): AnimationPreparation {
     // Native loads any template via
     // `ResourceRouter.GetAVGAnimateTextTemplatePath` (`AVG/AnimateText/{0}`,
     // 2.7.71 VA 0x183f386c0) and LogError+throws when the prefab is missing. This
@@ -269,28 +260,35 @@ export class AnimTextPanel {
       return;
     }
 
-    const names = [
-      "back_shadow",
-      "frame_outer",
-      "icon_back",
-      "frame_inner",
-      "icon_comps",
-      "icon_start",
-      "back_gradient",
-    ] as const;
-    let textures: Record<(typeof names)[number], Texture>;
-    try {
-      const loaded = await Promise.all(
-        names.map((name) => Assets.load<Texture>(STAMP_ASSETS[name])),
-      );
-      textures = Object.fromEntries(
-        names.map((name, index) => [name, loaded[index]]),
-      ) as Record<(typeof names)[number], Texture>;
-    } catch {
-      this.onWarning?.("missing animtext prefab sprites: group_location_stamp");
-      return;
+    const generation = this.generation;
+    const draw = (loaded: Texture[]) => {
+      if (generation !== this.generation) return;
+      const textures = Object.fromEntries(
+        stampParts.map((name, index) => [name, loaded[index]]),
+      ) as StampTextures;
+      return this.playStamp(input, textures, onComplete);
+    };
+    const textures = stampParts.map((name) => {
+      const url = STAMP_ASSETS[name];
+      return getCachedTexture(url) ?? Assets.load<Texture>(url);
+    });
+    if (
+      textures.every(
+        (texture): texture is Texture => !(texture instanceof Promise),
+      )
+    ) {
+      return draw(textures);
     }
+    return Promise.all(textures).then(draw, () => {
+      this.onWarning?.("missing animtext prefab sprites: group_location_stamp");
+    });
+  }
 
+  private playStamp(
+    input: AnimTextInput,
+    textures: StampTextures,
+    onComplete?: () => void,
+  ): ExecutionHandle {
     const root = new Container();
     root.position.set(
       STORY_WIDTH / 2 + input.position.x,
@@ -363,10 +361,11 @@ export class AnimTextPanel {
 
     root.alpha = 0;
     this.layer.addChild(root);
-    const view = { root, sessionId: ++this.sessionId };
-    this.stamps.push(view);
-    const run = this.tween(ANIMATION_MS, (progress) => {
-      if (!this.stamps.includes(view)) return;
+    const animation = createExecutionHandle(onComplete !== undefined);
+    this.stamps.set(root, animation);
+    const isAlive = () => !root.destroyed;
+    const update = (progress: number) => {
+      if (!isAlive()) return;
       const time = progress * 5;
       root.alpha = lerpKeyframes(time, [
         [0, 0],
@@ -434,15 +433,24 @@ export class AnimTextPanel {
         );
       }
       shadow.visible = true;
-    });
-    if (input.block) await run;
-    else void run;
+    };
+    const complete = () => {
+      if (isAlive()) {
+        animation.end();
+        onComplete?.();
+      } else animation.end("reset");
+    };
+    void this.tween(ANIMATION_MS, update, complete, { isAlive });
+    return animation;
   }
 
   clear(): void {
-    this.sessionId += 1;
-    for (const stamp of this.stamps) stamp.root.destroy({ children: true });
-    this.stamps.length = 0;
+    this.generation += 1;
+    for (const [stamp, animation] of this.stamps) {
+      animation.end("reset");
+      stamp.destroy({ children: true });
+    }
+    this.stamps.clear();
   }
 
   destroy(): void {

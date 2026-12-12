@@ -29,6 +29,7 @@ export function createStoryPlayer(context: Context): StoryPlayer {
   let renderer: PixiStoryRenderer | null = null;
   let audio: HtmlStoryAudio | null = null;
   let mounted = false;
+  let canvasResolutionLocked = false;
   // destroy() 后 mount() 会重建 runtime。事件总线挂在闭包上，每个 runtime 只往它转发
   // 一次，监听器的生死就与 runtime 无关：旧 runtime 被丢弃时它那份订阅跟着一起没了，
   // 不需要逐个注销再重挂。
@@ -37,10 +38,12 @@ export function createStoryPlayer(context: Context): StoryPlayer {
   const ensureRuntime = () => {
     if (runtime) return runtime;
 
+    audio?.destroy();
     renderer = new PixiStoryRenderer(context, (detail) =>
       console.warn(`[renderer] ${detail}`),
     );
-    audio = new HtmlStoryAudio(context);
+    renderer.setCanvasResolutionLocked(canvasResolutionLocked);
+    audio = new HtmlStoryAudio(context, renderer);
     runtime = new StoryRuntime(context, renderer, audio, {
       onWarning: (warning) =>
         console.warn(
@@ -60,13 +63,24 @@ export function createStoryPlayer(context: Context): StoryPlayer {
     return runtime;
   };
 
+  const disposeRuntime = () => {
+    runtime?.destroy();
+    renderer?.destroy();
+    runtime = null;
+    renderer = null;
+    mounted = false;
+  };
+
   return {
     async mount(host: HTMLElement): Promise<void> {
       ensureRuntime();
       if (mounted) return;
 
-      await renderer!.mount(host);
-      mounted = true;
+      const current = renderer!;
+      await current.mount(host);
+      // destroy() 可能在 Application.init() 等待期间丢弃这个 renderer；被取消的挂载
+      // 不能把之后重建的 renderer 记为已挂载
+      if (renderer === current) mounted = true;
     },
 
     async start(): Promise<void> {
@@ -76,22 +90,28 @@ export function createStoryPlayer(context: Context): StoryPlayer {
 
     async advance(): Promise<void> {
       if (!mounted) throw new Error("StoryPlayer is not mounted yet");
-      await ensureRuntime().advance();
+      const current = ensureRuntime();
+      // The native DecisionPanel owns stage presses while it is open.
+      // The Web stage also forwards keyboard shortcuts through this entry.
+      if (current.getState() === "waiting_decision") return;
+      await current.advance();
     },
 
     canSkipNode(): boolean {
       return ensureRuntime().canSkipNode();
     },
 
-    destroy(): void {
-      runtime?.destroy();
-      audio?.destroy();
-      renderer?.destroy();
+    async closeAfterStory(): Promise<void> {
+      const closingAudio = audio;
+      disposeRuntime();
+      await closingAudio?.finishSoundFades();
+      if (audio === closingAudio) audio = null;
+    },
 
-      runtime = null;
+    destroy(): void {
+      disposeRuntime();
+      audio?.destroy();
       audio = null;
-      renderer = null;
-      mounted = false;
     },
 
     getAutoPlayState() {
@@ -133,6 +153,11 @@ export function createStoryPlayer(context: Context): StoryPlayer {
 
     setAutoPlaySpeedLevel(level: number): void {
       ensureRuntime().setAutoPlaySpeedLevel(level);
+    },
+
+    setCanvasResolutionLocked(locked: boolean): void {
+      canvasResolutionLocked = locked;
+      renderer?.setCanvasResolutionLocked(locked);
     },
 
     setDecisionPolicy(policy: DecisionPolicy | null): void {

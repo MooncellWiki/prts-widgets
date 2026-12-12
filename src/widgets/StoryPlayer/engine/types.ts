@@ -1,9 +1,10 @@
-import type { RichTagStyles } from "./richtext";
+import type { AnimationPreparation, ExecutionHandle } from "./execution";
+import type { RichChar } from "./richtext";
 
 export const STORY_WIDTH = 1280;
 export const STORY_HEIGHT = 720;
 
-export type StoryCommandValue = boolean | number | string;
+export type StoryCommandValue = boolean | number | string | null;
 export type StoryCommandArgs = Record<string, StoryCommandValue>;
 
 export interface StoryFaceRect {
@@ -132,7 +133,7 @@ export interface RuntimeChoiceSelection {
   value: number;
 }
 
-/** showDecision 的结果：点击的选项下标 + 写入闸门的值（value 会跨 decision 复用，不能反查下标） */
+/** 点击的选项下标和写入闸门的值。不同选项可复用 value。 */
 export interface DecisionSelection {
   /** 点击的选项下标；-1 表示面板未经点击被清除（跳过/销毁） */
   optionIndex: number;
@@ -199,6 +200,7 @@ export interface CharacterSlotInput {
   block?: boolean;
   characterKey?: string;
   circles?: number;
+  delayMs?: number;
   dimmed?: boolean;
   durationMs?: number;
   enterFrom?: "down" | "left" | "right" | "up";
@@ -206,6 +208,7 @@ export interface CharacterSlotInput {
   expression?: string;
   fadeIdentity?: string;
   focus?: number;
+  focusDurationMs?: number;
   /**
    * charslot 的 focus 是全量重刷:`_ProcessFocusArray` 清零后按列表点亮,
    * 不认识的取值(含 "n"/"none"/"a")= 全部槽 unfocus。focusSlots 为点亮集。
@@ -216,7 +219,7 @@ export interface CharacterSlotInput {
   /**
    * The raw `name` ref, which is what native stores as
    * `AVGCharacterSlot.m_currentKey` and compares verbatim in `Set`
-   * (@ 0x183eb38a0) to decide whether to reset the slot offset. Distinct from
+   * (2791 @ 0x184237BC0) to decide whether to reset the slot offset. Distinct from
    * `fadeIdentity`, which is the alias/index-stripped id used only to skip the
    * image cross-fade.
    */
@@ -230,17 +233,9 @@ export interface CharacterSlotInput {
   replaceFadeMs?: number;
   scaleX?: number;
   scaleY?: number;
+  /** The charslot `end` flag. Defaults to true. */
+  sequenceEnd?: boolean;
   slot: string;
-  /**
-   * charslot 专用：该命令的 tween 会进 `AVGCharacterslotPanel` 的每槽缓存
-   * Sequence（`_UpdateSeqWithTween` 是 Insert 并行，`_GetCachedSlotSeq`
-   * 0x183e4f830 在 Sequence 未被标 played 前复用它；DOTween 的
-   * `creationLocked` 让这种复用只对同一帧内的相邻命令成立），`isblock`
-   * 等整条 Sequence 完成（OnComplete → FinishCommand），详见 renderer 的
-   * `characterSlotSeqDeadlines`。`character` 命令走 `CharacterPanel`，
-   * tween 不入该 Sequence，不得置位。
-   */
-  slotSequence?: boolean;
   stop?: boolean;
   times?: number;
   transType?: number;
@@ -291,6 +286,7 @@ export interface CharacterActionInput {
 
 export interface BlockerInput {
   block: boolean;
+  /** Signed scaled duration. Zero selects the native immediate branch. */
   fadeMs: number;
   from: { a: number; b: number; g: number; r: number };
   image?: string;
@@ -305,6 +301,7 @@ export interface CurtainInput {
   block: boolean;
   delayMs: number;
   direction: number;
+  /** Signed scaled duration. Zero selects the native immediate branch. */
   fadeMs: number;
   fillFrom?: number;
   fillTo: number;
@@ -321,6 +318,10 @@ export interface CameraShakeInput {
   vibrato: number;
   xStrength: number;
   yStrength: number;
+}
+
+export interface CgItemShakeInput extends Omit<CameraShakeInput, "stop"> {
+  key: string;
 }
 
 export type FocusColorMode = "Colorinverse" | "Grayscale" | "None";
@@ -440,38 +441,17 @@ export interface GridBackgroundInput {
   y: number;
 }
 
-export interface ShowItemInput {
-  /** Alpha of the full-screen black backdrop the slot puts behind the item. */
-  blackAlpha: number;
-  block: boolean;
-  fadeMs: number;
-  /**
-   * `fadestyle` — read only by the cutin slot (photo ignores it, dead param);
-   * unknown strings degrade to `fade`, matching the native enum default.
-   */
-  fadeStyle?: ShowItemFadeStyle;
-  /**
-   * Item image key; null for an empty `image`, which native still turns into
-   * a slot whose sprite load fails (placeholder-only fade).
-   */
-  key: string | null;
-  /** Unity UI `localPosition` offset: +x right, +y up. */
-  offsetX: number;
-  offsetY: number;
-  /** Slot selector: `_slotStyles` registers exactly `photo` and `cutin`. */
-  style: "cutin" | "photo";
-  /**
-   * `width` — cutin mask width. Native defaults it to the loaded sprite's
-   * native width (the serialized 100x100 placeholder when the load failed).
-   */
-  width?: number;
+/** The slot instance held by `AVGShowItemPanel._slotInUse`. */
+export interface StoryShowItemSlot {
+  /** Registers Show and loads the art. onEnd reports animation completion. */
+  show: (
+    args: StoryCommandArgs,
+    key: string | null,
+    onEnd: () => void,
+  ) => Promise<void> | void;
+  hide: (args: StoryCommandArgs, onEnd: () => void) => void;
+  destroy: () => void;
 }
-
-/**
- * `AVGShowItemCutinSlot.FadeStyle` — the same seven members (and ordinals)
- * as the character cutin slot's enum, so it aliases that type.
- */
-export type ShowItemFadeStyle = CharacterCutinFadeStyle;
 
 /** Photo-slot frame metrics: the item's native size plus the 9-slice border. */
 export interface ShowItemLayout {
@@ -480,7 +460,8 @@ export interface ShowItemLayout {
 }
 
 export interface CgItemInput {
-  assetKey: string;
+  /** undefined selects the built-in blocker template. */
+  assetKey?: string;
   alphaDelayMs: number;
   alphaDurationMs: number;
   alphaFrom: number;
@@ -491,6 +472,7 @@ export interface CgItemInput {
   ease: string;
   height: number;
   key: string;
+  layer: number;
   positionDelayMs: number;
   positionDurationMs: number;
   positionFrom?: { x: number; y: number };
@@ -523,29 +505,29 @@ export interface DialogueLayout {
   text: string;
 }
 
-export interface SubtitleInput {
+export interface TypewriterText {
+  /** The complete message, including the characters yet to be revealed. */
+  chars: readonly RichChar[];
+  visibleCount: number;
+}
+
+export interface OverlayTextLayout {
   alignment: "center" | "left" | "right";
-  delayMs: number;
-  /**
-   * Native port: `Torappu.AVG.SubtitlePanel._OnTypeWriterEnd` (2.7.61 VA
-   * 0x183e94e80). Invoked exactly once when the subtitle typewriter finishes
-   * on its own (or shows instantly with `delayMs <= 0`) so the runtime can
-   * run its `RaiseAutoClick(typeWriter.messageLength)` equivalent. The
-   * click-to-finish path never invokes it -- native `_OnClicked` ->
-   * `TryFinish()` is driven by the runtime's own click handler.
-   */
-  onTypingComplete?: () => void;
   sizePx: number;
-  text: string;
   widthPx: number;
   x: number;
   y: number;
 }
 
-export interface StickerInput extends SubtitleInput {
+export interface StickerInput extends OverlayTextLayout {
   append: boolean;
+  delayMs: number;
   fadeMs: number;
   id: string;
+  onTypingComplete?: () => void;
+  /** The first multiline append starts a new message in the existing view. */
+  resetText?: boolean;
+  text: string;
 }
 
 /**
@@ -558,9 +540,8 @@ export interface StickerInput extends SubtitleInput {
  * `*from` parses as 0, never "the current value") and the transform is
  * snapped to it before the tween starts, matching
  * `AVGTweenFactory._CreateAlphaTween` / `_CreateAnchorPosTween` /
- * `_CreateRotateTween`. `*duration` is in native seconds and is already
- * scaled to milliseconds by the runtime (the visual equivalent of the native
- * `Sequence.timeScale = animateRatio` third mode, see the runtime case).
+ * `_CreateRotateTween`. The runtime converts the script durations to
+ * milliseconds. The view applies the sequence's playback rate at `isend`.
  */
 export interface StickerTweenInput {
   alpha?: { durationMs: number; from: number; to: number };
@@ -575,6 +556,10 @@ export interface StickerTweenInput {
     to: { x: number; y: number };
   };
   rotation?: { durationMs: number; from: number; to: number };
+  /** 2791 `sto` group: uniform x/y scale (`_CreateScaleTween`). */
+  scale?: { durationMs: number; from: number; to: number };
+  /** Playback rate for the completed sequence. A zero rate leaves it at the start. */
+  timeScale?: number;
 }
 
 export interface SpellStickerInput {
@@ -592,7 +577,6 @@ export interface SpellStickerInput {
 }
 
 export interface AnimTextInput {
-  block: boolean;
   content: string;
   id: string;
   name: string;
@@ -607,7 +591,6 @@ export type AvgDisplaySlot = "bgover" | "cgover" | "charover" | string;
 export interface AvgDisplayInput {
   alphaFrom?: number;
   alphaTo?: number;
-  block: boolean;
   durationMs: number;
   entryFrom?: number;
   entryIndex: number;
@@ -666,18 +649,26 @@ export type CharacterCutinFadeStyle =
   | "vert_expand_bottom2top";
 
 export interface CharacterCutinInput {
+  /** Entry layout from AVGCharacterCutinSlot.Show. */
+  align?: "horizontal" | "vertical" | number;
+  backgroundKey?: string;
+  backgroundOffset?: number;
   block: boolean;
   characterKey?: string;
+  /** AVGCharacterSlot.Set compares the script name before resolving the art. */
+  characterRef?: string;
   /**
    * Native provenance: when `name` cannot be resolved, native still allocates
    * the slot and runs its Show/SlotUpdate tween (only AVGCharacterSlot logs
    * an internal error), so `block` timing must survive a missing character.
    */
   characterMissing?: boolean;
+  /** AVGCharacterSpriteHubGroup.SetImage throws after the slot is allocated. */
+  invalidCharacterRef?: boolean;
   /**
    * Slot-layout keys. `undefined` means the script omitted the key, which is
    * load-bearing: Show falls back to the serialized prefab defaults, while
-   * SlotUpdate (@ 0x183eb20a0) passes the slot's live transform as each
+   * SlotUpdate (2791 @ 0x184204B20) passes the slot's live transform as each
    * `GetFloat`/`GetInt` default, so an omitted key holds its current value
    * instead of snapping back.
    *
@@ -690,7 +681,8 @@ export interface CharacterCutinInput {
   expression?: string;
   /** `animateRatio * fadetime` in ms; AVGCharacterCutinSlot is IFadeTimeRatio. */
   fadeMs: number;
-  fadeStyle?: CharacterCutinFadeStyle;
+  /** Enum.Parse also accepts unnamed Int32 ordinals. */
+  fadeStyle?: CharacterCutinFadeStyle | number;
   offsetX?: number;
   offsetY?: number;
   /** `_zoomAndPovRectTransform.anchoredPosition = (-povX, -povY)`. */
@@ -702,12 +694,14 @@ export interface CharacterCutinInput {
   zoom?: number;
 }
 
-export type InterludeElementType = 0 | 1 | 2 | 3;
+/** CutinParam.ParamType also preserves unnamed Int32 ordinals. */
+export type InterludeElementType = number;
 
 export interface InterludeInput {
   alphaDurationMs: number;
   alphaFrom: number;
   alphaTo: number;
+  /** Optional resolved art for direct renderer calls. Story commands pass the raw name. */
   avatarCharacterKey?: string;
   avatarExpression?: string;
   block: boolean;
@@ -743,13 +737,25 @@ export interface InterludeInput {
   type: InterludeElementType;
 }
 
+export interface PlaybackFrame {
+  /** Unscaled elapsed time since the previous frame. */
+  readonly deltaMs: number;
+  /** Monotonic time fixed for the current frame. */
+  readonly nowMs: number;
+  /** Read monotonic real time independently of the frame timestamp. */
+  readonly readRealtimeMs: () => number;
+}
+
 export interface StoryRenderer {
   clearCgItems: (
     key?: string,
     fadeMs?: number,
     ease?: string,
     block?: boolean,
-  ) => Promise<void> | void;
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  resetCgItems: () => void;
+  resetCameraEffects: () => void;
   clearAvgDisplays: () => Promise<void> | void;
   clearAnimTexts: () => Promise<void> | void;
   setCameraEffect: (
@@ -759,60 +765,110 @@ export interface StoryRenderer {
     block: boolean,
     keep: boolean,
     initialAmount?: number,
-  ) => Promise<void> | void;
-  setFocusOut: (input: FocusOutInput) => Promise<void> | void;
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setFocusOut: (
+    input: FocusOutInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
   setFocusParam: (input: FocusParamInput) => void;
   clearBackground: (fadeMs?: number, block?: boolean) => Promise<void> | void;
-  clearCharacters: (slot?: string, fadeMs?: number) => Promise<void> | void;
-  clearCurtains: (fadeMs?: number, block?: boolean) => Promise<void> | void;
+  /** A single slot with an explicit duration fades on Update. Omit it to clear immediately. */
+  clearCharacters: (
+    slot?: string,
+    fadeMs?: number,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  cancelCharacterPreparation: (applyElapsedClears?: boolean) => void;
+  resetCharacters: () => void;
+  clearCurtains: (fadeMs?: number) => void;
+  recycleCurtains: () => void;
+  resetCurtains: () => void;
+  /** Omit the duration for the command's immediate _ResetPanel path. */
   clearGridBackground: (
     fadeMs?: number,
     block?: boolean,
-  ) => Promise<void> | void;
-  clearImage: (fadeMs?: number, block?: boolean) => Promise<void> | void;
-  clearLargeImage: (fadeMs?: number, block?: boolean) => Promise<void> | void;
-  /**
-   * `hasSlot` mirrors whether `Torappu.AVG.AVGShowItemPanel._slotInUse` was
-   * live (i.e. whether `_ExecuteHideItem` blocks). Deliberately not named
-   * `block`: the native executor never reads the story command's `block`
-   * parameter, and the flag only encodes "a slot exists".
-   */
-  clearItems: (fadeMs?: number, hasSlot?: boolean) => Promise<void> | void;
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  cancelGridBackgroundPreparation: () => void;
+  resetGridBackground: () => void;
+  clearImage: (
+    fadeMs?: number,
+    block?: boolean,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  cancelImagePreparation: () => void;
+  resetImage: () => void;
   clearSticker: (id?: string, fadeMs?: number) => Promise<void> | void;
   clearStickers: (fadeMs?: number) => Promise<void> | void;
   clearSpellStickers: () => Promise<void> | void;
   clearSubtitle: (fadeMs?: number) => Promise<void> | void;
-  clearTimerSticker: (input?: TimerClearInput) => Promise<void> | void;
-  clearCharacterCutin: (widgetId?: string) => Promise<void>;
-  clearInterludes: () => Promise<void>;
+  clearTimerSticker: (input?: TimerClearInput) => void;
+  clearCharacterCutin: (widgetId?: string) => void;
+  clearInterludes: () => void;
+  /** Monotonic time shared by callbacks in the active playback update. */
+  readonly currentFrameTimeMs: number | undefined;
   destroy: () => void;
-  finishTextTyping: () => boolean;
+  /** Reveal the remaining text of the selected sticker. */
+  finishStickerTyping: (id: string) => boolean;
   mount: (host: HTMLElement) => Promise<void>;
-  playVideo: (url: string) => Promise<void>;
-  setAnimText: (input: AnimTextInput) => Promise<void>;
-  setAvgDisplay: (input: AvgDisplayInput) => Promise<void>;
+  /** Run once after the next scene render and return a cancellation callback. */
+  onFrameEnd: (callback: () => void) => () => void;
+  /** Subscribe to a phase before the scene renders. Returns an unsubscribe function. */
+  onFrameUpdate: (
+    callback: (frame: PlaybackFrame) => void,
+    phase?: "update" | "afterUpdate",
+  ) => () => void;
+  playVideo: (url: string, onEnd: () => void) => void;
+  setAnimText: (
+    input: AnimTextInput,
+    onComplete?: () => void,
+  ) => AnimationPreparation;
+  setAvgDisplay: (
+    input: AvgDisplayInput,
+    onComplete?: () => void,
+  ) => AnimationPreparation;
   setBackground: (key: string, input?: BackgroundInput) => Promise<void>;
   setBackgroundTween: (input: BackgroundTweenInput) => Promise<void>;
-  setBlocker: (input: BlockerInput) => Promise<void>;
-  setCharacter: (input: CharacterSlotInput) => Promise<void>;
-  setCharacterCutin: (input: CharacterCutinInput) => Promise<void>;
-  setCurtain: (input: CurtainInput) => Promise<void>;
-  setGridBackground: (input: GridBackgroundInput) => Promise<void>;
-  setLargeImage: (input: GridBackgroundInput) => Promise<void>;
-  runCharacterAction: (input: CharacterActionInput) => Promise<void>;
+  setBlocker: (
+    input: BlockerInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  cancelBlockerPreparation: () => void;
+  resetBlocker: () => void;
+  setCharacter: (input: CharacterSlotInput) => ExecutionHandle | void;
+  setCharacterSlot: (
+    input: CharacterSlotInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setCharacterCutin: (
+    input: CharacterCutinInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setCurtain: (
+    input: CurtainInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setGridBackground: (
+    input: GridBackgroundInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  runCharacterAction: (
+    input: CharacterActionInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
   /**
    * `layout` places the message once per command; typewriter updates omit it
    * and keep the current position.
    */
   setDialogue: (
     speaker: string,
-    text: string,
-    tagStyles?: RichTagStyles,
+    text: TypewriterText,
     layout?: DialogueLayout,
   ) => void;
   /**
    * `DialogPanel.set_isHidden(true)` from the empty-content branches. Kept
-   * apart from `setDialogue` because a typewriter starting at an empty slice
+   * apart from `setDialogue` because a typewriter starting at zero visible characters
    * (narration, a fresh multiline) is a shown-but-empty box, not a hidden one.
    */
   hideDialogue: () => void;
@@ -821,36 +877,67 @@ export interface StoryRenderer {
    * `ForceCommandEnd` on skip): undo `_TryExpandMessageWidthOnOverflow`.
    */
   finishDialogueCommand: () => void;
-  setImage: (key: string, input?: BackgroundInput) => Promise<void>;
-  setImageRotate: (input: ImageRotateInput) => Promise<void>;
-  setImageTween: (input: ImageTweenInput) => Promise<void>;
-  setInterlude: (input: InterludeInput) => Promise<void>;
-  setLargeBackgroundTween: (input: LargeBackgroundTweenInput) => Promise<void>;
-  setLargeImageTween: (input: LargeBackgroundTweenInput) => Promise<void>;
-  showItem: (input: ShowItemInput) => Promise<void>;
-  showCgItem: (input: CgItemInput) => Promise<void>;
+  setImage: (
+    key: string,
+    input?: BackgroundInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setImageRotate: (
+    input: ImageRotateInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setImageTween: (
+    input: ImageTweenInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setInterlude: (
+    input: InterludeInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  setLargeBackgroundTween: (
+    input: LargeBackgroundTweenInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  createShowItemSlot: (style: string) => StoryShowItemSlot | null;
+  showCgItem: (
+    input: CgItemInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
   setSticker: (input: StickerInput) => Promise<void> | void;
+  setStickerTypeWriterDelay: (id: string, delayMs: number) => void;
   stickerTween: (input: StickerTweenInput) => Promise<void> | void;
-  setSpellSticker: (input: SpellStickerInput) => Promise<void> | void;
-  hideSpellSticker: (id: string) => Promise<void> | void;
-  setSubtitle: (input: SubtitleInput) => Promise<void> | void;
-  setTimerSticker: (input: TimerStickerInput) => Promise<void> | void;
-  shakeCamera: (input: CameraShakeInput) => Promise<void>;
+  /** Returns the native show clip's duration in milliseconds when available. */
+  setSpellSticker: (
+    input: SpellStickerInput,
+  ) => Promise<number | undefined> | number | undefined;
+  hideSpellSticker: (id: string) => void;
+  /** The initial reveal supplies layout. Later reveals keep that layout. */
+  setSubtitle: (text: TypewriterText, layout?: OverlayTextLayout) => void;
+  setTimerSticker: (input: TimerStickerInput) => void;
+  shakeCamera: (
+    input: CameraShakeInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  shakeCgItem: (
+    input: CgItemShakeInput,
+    onComplete?: () => void,
+  ) => ExecutionHandle | void;
+  stopCameraShake: () => void;
+  stopCgItemShakes: (key?: string) => void;
   showDecision: (
     options: string[],
     values: number[],
     /** 与 options 同长的禁用标记（native `_SetupOptionText` 的 `&` 前缀项 interactable=false） */
-    disabled?: boolean[],
-  ) => Promise<DecisionSelection>;
+    disabled: boolean[],
+    onSelect: (selection: DecisionSelection) => void,
+  ) => void;
   /**
-   * 按「未点击」结算挂起中的 decision（`{optionIndex: -1, value: 0}`），
-   * runtime.skipNode 用它解开挂在 showDecision 上的命令循环。Web 适配：
-   * native SkipStory 清空 m_blockingExecutors 放行命令循环，但
-   * `DecisionPanel.ForceCommandEnd` 为空、`ShouldResetOnSkip` 为 false，
-   * 面板会留在屏幕上；web 选择关掉它。
+   * 在决策帧末结算、跳段或销毁时关闭面板。跳段关闭面板是 Web 适配，
+   * 2791 的 DecisionPanel.ForceCommandEnd 为空，ShouldResetOnSkip 为 false。
    */
   settleDecision: () => void;
-  stopVideo: () => void;
+  /** Schedule the media stop and panel fade. Omit the delay for teardown. */
+  stopVideo: (fadeOutDelayMs?: number) => void;
 }
 
 export interface PlayMusicInput {
@@ -873,6 +960,13 @@ export interface StoryAudio {
   destroy: () => void;
   playMusic: (input: PlayMusicInput) => Promise<void>;
   playSound: (input: PlaySoundInput) => Promise<void>;
+  /**
+   * Native port: `CommonExecutors._ResetAudio`(2791 VA 0x1841C6200)—— story
+   * 结束(OnReset)时遍历 `m_allSoundChannels` 对每个残留 SOUND channel 调
+   * `StopChannel(name, _soundDefaultFadeTime)` 再 Clear。MUSIC channel 不在
+   * 清理范围(BGM 由 AudioManager 全局管理,不归 CommonExecutors 本地状态管)。
+   */
+  resetAudio: () => void;
   setMusicVolume: (volume: number, fadeMs: number) => Promise<void>;
   setSoundVolume: (
     channel: string,
@@ -902,6 +996,8 @@ export interface StoryPlayer {
    * false（native 直接藏掉跳过按钮，锁定的视频段不可能被跳过）。
    */
   canSkipNode: () => boolean;
+  /** 退出已结束的剧情界面，等待已提交的音效淡停后回收音频。 */
+  closeAfterStory: () => Promise<void>;
   destroy: () => void;
   getAutoPlayState: () => AutoPlayState;
   /** 最近一次 decision 玩家所选的 value（0 = 未做选择/默认分支） */
@@ -922,6 +1018,8 @@ export interface StoryPlayer {
   ) => () => void;
   setAutoPlayMode: (mode: AutoPlayMode) => void;
   setAutoPlaySpeedLevel: (level: number) => void;
+  /** 固定源画布像素为剧情逻辑尺寸，供调试采集使用。 */
+  setCanvasResolutionLocked: (locked: boolean) => void;
   /** 注入/移除 decision 自动决策钩子（调试入口用） */
   setDecisionPolicy: (policy: DecisionPolicy | null) => void;
   /**
@@ -944,6 +1042,5 @@ export interface RuntimeOptions {
   animateRatio?: number;
   firstRead?: boolean;
   onWarning?: (warning: RuntimeWarning) => void;
-  sleep?: (ms: number) => Promise<void>;
   typingIntervalMs?: number;
 }

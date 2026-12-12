@@ -7,6 +7,7 @@ export interface RichChar {
 
 /** PIXI `tagStyles` entries emitted for rich-text runs. */
 export interface RichTagStyle {
+  dropShadow?: false;
   fill?: string;
   fontStyle?: "italic";
   fontWeight?: "bold";
@@ -45,8 +46,8 @@ function scanRichTags(text: string): RichTag[] {
  * panel_decision options, panel_subtitle, sticker_text, timer_sticker_text,
  * spellsticker) serializes `m_RichText` 1, so Unity's rich text renders
  * `<b>`, `<i>` and `<color>` spans instead of showing the tags.
- * `AVGTypeWriterText._GetTextMessageGenerator` (2.7.71 VA 0x183f9fc30) skips
- * every `<…>` without spending a typing step, so tags are zero-width here.
+ * The 2791 string iterators spend a step on each tag, which changes the
+ * iterator position without revealing a character.
  *
  * Web adaptation scope: `<b>`, `<i>` and `<color=#hex>`, which is every tag
  * the story corpus uses (525 `<i>`, 410 `<color=#RRGGBB>`, 1 `<b>`; no
@@ -54,7 +55,10 @@ function scanRichTags(text: string): RichTag[] {
  * pairs with the nearest open tag of its kind, and a tag left unpaired stays
  * literal text. The corpus has no unpaired or crossed tags.
  */
-export function parseRichChars(text: string): RichChar[] {
+export function parseRichChars(
+  text: string,
+  onIteratorStep?: (visibleCount: number) => void,
+): RichChar[] {
   const tags = scanRichTags(text);
 
   // Pair closers with the nearest open tag of the same kind.
@@ -79,7 +83,13 @@ export function parseRichChars(text: string): RichChar[] {
     const color = active.findLast((tag) => tag.kind === "color")?.value ?? null;
     const bold = active.some((tag) => tag.kind === "b");
     const italic = active.some((tag) => tag.kind === "i");
-    for (const char of segment) chars.push({ bold, char, color, italic });
+    for (const char of segment) {
+      // The 2791 sticker iterators step through UTF-16 code units. Keep
+      // the surrogate pair together in Pixi and count its first step.
+      if (char.length === 2) onIteratorStep?.(chars.length);
+      chars.push({ bold, char, color, italic });
+      onIteratorStep?.(chars.length);
+    }
   };
 
   let cursor = 0;
@@ -87,6 +97,7 @@ export function parseRichChars(text: string): RichChar[] {
     if (!paired.has(tag)) continue;
     pushText(text.slice(cursor, tag.start));
     cursor = tag.end;
+    onIteratorStep?.(chars.length);
     if (!tag.close) {
       active.push(tag);
       continue;
@@ -104,6 +115,7 @@ export function colorTagName(color: string): string {
 
 const BOLD_TAG = "_b";
 const ITALIC_TAG = "_i";
+export const HIDDEN_TEXT_COLOR = "#00000000";
 
 function runTags({ bold, color, italic }: RichChar): string[] {
   const tags: string[] = [];
@@ -116,16 +128,21 @@ function runTags({ bold, color, italic }: RichChar): string[] {
 /**
  * Serializes chars as PIXI tagged text: each run of identical style is wrapped
  * in nested `_b` / `_i` / color tags (PIXI merges nested tag styles), so the
- * output of any prefix is balanced, like the closers native appends while
- * typing.
+ * output of any prefix is balanced. A reveal can keep the suffix in the
+ * layout with a transparent fill while preserving its font styles.
  */
-export function richCharsToTaggedText(chars: RichChar[]): string {
+export function richCharsToTaggedText(
+  chars: readonly RichChar[],
+  visibleCount = chars.length,
+): string {
   const parts: string[] = [];
   let runKey: string | null = null;
   let runClosers = "";
 
-  for (const char of chars) {
-    const tags = runTags(char);
+  for (const [index, char] of chars.entries()) {
+    const tags = runTags(
+      index < visibleCount ? char : { ...char, color: HIDDEN_TEXT_COLOR },
+    );
     const key = tags.join(" ");
     if (key !== runKey) {
       parts.push(runClosers);
@@ -144,7 +161,7 @@ export function richCharsToTaggedText(chars: RichChar[]): string {
 }
 
 /** The `tagStyles` needed by `richCharsToTaggedText(chars)`; empty if none. */
-export function buildTagStyles(chars: RichChar[]): RichTagStyles {
+export function buildTagStyles(chars: readonly RichChar[]): RichTagStyles {
   const styles: RichTagStyles = {};
   for (const { bold, color, italic } of chars) {
     if (bold) styles[BOLD_TAG] = { fontWeight: "bold" };
@@ -152,4 +169,17 @@ export function buildTagStyles(chars: RichChar[]): RichTagStyles {
     if (color !== null) styles[colorTagName(color)] = { fill: color };
   }
   return styles;
+}
+
+export function buildTypewriterTagStyles(
+  chars: readonly RichChar[],
+): RichTagStyles {
+  return {
+    ...buildTagStyles(chars),
+    // Pixi's tagged text shadow pass ignores transparent fill.
+    [colorTagName(HIDDEN_TEXT_COLOR)]: {
+      dropShadow: false,
+      fill: HIDDEN_TEXT_COLOR,
+    },
+  };
 }

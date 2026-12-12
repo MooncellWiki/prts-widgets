@@ -1,10 +1,13 @@
-import { resolveAssetUrl, resolveStoryVideoByKey } from "./engine/asset";
+import {
+  getStoryVideoSource,
+  resolveAssetUrl,
+  resolveStoryVideoByKey,
+} from "./engine/asset";
 import { parseStory } from "./engine/parser";
 
 import type {
   ParsedLine,
   StoryCharacterEntry,
-  StoryCommandArgs,
   StoryLinkNode,
   StoryMetadata,
 } from "./engine/types";
@@ -17,16 +20,18 @@ export interface Context {
   scriptText?: string;
   storyMetadata?: StoryMetadata;
   audioVariables?: Record<string, unknown>;
+  storyVariables?: Readonly<Record<string, unknown>>;
   charMap?: Record<string, string>; // Legacy fallback. New rendering path reads from linkMap(character.json).
   linkMap: Record<string, StoryLinkNode>;
   /**
-   * AVG background key -> sprite pixelsPerUnit, from `avg/background.json`
-   * (same sidecar family as character.json). The native background rect is
+   * AVG background key -> sprite pixelsPerUnit. The native background rect is
    * `texture size / ppu * 100` (Image.SetNativeSize), so the renderer needs
    * the ppu to reproduce it. Absent/empty falls back to texture-size
    * heuristics in the renderer.
    */
   backgroundPpuMap?: Record<string, number>;
+  /** Foreground sprite pixelsPerUnit from `avg/metadata.json`. */
+  imagePpuMap?: Record<string, number>;
   /**
    * Resolved `video(res=...)` URLs the CDN definitively reported missing; see
    * `findMissingVideoUrls`. Absent/empty means every video is attempted.
@@ -195,40 +200,39 @@ export function normalizeCharacterMap(
   return output;
 }
 
-const cachedStoryAudioVariables: Record<string, unknown> = {};
-
-function mergeStoryVariables(raw: unknown): void {
-  const root = asObject(raw);
-  if (!root) return;
-
-  for (const [key, value] of Object.entries(root))
-    cachedStoryAudioVariables[key.toLowerCase()] = value;
+function variableMaps(storyVariables: Record<string, unknown>) {
+  return {
+    storyVariables,
+    audioVariables: Object.fromEntries(
+      Object.entries(storyVariables).map(([key, value]) => [
+        key.toLowerCase(),
+        value,
+      ]),
+    ),
+  };
 }
 
-let loadingStoryVariables: Promise<void> | null = null;
-let storyVariablesLoaded = false;
-
-async function ensureStoryVariables(): Promise<Record<string, unknown>> {
-  if (!storyVariablesLoaded) {
-    if (!loadingStoryVariables) {
-      loadingStoryVariables = (async () => {
-        try {
-          const response = await fetch(storyUrl("story_variables.json"));
-          if (!response.ok) return;
-          mergeStoryVariables(await response.json());
-          storyVariablesLoaded = true;
-        } catch {
-          // Keep runtime resilient: script loading still works without variables.
-        } finally {
-          loadingStoryVariables = null;
-        }
-      })();
-    }
-
-    await loadingStoryVariables;
+async function fetchOptionalJsonObject(
+  url: string,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const response = await fetch(url);
+    return response.ok ? asObject(await response.json()) : null;
+  } catch {
+    return null;
   }
+}
 
-  return { ...cachedStoryAudioVariables };
+let legacyStoryVariables: Promise<Record<string, unknown> | null> | undefined;
+
+async function fetchLegacyStoryVariables(): Promise<Record<string, unknown>> {
+  const pending = (legacyStoryVariables ??= fetchOptionalJsonObject(
+    storyUrl("story_variables.json"),
+  ));
+  const variables = await pending;
+  if (!variables && legacyStoryVariables === pending)
+    legacyStoryVariables = undefined;
+  return { ...variables };
 }
 
 /**
@@ -251,14 +255,12 @@ async function fetchStoryCharacterMap(): Promise<
 }
 
 /**
- * Validates `avg/background.json` into key -> pixelsPerUnit. Keys are folded
+ * Validates an AVG sprite sidecar into key -> pixelsPerUnit. Keys are folded
  * lowercase (the pipeline emits the lowercase bundle container names, but the
  * fold keeps hand-edited or future variants honest); non-finite or
  * non-positive values are dropped.
  */
-export function normalizeBackgroundPpuMap(
-  raw: unknown,
-): Record<string, number> {
+export function normalizeSpritePpuMap(raw: unknown): Record<string, number> {
   const root = asObject(raw);
   if (!root) return {};
 
@@ -271,27 +273,29 @@ export function normalizeBackgroundPpuMap(
   return output;
 }
 
-async function fetchBackgroundPpuMap(): Promise<Record<string, number>> {
-  try {
-    const response = await fetch(assetUrl("avg/background.json"));
-    if (!response.ok) return {};
-    return normalizeBackgroundPpuMap(await response.json());
-  } catch {
-    // Missing sidecar is not fatal: the renderer falls back to texture-size
-    // heuristics for the background rect.
-    return {};
+async function fetchStoryAssetMetadata() {
+  const metadata = await fetchOptionalJsonObject(assetUrl("avg/metadata.json"));
+  const variables = asObject(metadata?.storyVariables);
+  const background = asObject(metadata?.backgroundPpuMap);
+  const images = asObject(metadata?.imagePpuMap);
+  if (variables && background && images) {
+    return {
+      ...variableMaps(variables),
+      backgroundPpuMap: normalizeSpritePpuMap(background),
+      imagePpuMap: normalizeSpritePpuMap(images),
+    };
   }
-}
 
-/** Same exact-key, string-coercing read as the runtime `video` executor. */
-function videoArg(args: StoryCommandArgs, key: "res" | "url"): string {
-  const value = Object.prototype.hasOwnProperty.call(args, key)
-    ? args[key]
-    : undefined;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean")
-    return String(value);
-  return "";
+  // Older Torappu deployments expose the variables and background PPU separately.
+  const [legacyVariables, legacyBackground] = await Promise.all([
+    fetchLegacyStoryVariables(),
+    fetchOptionalJsonObject(assetUrl("avg/background.json")),
+  ]);
+  return {
+    ...variableMaps(legacyVariables),
+    backgroundPpuMap: normalizeSpritePpuMap(legacyBackground),
+    imagePpuMap: {},
+  };
 }
 
 async function videoExists(url: string): Promise<boolean> {
@@ -305,12 +309,11 @@ async function videoExists(url: string): Promise<boolean> {
 
 /**
  * Native port: `AVGVideoPanel._PlayVideo` gates only the `res` branch on
- * `VideoManager.CheckVideoExist` (2.7.81 VA 0x183C810F0), i.e.
+ * `VideoManager.CheckVideoExist` (2791 @ 0x183E60170), i.e.
  * `RawResManager.CheckExist(TreatVideoPath(res))` where `TreatVideoPath`
  * swaps `.mp4` for `.usm`. Native answers synchronously from the local raw-res
- * manifest; the web has none, so each `res` the command loop can reach is
- * HEAD-probed once while the context loads (the CDN serves the mp4 transcode,
- * hence the unswapped URL) and the runtime only does a set lookup.
+ * manifest. The Web HEAD-probes each `res` once while the context loads
+ * (the CDN serves the mp4 transcode) and VideoPanel does a set lookup.
  *
  * Only a definitive 404/410 counts as missing. A probe that cannot decide
  * (network/CORS failure, any other status) leaves the URL to the `<video>`
@@ -326,8 +329,9 @@ export async function findMissingVideoUrls(
   const urls = new Set<string>();
   for (const line of lines) {
     if (line.kind !== "command" || line.command !== "video") continue;
-    if (videoArg(line.args, "url")) continue;
-    const resolved = resolveStoryVideoByKey(videoArg(line.args, "res"));
+    const source = getStoryVideoSource(line.args);
+    if (source?.kind !== "res") continue;
+    const resolved = resolveStoryVideoByKey(source.key);
     if (resolved) urls.add(resolved);
   }
 
@@ -341,21 +345,18 @@ export async function loadContextByScript(
   scriptText: string,
 ): Promise<Context> {
   const { lines, metadata } = parseStory(scriptText);
-  const [audioVariables, linkMap, backgroundPpuMap, missingVideoUrls] =
-    await Promise.all([
-      ensureStoryVariables(),
-      fetchStoryCharacterMap(),
-      fetchBackgroundPpuMap(),
-      findMissingVideoUrls(lines, metadata),
-    ]);
+  const [assetMetadata, linkMap, missingVideoUrls] = await Promise.all([
+    fetchStoryAssetMetadata(),
+    fetchStoryCharacterMap(),
+    findMissingVideoUrls(lines, metadata),
+  ]);
 
   return {
     script: scriptText.replace(/\r\n?/g, "\n").split("\n"),
     scriptText,
     storyMetadata: metadata,
-    audioVariables,
+    ...assetMetadata,
     linkMap,
-    backgroundPpuMap,
     missingVideoUrls,
   };
 }

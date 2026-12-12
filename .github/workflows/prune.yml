@@ -2,6 +2,11 @@ name: Prune unused files
 
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (list obsolete files without deleting)"
+        type: boolean
+        default: true
 
 jobs:
   prune:
@@ -13,8 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Node
-        uses: ./.github/actions/setup-node
+      - name: Setup pnpm and Node.js
+        uses: pnpm/setup@v3
+        with:
+          cache: true
 
       - name: Build Dist
         run: pnpm run build
@@ -28,3 +35,4 @@ jobs:
           ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
           BUCKET: ${{ secrets.OSS_BUCKET }}
           REMOTE_PATH: ${{ secrets.OSS_REMOTE_PATH }}
+          DRY_RUN: ${{ inputs.dry_run }}

@@ -1,15 +1,26 @@
 import { Assets } from "pixi.js";
 
-import { SHOWITEM_PHOTO_FRAME_URL, STAMP_ASSETS } from "../assets";
+import {
+  DIALOG_FRAME_URL,
+  INTERLUDE_ASSETS,
+  SHOWITEM_PHOTO_FRAME_URL,
+  SLIDE_MASK_TEXTURE_URL,
+  STAMP_ASSETS,
+} from "../assets";
 
 import {
+  cutinPortraitResourceKey,
+  nativeBundleKey,
   resolveAssetUrl,
   resolveStoryAssetByKey,
   resolveStoryAudioByKey,
   resolveStoryCharacterAssetByKey,
   type StoryAssetFamily,
 } from "./asset";
-import { resolveCharacterSelection } from "./characterRef";
+import { resolveAvgDisplayStyle } from "./avgDisplay";
+import { describeCharacterPortrait } from "./characterPortrait";
+import { resolveCharacterRef, resolveNativeCharacterRef } from "./characterRef";
+import { boxedParamString, toString, tryConvertToInt32 } from "./commandParams";
 import {
   ANIMTEXT_MAIN_FONT,
   DIALOG_FONT,
@@ -18,7 +29,6 @@ import {
   type FontSpec,
 } from "./font";
 import { parseScript } from "./parser";
-import { DIALOG_FRAME_URL } from "./renderer";
 
 import type { Context } from "../context";
 import type { ParsedLine, StoryCharacterFaceAsset } from "./types";
@@ -34,26 +44,13 @@ function argAsString(raw: unknown): string {
   return typeof raw === "string" ? raw.trim() : "";
 }
 
-function resolveGroupedImageSelection(
-  imageGroup: string,
-  cgGroup: string,
-  isBackgroundCommand: boolean,
-): { asBackground: boolean; group: string } | null {
-  if (imageGroup)
-    return { asBackground: isBackgroundCommand, group: imageGroup };
-  if (cgGroup) return { asBackground: false, group: cgGroup };
-  return null;
-}
-
 function addImageUrl(
   urls: Set<string>,
   rawKey: string,
   family: StoryAssetFamily,
+  useBundlePath = family === "cutin",
 ): void {
-  const key = rawKey.trim();
-  if (!key) return;
-
-  const rawUrl = resolveStoryAssetByKey(key, family);
+  const rawUrl = resolveStoryAssetByKey(rawKey, family, useBundlePath);
   if (!rawUrl) return;
   urls.add(resolveAssetUrl(rawUrl));
 }
@@ -97,7 +94,11 @@ function addCharacterUrl(urls: Set<string>, rawKey: string): string | null {
  * batch substitutes for native asset-reference collection and loading.
  *
  */
-function addScriptImageUrls(urls: Set<string>, lines: ParsedLine[]): void {
+function addScriptImageUrls(
+  urls: Set<string>,
+  lines: ParsedLine[],
+  preload: boolean,
+): void {
   for (const line of lines) {
     if (line.kind !== "command") continue;
 
@@ -106,56 +107,57 @@ function addScriptImageUrls(urls: Set<string>, lines: ParsedLine[]): void {
       addImageUrl(urls, image, "background");
       continue;
     }
+    if (line.command === "charactercutin") {
+      // AVGCharacterCutinPanel.InternalResRefCollector (2791 @ 0x1841B53A0).
+      addImageUrl(
+        urls,
+        boxedParamString(line.args.background),
+        "background",
+        true,
+      );
+      continue;
+    }
     if (line.command === "avgdisplay") {
-      const rawStyle = argAsString(line.args.style);
-      const styleMap: Record<string, string> = { 5: "bg", 7: "character" };
-      const style = styleMap[rawStyle] ?? rawStyle;
+      // Unquoted `style=5` parses to a number; resolve it like the runtime.
+      const style = resolveAvgDisplayStyle(String(line.args.style ?? ""));
       const name = argAsString(line.args.name);
-      if (style === "bg") addImageUrl(urls, name, "background");
+      if (style === "bg")
+        addImageUrl(urls, toString(line.args.name), "background");
       else if (style === "character") addCharacterUrl(urls, name);
       continue;
     }
-    if (
-      line.command === "image" ||
-      line.command === "showitem" ||
-      line.command === "cgitem" ||
-      line.command === "blocker"
-    ) {
+    if (line.command === "cgitem" && line.args.style === "blocker") continue;
+    if (line.command === "showitem" || line.command === "cgitem") {
+      addImageUrl(urls, toString(line.args.image), "image");
+      continue;
+    }
+    if (line.command === "image" || line.command === "blocker") {
       addImageUrl(urls, image, "image");
       continue;
     }
     if (line.command === "interlude") {
-      const type = argAsString(line.args.type);
-      const numericType =
-        typeof line.args.type === "number" ? line.args.type : Number(type);
-      const name = argAsString(line.args.name);
-      if (type === "bg" || numericType === 2)
-        addImageUrl(urls, name, "background");
-      else if (type === "uichar" || numericType === 1)
-        addImageUrl(urls, name, "cutin");
+      // GatherResRefs (2791 @ 0x1841B53A0) converts the boxed value to Int32.
+      // Only the Web preload also warms the aliases recognized by _GenCutinType.
+      const numericType = tryConvertToInt32(line.args.type);
+      const name = boxedParamString(line.args.name);
+      if (numericType === 2 || (preload && line.args.type === "bg"))
+        addImageUrl(urls, name, "background", true);
+      else if (numericType === 1 || (preload && line.args.type === "uichar"))
+        addImageUrl(urls, cutinPortraitResourceKey(name), "cutin");
       continue;
     }
 
     if (
       line.command === "gridbg" ||
       line.command === "verticalbg" ||
-      line.command === "largebg" ||
-      line.command === "largeimg"
+      line.command === "largebg"
     ) {
-      const imageGroup = argAsString(line.args.imagegroup);
-      const cgGroup = argAsString(line.args.cggroup);
-      const groupSelection = resolveGroupedImageSelection(
-        imageGroup,
-        cgGroup,
-        line.command.endsWith("bg"),
-      );
-      if (!groupSelection) continue;
-      for (const key of groupSelection.group.split("/"))
-        addImageUrl(
-          urls,
-          key,
-          groupSelection.asBackground ? "background" : "image",
-        );
+      // LargeBackgroundPanel.GatherResRefs (2791 @ 0x1841D7A40) collects
+      // both groups even though playback selects imagegroup first.
+      for (const key of toString(line.args.imagegroup).split("/"))
+        addImageUrl(urls, key, "background");
+      for (const key of toString(line.args.cggroup).split("/"))
+        addImageUrl(urls, key, "image");
     }
   }
 }
@@ -178,9 +180,10 @@ function addScriptAudioUrls(
 
     if (line.command !== "playmusic" && line.command !== "playsound") continue;
 
-    addAudioUrl(urls, context, argAsString(line.args.key));
+    // Match the executor's GetString conversion so every requested clip is warm.
+    addAudioUrl(urls, context, boxedParamString(line.args.key));
     if (line.command === "playmusic")
-      addAudioUrl(urls, context, argAsString(line.args.intro));
+      addAudioUrl(urls, context, boxedParamString(line.args.intro));
   }
 }
 
@@ -188,6 +191,7 @@ function addCharacterUrls(
   urls: Set<string>,
   context: Context,
   lines: ParsedLine[],
+  preload: boolean,
 ): StoryCharacterFaceAsset[] {
   const faceAssets = new Map<string, StoryCharacterFaceAsset>();
   const addFaceGroup = (
@@ -226,53 +230,55 @@ function addCharacterUrls(
     if (line.kind !== "command") continue;
 
     const refs: string[] = [];
-    if (line.command === "charslot") refs.push(argAsString(line.args.name));
-    else if (line.command === "character")
+    if (line.command === "charactercutin")
+      refs.push(boxedParamString(line.args.name));
+    else if (line.command === "charslot") {
+      // CharacterslotPanel resolves the untrimmed value when playback starts.
+      refs.push(toString(line.args.name));
+    } else if (line.command === "character")
       refs.push(argAsString(line.args.name), argAsString(line.args.name2));
     else if (
       line.command === "interlude" &&
-      (line.args.type === 3 || argAsString(line.args.type) === "char")
+      (tryConvertToInt32(line.args.type) === 3 ||
+        (preload && line.args.type === "char"))
     )
-      refs.push(argAsString(line.args.name));
+      refs.push(boxedParamString(line.args.name));
     else continue;
 
     for (const nameRef of refs) {
       if (!nameRef) continue;
 
-      const resolved = resolveCharacterSelection(context.linkMap, nameRef);
-      if (!resolved) continue;
+      const resolve =
+        line.command === "charactercutin" || line.command === "interlude"
+          ? resolveNativeCharacterRef
+          : resolveCharacterRef;
+      const ref = resolve(context.linkMap, nameRef);
+      if (ref.kind !== "found") continue;
+      const resolved = ref.selection;
 
       const link = context.linkMap[resolved.base];
       if (!link) continue;
 
-      const item = link.array.find(
-        (entry) => entry.name === resolved.expression,
-      );
-      if (!item) continue;
+      const portrait = describeCharacterPortrait(link, resolved.expression);
+      if (!portrait) continue;
 
-      if (item.group === -1 && "image" in item && item.image) {
-        const imageUrl = addCharacterUrl(urls, item.image);
-        if (imageUrl) {
+      if (portrait.face) {
+        const faceUrl = addCharacterUrl(urls, portrait.face.image);
+        const bodyUrl = addCharacterUrl(urls, portrait.body);
+        if (faceUrl && bodyUrl)
+          addFaceGroup(link, portrait.face.group, bodyUrl, resolved.expression);
+      } else {
+        const bodyUrl = addCharacterUrl(urls, portrait.body);
+        if (bodyUrl) {
           for (const [groupIndex, group] of link.groups.entries()) {
             if (
               group.mode === "face_overlay" &&
-              resolveCharacterUrl(group.base) === imageUrl
+              resolveCharacterUrl(group.base) === bodyUrl
             )
-              addFaceGroup(link, groupIndex, imageUrl);
+              addFaceGroup(link, groupIndex, bodyUrl);
           }
         }
-        continue;
       }
-
-      if (!("face" in item) || !item.face || item.group < 0) continue;
-
-      const group = link.groups[item.group];
-      if (group?.mode !== "face_overlay") continue;
-
-      const usedFaceUrl = addCharacterUrl(urls, item.face);
-      const baseUrl = addCharacterUrl(urls, group.base);
-      if (!usedFaceUrl || !baseUrl) continue;
-      addFaceGroup(link, item.group, baseUrl, item.name);
     }
   }
 
@@ -286,6 +292,7 @@ function parseContextScript(context: Context): ParsedLine[] {
 function buildContextAssetManifest(
   context: Context,
   lines: ParsedLine[],
+  preload = false,
 ): ContextAssetManifest {
   const urls = new Set<string>();
   if (context.charMap) {
@@ -293,10 +300,10 @@ function buildContextAssetManifest(
       urls.add(resolveAssetUrl(rawUrl));
   }
 
-  const faceAssets = addCharacterUrls(urls, context, lines);
+  const faceAssets = addCharacterUrls(urls, context, lines, preload);
 
   addScriptAudioUrls(urls, context, lines);
-  addScriptImageUrls(urls, lines);
+  addScriptImageUrls(urls, lines, preload);
 
   return { faceAssets, urls: [...urls] };
 }
@@ -315,18 +322,17 @@ function collectPreloadAssetUrls(
   context: Context,
   lines: ParsedLine[],
 ): string[] {
-  const urls = new Set(buildContextAssetManifest(context, lines).urls);
+  const urls = new Set(buildContextAssetManifest(context, lines, true).urls);
 
-  // 固定 UI 资源（对话框上下黑条纹理），随每次 preload 一起预热进 pixi Assets 缓存，
-  // renderer 在 createUi 时再 Assets.load 即可命中缓存。它属于播放器内置资源，
+  // 固定 UI 资源（对话框渐变纹理），随每次 preload 一起预热进 pixi Assets 缓存，
+  // DialogView、cutin 道具和角色入场共用这张缓存纹理。它属于播放器内置资源，
   // 不应出现在面向用户的剧情资源列表中。
   urls.add(DIALOG_FRAME_URL);
 
   // animtext `group_location_stamp` 的 7 张内置贴片同理。native 侧
   // AVGDisplayableExecutor.InternalResRefCollector.GatherResRefs 对 ANIMATE_TEXT
   // 落入空分支、不登记任何资源引用（native LoadAsset 同步，印章当帧出现）；
-  // web 的 Assets.load 异步，首次播放会晚 1-2 帧，故在剧本确实使用 animtext 时
-  // 一并预热，让面板内 Assets.load 命中缓存。属 web 适配，非 native 行为移植。
+  // Web 在剧本用到 animtext 时预热，播放时同步读取缓存，保证印章当帧出现。
   if (usesCommand(lines, "animtext")) {
     for (const url of Object.values(STAMP_ASSETS)) urls.add(url);
   }
@@ -335,6 +341,24 @@ function collectPreloadAssetUrls(
   // Assets.load 走网络，会把第一次 showitem 的淡入整体推迟，故剧本用到
   // showitem 时一并预热。属 web 适配。
   if (usesCommand(lines, "showitem")) urls.add(SHOWITEM_PHOTO_FRAME_URL);
+
+  // AVGBlockerPanel._SetMaterial (2791 @ 0x1841854F0) loads slide_mask
+  // synchronously. Prewarm its bundled texture for the Web wipe filter.
+  if (
+    lines.some(
+      (line) =>
+        line.kind === "command" &&
+        line.command === "blocker" &&
+        (line.args.style === "slider" || line.args.style === "verticalslider"),
+    )
+  )
+    urls.add(SLIDE_MASK_TEXTURE_URL);
+
+  // The native cut-in controller loads its template synchronously. Prewarm
+  // the bundled textures for the same path through Pixi's cache.
+  if (usesCommand(lines, "interlude")) {
+    for (const url of Object.values(INTERLUDE_ASSETS)) urls.add(url);
+  }
 
   return [...urls];
 }
@@ -362,12 +386,20 @@ function showsSamiSpellSticker(lines: ParsedLine[]): boolean {
 }
 
 /**
- * 剧本要用的字体：对话字体恒需要，animtext 与萨米 spellsticker 的字体只在剧本
- * 确实用到时才加载。native 字体随 story.unity 常驻，按需加载属 web 适配。
+ * 剧本要用的字体：对话字体恒需要，其他字体按命令需要预热。
+ * native 字体随 story.unity 常驻，按需加载属 web 适配。
  */
 function collectPreloadFonts(lines: ParsedLine[]): FontSpec[] {
   const fonts = [DIALOG_FONT];
-  if (usesCommand(lines, "animtext")) fonts.push(ANIMTEXT_MAIN_FONT);
+  const hasSquareInterlude = lines.some(
+    (line) =>
+      line.kind === "command" &&
+      line.command === "interlude" &&
+      nativeBundleKey(boxedParamString(line.args.maskid)) ===
+        "group_interclude_square_common",
+  );
+  if (usesCommand(lines, "animtext") || hasSquareInterlude)
+    fonts.push(ANIMTEXT_MAIN_FONT);
   if (showsSamiSpellSticker(lines)) fonts.push(...SAMI_FONTS);
   return fonts;
 }
