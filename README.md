@@ -34,6 +34,7 @@
 - 高级凭证区 [Widget:HighShop/dev](https://prts.wiki/w/Widget:HighShop/dev)
 - 泰拉人名录剧情立绘 [Widget:NpcPortrait/dev](https://prts.wiki/w/Widget:NpcPortrait/dev)
 - 后勤技能一览 [Widget:BaseSkillList/dev](https://prts.wiki/w/Widget:BaseSkillList/dev)
+- 关卡地图 [Widget:StageMap/dev](https://prts.wiki/w/Widget:StageMap/dev)
 
 ## 独立页面
 
