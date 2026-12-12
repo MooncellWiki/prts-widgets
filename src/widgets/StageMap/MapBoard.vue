@@ -12,6 +12,7 @@ import {
 import { gridLabel, type Board, type GridPos, type Vec2 } from "./level";
 import { markOf, terrainOf, tileInfo, type TileMark } from "./tiles";
 
+import type { PreviewMarker } from "./replay";
 import type { RoutePath } from "./routes";
 
 /**
@@ -39,6 +40,8 @@ const props = defineProps<{
   routes: BoardRoute[];
   tokens: BoardToken[];
   mode: ViewMode;
+  /** 不传时只显示静态地图；空数组表示已开启预览，但当前帧没有标记。 */
+  markers?: readonly PreviewMarker[];
 }>();
 
 /** 格子之间留的缝（格） */
@@ -211,13 +214,13 @@ const cells = computed(() => {
 
 const rows = computed(() =>
   Array.from({ length: props.board.height }, (_, row) => ({
-    label: gridLabel({ row, col: 0 }).replace(/\d+$/, ""),
+    label: String(row),
     at: P(-0.62, row + 0.5),
   })),
 );
 const cols = computed(() =>
   Array.from({ length: props.board.width }, (_, col) => ({
-    label: String(col + 1),
+    label: String(col),
     at: P(col + 0.5, -0.42),
   })),
 );
@@ -253,12 +256,33 @@ function routePoint(p: Vec2, fly: boolean, shadow = false) {
 const points = (pts: Vec2[], fly: boolean, shadow = false) =>
   polygon(pts.map((p) => routePoint(p, fly, shadow)));
 
+const markerMarks = computed(() =>
+  (props.markers ?? [])
+    .map((m) => ({
+      marker: m,
+      at: routePoint(m.pos, m.fly),
+      tail:
+        m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
+    }))
+    .sort(
+      (a, b) =>
+        Number(a.marker.active) - Number(b.marker.active) ||
+        b.at.depth - a.at.depth,
+    ),
+);
+
 /** 先画暗的，再画选中的，选中的压在上面 */
 const ordered = computed(() =>
   [...props.routes].sort(
     (a, b) => Number(a.state === "active") - Number(b.state === "active"),
   ),
 );
+
+// 每种明暗只合成一次。把透明度加到单条折线上会让共线路段越来越深。
+const layers = computed(() => [
+  { key: "dim", routes: props.routes.filter((r) => r.state === "dim") },
+  { key: "active", routes: props.routes.filter((r) => r.state === "active") },
+]);
 
 const tokenMarks = computed(() =>
   props.tokens.map((t) => {
@@ -302,7 +326,11 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 
 <template>
   <svg
-    :class="['sm-board', `sm-board--${mode}`]"
+    :class="[
+      'sm-board',
+      `sm-board--${mode}`,
+      { 'sm-board--replay': markers !== undefined },
+    ]"
     :viewBox="viewBox"
     role="img"
     :aria-label="`地图 ${board.width} × ${board.height}`"
@@ -324,7 +352,8 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
       </marker>
     </defs>
 
-    <g class="sm-axis" aria-hidden="true">
+    <!-- 播放时只更新随帧变化的图层，不重复生成整张底图。 -->
+    <g v-memo="[rows, cols]" class="sm-axis" aria-hidden="true">
       <text
         v-for="r in rows"
         :key="r.label"
@@ -347,7 +376,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
       </text>
     </g>
 
-    <g class="sm-tiles">
+    <g v-memo="[cells]" class="sm-tiles">
       <g
         v-for="c in cells"
         :key="c.key"
@@ -392,7 +421,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
       </g>
     </g>
 
-    <g class="sm-tokens">
+    <g v-memo="[tokenMarks]" class="sm-tokens">
       <g
         v-for="(t, i) in tokenMarks"
         :key="i"
@@ -411,54 +440,112 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
       </g>
     </g>
 
-    <g class="sm-routes" aria-hidden="true">
+    <g
+      v-memo="[layers, cells, markers !== undefined]"
+      class="sm-routes"
+      aria-hidden="true"
+    >
       <g
-        v-for="(r, i) in ordered"
-        :key="i"
-        :class="[
-          'sm-route',
-          `sm-route--${r.state}`,
-          `sm-route--${r.path.motion.toLowerCase()}`,
-        ]"
+        v-for="layer in layers"
+        :key="layer.key"
+        :class="`sm-routes--${layer.key}`"
       >
-        <template v-for="(leg, j) in r.path.legs" :key="j">
-          <polyline
-            v-if="persp && leg.kind !== 'teleport'"
-            class="sm-route__shadow"
-            :points="points(leg.points, r.path.motion === 'FLY', true)"
+        <g
+          v-for="(r, i) in layer.routes"
+          :key="i"
+          :class="[
+            'sm-route',
+            `sm-route--${r.state}`,
+            `sm-route--${r.path.motion.toLowerCase()}`,
+          ]"
+        >
+          <template v-for="(leg, j) in r.path.legs" :key="j">
+            <polyline
+              v-if="
+                persp &&
+                leg.kind !== 'teleport' &&
+                (markers === undefined || r.state === 'active')
+              "
+              class="sm-route__shadow"
+              :points="points(leg.points, r.path.motion === 'FLY', true)"
+            />
+            <polyline
+              :class="[
+                'sm-route__line',
+                `sm-route__line--${leg.kind}`,
+                { 'is-unreachable': leg.unreachable },
+              ]"
+              :points="points(leg.points, r.path.motion === 'FLY')"
+              :marker-end="
+                j === r.path.legs.length - 1 ? arrow(r.state) : undefined
+              "
+            />
+            <polyline
+              v-if="
+                r.state === 'active' &&
+                (leg.kind === 'walk' || leg.kind === 'fly')
+              "
+              class="sm-route__flow"
+              :points="points(leg.points, r.path.motion === 'FLY')"
+            />
+          </template>
+          <rect
+            class="sm-route__start"
+            :x="routePoint(r.path.start, r.path.motion === 'FLY').x - 4"
+            :y="routePoint(r.path.start, r.path.motion === 'FLY').y - 4"
+            width="8"
+            height="8"
           />
-          <polyline
-            :class="[
-              'sm-route__line',
-              `sm-route__line--${leg.kind}`,
-              { 'is-unreachable': leg.unreachable },
-            ]"
-            :points="points(leg.points, r.path.motion === 'FLY')"
-            :marker-end="
-              j === r.path.legs.length - 1 ? arrow(r.state) : undefined
-            "
-          />
-          <polyline
-            v-if="
-              r.state === 'active' &&
-              (leg.kind === 'walk' || leg.kind === 'fly')
-            "
-            class="sm-route__flow"
-            :points="points(leg.points, r.path.motion === 'FLY')"
-          />
-        </template>
-        <rect
-          class="sm-route__start"
-          :x="routePoint(r.path.start, r.path.motion === 'FLY').x - 4"
-          :y="routePoint(r.path.start, r.path.motion === 'FLY').y - 4"
-          width="8"
-          height="8"
-        />
+        </g>
       </g>
     </g>
 
-    <!-- 停留点放最上面，提示要能悬停到 -->
-    <g class="sm-stops">
+    <g v-if="markers !== undefined" class="sm-markers" pointer-events="none">
+      <g
+        v-for="{ marker, at, tail } in markerMarks"
+        :key="marker.id"
+        :class="[
+          'sm-marker',
+          `sm-marker--${marker.kind}`,
+          { 'is-dim': !marker.active, 'is-flying': marker.fly },
+        ]"
+      >
+        <title>{{ marker.label }}</title>
+        <template v-if="marker.kind === 'enemy'">
+          <circle :cx="at.x" :cy="at.y" r="4.5" />
+          <g
+            v-if="marker.wait"
+            class="sm-wait"
+            :transform="`translate(${at.x} ${at.y}) rotate(-90)`"
+          >
+            <title>
+              {{ marker.label }} · 停驻剩余
+              {{ (marker.wait.remaining / 30).toFixed(2) }} 秒
+            </title>
+            <circle class="sm-wait__track" r="9" />
+            <circle
+              class="sm-wait__arc"
+              r="9"
+              pathLength="100"
+              stroke-dasharray="100 100"
+              :stroke-dashoffset="
+                100 * (1 - marker.wait.remaining / marker.wait.total)
+              "
+            />
+          </g>
+        </template>
+        <template v-else>
+          <polyline v-if="tail" class="sm-marker__tail" :points="tail" />
+          <g :transform="`translate(${at.x} ${at.y})`">
+            <path d="M0,-5.5 5.5,0 0,5.5 -5.5,0 Z" />
+            <circle class="sm-marker__core" r="1.6" />
+          </g>
+        </template>
+      </g>
+    </g>
+
+    <!-- 静态图标注规划停留点，回放时改为各实例的倒计时，不遮挡标记。 -->
+    <g v-if="markers === undefined" v-memo="[ordered, cells]" class="sm-stops">
       <template v-for="(r, i) in ordered" :key="i">
         <g
           v-for="(s, j) in r.state === 'active' ? r.path.stops : []"
@@ -496,6 +583,67 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
   width: 100%;
   height: auto;
   user-select: none;
+}
+
+// 只在预览时改路线本身（含箭头与起点），不覆盖地图主题。
+.sm-board--replay {
+  --sm-route: var(--ak-red-500);
+  --sm-route-dim: var(--sm-route);
+
+  .sm-routes--dim {
+    opacity: 0.38;
+  }
+  .sm-route--dim .sm-route__line {
+    opacity: 1;
+  }
+}
+
+.sm-marker {
+  color: var(--ak-red-500);
+  fill: currentColor;
+  stroke: var(--ak-gray-950);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+
+  &.is-dim {
+    opacity: 0.7;
+  }
+}
+
+.sm-wait {
+  fill: none;
+  pointer-events: stroke;
+}
+
+.sm-wait__track {
+  stroke: var(--ak-gray-950);
+  stroke-width: 4;
+  stroke-opacity: 0.85;
+}
+
+.sm-wait__arc {
+  stroke: var(--ak-red-500);
+  stroke-width: 2.5;
+}
+
+.sm-marker--cursor {
+  color: var(--ak-yellow-500);
+
+  &.is-flying {
+    color: var(--ak-blue-500);
+  }
+}
+
+.sm-marker__tail {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.sm-marker__core {
+  fill: var(--ak-gray-950);
+  stroke: none;
 }
 
 .sm-axis text {

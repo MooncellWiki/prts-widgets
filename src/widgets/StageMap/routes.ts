@@ -2,7 +2,7 @@ import {
   generateNextMap,
   isValid,
   type NextMap,
-  type PathGrid,
+  PathGrid,
 } from "./pathfinding";
 
 import type {
@@ -60,7 +60,7 @@ function roundHalfEven(v: number) {
   const r = Math.round(v);
   return Math.abs(v % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
-const gridOf = (v: Vec2): GridPos => ({
+export const gridOf = (v: Vec2): GridPos => ({
   row: roundHalfEven(v.y),
   col: roundHalfEven(v.x),
 });
@@ -155,6 +155,23 @@ const clampLength = (v: Vec2, max: number): Vec2 => {
   return len > max ? { x: (v.x / len) * max, y: (v.y / len) * max } : v;
 };
 
+/** 静态折线和逐帧预览共用 MoveController 的速度积分；等待时 direction 为零。 */
+export function steerVelocity(
+  v: Vec2,
+  direction: Vec2,
+  { speed, factor, maxForce }: Steering,
+  dt = TICK,
+): Vec2 {
+  const force = clampLength(
+    {
+      x: (direction.x * speed - v.x) * factor,
+      y: (direction.y * speed - v.y) * factor,
+    },
+    maxForce,
+  );
+  return clampLength({ x: v.x + force.x * dt, y: v.y + force.y * dt }, speed);
+}
+
 /** 把逐帧的位置化简成折线：离弦不超过 eps 格的点去掉（Ramer–Douglas–Peucker） */
 function simplify(points: Vec2[], eps = 0.004): Vec2[] {
   if (points.length < 3) return points;
@@ -197,8 +214,9 @@ function simulateSteered(
   targetGrid: GridPos,
   targetPos: Vec2,
   reach: number,
-  { speed, factor, maxForce }: Steering,
+  steering: Steering,
 ): { points: Vec2[]; velocity: Vec2 } | null {
+  const { speed } = steering;
   const trail: Vec2[] = [from];
   let pos = from;
   let v = velocity;
@@ -217,16 +235,10 @@ function simulateSteered(
         : center(next);
     const len = dist(pos, goal);
     if (len < 1e-9) return null;
-    const force = clampLength(
-      {
-        x: (((goal.x - pos.x) / len) * speed - v.x) * factor,
-        y: (((goal.y - pos.y) / len) * speed - v.y) * factor,
-      },
-      maxForce,
-    );
-    v = clampLength(
-      { x: v.x + force.x * TICK, y: v.y + force.y * TICK },
-      speed,
+    v = steerVelocity(
+      v,
+      { x: (goal.x - pos.x) / len, y: (goal.y - pos.y) / len },
+      steering,
     );
     pos = { x: pos.x + v.x * TICK, y: pos.y + v.y * TICK };
     trail.push(pos);
@@ -237,13 +249,23 @@ function simulateSteered(
 /** 同一张地图上各条路线共用 next 表（同 SPFA 按 PathRequest 缓存） */
 export class RoutePlanner {
   private readonly cache = new Map<string, NextMap>();
-  constructor(private readonly grid: PathGrid) {}
+  private calculatorPlanner?: RoutePlanner;
+  constructor(readonly grid: PathGrid) {}
 
-  private nextMap(target: GridPos, mode: MotionMode, diagonal: boolean) {
-    const key = `${target.row},${target.col},${mode},${diagonal}`;
+  /** 静态示意图与计算器分开缓存；同一障碍状态共用寻路表。 */
+  forReplay(): RoutePlanner {
+    if (this.grid.calculator) return this;
+    return (this.calculatorPlanner ??= new RoutePlanner(
+      new PathGrid(this.grid.board, this.grid.obstacles, true),
+    ));
+  }
+
+  /** 共享寻路表，只读使用；逐格访问时保留未经拉直的 next 链。 */
+  nextMap(target: GridPos, mode: MotionMode, diagonal: boolean, raw = false) {
+    const key = `${target.row},${target.col},${mode},${raw ? "raw" : diagonal}`;
     let map = this.cache.get(key);
     if (!map) {
-      map = generateNextMap(this.grid, target, mode, diagonal);
+      map = generateNextMap(this.grid, target, mode, diagonal, raw);
       this.cache.set(key, map);
     }
     return map;

@@ -114,10 +114,10 @@ describe("Board", () => {
     expect(board.contains({ row: 2, col: 0 })).toBe(false);
   });
 
-  it("坐标：行字母从 A 起、列从 1 起", () => {
-    expect(gridLabel({ row: 0, col: 0 })).toBe("A1");
-    expect(gridLabel({ row: 3, col: 10 })).toBe("D11");
-    expect(gridLabel({ row: 26, col: 1 })).toBe("AA2");
+  it("坐标从左下角 (0, 0) 起，先列后行", () => {
+    expect(gridLabel({ row: 0, col: 0 })).toBe("(0, 0)");
+    expect(gridLabel({ row: 3, col: 10 })).toBe("(10, 3)");
+    expect(gridLabel({ row: 26, col: 1 })).toBe("(1, 26)");
   });
 });
 
@@ -1093,7 +1093,7 @@ describe("StageMap", () => {
 
     expect(host.querySelectorAll(".sm-tile")).toHaveLength(77);
     expect(host.querySelector(".sm-token")?.getAttribute("data-tip")).toBe(
-      "D4 · 震撼装置",
+      "(3, 3) · 震撼装置",
     );
     expect(host.querySelectorAll(".sm-route--active")).toHaveLength(1);
     const rows = host.querySelectorAll<HTMLElement>(".sm-row");
