@@ -463,9 +463,20 @@ const hasReedition = computed(
 }
 
 .shop-list {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(10em, 100%), 1fr));
   align-items: center;
+  gap: 0.3em;
+}
+
+.shop-list :deep(.shop-card) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.high-shop:not(.prts-widget-dark) :deep(.shop-card) {
+  background: #fff;
 }
 
 .ladder-badge {

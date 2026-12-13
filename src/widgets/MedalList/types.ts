@@ -36,26 +36,18 @@ export interface MedalGroup {
   customText?: string;
 }
 
-export interface MedalMetaData {
-  medal: {
-    [key: string]: Medal;
-  };
-  medalGroup: {
-    [key: string]: MedalGroup;
-  };
-  category: {
-    [key: string]: {
-      name: string;
-      desc: string;
-      extraDesc?: Array<string>;
-      subCategory?: Array<string>;
-      medalGroup: Array<string>;
-      medal: Array<string>;
-    };
-  };
-  groupDeprecateType: {
-    [key: string]: string;
-  };
+export interface MedalSubCategory {
+  name: string;
+  desc: string;
+  medalGroup: Array<string>;
+  medal: Array<string>;
+}
+
+export interface MedalCategory {
+  name: string;
+  desc: string;
+  extraDesc?: Array<string>;
+  subCategory: Record<string, MedalSubCategory>;
 }
 
 export interface MedalMetaDataCore {
@@ -65,15 +57,35 @@ export interface MedalMetaDataCore {
   medalGroup: {
     [key: string]: MedalGroup;
   };
-  category: {
-    [key: string]: {
-      name: string;
-      desc: string;
-      extraDesc?: Array<string>;
-      subCategory?: Array<string>;
-      medalGroup: Array<string>;
-      medal: Array<string>;
-    };
+  category: Record<string, MedalCategory>;
+}
+
+export interface MedalMetaData extends MedalMetaDataCore {
+  groupDeprecateType: {
+    [key: string]: string;
+  };
+}
+
+/** 兼容生产环境旧版 `光荣之路/data` 与新版 `devdata` 的原始分类结构 */
+export interface RawMedalCategory {
+  name: string;
+  desc: string;
+  extraDesc?: Array<string> | null;
+  subCategory?: Record<string, MedalSubCategory> | Array<unknown> | null;
+  medal?: Array<string>;
+  medalGroup?: Array<string>;
+}
+
+export interface RawMedalMetaData {
+  medal: {
+    [key: string]: Medal;
+  };
+  medalGroup: {
+    [key: string]: MedalGroup;
+  };
+  category: Record<string, RawMedalCategory>;
+  groupDeprecateType: {
+    [key: string]: string;
   };
 }
 
