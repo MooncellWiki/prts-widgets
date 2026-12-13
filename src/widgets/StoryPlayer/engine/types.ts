@@ -986,6 +986,13 @@ export type StoryPlayerEvents = {
   displayedLineChange: number | null;
 };
 
+/** Web 播放偏好。各命令的输出音量系数（0–1），独立于脚本音量。 */
+export interface StoryVolumes {
+  readonly music: number;
+  readonly sound: number;
+  readonly video: number;
+}
+
 export interface StoryPlayer {
   advance: () => Promise<void>;
   /**
@@ -1020,6 +1027,7 @@ export interface StoryPlayer {
   setAutoPlaySpeedLevel: (level: number) => void;
   /** 固定源画布像素为剧情逻辑尺寸，供调试采集使用。 */
   setCanvasResolutionLocked: (locked: boolean) => void;
+  setVolumes: (volumes: StoryVolumes) => void;
   /** 注入/移除 decision 自动决策钩子（调试入口用） */
   setDecisionPolicy: (policy: DecisionPolicy | null) => void;
   /**

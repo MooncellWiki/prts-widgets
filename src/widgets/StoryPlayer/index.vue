@@ -11,13 +11,16 @@ import {
 
 import {
   AkButton,
+  AkDialog,
   AkMessage,
   AkPanel,
   AkProgress,
   AkRadioButton,
   AkRadioGroup,
   AkSelect,
+  AkSlider,
   AkSpinner,
+  AkSwitch,
   type SelectValue,
 } from "@mooncellwiki/prts-design-vue";
 
@@ -38,6 +41,7 @@ import {
   type StoryCharacterFaceAsset,
 } from "./engine/preload";
 import { useStageFullscreen } from "./fullscreen";
+import { useVolumeSettings, volumeLabels } from "./volume";
 
 import type {
   AutoPlayMode,
@@ -121,6 +125,8 @@ let activeLogSeek: { cancel?: () => void } | null = null;
 let logSeekDismissTimer: ReturnType<typeof setTimeout> | null = null;
 
 const showAssetList = ref(false);
+const showVolume = ref(false);
+const { settings: volumeSettings, volumes } = useVolumeSettings();
 const assetUrls = ref<string[]>([]);
 const characterFaceAssets = ref<StoryCharacterFaceAsset[]>([]);
 
@@ -363,7 +369,13 @@ function clearHudTimer(): void {
 
 function scheduleHudHide(): void {
   clearHudTimer();
-  if (!isFullscreen.value || hudHovered || showAssetList.value) return;
+  if (
+    !isFullscreen.value ||
+    hudHovered ||
+    showAssetList.value ||
+    showVolume.value
+  )
+    return;
   hudTimer = setTimeout(() => {
     if (controlsRef.value?.querySelector("select:focus, :focus-visible"))
       return;
@@ -395,7 +407,8 @@ async function revealHud(): Promise<void> {
 }
 
 watch(isFullscreen, (fullscreen) => (fullscreen ? showHud() : hideHud()));
-watch(showAssetList, scheduleHudHide);
+watch([showAssetList, showVolume], scheduleHudHide);
+watch(volumes, (next) => player?.setVolumes(next));
 watch(
   () => props.lockCanvasResolution,
   (locked) => player?.setCanvasResolutionLocked(Boolean(locked)),
@@ -492,6 +505,7 @@ async function initAndPreload(): Promise<StoryPlayer | null> {
         if (unmounted) return;
         if (!player) {
           player = createStoryPlayer(storyContext);
+          player.setVolumes(volumes.value);
           player.setCanvasResolutionLocked(Boolean(props.lockCanvasResolution));
           player.onDisplayedLineChange(
             (lineIndex) => (logAllActiveLineIndex.value = lineIndex),
@@ -825,6 +839,15 @@ defineExpose({
 
           <div class="story-controls-group">
             <AkButton
+              size="sm"
+              variant="ghost"
+              icon="gear"
+              aria-haspopup="dialog"
+              @click="showVolume = true"
+            >
+              音量
+            </AkButton>
+            <AkButton
               ref="logTrigger"
               size="sm"
               variant="ghost"
@@ -878,6 +901,29 @@ defineExpose({
         label="显示播放控制"
         @click="revealHud"
       />
+
+      <AkDialog v-model="showVolume" title="音量设置" size="sm">
+        <div
+          v-for="(label, key) in volumeLabels"
+          :key="key"
+          class="story-volume-row"
+        >
+          <AkSwitch v-model="volumeSettings[key].enabled" size="sm">
+            {{ label }}
+          </AkSwitch>
+          <AkSlider
+            v-model="volumeSettings[key].volume"
+            :label="`${label}音量`"
+            :format-value="(value) => `${value}%`"
+            :disabled="!volumeSettings[key].enabled"
+          />
+          <span aria-hidden="true">{{
+            volumeSettings[key].enabled
+              ? `${volumeSettings[key].volume}%`
+              : "静音"
+          }}</span>
+        </div>
+      </AkDialog>
 
       <AssetListModal
         v-model:show="showAssetList"
@@ -1052,6 +1098,23 @@ defineExpose({
 .story-speed {
   width: auto;
   min-width: 4.5rem;
+}
+
+.story-volume-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 3em;
+  gap: var(--ak-space-3);
+  align-items: center;
+  padding-block: var(--ak-space-2);
+  font-size: var(--ak-fs-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.story-volume-row .ak-slider {
+  min-width: 0;
+  margin: 0;
 }
 
 @media (max-width: 38rem) {

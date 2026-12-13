@@ -116,6 +116,60 @@ describe("playmusic scheduling", () => {
     return settleLoad();
   }
 
+  it("mixes the same clip by command, including changes during play and script fades", async () => {
+    const audio = new HtmlStoryAudio(context);
+    const key = "Sound_Beta_2/Music/shared";
+    const clip = preloadSound(key);
+    audio.setVolumes({ music: 0, sound: 0.5 });
+    void audio.playMusic({ key, volume: 0.8, crossfadeMs: 0, delayMs: 0 });
+    await flush();
+    expect(clip.volume).toBe(0);
+    const { instance: music } = await settlePlayback(clip);
+    void audio.playSound({
+      key,
+      channel: "a",
+      loop: true,
+      volume: 0.6,
+      delayMs: 0,
+    });
+    await flush();
+    expect(clip.volume).toBeCloseTo(0.3);
+    audio.setVolumes({ music: 0.5, sound: 0 });
+    const { instance: sound } = await settlePlayback(clip);
+    expect(sound.volume).toBe(0);
+    expect(music.volume).toBeCloseTo(0.4);
+    void audio.setSoundVolume("a", 0.2, 320);
+    await vi.advanceTimersByTimeAsync(160);
+    expect(sound.volume).toBe(0);
+    audio.setVolumes({ music: 1, sound: 0.5 });
+    expect(sound.volume).toBeCloseTo(0.2);
+    expect(music.volume).toBe(0.8);
+    await vi.advanceTimersByTimeAsync(161);
+    expect(sound.volume).toBeCloseTo(0.1);
+    expect(clip.playCalls).toBe(2);
+    audio.destroy();
+  });
+
+  it("applies user volume to retiring and delayed music without changing either fade", async () => {
+    const audio = new HtmlStoryAudio(context);
+    const first = await startTrack(audio, "a");
+    const nextClip = queueNextTrack(audio);
+    await vi.advanceTimersByTimeAsync(160);
+    audio.setVolumes({ music: 0, sound: 1 });
+    expect(first.volume).toBe(0);
+    await vi.advanceTimersByTimeAsync(80);
+    audio.setVolumes({ music: 0.5, sound: 1 });
+    expect(first.volume).toBeCloseTo(0.125);
+    await vi.advanceTimersByTimeAsync(720);
+    const { instance: next } = await settlePlayback(nextClip);
+    expect(first.stopped).toBe(1);
+    await vi.advanceTimersByTimeAsync(160);
+    expect(next.volume).toBeCloseTo(0.25);
+    await vi.advanceTimersByTimeAsync(161);
+    expect(next.volume).toBe(0.5);
+    audio.destroy();
+  });
+
   it("fades out now, then starts the new track after delay + crossfade", async () => {
     const audio = new HtmlStoryAudio(context);
     const first = await startTrack(audio, "a");

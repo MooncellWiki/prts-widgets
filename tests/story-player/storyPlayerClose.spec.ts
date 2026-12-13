@@ -108,6 +108,75 @@ describe("StoryPlayer.closeAfterStory", () => {
   });
 });
 
+describe("StoryPlayer volume controls", () => {
+  it("saves independent switches and levels and reapplies them before autoplay", async () => {
+    const script = [
+      '[playmusic(key="bgm",volume=0.8)]',
+      '[playsound(key="steps",volume=0.6)]',
+      '[name="A"]ok',
+    ].join("\n");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const video = vi.spyOn(FakeRenderer.prototype, "setVideoVolume");
+    const mount = async () => {
+      const bgm = preloadSound("bgm");
+      const steps = preloadSound("steps");
+      const app = createApp(StoryPlayerWidget, { script, autoStart: true });
+      app.mount(host);
+      await vi.advanceTimersByTimeAsync(0);
+      const { instance: music } = await settlePlayback(bgm);
+      const { instance: sound } = await settlePlayback(steps);
+      return { app, music, sound };
+    };
+    const setSlider = (label: string, value: number) => {
+      const input = host.querySelector<HTMLInputElement>(
+        `input[aria-label="${label}音量"]`,
+      )!;
+      input.value = String(value);
+      input.dispatchEvent(new Event("input"));
+    };
+    const openVolume = async () => {
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent.includes("音量"))!
+        .click();
+      await nextTick();
+      return host.querySelector<HTMLInputElement>(
+        'dialog[open] input[role="switch"]',
+      )!;
+    };
+    let current = await mount();
+    try {
+      const musicSwitch = await openVolume();
+      setSlider("背景音乐", 50);
+      setSlider("剧情音效", 25);
+      setSlider("视频原声", 60);
+      await nextTick();
+      expect(current.music.volume).toBeCloseTo(0.4);
+      expect(current.sound.volume).toBeCloseTo(0.15);
+      expect(video).toHaveBeenLastCalledWith(0.6);
+      musicSwitch.click();
+      await nextTick();
+      expect(current.music.volume).toBe(0);
+      expect(current.sound.volume).toBeCloseTo(0.15);
+      current.app.unmount();
+      current = await mount();
+      expect(current.music.volume).toBe(0);
+      expect(current.sound.volume).toBeCloseTo(0.15);
+      expect(video).toHaveBeenLastCalledWith(0.6);
+      const restoredSwitch = await openVolume();
+      expect(restoredSwitch.checked).toBe(false);
+      restoredSwitch.click();
+      await nextTick();
+      expect(current.music.volume).toBeCloseTo(0.4);
+    } finally {
+      current.app.unmount();
+      video.mockRestore();
+      host.remove();
+      localStorage.removeItem("prts.storyPlayer.volume");
+    }
+  });
+});
+
 describe("StoryPlayer skip button audio", () => {
   it("returns to the lobby while both sounds fade and release after their original deadlines", async () => {
     const musicClip = preloadSound("bgm");

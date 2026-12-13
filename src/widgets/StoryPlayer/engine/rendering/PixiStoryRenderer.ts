@@ -535,6 +535,10 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.videoPanel.play(url, onEnd);
   }
 
+  setVideoVolume(volume: number): void {
+    this.videoPanel.setVolume(volume);
+  }
+
   setAnimText(input: AnimTextInput, onComplete?: () => void) {
     return this.animTextPanel.show(input, onComplete);
   }

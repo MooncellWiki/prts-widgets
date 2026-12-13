@@ -262,6 +262,7 @@ export class FakeRenderer implements StoryRenderer {
   async mount(): Promise<void> {}
 
   setCanvasResolutionLocked(): void {}
+  setVideoVolume(_volume: number): void {}
   playVideo(url: string, onEnd: () => void): void {
     this.videoCalls.push(url);
     this.videoStopped = false;

@@ -113,6 +113,8 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 
 ## 渲染、资源与网页适配
 
+播放控制栏的音量设置按命令分为背景音乐（`PlayMusic`）、剧情音效（`PlaySound`）和视频原声（`Video`），资源路径不参与分类。开关和音量分别保存在当前站点的 localStorage 中。播放器重建时重新应用设置。音乐与音效在输出到 Pixi 实例时乘以用户音量系数，静音期间仍按脚本执行淡变。视频原声由播放元素的 `volume` 和 `muted` 控制。 [偏好](volume.ts) · [播放器](engine/createStoryPlayer.ts) · [音频](engine/audio.ts) · [视频](engine/rendering/panels/VideoPanel.ts)
+
 | Native 机制                                                                                        | Web 落点                                                                                                                                                                                                                                                                         |
 | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unity `SceneCanvas` / `CgItemCanvas` / `UICanvas`、`AVGCanvasLayerHolder._CalculateNewLayer`       | `LayerGraph` 管 Pixi 容器、相机变换和 `RenderLayer` 排序，`canvasOrderForLayer()` 换算脚本层号。逻辑画布为 1280×720，显示分辨率按宿主和设备像素比调整。 [图层](engine/rendering/core/LayerGraph.ts) · [渲染器](engine/rendering/PixiStoryRenderer.ts)                            |

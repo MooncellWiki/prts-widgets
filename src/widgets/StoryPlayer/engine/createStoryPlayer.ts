@@ -13,6 +13,7 @@ import type {
   RuntimeLogPosition,
   StoryPlayer,
   StoryPlayerEvents,
+  StoryVolumes,
 } from "./types";
 
 // Register the @pixi/sound loader with PIXI's Assets system. This is a
@@ -30,10 +31,16 @@ export function createStoryPlayer(context: Context): StoryPlayer {
   let audio: HtmlStoryAudio | null = null;
   let mounted = false;
   let canvasResolutionLocked = false;
+  let volumes: StoryVolumes = { music: 1, sound: 1, video: 1 };
   // destroy() 后 mount() 会重建 runtime。事件总线挂在闭包上，每个 runtime 只往它转发
   // 一次，监听器的生死就与 runtime 无关：旧 runtime 被丢弃时它那份订阅跟着一起没了，
   // 不需要逐个注销再重挂。
   const events = mitt<StoryPlayerEvents>();
+
+  const applyVolumes = () => {
+    audio?.setVolumes(volumes);
+    renderer?.setVideoVolume(volumes.video);
+  };
 
   const ensureRuntime = () => {
     if (runtime) return runtime;
@@ -44,6 +51,7 @@ export function createStoryPlayer(context: Context): StoryPlayer {
     );
     renderer.setCanvasResolutionLocked(canvasResolutionLocked);
     audio = new HtmlStoryAudio(context, renderer);
+    applyVolumes();
     runtime = new StoryRuntime(context, renderer, audio, {
       onWarning: (warning) =>
         console.warn(
@@ -158,6 +166,11 @@ export function createStoryPlayer(context: Context): StoryPlayer {
     setCanvasResolutionLocked(locked: boolean): void {
       canvasResolutionLocked = locked;
       renderer?.setCanvasResolutionLocked(locked);
+    },
+
+    setVolumes(next: StoryVolumes): void {
+      volumes = next;
+      applyVolumes();
     },
 
     setDecisionPolicy(policy: DecisionPolicy | null): void {
