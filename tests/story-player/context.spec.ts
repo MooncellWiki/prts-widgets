@@ -221,6 +221,19 @@ describe("loadContextByScript", () => {
     expect(context.storyVariables).toEqual({ LegacyMusic: "track" });
     expect(context.audioVariables).toEqual({ legacymusic: "track" });
   });
+
+  it("checks for missing entry movies in video-only stories", async () => {
+    const url = "https://torappu.prts.wiki/assets/video/act15side/iw01.mp4";
+    vi.stubGlobal("fetch", async (input: string) =>
+      input === url ? new Response(null, { status: 404 }) : Response.json({}),
+    );
+
+    const context = await loadContextByScript(
+      '[HEADER(key="x", is_video_only=true)]\n[Video(res="video/act15side/IW01.mp4")]',
+    );
+
+    expect(context.missingVideoUrls).toEqual(new Set([url]));
+  });
 });
 
 describe("findMissingVideoUrls", () => {
@@ -241,7 +254,7 @@ describe("findMissingVideoUrls", () => {
       return { status };
     });
     vi.stubGlobal("fetch", fetchMock);
-    const { lines, metadata } = parseStory([
+    const { lines } = parseStory([
       '[Video(res="video/02.mp4")]',
       '[video(res="video/02.mp4")]',
       '[video(res="video/Gone.mp4")]',
@@ -253,7 +266,7 @@ describe("findMissingVideoUrls", () => {
       '[video(url="", res="video/also-shadowed.mp4")]',
     ]);
 
-    const missing = await findMissingVideoUrls(lines, metadata);
+    const missing = await findMissingVideoUrls(lines);
 
     expect([...missing].sort()).toEqual([
       "https://torappu.prts.wiki/assets/video/gone.mp4",
@@ -269,18 +282,6 @@ describe("findMissingVideoUrls", () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.any(String), {
       method: "HEAD",
     });
-  });
-
-  it("skips VIDEO_ONLY stories, which never run the video command", async () => {
-    const fetchMock = vi.fn(async () => ({ status: 404 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const { lines, metadata } = parseStory([
-      '[HEADER(key="x", is_video_only=true)]',
-      '[Video(res="video/act15side/IW01.mp4")]',
-    ]);
-
-    expect(await findMissingVideoUrls(lines, metadata)).toEqual(new Set());
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 

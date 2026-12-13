@@ -682,14 +682,8 @@ export class StoryRuntime {
     if (this.destroyed) return;
     if (this.state !== "idle") return;
 
-    // The normal AVG command loop is not entered for VIDEO_ONLY stories. Their
-    // media is owned by the separate entry-video flow in the game host.
-    if (this.context.storyMetadata?.isVideoOnly) {
-      this.state = "finished";
-      this.finishLineSeekMissed("finished");
-      return;
-    }
-
+    // Native delegates VIDEO_ONLY to the game host. On the Web the script's
+    // own [Video] command plays the entry movie through AVGVideoPanel.
     this.dialogPanel.onStoryBegin(this.eventPool);
     this.stickerPanel.onStoryBegin(this.eventPool);
     this.subtitlePanel.onStoryBegin(this.eventPool);
