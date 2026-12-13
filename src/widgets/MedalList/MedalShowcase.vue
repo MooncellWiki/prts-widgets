@@ -1,20 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import { useQuery } from "@pinia/colada";
 import {
-  NButton,
-  NCard,
-  NConfigProvider,
-  NEmpty,
-  NGrid,
-  NGridItem,
-  NLayout,
-  NTooltip,
-} from "naive-ui";
+  AkButton,
+  AkCard,
+  AkEmpty,
+  AkScope,
+  AkTooltip,
+} from "@mooncellwiki/prts-design-vue";
+import { useQuery } from "@pinia/colada";
 
-import { getNaiveUILocale } from "@/utils/i18n";
-import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
 import { getImagePath } from "@/utils/utils";
 
 import MedalComponent from "./Medal.vue";
@@ -96,146 +92,141 @@ const generateGroupMedalData = (medalGroupId: string) => {
 
 const spoilerManualUnlocked = ref(!props.spoiler);
 
-const { theme, themeOverrides, isDark } = useTheme({
-  Button: {
-    textColorTextHover: "#d97706",
-    textColorTextFocus: "#d97706",
-    textColorTextPressed: "#b45309",
-    textColorHover: "#d97706",
-    textColorFocus: "#d97706",
-    textColorPressed: "#b45309",
-    borderHover: "1px solid #d97706",
-    borderFocus: "1px solid #d97706",
-    borderPressed: "1px solid #b45309",
-  },
-  Card: { paddingMedium: "1em" },
-});
-const i18nConfig = getNaiveUILocale();
+//prts-design
+const theme = useHostTheme();
 </script>
 
 <template>
-  <NConfigProvider
-    preflight-style-disabled
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-    :locale="i18nConfig.locale"
-    :date-locale="i18nConfig.dateLocale"
-  >
-    <NLayout :class="['max-w-200 antialiased', isDark && 'prts-widget-dark']">
-      <NCard>
-        <template #header>
-          <img
-            :src="getImagePath('图标_光荣之路.svg')"
-            :class="`${theme ? 'brightness-100' : 'brightness-0'} transition-all`"
-            width="25"
-            class="mr-3"
-          />
-          <NTooltip trigger="hover">
-            <template #trigger>
-              <NButton
-                text
-                class="align-middle text-lg decoration-none!"
-                tag="a"
-                href="/w/光荣之路"
-              >
-                光荣之路 <span class="mdi mdi-chevron-right"
-              /></NButton>
-            </template>
-            点击前往【光荣之路】主页面
-          </NTooltip>
-        </template>
-        <template #header-extra>
-          <div v-if="spoiler && spoilerManualUnlocked">
-            <NButton @click="spoilerManualUnlocked = false">
-              <span class="mdi mdi-lock-open-variant" />
-            </NButton>
+  <AkScope class="ak-not-prose" :theme="theme">
+    <AkCard class="medal-showcase max-w-200">
+      <template #header>
+        <div
+          class="flex flex-row items-center justify-between bg-gradient-to-r px-1 py-1.5"
+        >
+          <div class="flex flex-row items-center">
+            <img
+              :src="getImagePath('图标_光荣之路.svg')"
+              class="pog-icon mr-1 transition-all"
+              width="25"
+            />
+            <AkTooltip>
+              <template #trigger>
+                <AkButton
+                  variant="ghost"
+                  size="lg"
+                  class="pog-btn min-h-30px gap-1 p-0 px-2"
+                  href="/w/光荣之路"
+                >
+                  光荣之路
+                  <span class="mdi mdi-chevron-right mx--1 font-size-1.5rem" />
+                </AkButton>
+              </template>
+              点击前往【光荣之路】主页面
+            </AkTooltip>
           </div>
+          <div v-if="spoiler && spoilerManualUnlocked">
+            <AkButton size="sm" @click="spoilerManualUnlocked = false"
+              ><span class="mdi mdi-lock-open-variant"
+            /></AkButton>
+          </div>
+        </div>
+      </template>
+      <AkEmpty
+        v-if="medalList.length === 0 && medalGroupList.length === 0"
+        title="没有可展示的蚀刻章"
+      >
+        <template #icon>
+          <span
+            class="ak-empty__icon mdi mdi-tooltip-question-outline font-size-3rem"
+          />
         </template>
-        <NGrid
-          v-if="medalList.length === 0 && medalGroupList.length === 0"
-          cols="1"
-          :x-gap="12"
-          :y-gap="8"
-          responsive="screen"
-        >
-          <NGridItem span="1">
-            <NEmpty>
-              <template #default>
-                <div class="text-center">
-                  并没有任何蚀刻章，你是不是忘了配置了？<br />使用 medalgroup 与
-                  medal 来配置要显示的蚀刻章套组与单章<br />使用半角分号（;）分隔
-                  ID
-                </div>
-              </template>
-            </NEmpty>
-          </NGridItem>
-        </NGrid>
-        <NGrid
-          v-else-if="!spoilerManualUnlocked"
-          cols="1"
-          :x-gap="12"
-          :y-gap="8"
-          responsive="screen"
-        >
-          <NGridItem span="1 l:2">
-            <NEmpty class="bg-#424242">
-              <template #icon>
-                <div class="text-center">
-                  <span class="mdi mdi-lock p-0 font-size-2rem color-white" />
-                </div>
-              </template>
-              <template #default>
-                <div class="pt-2 text-center color-white <lg:pt-0">
-                  以下内容需要验证权限后查阅<br /><span
-                    class="mdi mdi-information-variant-circle"
-                  />&nbsp;本活动关联蚀刻章已加密，请自行决定是否查看。
-                </div>
-              </template>
-              <template #extra>
-                <div class="pb-2 text-center color-white">
-                  <NButton
-                    color="white"
-                    text-color="#424242"
-                    @click="spoilerManualUnlocked = true"
-                  >
-                    <span class="mdi mdi-key-variant" />&nbsp;移除加密
-                  </NButton>
-                </div>
-              </template>
-            </NEmpty>
-          </NGridItem>
-        </NGrid>
-        <NGrid v-else cols="1" :x-gap="12" :y-gap="8" responsive="screen">
-          <NGridItem v-for="medalId in medalList" :key="medalId">
-            <MedalComponent
-              v-if="filteredMedalData.medal[medalId]"
-              :medal-data="filteredMedalData.medal[medalId]"
-              :mini-medal-data="filteredMedalData.preMedals[medalId]"
-            />
-          </NGridItem>
-          <NGridItem v-for="medalGroupId in medalGroupList" :key="medalGroupId">
-            <MedalGroupComponent
-              v-if="filteredMedalData.medalGroup[medalGroupId]"
-              :group-data="filteredMedalData.medalGroup[medalGroupId]"
-              :medal-data-list="generateGroupMedalData(medalGroupId)"
-              :deprecate-text="
-                filteredMedalData.medalGroup[medalGroupId].deprecateType
-                  ? medalMetaData.groupDeprecateType[
-                      filteredMedalData.medalGroup[medalGroupId].deprecateType
-                    ]
-                  : ''
-              "
-            />
-          </NGridItem>
-        </NGrid>
-      </NCard>
-    </NLayout>
-  </NConfigProvider>
+        使用 medalgroup 与 medal 来配置要显示的蚀刻章套组与单章<br />使用半角分号（;）分隔
+        ID
+      </AkEmpty>
+      <AkEmpty
+        v-else-if="!spoilerManualUnlocked"
+        title="以下内容需要验证权限后查阅"
+      >
+        <template #icon>
+          <span class="ak-empty__icon mdi mdi-lock font-size-3rem" />
+        </template>
+        <span
+          class="mdi mdi-information-variant-circle"
+        />&nbsp;本活动关联蚀刻章已加密，请自行决定是否查看。
+        <template #extra>
+          <AkButton
+            size="sm"
+            variant="primary"
+            @click="spoilerManualUnlocked = true"
+            ><span class="mdi mdi-key-variant" />&nbsp;移除加密</AkButton
+          >
+        </template>
+      </AkEmpty>
+      <div v-else class="grid cols-1 gap-y-1">
+        <div v-for="medalId in medalList" :key="medalId">
+          <MedalComponent
+            v-if="filteredMedalData.medal[medalId]"
+            :medal-data="filteredMedalData.medal[medalId]"
+            :mini-medal-data="filteredMedalData.preMedals[medalId]"
+          />
+        </div>
+        <div v-for="medalGroupId in medalGroupList" :key="medalGroupId">
+          <MedalGroupComponent
+            v-if="filteredMedalData.medalGroup[medalGroupId]"
+            :group-data="filteredMedalData.medalGroup[medalGroupId]"
+            :medal-data-list="generateGroupMedalData(medalGroupId)"
+            :deprecate-text="
+              filteredMedalData.medalGroup[medalGroupId].deprecateType
+                ? medalMetaData.groupDeprecateType[
+                    filteredMedalData.medalGroup[medalGroupId].deprecateType
+                  ]
+                : ''
+            "
+          />
+        </div>
+      </div>
+    </AkCard>
+  </AkScope>
 </template>
 
-<style scoped>
-@import "@/styles/dark-mode.scss";
+<style lang="scss" scoped>
 a {
   color: unset;
+}
+
+.pog-icon {
+  filter: brightness(0);
+}
+
+.pog-btn .mdi {
+  opacity: 0.5;
+}
+
+.pog-btn:hover .mdi {
+  opacity: 1;
+}
+
+.medal-showcase :deep(> .ak-card__body) {
+  padding-top: 7px;
+}
+
+@media screen and (max-width: 640px) {
+  .medal-showcase :deep(> .ak-card__body) {
+    padding: 3px;
+  }
+}
+
+html.skin-theme-clientpref-night {
+  .pog-icon {
+    filter: brightness(100);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  html.skin-theme-clientpref-os {
+    .pog-icon {
+      filter: brightness(100);
+    }
+  }
 }
 </style>

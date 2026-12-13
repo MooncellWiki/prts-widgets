@@ -2,20 +2,30 @@
 import { ref } from "vue";
 
 import {
-  NBadge,
-  NCard,
-  NConfigProvider,
-  NEl,
-  NImage,
-  NTag,
-  NTooltip,
-} from "naive-ui";
+  AkCard,
+  AkScope,
+  AkTag,
+  AkTooltip,
+} from "@mooncellwiki/prts-design-vue";
+import { useMediaQuery } from "@vueuse/core";
+import { NBadge, NConfigProvider, NEl, NImage } from "naive-ui";
 
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
+import { getNaiveUILocale } from "@/utils/i18n";
 import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
 import { getImagePath } from "@/utils/utils";
 
 import MiniMedalComponent from "./MiniMedal.vue";
+
+const i18nConfig = getNaiveUILocale();
+const { theme, themeOverrides } = useTheme({
+  Image: { toolbarColor: "#000000B3", toolbarBorderRadius: "0px" },
+});
+
+//prts-design
+const prtstheme = useHostTheme();
+const isMobile = useMediaQuery("(max-width: 640px)"); // 与 PRTS CSS 断点对齐
 
 import type { Medal, MiniMedal } from "./types";
 
@@ -31,9 +41,9 @@ withDefaults(
 );
 
 const rarityGradient: Record<number, string> = {
-  1: "from-[#75655d] to-[#decaa2]",
-  2: "from-[#83898b] to-[#7bb7b7]",
-  3: "from-[#a56e37] to-[#f5c391]",
+  1: "from-[#75655daa] to-[#decaa2aa]",
+  2: "from-[#83898baa] to-[#7bb7b7aa]",
+  3: "from-[#a56e37aa] to-[#edad6daa]",
 };
 
 const rarityStarColor: Record<number, string> = {
@@ -43,205 +53,201 @@ const rarityStarColor: Record<number, string> = {
 };
 
 const rarityImgStyleSet: Record<number, string[]> = {
-  1: ["p-8", "100"],
-  2: ["p-6", "100"],
-  3: ["p-4", "100"],
+  1: ["p-8", "80"],
+  2: ["p-6", "80"],
+  3: ["p-4", "80"],
 };
 
 const isDecrypt = ref(false);
 const showTrimed = ref(false);
-const { theme, themeOverrides } = useTheme({
-  Card: { paddingMedium: "0", borderColor: "#adadad", borderRadius: "0" },
-  Tag: {
-    colorCheckable: "#565656",
-    textColorCheckable: "white",
-    colorPressedCheckable: "#2E33387A",
-    textColorPressedCheckable: "white",
-    colorChecked: "#1976d2",
-    colorCheckedHover: "#52A5F7",
-    colorCheckedPressed: "#707070FF",
-  },
-  Image: { toolbarColor: "#000000B3", toolbarBorderRadius: "5px" },
-});
 </script>
 
 <template>
-  <NConfigProvider
-    preflight-style-disabled
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-  >
-    <NCard hoverable class="h-full">
-      <div class="h-full flex <lg:flex-col">
+  <AkScope class="ak-not-prose" :theme="prtstheme">
+    <AkCard :horizontal="!isMobile" class="shadow-md">
+      <template #cover>
         <div
           :class="[
-            'bg-[#2f2f2f]/86 flex grid-items-center justify-center w-20% min-w-120px',
+            'ak-card__media flex items-start justify-center py-2',
             {
-              'bg-gradient-to-b from-[#485a5c] to-[#1d0942]':
+              'bg-[#2f2f2f]/86': !(showTrimed && medalData.isTrim),
+              'bg-[#2f2f2f]/86 bg-[linear-gradient(-135deg,#b2ebf2a0,#d1c4e9a0,transparent_13%)]':
                 showTrimed && medalData.isTrim,
+              'w-15%!': !isMobile,
+              'aspect-ratio-unset': isMobile,
             },
-            '<lg:w-full <lg:py-2',
           ]"
         >
-          <NImage
-            :width="rarityImgStyleSet[medalData.rarity][1]"
-            :src="`${TORAPPU_ENDPOINT}/assets/medal_icon/${showTrimed && medalData.isTrim ? medalData.trimId : medalData.id}.png`"
-            show-toolbar-tooltip
-            :previewed-img-props="{
-              style: {
-                padding: '20px',
-                background: '#2f2f2fdb',
-                borderRadius: '5px',
-                justifyContent: 'center',
-              },
-            }"
-          />
+          <NConfigProvider
+            preflight-style-disabled
+            :theme="theme"
+            :theme-overrides="themeOverrides"
+            :locale="i18nConfig.locale"
+            :date-locale="i18nConfig.dateLocale"
+          >
+            <NImage
+              :width="rarityImgStyleSet[medalData.rarity][1]"
+              :src="`${TORAPPU_ENDPOINT}/assets/medal_icon/${showTrimed && medalData.isTrim ? medalData.trimId : medalData.id}.png`"
+              show-toolbar-tooltip
+              :previewed-img-props="{
+                style: {
+                  padding: '20px',
+                  background: '#2f2f2fdb',
+                  borderRadius: '5px',
+                  justifyContent: 'center',
+                },
+              }"
+              :img-props="{
+                style: {
+                  flexShrink: '0',
+                },
+              }"
+              class="min-w-0 flex flex-1 justify-center"
+              object-fit="contain"
+            />
+          </NConfigProvider>
         </div>
-        <div class="w-full flex flex-col divide-y!">
-          <div
-            :class="[
-              'flex',
-              'flex-row',
-              'justify-between',
-              'p-1.5! m-0! bg-gradient-to-r',
-              rarityGradient[medalData.rarity],
-              '<lg:p-0! <lg:px-1!',
-            ]"
-          >
-            <h3 class="p-0 mt-0! <lg:pt-1!">
-              <span
-                :class="[
-                  'px-1',
-                  medalData.deprecate && showDeprecateBadge
-                    ? 'color-gray-4 text-shadow-[0_0_5px_#fff,0_0_7px_#fff,0_0_3px_#fff]'
-                    : 'color-white text-shadow-[0_0_5px_#0007,0_0_5px_#0007]',
-                ]"
-                >{{ medalData.name }}</span
-              >
-              <NBadge
-                v-if="medalData.deprecate && showDeprecateBadge"
-                value="绝版"
-              />
-            </h3>
-            <div>
-              <span
-                v-for="i of medalData.rarity"
-                :key="i"
-                :class="[
-                  'text-xl mdi mdi-star mdi-rotate-45 text-shadow-[2px_2px_5px_#0007,2px_2px_3px_#0002]',
-                  rarityStarColor[medalData.rarity],
-                ]"
-              />
-            </div>
+      </template>
+      <template #header>
+        <div
+          :class="[
+            'flex flex-row justify-between',
+            'bg-gradient-to-r color-white px-1 py-1.5',
+            rarityGradient[medalData.rarity],
+            medalData.deprecate && showDeprecateBadge
+              ? 'color-gray-6! text-shadow-[0_0_3px_#fff,0_0_4px_#fff,0_0_3px_#fff] deprecated'
+              : 'color-white text-shadow-[0_0_5px_#0007,0_0_5px_#0007]',
+          ]"
+        >
+          <div class="flex items-center gap-1">
+            <AkTag
+              v-if="medalData.deprecate && showDeprecateBadge"
+              size="sm"
+              variant="danger-solid"
+              class="text-shadow-none"
+              >绝版</AkTag
+            >
+            {{ medalData.name }}
           </div>
-          <div
-            class="flex grow items-center border-0 border-[#e5e7eb] border-solid align-middle p-2.5!"
-          >
+          <div>
             <span
-              class="whitespace-pre-wrap font-italic"
-              v-html="medalData.desc"
+              v-for="i of medalData.rarity"
+              :key="i"
+              :class="[
+                'text-xl mdi mdi-star mdi-rotate-45 text-shadow-[2px_2px_5px_#0007,2px_2px_3px_#0002] ml--1',
+                rarityStarColor[medalData.rarity],
+              ]"
             />
           </div>
+        </div>
+      </template>
+      <div class="px-2 py-1 pb-2">
+        <p
+          class="ak-fs-sm ak-fg-2 whitespace-pre-wrap line-height-relaxed italic my-1!"
+        >
+          {{ medalData.desc }}
+        </p>
+        <div class="ak-fs-xs">
           <div
-            class="pos-relative border-0 border-[#e5e7eb] border-solid align-middle p-1.5!"
+            v-if="!medalData.decrypt"
+            :class="[medalData.method ? '' : 'flex items-center']"
           >
             <div
-              v-if="!medalData.decrypt"
-              :class="[medalData.method ? '' : 'flex items-center']"
+              class="inline-block border border-light border-opacity-25 border-rounded-full border-solid bg-[#4c4c4c] px-2 color-white font-bold"
             >
-              <NTag
-                :color="{
-                  color: '#565656',
-                  textColor: 'white',
-                  borderColor: '#565656',
-                }"
-                >获得方式</NTag
-              ><span
-                v-if="medalData.method"
-                class="pl-1"
-                v-html="medalData.method"
-              ></span>
-              <div v-else class="flex items-center pl-1">
-                <div class="pr-1">获得</div>
-                <MiniMedalComponent
-                  v-for="miniMedal in medalData.preMedalList"
-                  :key="miniMedal.id"
-                  :medal-data="
-                    miniMedalData
-                      ? miniMedalData[miniMedal.id]
-                      : { name: '', picId: '', method: '', isTrim: false }
-                  "
-                />
-              </div>
+              获得方式
             </div>
-            <div v-else>
-              <NTooltip
-                trigger="hover"
-                :style="{ background: isDecrypt ? '#1976d2' : '#262626FF' }"
-                :arrow-style="{
-                  background: isDecrypt ? '#1976d2' : '#262626FF',
-                }"
-              >
-                <template #trigger>
-                  <NTag v-model:checked="isDecrypt" checkable>{{
-                    isDecrypt ? "破译结果" : "获得方式"
-                  }}</NTag>
-                </template>
-                点击{{ isDecrypt ? "加密" : "破译" }}蚀刻章获得方式
-              </NTooltip>
-              <span class="pl-1">{{
-                isDecrypt ? medalData.decrypt : medalData.method
-              }}</span>
+            <span
+              v-if="medalData.method"
+              class="pl-0.25"
+              v-html="medalData.method"
+            ></span>
+            <div v-else class="flex items-center pl-1">
+              <div class="pr-1">获得</div>
+              <MiniMedalComponent
+                v-for="miniMedal in medalData.preMedalList"
+                :key="miniMedal.id"
+                :medal-data="
+                  miniMedalData
+                    ? miniMedalData[miniMedal.id]
+                    : { name: '', picId: '', method: '', isTrim: false }
+                "
+              />
             </div>
-            <div v-if="medalData.isTrim" class="mt-0.5">
-              <NTooltip
-                trigger="hover"
-                :style="{ background: '#262626FF' }"
-                :arrow-style="{ background: '#262626FF' }"
-              >
-                <template #trigger>
-                  <NTag
-                    v-model:checked="showTrimed"
-                    checkable
-                    class="border-[#565656] from-[#b2ebf2] to-[#d1c4e9] bg-gradient-to-b font-bold color-[#2f2f2f]!"
-                    >镀层方式</NTag
-                  >
-                </template>
-                点击切换显示{{ showTrimed ? "未镀层" : "镀层" }}章
-              </NTooltip>
-              <span class="pl-1" v-html="medalData.trimMethod"></span>
-            </div>
-            <div
-              v-if="medalData.reward"
-              class="pos-absolute right-1 top-50% flex transform-translate-y--50% items-center <lg:pos-unset <lg:transform-unset"
-            >
-              <NTag
-                :color="{
-                  color: '#ff7f27',
-                  textColor: 'white',
-                  borderColor: '#ff7f27',
-                }"
-                >随章奖励</NTag
-              >
-              <div v-for="reward in medalData.reward" :key="reward[0]">
-                <NBadge
-                  :value="reward[1]"
-                  color="#2f2f2f"
-                  :offset="['-1em', '3em']"
-                  :show="!(reward[1] === '0' || reward[1] === '')"
+          </div>
+          <div v-else class="pb-1">
+            <AkTooltip>
+              <template #trigger>
+                <div
+                  :class="[
+                    'inline-block border border-light border-opacity-25 border-rounded-full border-solid color-white font-bold px-2 transition-duration-100',
+                    {
+                      'bg-[#4c4c4c] hover:bg-[#777] cursor-pointer': !isDecrypt,
+                      'bg-[#1976d2] hover:bg-[#1976d2]/60 cursor-pointer':
+                        isDecrypt,
+                    },
+                  ]"
+                  @click="isDecrypt = !isDecrypt"
                 >
-                  <NEl tag="a" :href="`/w/${reward[2]}`">
-                    <img
-                      :src="getImagePath(reward[0])"
-                      class="inline w-3.5em"
-                    />
-                  </NEl>
-                </NBadge>
-              </div>
+                  {{ isDecrypt ? "破译结果" : "获得方式" }}
+                </div>
+              </template>
+              点击<b>{{ isDecrypt ? "加密" : "破译" }}</b
+              >蚀刻章获得方式
+            </AkTooltip>
+            <span
+              v-if="!isDecrypt"
+              class="pl-0.25"
+              v-html="medalData.method"
+            ></span>
+            <span
+              v-if="!!medalData.decrypt && isDecrypt"
+              class="pl-0.25"
+              v-html="medalData.decrypt"
+            ></span>
+          </div>
+          <div v-if="medalData.isTrim">
+            <AkTooltip>
+              <template #trigger>
+                <div
+                  class="inline-block cursor-pointer border border-white border-rounded-full border-solid from-[#b2ebf2] to-[#d1c4e9] bg-gradient-to-b px-2 color-black font-bold"
+                  @click="showTrimed = !showTrimed"
+                >
+                  镀层方式
+                </div>
+              </template>
+              点击切换显示<b>{{ showTrimed ? "未镀层" : "镀层" }}</b
+              >章
+            </AkTooltip>
+            <span class="pl-0.25" v-html="medalData.trimMethod"></span>
+          </div>
+          <div v-if="medalData.reward" class="flex items-start">
+            <div
+              class="inline-block border border-light border-opacity-25 border-rounded-full border-solid bg-#ff7f27 px-2 color-white font-bold"
+            >
+              随章奖励
+            </div>
+            <div v-for="reward in medalData.reward" :key="reward[0]">
+              <NBadge
+                :value="reward[1]"
+                color="#2f2f2f"
+                :offset="['-1em', '3em']"
+                :show="!(reward[1] === '0' || reward[1] === '')"
+              >
+                <NEl tag="a" :href="`/w/${reward[2]}`">
+                  <img :src="getImagePath(reward[0])" class="inline w-3.5em" />
+                </NEl>
+              </NBadge>
             </div>
           </div>
         </div>
       </div>
-    </NCard>
-  </NConfigProvider>
+    </AkCard>
+  </AkScope>
 </template>
+
+<style scoped>
+:deep(.ak-card__body) {
+  padding: 0;
+}
+</style>

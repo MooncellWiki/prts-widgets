@@ -48,9 +48,14 @@ export interface MedalMetaData {
       name: string;
       desc: string;
       extraDesc?: Array<string>;
-      subCategory?: Array<string>;
-      medalGroup: Array<string>;
-      medal: Array<string>;
+      subCategory: {
+        [key: string]: {
+          name: string;
+          desc: string;
+          medalGroup: Array<string>;
+          medal: Array<string>;
+        };
+      };
     };
   };
   groupDeprecateType: {
@@ -70,9 +75,14 @@ export interface MedalMetaDataCore {
       name: string;
       desc: string;
       extraDesc?: Array<string>;
-      subCategory?: Array<string>;
-      medalGroup: Array<string>;
-      medal: Array<string>;
+      subCategory: {
+        [key: string]: {
+          name: string;
+          desc: string;
+          medalGroup: Array<string>;
+          medal: Array<string>;
+        };
+      };
     };
   };
 }
