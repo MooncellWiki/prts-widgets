@@ -50,6 +50,7 @@ withDefaults(
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
+  gap: 0.3em;
 }
 
 .ladder-steps-icon {

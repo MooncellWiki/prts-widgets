@@ -14,13 +14,12 @@ withDefaults(
   {
     background: "transparent",
     priceColor: "#f0f002",
-    width: "10.5em",
   },
 );
 </script>
 
 <template>
-  <div class="shop-card" :style="{ width }">
+  <div class="shop-card" :style="width ? { width } : undefined">
     <div class="shop-card-icon" :style="{ background }">
       <slot />
     </div>
@@ -56,6 +55,7 @@ withDefaults(
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: 10.5em;
   border: 1px solid lightgrey;
   border-radius: 3px;
   box-shadow: 0 3px 4px #0001;
