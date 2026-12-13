@@ -8,6 +8,7 @@ import type {
   PlaySoundInput,
   StoryAudio,
   StoryRenderer,
+  StoryVolumes,
 } from "./types";
 import type { IMediaInstance, Sound } from "@pixi/sound";
 
@@ -27,6 +28,7 @@ function sourceDelayMs(delayMs: number): number {
 }
 
 interface Playback {
+  kind: "music" | "sound";
   fade?: { volumeAt: (time: number) => number; cancel: () => void };
   volume: number;
   instance: IMediaInstance | null;
@@ -51,6 +53,10 @@ export class HtmlStoryAudio implements StoryAudio {
   private readonly context: Context;
   private destroyed = false;
   private closing = false;
+  private volumes: Pick<StoryVolumes, "music" | "sound"> = {
+    music: 1,
+    sound: 1,
+  };
   private musicAudio: MusicPlayback | null = null;
   private readonly soundCache = new Map<string, Sound>();
   private readonly soundChannels = new Map<string, SoundPlayback>();
@@ -102,6 +108,14 @@ export class HtmlStoryAudio implements StoryAudio {
     this.destroy();
   }
 
+  // Web 音量只作用于实例。保留脚本基准音量、淡变和播放位置，静音期间也照常推进。
+  setVolumes(volumes: Pick<StoryVolumes, "music" | "sound">): void {
+    this.volumes = volumes;
+    if (this.musicAudio) this.applyVolume(this.musicAudio);
+    for (const music of this.retiring) this.applyVolume(music);
+    for (const sound of this.soundChannels.values()) this.applyVolume(sound);
+  }
+
   async playMusic(input: PlayMusicInput): Promise<void> {
     if (this.destroyed) return;
 
@@ -140,6 +154,7 @@ export class HtmlStoryAudio implements StoryAudio {
     if (!hasUrls) return;
     const crossfade = previous !== null && input.crossfadeMs > INSTANT_STOP_MS;
     const next: MusicPlayback = {
+      kind: "music",
       introUrl,
       loopUrl: mainUrl,
       instance: null,
@@ -200,6 +215,7 @@ export class HtmlStoryAudio implements StoryAudio {
 
     // The waiting replacement can receive a volume tween or a scheduled stop.
     const sound: SoundPlayback = {
+      kind: "sound",
       instance: null,
       volume: input.volume,
     };
@@ -233,7 +249,7 @@ export class HtmlStoryAudio implements StoryAudio {
             if (ownsChannel()) this.soundChannels.delete(channel);
           },
       loop: input.loop,
-      volume: this.currentVolume(sound),
+      volume: this.currentVolume(sound) * this.volumes.sound,
     });
 
     this.claimPlayback(sound, instance, ownsChannel());
@@ -398,7 +414,7 @@ export class HtmlStoryAudio implements StoryAudio {
           }
         : undefined,
       loop: !loopUrl,
-      volume: this.currentVolume(music),
+      volume: this.currentVolume(music) * this.volumes.music,
     });
     this.claimPlayback(music, instance, this.ownsMusic(music));
     if (!instance && this.ownsMusic(music)) await this.fadeOutMusic(music, 0);
@@ -514,7 +530,12 @@ export class HtmlStoryAudio implements StoryAudio {
 
   private setVolume(playback: Playback, volume: number): void {
     playback.volume = volume;
-    if (playback.instance) playback.instance.volume = volume;
+    this.applyVolume(playback);
+  }
+
+  private applyVolume(playback: Playback): void {
+    if (playback.instance)
+      playback.instance.volume = playback.volume * this.volumes[playback.kind];
   }
 
   /**

@@ -38,6 +38,7 @@ function fitVideoSize(width: number, height: number): Size {
 export class VideoPanel {
   private host: HTMLDivElement | null = null;
   private activeVideo: ActiveVideo | null = null;
+  private volume = 1;
   private hidden = true;
   private opacity = 0;
   private disposeTween?: TweenHandle;
@@ -69,6 +70,16 @@ export class VideoPanel {
     this.host = host;
   }
 
+  setVolume(volume: number): void {
+    this.volume = volume;
+    if (this.activeVideo) this.applyVolume(this.activeVideo.element);
+  }
+
+  private applyVolume(video: HTMLVideoElement): void {
+    video.muted = this.volume === 0;
+    video.volume = this.volume;
+  }
+
   play(url: string, onEnd: () => void): void {
     const host = this.host;
     if (!host) {
@@ -79,6 +90,7 @@ export class VideoPanel {
     // the existing CanvasGroup transition continues.
     this.disposeVideo(0);
     const video = document.createElement("video");
+    this.applyVolume(video);
     const media: ActiveVideo = {
       element: video,
       events: new AbortController(),

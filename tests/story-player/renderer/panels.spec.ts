@@ -1542,6 +1542,34 @@ describe("Displayable and focus frame order", () => {
     },
   );
 
+  it("applies video volume before play, during playback and to replacement media", () => {
+    const renderer = createRenderer();
+    const host = document.createElement("div");
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    try {
+      renderer.videoPanel.mount(host);
+      renderer.setVideoVolume(0);
+      renderer.playVideo("first.mp4", vi.fn());
+      const video = host.querySelector("video")!;
+      expect(video.muted).toBe(true);
+      expect(video.volume).toBe(0);
+      video.dispatchEvent(new Event("playing"));
+      renderer.setVideoVolume(0.4);
+      expect(video.muted).toBe(false);
+      expect(video.volume).toBe(0.4);
+      expect(play).toHaveBeenCalledTimes(1);
+      renderer.playVideo("second.mp4", vi.fn());
+      const next = host.querySelector("video")!;
+      expect(next).not.toBe(video);
+      expect(next.volume).toBe(0.4);
+    } finally {
+      renderer.destroy();
+      play.mockRestore();
+    }
+  });
+
   it.each([
     { delayMs: 100, event: "ended" },
     { delayMs: 0, event: "error" },
