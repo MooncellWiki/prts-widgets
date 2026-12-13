@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { AkScope, AkTooltip } from "@mooncellwiki/prts-design-vue";
+import { AkTooltip } from "@mooncellwiki/prts-design-vue";
 
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { useHostTheme } from "@/utils/useHostTheme";
 
 import type { MiniMedal } from "./types";
-const prtstheme = useHostTheme();
 
 defineProps<{
   medalData: MiniMedal;
@@ -13,7 +11,7 @@ defineProps<{
 </script>
 
 <template>
-  <AkScope class="ak-not-prose mr-0.5" :theme="prtstheme">
+  <span class="mini-medal mr-0.5">
     <AkTooltip>
       <template #trigger>
         <img
@@ -22,6 +20,8 @@ defineProps<{
             { 'mini-trim': !!medalData.isTrim },
           ]"
           :src="`${TORAPPU_ENDPOINT}/assets/medal_icon/${medalData.picId}.png`"
+          :alt="medalData.name"
+          loading="lazy"
         />
       </template>
       <div class="text-center">
@@ -32,15 +32,16 @@ defineProps<{
         <br />{{ medalData.method }}
       </div>
     </AkTooltip>
-  </AkScope>
+  </span>
 </template>
 
 <style lang="scss" scoped>
-.ak-scope {
+.mini-medal {
+  display: inline-block;
   line-height: 0;
 }
 
-.ak-scope * {
+.mini-medal :deep(*) {
   line-height: var(--ak-lh-body);
 }
 
