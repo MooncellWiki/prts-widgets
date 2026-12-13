@@ -317,15 +317,11 @@ async function videoExists(url: string): Promise<boolean> {
  *
  * Only a definitive 404/410 counts as missing. A probe that cannot decide
  * (network/CORS failure, any other status) leaves the URL to the `<video>`
- * error path. `url` takes priority and is never checked natively, and
- * VIDEO_ONLY stories never enter the command loop, so neither is probed.
+ * error path. `url` takes priority and is never probed.
  */
 export async function findMissingVideoUrls(
   lines: readonly ParsedLine[],
-  metadata: StoryMetadata,
 ): Promise<Set<string>> {
-  if (metadata.isVideoOnly) return new Set();
-
   const urls = new Set<string>();
   for (const line of lines) {
     if (line.kind !== "command" || line.command !== "video") continue;
@@ -348,7 +344,7 @@ export async function loadContextByScript(
   const [assetMetadata, linkMap, missingVideoUrls] = await Promise.all([
     fetchStoryAssetMetadata(),
     fetchStoryCharacterMap(),
-    findMissingVideoUrls(lines, metadata),
+    findMissingVideoUrls(lines),
   ]);
 
   return {

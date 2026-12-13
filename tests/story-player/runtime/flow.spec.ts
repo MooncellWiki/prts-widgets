@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { loadContextByScript } from "@/widgets/StoryPlayer/context";
+import { parseStory } from "@/widgets/StoryPlayer/engine/parser";
 import { StoryRuntime } from "@/widgets/StoryPlayer/engine/runtime";
 import type { RuntimeWarning } from "@/widgets/StoryPlayer/engine/types";
 
@@ -723,28 +724,31 @@ describe("StoryRuntime", () => {
     expect(runtime.getAutoPlayState().mode).toBe("default");
   });
 
-  it("does not run normal commands for video-only story metadata", async () => {
+  it("plays the EP10 video-only story and finishes when the movie ends", async () => {
     const renderer = new FakeRenderer();
-    const context = createContext(['[video(res="video/entry.mp4")]']);
-    context.storyMetadata = {
-      args: { is_video_only: true },
-      characterSortType: "BY_GAIN_TIME_DOWN",
-      denyAutoSwitchScene: false,
-      dontClearGameObjectPoolOnStart: false,
-      fitMode: "DEFAULT",
-      id: "",
-      isAutoable: false,
-      isSkippable: true,
-      isTutorial: false,
-      isVideoOnly: true,
-      title: "",
-    };
+    renderer.frames.manual = true;
+    const context = createContext([
+      '[HEADER(key="title_test", is_skippable=true, fit_mode="BLACK_MASK",is_video_only=true)]',
+      "[stopmusic]",
+      '[Background(image="bg_black",screenadapt="coverall")]',
+      '[playMusic(intro="$empty",key="$empty")]',
+      '[Video(res="video/main_10/main_10_enter.mp4")]',
+    ]);
+    context.storyMetadata = parseStory(context.script).metadata;
     const runtime = new StoryRuntime(context, renderer, new FakeAudio());
 
-    await runtime.start();
+    const started = runtime.start();
+    await renderer.frames.advance(16);
+    expect(runtime.getState()).toBe("waiting_video");
+    expect(renderer.videoCalls).toEqual([
+      "https://torappu.prts.wiki/assets/video/main_10/main_10_enter.mp4",
+    ]);
 
+    renderer.finishVideo();
+    await renderer.frames.advance(16, 16, 16, 200);
+    await started;
     expect(runtime.getState()).toBe("finished");
-    expect(renderer.videoCalls).toEqual([]);
+    expect(renderer.videoStopped).toBe(true);
   });
 
   it("treats a bracketed key=value tag as an empty dialog line", async () => {
