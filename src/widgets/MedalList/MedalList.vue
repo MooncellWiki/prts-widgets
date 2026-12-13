@@ -11,7 +11,7 @@ import {
   AkTooltip,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { useEventListener, useMediaQuery } from "@vueuse/core";
+import { useEventListener } from "@vueuse/core";
 
 import { useHostTheme } from "@/utils/useHostTheme";
 import { getImagePath } from "@/utils/utils";
@@ -20,6 +20,7 @@ import MedalComponent from "./Medal.vue";
 import MedalGroupComponent from "./MedalGroup.vue";
 import MedalStats from "./MedalStats.vue";
 import {
+  CATEGORY_ATTRIBUTE,
   formatMedalAnchor,
   parseMedalAnchor,
   resolveMedalAnchor,
@@ -33,9 +34,14 @@ import {
   type MedalFilterId,
   type MedalFilterSelection,
 } from "./filters";
-import { EMPTY_MEDAL_META, medalMetaQuery } from "./utils";
+import {
+  EMPTY_MEDAL_META,
+  HIDDEN_CATEGORY_NAME,
+  medalMetaQuery,
+  useMedalMobile,
+} from "./utils";
 
-import type { MedalMetaData } from "./types";
+import type { Medal, MedalMetaData, MiniMedal } from "./types";
 
 const { data } = useQuery(medalMetaQuery);
 const medalMetaData = computed(() => data.value ?? EMPTY_MEDAL_META);
@@ -83,11 +89,11 @@ const filteredMedalData = computed(() => {
     for (const [subCategoryId, subc] of Object.entries(cate.subCategory)) {
       subCategory[subCategoryId] = {
         ...subc,
-        // 只留下筛后仍有数据的 id，模板不必再逐个判断存在性
+        // 只留下筛后仍有数据的 id，模板不必再逐个判断存在性；套组按最新在前倒序
         medal: subc.medal.filter((medalId) => medalIdSet.has(medalId)),
-        medalGroup: subc.medalGroup.filter((groupId) =>
-          medalGroupIdSet.has(groupId),
-        ),
+        medalGroup: subc.medalGroup
+          .filter((groupId) => medalGroupIdSet.has(groupId))
+          .reverse(),
       };
     }
     category[categoryId] = { ...cate, subCategory };
@@ -152,35 +158,49 @@ const formatMedalCounts = (counts: MedalCounts) =>
  * 「加密奖章」：收起时标题连着名称与计数一起藏起来（「？？？(??)」），
  * 展开才显示真名。跟面板自己的开合走，与是点开的还是锚点打开的无关。
  */
-const HIDDEN_CATEGORY_NAME = "加密奖章";
 const hiddenCatUnlocked = ref(false);
 const showDeprecateBadge = ref(true);
 const toggleDeprecateBadge = () => {
   showDeprecateBadge.value = !showDeprecateBadge.value;
 };
-const genPreMedalList = (idList: Array<{ id: string; isTrim: boolean }>) => {
-  return Object.fromEntries(
-    idList.map((d) => {
-      return [
-        d.id,
-        {
-          name: medalMetaData.value.medal[d.id].name,
-          isTrim: d.isTrim,
-          picId:
-            medalMetaData.value.medal[d.id][d.isTrim ? "trimId" : "id"] || "",
-          method:
-            medalMetaData.value.medal[d.id][
-              d.isTrim ? "trimMethod" : "method"
-            ] || "",
-        },
-      ];
-    }),
-  );
-};
+
+const EMPTY_MINI_MEDALS: Record<string, MiniMedal> = {};
+
+const preMedalDataMap = computed<Record<string, Record<string, MiniMedal>>>(
+  () => {
+    const result: Record<string, Record<string, MiniMedal>> = {};
+    const medals = medalMetaData.value.medal;
+    for (const [medalId, medal] of Object.entries(medals)) {
+      if (!medal.preMedalList?.length) continue;
+      const entries: Record<string, MiniMedal> = {};
+      for (const pre of medal.preMedalList) {
+        const target = medals[pre.id];
+        if (!target) continue;
+        entries[pre.id] = {
+          name: target.name,
+          isTrim: pre.isTrim,
+          picId: target[pre.isTrim ? "trimId" : "id"] || "",
+          method: target[pre.isTrim ? "trimMethod" : "method"] || "",
+        };
+      }
+      result[medalId] = entries;
+    }
+    return result;
+  },
+);
+
+const groupMedalDataListMap = computed<Record<string, Medal[]>>(() => {
+  const result: Record<string, Medal[]> = {};
+  const { medal, medalGroup } = filteredMedalData.value;
+  for (const [groupId, group] of Object.entries(medalGroup)) {
+    result[groupId] = group.medal.map((id) => medal[id]);
+  }
+  return result;
+});
 
 //prts-design
 const prtstheme = useHostTheme();
-const isMobile = useMediaQuery("(max-width: 640px)"); // 与 PRTS CSS 断点对齐
+const isMobile = useMedalMobile();
 
 /* ── 地址栏锚点 ─────────────────────────────────────────────────────────────
  * 支持的写法见 anchors.ts：`#1-分类名`、`#2-子分类名`、`#m-奖章名`、`#s-套组名`、
@@ -236,6 +256,8 @@ function scrollToAnchor(element: HTMLElement) {
 
 /** 正在进行的定位；新的锚点来了就作废前一次（它可能还在等渲染） */
 let anchorRun = 0;
+/** 锚点落在尚未解锁的加密奖章内时暂存 hash，用户解锁后自动补跳 */
+let pendingHiddenHash: string | null = null;
 
 async function applyAnchor() {
   const anchor = parseMedalAnchor(window.location.hash);
@@ -252,7 +274,20 @@ async function applyAnchor() {
   const run = ++anchorRun;
   expandedCategories.value[target.category] = true;
   await nextTick();
+  if (run !== anchorRun) return;
+
+  const lockedHidden =
+    target.category === HIDDEN_CATEGORY_NAME && !hiddenCatUnlocked.value;
   let element = findAnchorElement(target.selector);
+  // 目标在锁定的加密奖章里：不清空用户筛选，先回退滚动到分类面板提示解锁
+  if (!element && lockedHidden) {
+    pendingHiddenHash = window.location.hash;
+    element = findAnchorElement([[CATEGORY_ATTRIBUTE, target.category]]);
+    if (element) scrollToAnchor(element);
+    return;
+  }
+  pendingHiddenHash = null;
+
   // 目标被筛掉了：锚点是用户明确要来的地方，清掉筛选再找
   if (!element && hasActiveFilter.value) {
     filterSelection.value = createMedalFilterSelection();
@@ -266,6 +301,16 @@ async function applyAnchor() {
 onMounted(applyAnchor);
 useEventListener("hashchange", applyAnchor);
 watch(data, applyAnchor);
+watch(hiddenCatUnlocked, (unlocked) => {
+  if (
+    unlocked &&
+    pendingHiddenHash &&
+    window.location.hash === pendingHiddenHash
+  ) {
+    pendingHiddenHash = null;
+    applyAnchor();
+  }
+});
 </script>
 
 <template>
@@ -359,176 +404,165 @@ watch(data, applyAnchor);
       <template #header-extra>
         <div v-if="!isMobile" class="ak-fs-xs">{{ cate.desc }}</div>
       </template>
-      <AkCard
-        v-if="cate.extraDesc"
-        segmented
-        :class="[{ 'mb-2': !!cate.subCategory._only }]"
-      >
-        <template #header>
-          <div
-            :class="[
-              { 'color-orange-600': cate.extraDesc[0] === 'alert-circle' },
-            ]"
-          >
-            <span :class="['mdi', `mdi-${cate.extraDesc[0]}`]" />
-            {{ cate.extraDesc[1] }}
-          </div>
-        </template>
-        <div class="ak-fs-sm" v-html="cate.extraDesc[2]" />
-      </AkCard>
-      <AkEmpty
-        v-if="cate.name === HIDDEN_CATEGORY_NAME && !hiddenCatUnlocked"
-        title="以下内容需要验证权限后查阅"
-      >
-        <template #icon>
-          <span class="ak-empty__icon mdi mdi-lock font-size-3rem" />
-        </template>
-        <template #extra>
-          <AkButton
-            size="sm"
-            variant="primary"
-            @click="hiddenCatUnlocked = true"
-            ><span class="mdi mdi-key-variant" />&nbsp;移除加密</AkButton
-          >
-        </template>
-      </AkEmpty>
-      <div v-if="cate.name !== HIDDEN_CATEGORY_NAME || hiddenCatUnlocked">
-        <div v-if="cateNums[cate.name].medal > 0">
-          <div v-if="!!cate.subCategory._only">
-            <div class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1">
-              <MedalComponent
-                v-for="medalId in cate.subCategory._only.medal"
-                :key="medalId"
-                :data-medal-id="medalId"
-                :medal-data="filteredMedalData.medal[medalId]"
-                :show-deprecate-badge="showDeprecateBadge"
-                :mini-medal-data="
-                  filteredMedalData.medal[medalId].preMedalList
-                    ? genPreMedalList(
-                        filteredMedalData.medal[medalId].preMedalList,
-                      )
-                    : {}
-                "
-                class="h-auto w-full"
-              />
-            </div>
-            <div class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1">
-              <MedalGroupComponent
-                v-for="medalGroupId in cate.subCategory._only.medalGroup"
-                :key="medalGroupId"
-                :data-medal-group-id="medalGroupId"
-                :group-data="filteredMedalData.medalGroup[medalGroupId]"
-                :medal-data-list="
-                  filteredMedalData.medalGroup[medalGroupId].medal.map((id) => {
-                    return filteredMedalData.medal[id];
-                  })
-                "
-                :show-deprecate-badge="showDeprecateBadge"
-                :deprecate-text="
-                  filteredMedalData.medalGroup[medalGroupId].deprecateType
-                    ? medalMetaData.groupDeprecateType[
-                        filteredMedalData.medalGroup[medalGroupId].deprecateType
-                      ]
-                    : ''
-                "
-                :open-as-dialog="true"
-                class="h-auto w-full"
-              />
-            </div>
-          </div>
-          <div v-else>
+      <template v-if="expandedCategories[cate.name]">
+        <AkCard
+          v-if="cate.extraDesc"
+          segmented
+          :class="[{ 'mb-2': !!cate.subCategory._only }]"
+        >
+          <template #header>
             <div
-              v-for="subcate in cate.subCategory"
-              :key="subcate.name"
-              :data-medal-category="cate.name"
-              :data-medal-subcategory="subcate.name"
+              :class="[
+                { 'color-orange-600': cate.extraDesc[0] === 'alert-circle' },
+              ]"
             >
-              <AkPanel
-                v-if="subCateNums[cate.name][subcate.name].medal > 0"
-                class="subcategory-container"
+              <span :class="['mdi', `mdi-${cate.extraDesc[0]}`]" />
+              {{ cate.extraDesc[1] }}
+            </div>
+          </template>
+          <div class="ak-fs-sm" v-html="cate.extraDesc[2]" />
+        </AkCard>
+        <AkEmpty
+          v-if="cate.name === HIDDEN_CATEGORY_NAME && !hiddenCatUnlocked"
+          title="以下内容需要验证权限后查阅"
+        >
+          <template #icon>
+            <span class="ak-empty__icon mdi mdi-lock font-size-3rem" />
+          </template>
+          <template #extra>
+            <AkButton
+              size="sm"
+              variant="primary"
+              @click="hiddenCatUnlocked = true"
+              ><span class="mdi mdi-key-variant" />&nbsp;移除加密</AkButton
+            >
+          </template>
+        </AkEmpty>
+        <div v-if="cate.name !== HIDDEN_CATEGORY_NAME || hiddenCatUnlocked">
+          <div v-if="cateNums[cate.name].medal > 0">
+            <div v-if="!!cate.subCategory._only">
+              <div
+                class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
               >
-                <template #header>
-                  <h4 class="m-0">
-                    {{
-                      `${subcate.name} (${formatMedalCounts(
-                        subCateNums[cate.name][subcate.name],
-                      )})`
-                    }}
-                  </h4>
-                  <div v-if="isMobile" class="ak-fs-xs font-normal">
-                    {{ subcate.desc }}
-                  </div>
-                </template>
-                <template #header-extra>
-                  <div v-if="!isMobile" class="ak-fs-xs">
-                    {{ subcate.desc }}
-                  </div>
-                </template>
-                <div
-                  class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
+                <MedalComponent
+                  v-for="medalId in cate.subCategory._only.medal"
+                  :key="medalId"
+                  :data-medal-id="medalId"
+                  :medal-data="filteredMedalData.medal[medalId]"
+                  :show-deprecate-badge="showDeprecateBadge"
+                  :mini-medal-data="
+                    preMedalDataMap[medalId] ?? EMPTY_MINI_MEDALS
+                  "
+                  class="h-auto w-full"
+                />
+              </div>
+              <div
+                class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
+              >
+                <MedalGroupComponent
+                  v-for="medalGroupId in cate.subCategory._only.medalGroup"
+                  :key="medalGroupId"
+                  :data-medal-group-id="medalGroupId"
+                  :group-data="filteredMedalData.medalGroup[medalGroupId]"
+                  :medal-data-list="groupMedalDataListMap[medalGroupId]"
+                  :show-deprecate-badge="showDeprecateBadge"
+                  :deprecate-text="
+                    filteredMedalData.medalGroup[medalGroupId].deprecateType
+                      ? medalMetaData.groupDeprecateType[
+                          filteredMedalData.medalGroup[medalGroupId]
+                            .deprecateType
+                        ]
+                      : ''
+                  "
+                  :open-as-dialog="true"
+                  class="h-auto w-full"
+                />
+              </div>
+            </div>
+            <div v-else>
+              <div
+                v-for="subcate in cate.subCategory"
+                :key="subcate.name"
+                :data-medal-category="cate.name"
+                :data-medal-subcategory="subcate.name"
+              >
+                <AkPanel
+                  v-if="subCateNums[cate.name][subcate.name].medal > 0"
+                  class="subcategory-container"
                 >
-                  <MedalComponent
-                    v-for="medalId in subcate.medal"
-                    :key="medalId"
-                    :data-medal-id="medalId"
-                    :medal-data="filteredMedalData.medal[medalId]"
-                    :show-deprecate-badge="showDeprecateBadge"
-                    :mini-medal-data="
-                      filteredMedalData.medal[medalId].preMedalList
-                        ? genPreMedalList(
-                            filteredMedalData.medal[medalId].preMedalList,
-                          )
-                        : {}
-                    "
-                    class="h-auto w-full"
-                  />
-                </div>
-                <div
-                  class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
-                >
-                  <MedalGroupComponent
-                    v-for="medalGroupId in subcate.medalGroup.slice().reverse()"
-                    :key="medalGroupId"
-                    :data-medal-group-id="medalGroupId"
-                    :group-data="filteredMedalData.medalGroup[medalGroupId]"
-                    :medal-data-list="
-                      filteredMedalData.medalGroup[medalGroupId].medal.map(
-                        (id) => {
-                          return filteredMedalData.medal[id];
-                        },
-                      )
-                    "
-                    :show-deprecate-badge="showDeprecateBadge"
-                    :deprecate-text="
-                      filteredMedalData.medalGroup[medalGroupId].deprecateType
-                        ? medalMetaData.groupDeprecateType[
-                            filteredMedalData.medalGroup[medalGroupId]
-                              .deprecateType
-                          ]
-                        : ''
-                    "
-                    :open-as-dialog="true"
-                    class="h-auto w-full"
-                  />
-                </div>
-              </AkPanel>
+                  <template #header>
+                    <h4 class="m-0">
+                      {{
+                        `${subcate.name} (${formatMedalCounts(
+                          subCateNums[cate.name][subcate.name],
+                        )})`
+                      }}
+                    </h4>
+                    <div v-if="isMobile" class="ak-fs-xs font-normal">
+                      {{ subcate.desc }}
+                    </div>
+                  </template>
+                  <template #header-extra>
+                    <div v-if="!isMobile" class="ak-fs-xs">
+                      {{ subcate.desc }}
+                    </div>
+                  </template>
+                  <div
+                    class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
+                  >
+                    <MedalComponent
+                      v-for="medalId in subcate.medal"
+                      :key="medalId"
+                      :data-medal-id="medalId"
+                      :medal-data="filteredMedalData.medal[medalId]"
+                      :show-deprecate-badge="showDeprecateBadge"
+                      :mini-medal-data="
+                        preMedalDataMap[medalId] ?? EMPTY_MINI_MEDALS
+                      "
+                      class="h-auto w-full"
+                    />
+                  </div>
+                  <div
+                    class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
+                  >
+                    <MedalGroupComponent
+                      v-for="medalGroupId in subcate.medalGroup"
+                      :key="medalGroupId"
+                      :data-medal-group-id="medalGroupId"
+                      :group-data="filteredMedalData.medalGroup[medalGroupId]"
+                      :medal-data-list="groupMedalDataListMap[medalGroupId]"
+                      :show-deprecate-badge="showDeprecateBadge"
+                      :deprecate-text="
+                        filteredMedalData.medalGroup[medalGroupId].deprecateType
+                          ? medalMetaData.groupDeprecateType[
+                              filteredMedalData.medalGroup[medalGroupId]
+                                .deprecateType
+                            ]
+                          : ''
+                      "
+                      :open-as-dialog="true"
+                      class="h-auto w-full"
+                    />
+                  </div>
+                </AkPanel>
+              </div>
             </div>
           </div>
+          <AkEmpty v-else title="什么都没有">
+            <template #icon>
+              <span class="ak-empty__icon mdi mdi-inbox font-size-3rem" />
+            </template>
+            试着调整一下过滤器？
+          </AkEmpty>
         </div>
-        <AkEmpty v-else title="什么都没有">
-          <template #icon>
-            <span class="ak-empty__icon mdi mdi-inbox font-size-3rem" />
-          </template>
-          试着调整一下过滤器？
-        </AkEmpty>
-      </div>
+      </template>
     </AkPanel>
   </AkScope>
 </template>
 
 <style lang="scss" scoped>
 // 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
-.ak-scope[data-theme] .medal-list {
+.medal-list-root.ak-scope[data-theme] {
   background-color: transparent;
 }
 

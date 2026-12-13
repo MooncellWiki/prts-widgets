@@ -17,7 +17,7 @@ import MedalComponent from "./Medal.vue";
 import MedalGroupComponent from "./MedalGroup.vue";
 import { EMPTY_MEDAL_META, medalMetaQuery } from "./utils";
 
-import type { MiniMedal, PreMedalItem } from "./types";
+import type { Medal, MiniMedal, PreMedalItem } from "./types";
 
 const props = withDefaults(
   defineProps<{
@@ -61,6 +61,7 @@ const filteredMedalData = computed(() => {
 
     for (const preMedalDefine of medal[1].preMedalList) {
       const currMedalData = medalMetaData.value.medal[preMedalDefine.id];
+      if (!currMedalData) continue;
 
       entry[parentMedalId][preMedalDefine.id] = {
         name: currMedalData.name,
@@ -75,20 +76,20 @@ const filteredMedalData = computed(() => {
     Object.assign(preMedals, entry);
   }
 
+  const groupMedals: Record<string, Medal[]> = {};
+  for (const [groupId, group] of Object.entries(medalGroup)) {
+    groupMedals[groupId] = group.medal
+      .map((id) => medalMetaData.value.medal[id])
+      .filter((item): item is Medal => Boolean(item));
+  }
+
   return {
     medal,
     medalGroup,
     preMedals,
+    groupMedals,
   };
 });
-
-const generateGroupMedalData = (medalGroupId: string) => {
-  return Object.values(medalMetaData.value.medalGroup[medalGroupId].medal).map(
-    (id) => {
-      return medalMetaData.value.medal[id];
-    },
-  );
-};
 
 const spoilerManualUnlocked = ref(!props.spoiler);
 
@@ -97,7 +98,7 @@ const theme = useHostTheme();
 </script>
 
 <template>
-  <AkScope class="ak-not-prose" :theme="theme">
+  <AkScope class="ak-not-prose medal-showcase-root" :theme="theme">
     <AkCard class="medal-showcase max-w-200">
       <template #header>
         <div
@@ -174,7 +175,7 @@ const theme = useHostTheme();
           <MedalGroupComponent
             v-if="filteredMedalData.medalGroup[medalGroupId]"
             :group-data="filteredMedalData.medalGroup[medalGroupId]"
-            :medal-data-list="generateGroupMedalData(medalGroupId)"
+            :medal-data-list="filteredMedalData.groupMedals[medalGroupId]"
             :deprecate-text="
               filteredMedalData.medalGroup[medalGroupId].deprecateType
                 ? medalMetaData.groupDeprecateType[
@@ -190,6 +191,11 @@ const theme = useHostTheme();
 </template>
 
 <style lang="scss" scoped>
+// 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
+.medal-showcase-root.ak-scope[data-theme] {
+  background-color: transparent;
+}
+
 a {
   color: unset;
 }

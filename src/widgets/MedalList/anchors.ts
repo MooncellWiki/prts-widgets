@@ -112,12 +112,32 @@ export function resolveMedalAnchor(
 
 const categories = (data: MedalMetaData) => Object.values(data.category);
 
+/**
+ * MediaWiki 生成 `[[页面#片段]]` 时会把空格转成下划线，按名称匹配时先精确匹配，
+ * 找不到再把下划线与空格视作等价重试；id（`#mid-`/`#sid-`）不走这里。
+ */
+const normalizeAnchorName = (name: string) => name.replaceAll("_", " ");
+
+function findByName<T extends { name: string }>(
+  items: Iterable<T>,
+  name: string,
+): T | undefined {
+  let fallback: T | undefined;
+  const normalized = normalizeAnchorName(name);
+  for (const item of items) {
+    if (item.name === name) return item;
+    if (!fallback && normalizeAnchorName(item.name) === normalized)
+      fallback = item;
+  }
+  return fallback;
+}
+
 /** 分类的键是 id，名称在值里 */
 function resolveCategory(
   data: MedalMetaData,
   name: string,
 ): MedalAnchorTarget | null {
-  const found = categories(data).find((cate) => cate.name === name);
+  const found = findByName(categories(data), name);
   return found ? categoryTarget(found.name) : null;
 }
 
@@ -129,21 +149,34 @@ function resolveSubCategory(
   data: MedalMetaData,
   name: string,
 ): MedalAnchorTarget | null {
+  let fallback: MedalAnchorTarget | null = null;
+  const normalized = normalizeAnchorName(name);
   for (const cate of categories(data)) {
-    const wanted = Object.values(cate.subCategory).find(
-      (subc) => subc.name === name,
-    );
-    if (!wanted) continue;
-    if (cate.subCategory._only) return categoryTarget(cate.name);
-    return {
-      category: cate.name,
-      selector: [
-        [SUB_CATEGORY_ATTRIBUTE, wanted.name],
-        [CATEGORY_ATTRIBUTE, cate.name],
-      ],
-    };
+    const subs = Object.values(cate.subCategory);
+    const exact = subs.find((subc) => subc.name === name);
+    if (exact) return subCategoryTarget(cate, exact.name);
+    if (!fallback) {
+      const approx = subs.find(
+        (subc) => normalizeAnchorName(subc.name) === normalized,
+      );
+      if (approx) fallback = subCategoryTarget(cate, approx.name);
+    }
   }
-  return null;
+  return fallback;
+}
+
+function subCategoryTarget(
+  cate: MedalMetaData["category"][string],
+  subCategoryName: string,
+): MedalAnchorTarget {
+  if (cate.subCategory._only) return categoryTarget(cate.name);
+  return {
+    category: cate.name,
+    selector: [
+      [SUB_CATEGORY_ATTRIBUTE, subCategoryName],
+      [CATEGORY_ATTRIBUTE, cate.name],
+    ],
+  };
 }
 
 /** 奖章：直接挂在子分类下的有卡片；套组里的只在套组弹窗里，落点退回套组卡片 */
@@ -178,12 +211,17 @@ function categoryTarget(name: string): MedalAnchorTarget {
   return { category: name, selector: [[CATEGORY_ATTRIBUTE, name]] };
 }
 
-/** 按名称找 id（重名取第一个，次序就是数据里的次序） */
+/** 按名称找 id（精确匹配优先，其次按 MediaWiki 空格/下划线等价；重名取第一个） */
 function idByName(
   items: Record<string, { name: string }>,
   name: string,
 ): string | null {
-  for (const [id, item] of Object.entries(items))
+  let fallback: string | null = null;
+  const normalized = normalizeAnchorName(name);
+  for (const [id, item] of Object.entries(items)) {
     if (item.name === name) return id;
-  return null;
+    if (fallback === null && normalizeAnchorName(item.name) === normalized)
+      fallback = id;
+  }
+  return fallback;
 }
