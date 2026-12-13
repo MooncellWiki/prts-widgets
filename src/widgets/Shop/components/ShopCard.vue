@@ -56,8 +56,6 @@ withDefaults(
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin: 0 0.3em 0.3em 0;
-  background: #fff;
   border: 1px solid lightgrey;
   border-radius: 3px;
   box-shadow: 0 3px 4px #0001;
