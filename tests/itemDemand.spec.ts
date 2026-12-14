@@ -24,7 +24,7 @@ const amiya: OperatorCost = {
 };
 
 describe("材料需求", () => {
-  it("专精按实际技能数累计，近卫阿米娅的共享技能只计入一次", () => {
+  it("阿米娅三种形态分别累计专精，共享技能仅计入术师卡片和汇总一次", () => {
     const demand = summarizeDemand({
       char_002_amiya: amiya,
       char_1001_amiya2: {
@@ -32,6 +32,12 @@ describe("材料需求", () => {
         name: "阿米娅(近卫)",
         profession: "WARRIOR",
         mastery: [3, 0],
+      },
+      char_1037_amiya3: {
+        ...amiya,
+        name: "阿米娅(医疗)",
+        profession: "MEDIC",
+        mastery: [0, 1],
       },
       char_010_chen: {
         ...amiya,
@@ -44,12 +50,13 @@ describe("材料需求", () => {
       },
     });
 
-    expect(demand.breakdown.map((item) => item.count)).toEqual([4, 4, 9, 5]);
-    expect(demand.total).toBe(22);
+    expect(demand.breakdown.map((item) => item.count)).toEqual([4, 4, 10, 5]);
+    expect(demand.total).toBe(23);
     expect(demand.operators.map((op) => [op.name, op.total])).toEqual([
       ["陈", 15],
       ["阿米娅", 4],
-      ["阿米娅(近卫)", 5],
+      ["阿米娅(近卫)", 3],
+      ["阿米娅(医疗)", 1],
     ]);
   });
 
@@ -73,6 +80,27 @@ describe("材料需求", () => {
     app = undefined;
     pinia = undefined;
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    [320, 2],
+    [390, 3],
+    [788, 4],
+    [1128, 6],
+  ])("结果区宽 %i px 时每行排 %i 名干员", async (width, columns) => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
+      width,
+    );
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ char_002_amiya: amiya }),
+    );
+    const host = mount();
+    await settleQueries();
+    const grid = host.querySelector<HTMLElement>(".demand-grid")!;
+    expect(grid.style.getPropertyValue("--demand-columns")).toBe(
+      String(columns),
+    );
   });
 
   it("每位干员的四行用途顺序固定，专精保留技能位置，全零时简写为 0", async () => {
@@ -94,6 +122,12 @@ describe("材料需求", () => {
           profession: "WARRIOR",
           mastery: [0, 3],
         },
+        char_1037_amiya3: {
+          ...amiya,
+          name: "阿米娅(医疗)",
+          profession: "MEDIC",
+          mastery: [0, 0],
+        },
       }),
     );
     const host = mount();
@@ -111,7 +145,37 @@ describe("材料需求", () => {
       ["4", "0", "6/6/0", "0"],
       ["0", "2", "0", "0"],
       ["0", "2共享", "0/3", "0"],
+      ["0", "2共享", "0", "0"],
     ]);
+  });
+
+  it("缺名时用干员 ID 展示需求，不生成空链接，也不影响按名字搜索", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        char_new: { ...amiya, name: undefined },
+        char_002_amiya: amiya,
+      }),
+    );
+    const host = mount();
+    await settleQueries();
+    const cards = host.querySelectorAll(".demand-card");
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain("char_new");
+    expect(cards[0].hasAttribute("href")).toBe(false);
+    expect(
+      host.querySelector(".demand-total .ak-stat__value")?.textContent,
+    ).toBe("8");
+
+    const search = host.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    )!;
+    search.value = "阿米娅";
+    search.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(host.querySelectorAll(".demand-card")).toHaveLength(1);
+    expect(host.querySelector(".demand-card strong")?.textContent).toBe(
+      "阿米娅",
+    );
   });
 
   it("切星级和翻页后仍可跨星级搜索，汇总不变，数据只取一次", async () => {
@@ -173,7 +237,39 @@ describe("材料需求", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("翻页时若结果顶部被固定顶栏遮住就回滚，完全可见时保持位置", async ({
+    onTestFinished,
+  }) => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json(
+        Object.fromEntries(
+          Array.from({ length: 13 }, (_, i) => [`char_${i}`, amiya]),
+        ),
+      ),
+    );
+    const host = mount();
+    document.body.append(host);
+    onTestFinished(() => host.remove());
+    await settleQueries();
+    const results = host.querySelector<HTMLElement>(".demand-results")!;
+    results.style.scrollMarginTop = "68px";
+    const scroll = vi
+      .spyOn(results, "scrollIntoView")
+      .mockImplementation(() => {});
+    const bounds = vi.spyOn(results, "getBoundingClientRect");
+    bounds.mockReturnValue(new DOMRect(0, 30, 960, 500));
+    host.querySelector<HTMLButtonElement>('[aria-label="下一页"]')!.click();
+    await nextTick();
+    expect(scroll).toHaveBeenCalledWith({ block: "start" });
+
+    bounds.mockReturnValue(new DOMRect(0, 90, 960, 500));
+    host.querySelector<HTMLButtonElement>('[aria-label="上一页"]')!.click();
+    await nextTick();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
   it("查询失败后可以重试，空数据单独提示", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(new Response("", { status: 503 }))
@@ -183,6 +279,7 @@ describe("材料需求", () => {
     expect(host.textContent).toContain("正在读取");
     await settleQueries();
     expect(host.textContent).toContain("材料需求加载失败");
+    expect(warn).toHaveBeenCalledWith(new Error("item/全新装置/demand 503"));
     host.querySelector<HTMLButtonElement>("button")!.click();
     await settleQueries();
     expect(host.textContent).toContain("暂无干员需求");

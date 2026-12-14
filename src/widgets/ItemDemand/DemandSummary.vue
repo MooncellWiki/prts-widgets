@@ -57,7 +57,7 @@ defineProps<{ demand: Demand }>();
   }
 }
 
-@container (max-width: 42rem) {
+.demand--narrow {
   .demand-summary.ak-stat-row {
     padding-block: var(--ak-space-2);
 
@@ -73,7 +73,7 @@ defineProps<{ demand: Demand }>();
   }
 }
 
-@container (max-width: 21rem) {
+.demand--two-columns {
   .demand-summary :deep(.ak-stat__value) {
     font-size: var(--ak-fs-body);
   }

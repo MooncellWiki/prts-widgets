@@ -22,7 +22,7 @@ const uses = computed(() => {
 </script>
 
 <template>
-  <a class="demand-card" :href="`/w/${encodeURIComponent(operator.name)}`">
+  <a class="demand-card" :href="operator.href">
     <AkOpCard
       class="demand-portrait"
       size="sm"
@@ -65,7 +65,7 @@ const uses = computed(() => {
   text-decoration: none;
   white-space: nowrap;
 
-  &:is(:hover, :focus-visible) .demand-portrait {
+  &[href]:is(:hover, :focus-visible) .demand-portrait {
     outline: 2px solid var(--ak-accent);
     outline-offset: -2px;
   }
@@ -130,7 +130,7 @@ const uses = computed(() => {
   }
 }
 
-@container (max-width: 42rem) {
+.demand--narrow {
   .demand-card {
     font-size: var(--ak-fs-xs);
   }
@@ -140,7 +140,7 @@ const uses = computed(() => {
   }
 }
 
-@container (max-width: 24rem) {
+.demand--compact {
   // 收窄全角标点，给 35/35/35 这样的专精用量留出空间。
   .demand-heading strong,
   .demand-uses dt {

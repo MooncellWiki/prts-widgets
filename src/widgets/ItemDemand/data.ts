@@ -6,7 +6,7 @@ import { type professionMap, sum } from "@/utils/utils";
 import type { Rarity } from "@mooncellwiki/prts-design-vue";
 
 export interface OperatorCost {
-  name: string;
+  name?: string | null;
   profession: keyof typeof professionMap;
   rarity: Rarity;
   elite: number;
@@ -16,24 +16,30 @@ export interface OperatorCost {
   uniequip: number;
 }
 
+// 技能 1→7 只计入术师阿米娅，升变形态保留共享用量明细。
+const sharedSkillIds = new Set(["char_1001_amiya2", "char_1037_amiya3"]);
+
 export function summarizeDemand(costs: Record<string, OperatorCost>) {
   let elite = 0;
   let skill = 0;
   let mastery = 0;
   let uniequip = 0;
   const operators = Object.entries(costs).map(([charId, cost]) => {
+    const name = cost.name?.trim();
     const masteryTotal = sum(cost.mastery);
+    const sharedSkill = sharedSkillIds.has(charId);
+    const skillCost = sharedSkill ? 0 : cost.skill;
     elite += cost.elite;
-    // 近卫阿米娅的技能 1→7 已计入阿米娅。单人明细仍展示共享的需求。
-    const sharedSkill = charId === "char_1001_amiya2";
-    if (!sharedSkill) skill += cost.skill;
+    skill += skillCost;
     mastery += masteryTotal;
     uniequip += cost.uniequip;
     return {
       ...cost,
       charId,
+      name: name || charId,
+      href: name ? `/w/${encodeURIComponent(name)}` : undefined,
       sharedSkill,
-      total: cost.elite + cost.skill + masteryTotal + cost.uniequip,
+      total: cost.elite + skillCost + masteryTotal + cost.uniequip,
     };
   });
   operators.sort((a, b) => b.rarity - a.rarity);
@@ -55,10 +61,15 @@ export type Operator = Demand["operators"][number];
 export const demandQuery = defineQueryOptions((item: string) => ({
   key: ["item-demand", item],
   query: async () => {
-    const resp = await fetch(
-      `${TORAPPU_ENDPOINT}/api/v1/item/${encodeURIComponent(item)}/demand`,
-    );
-    if (!resp.ok) throw new Error(`item/${item}/demand ${resp.status}`);
-    return summarizeDemand(await resp.json());
+    try {
+      const resp = await fetch(
+        `${TORAPPU_ENDPOINT}/api/v1/item/${encodeURIComponent(item)}/demand`,
+      );
+      if (!resp.ok) throw new Error(`item/${item}/demand ${resp.status}`);
+      return summarizeDemand(await resp.json());
+    } catch (error) {
+      console.warn(error);
+      throw error;
+    }
   },
 }));

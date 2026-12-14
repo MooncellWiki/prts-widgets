@@ -12,6 +12,7 @@ import {
   AkTabs,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
+import { isClient, useElementSize, useEventListener } from "@vueuse/core";
 
 import ListPager from "@/components/list/ListPager.vue";
 import { onImageError } from "@/utils/charImage";
@@ -59,16 +60,43 @@ const pageList = computed(() =>
 watch(list, () => (page.value = 1));
 
 const results = useTemplateRef<HTMLElement>("results");
+// 侧栏展开时可用宽度会变，汇总、工具栏和卡片都跟随结果区。
+const { width } = useElementSize(
+  results,
+  { width: Number.POSITIVE_INFINITY, height: 0 },
+  { box: "border-box" },
+);
+// 没有 ResizeObserver 时，useElementSize 只在挂载时测量。
+if (isClient && !("ResizeObserver" in window)) {
+  useEventListener("resize", () => {
+    if (results.value) width.value = results.value.offsetWidth;
+  });
+}
+const columns = computed(() => {
+  if (width.value <= 336) return 2;
+  if (width.value <= 512) return 3;
+  if (width.value <= 864) return 4;
+  return 6;
+});
+
 function toPage(n: number) {
   page.value = n;
-  if (results.value && results.value.getBoundingClientRect().top < 0)
-    results.value.scrollIntoView({ block: "start" });
+  const el = results.value;
+  if (!el) return;
+  const margin = Number.parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+  if (el.getBoundingClientRect().top < margin)
+    el.scrollIntoView({ block: "start" });
 }
 </script>
 
 <template>
   <AkScope
     class="item-demand-widget ak-not-prose"
+    :class="{
+      'demand--narrow': width <= 672,
+      'demand--compact': width <= 384,
+      'demand--two-columns': columns === 2,
+    }"
     :theme="theme"
     data-no-toggle
     @error.capture="onImageError"
@@ -105,7 +133,11 @@ function toPage(n: number) {
             placeholder="搜索干员"
           />
         </div>
-        <AkOpGrid v-if="pageList.length" class="demand-grid">
+        <AkOpGrid
+          v-if="pageList.length"
+          class="demand-grid"
+          :style="{ '--demand-columns': columns }"
+        >
           <DemandCard v-for="op in pageList" :key="op.charId" :operator="op" />
         </AkOpGrid>
         <AkEmpty v-else icon="search" title="没有匹配的干员">
@@ -125,7 +157,6 @@ function toPage(n: number) {
 
 <style scoped lang="scss">
 .item-demand-widget.ak-scope {
-  container-type: inline-size;
   background-color: transparent;
 }
 
@@ -166,19 +197,13 @@ function toPage(n: number) {
 }
 
 .demand-grid.ak-op-grid {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--demand-columns), minmax(0, 1fr));
   gap: var(--ak-space-3) 0;
 }
 
-@container (max-width: 54rem) {
-  .demand-grid.ak-op-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 42rem) {
+.demand--narrow {
   .demand-toolbar {
-    flex-direction: column-reverse;
+    flex-direction: column;
     align-items: stretch;
     gap: var(--ak-space-2);
   }
@@ -190,18 +215,6 @@ function toPage(n: number) {
 
   .demand-search {
     width: 100%;
-  }
-}
-
-@container (max-width: 32rem) {
-  .demand-grid.ak-op-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 21rem) {
-  .demand-grid.ak-op-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>
