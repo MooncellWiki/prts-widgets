@@ -145,7 +145,21 @@ describe("材料需求", () => {
     const card = host.querySelector<HTMLAnchorElement>(".demand-card")!;
     expect(decodeURIComponent(card.getAttribute("href")!)).toBe("/w/阿米娅");
     expect(card.textContent).toContain("0/2/0");
-    expect(host.querySelector(".demand-total strong")?.textContent).toBe("56");
+    const summary = host.querySelector(".demand-summary")!;
+    expect(summary.textContent).not.toContain("全新装置");
+    expect(summary.querySelector("img")).toBeNull();
+    expect(
+      Array.from(summary.querySelectorAll(".ak-stat"), (stat) => [
+        stat.querySelector(".ak-stat__label")?.textContent,
+        stat.querySelector(".ak-stat__value")?.textContent,
+      ]),
+    ).toEqual([
+      ["精英化", "0"],
+      ["技能 1→7", "28"],
+      ["技能专精", "28"],
+      ["模组", "0"],
+      ["总计", "56"],
+    ]);
 
     search.value = "无匹配";
     search.dispatchEvent(new Event("input"));

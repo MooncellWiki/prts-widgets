@@ -83,7 +83,7 @@ function toPage(n: number) {
     <AkSpinner v-else-if="!data" description="正在读取材料需求…" />
     <AkEmpty v-else-if="!data.operators.length" title="暂无干员需求" />
     <template v-else>
-      <DemandSummary :item="item" :demand="data" />
+      <DemandSummary :demand="data" />
       <div ref="results" class="demand-results">
         <div class="demand-toolbar">
           <AkTabs v-model="rarity" class="demand-tabs" label="干员星级">

@@ -1,138 +1,81 @@
 <script setup lang="ts">
-import {
-  AkItem,
-  AkProgress,
-  AkStat,
-  AkStatRow,
-} from "@mooncellwiki/prts-design-vue";
-
-import { media } from "@/utils/charImage";
+import { AkStat, AkStatRow } from "@mooncellwiki/prts-design-vue";
 
 import type { Demand } from "./data";
 
-defineProps<{ item: string; demand: Demand }>();
+defineProps<{ demand: Demand }>();
 </script>
 
 <template>
-  <div class="demand-summary">
-    <div class="demand-total ak-inverse ak-halftone">
-      <AkItem
-        :name="item"
-        :src="media(`道具_带框_${item}.png`)"
-        :tip="false"
-        aria-hidden="true"
-      />
-      <span>{{ item }}<span class="demand-label">总需求</span></span>
-      <strong class="ak-num">{{ demand.total.toLocaleString("zh-CN") }}</strong>
-    </div>
-    <AkStatRow class="demand-stats">
-      <div v-for="{ label, count } in demand.breakdown" :key="label">
-        <AkStat :label="label" :value="count.toLocaleString('zh-CN')" />
-        <AkProgress
-          size="sm"
-          aria-hidden="true"
-          :percentage="demand.total ? (count / demand.total) * 100 : 0"
-        />
-      </div>
-    </AkStatRow>
-  </div>
+  <AkStatRow class="demand-summary" role="group" aria-label="全体干员材料需求">
+    <AkStat
+      v-for="{ label, count } in demand.breakdown"
+      :key="label"
+      inline
+      :class="{ 'is-zero': count === 0 }"
+      :label="label"
+      :value="count.toLocaleString('zh-CN')"
+    />
+    <AkStat
+      class="demand-total"
+      inline
+      label="总计"
+      :value="demand.total.toLocaleString('zh-CN')"
+    />
+  </AkStatRow>
 </template>
 
 <style scoped lang="scss">
-.demand-summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+.demand-summary.ak-stat-row {
+  grid-template-columns: repeat(5, minmax(max-content, 1fr));
+  gap: 0;
+  padding-block: var(--ak-space-3);
   background: var(--ak-bg-surface);
-}
-
-.demand-total {
-  --ak-halftone-color: color-mix(in srgb, currentColor 16%, transparent);
-
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: var(--ak-space-1) var(--ak-space-3);
-  padding: var(--ak-space-3) var(--ak-space-5);
-  font-size: var(--ak-fs-sm);
-  line-height: 1.3;
-
-  .ak-item {
-    grid-row: span 2;
-  }
-
-  strong {
-    font-size: var(--ak-fs-h1);
-    line-height: 1;
-  }
-}
-
-.demand-label {
-  display: inline-block;
-  margin-left: var(--ak-space-2);
-  font-size: var(--ak-fs-xs);
-  opacity: 0.8;
-}
-
-.demand-stats.ak-stat-row {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--ak-space-5);
-  align-items: center;
-  border: 1px solid var(--ak-border);
-  padding: var(--ak-space-3) var(--ak-space-5);
+  white-space: nowrap;
 
   .ak-stat {
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    gap: var(--ak-space-1);
-    margin-bottom: var(--ak-space-2);
+    justify-content: center;
+    padding-inline: 3px;
+  }
+
+  .ak-stat + .ak-stat {
+    border-left: 1px solid var(--ak-border);
   }
 
   :deep(.ak-stat__label) {
-    font: 500 var(--ak-fs-xs) / 1.3 var(--ak-font-body);
+    font: 500 var(--ak-fs-sm) / 1.3 var(--ak-font-body);
     letter-spacing: normal;
+  }
+
+  .is-zero :deep(.ak-stat__label),
+  .is-zero :deep(.ak-stat__value) {
+    color: var(--ak-fg-subtle);
+  }
+
+  .demand-total :deep(.ak-stat__value) {
+    color: var(--ak-link);
   }
 }
 
 @container (max-width: 42rem) {
-  .demand-summary {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .demand-summary.ak-stat-row {
+    padding-block: var(--ak-space-2);
 
-  .demand-total {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    padding: var(--ak-space-2) var(--ak-space-3);
-
-    .ak-item {
-      grid-row: auto;
-      --_s: 48px;
+    .ak-stat {
+      flex-direction: column;
+      align-items: center;
+      gap: var(--ak-space-1);
     }
-  }
 
-  .demand-stats.ak-stat-row {
-    gap: var(--ak-space-3);
-    padding: var(--ak-space-3);
-
-    :deep(.ak-stat__value) {
-      font-size: var(--ak-fs-h3);
+    :deep(.ak-stat__label) {
+      font-size: var(--ak-fs-xs);
     }
   }
 }
 
 @container (max-width: 21rem) {
-  .demand-label {
-    display: block;
-    margin-left: 0;
-  }
-
-  .demand-stats.ak-stat-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-
-    .ak-stat {
-      flex-direction: row;
-      justify-content: space-between;
-      align-items: baseline;
-    }
+  .demand-summary :deep(.ak-stat__value) {
+    font-size: var(--ak-fs-body);
   }
 }
 </style>
