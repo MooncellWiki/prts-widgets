@@ -3,8 +3,8 @@ import { computed, ref, useTemplateRef, watch } from "vue";
 
 import {
   AkButton,
-  AkCardGrid,
   AkEmpty,
+  AkOpGrid,
   AkScope,
   AkSearch,
   AkSpinner,
@@ -105,9 +105,9 @@ function toPage(n: number) {
             placeholder="搜索干员"
           />
         </div>
-        <AkCardGrid v-if="pageList.length" class="demand-grid">
+        <AkOpGrid v-if="pageList.length" class="demand-grid">
           <DemandCard v-for="op in pageList" :key="op.charId" :operator="op" />
-        </AkCardGrid>
+        </AkOpGrid>
         <AkEmpty v-else icon="search" title="没有匹配的干员">
           <AkButton variant="link" @click="keyword = ''">清空搜索</AkButton>
         </AkEmpty>
@@ -165,9 +165,15 @@ function toPage(n: number) {
   width: 200px;
 }
 
-.demand-grid.ak-card-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
-  gap: var(--ak-space-3);
+.demand-grid.ak-op-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--ak-space-3) 0;
+}
+
+@container (max-width: 54rem) {
+  .demand-grid.ak-op-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @container (max-width: 42rem) {
@@ -185,9 +191,17 @@ function toPage(n: number) {
   .demand-search {
     width: 100%;
   }
+}
 
-  .demand-grid.ak-card-grid {
-    gap: var(--ak-space-2);
+@container (max-width: 32rem) {
+  .demand-grid.ak-op-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 21rem) {
+  .demand-grid.ak-op-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

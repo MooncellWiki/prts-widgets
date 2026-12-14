@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import { AkCard, AkOpCard } from "@mooncellwiki/prts-design-vue";
+import { AkOpCard } from "@mooncellwiki/prts-design-vue";
 
 import { avatar, media } from "@/utils/charImage";
 import { professionMap } from "@/utils/utils";
@@ -14,118 +14,141 @@ const uses = computed(() => {
   const { elite, skill, mastery, uniequip, sharedSkill } = props.operator;
   return [
     { label: "精英化", count: elite },
-    { label: sharedSkill ? "技能 1→7（共享）" : "技能 1→7", count: skill },
-    ...mastery.map((count, i) => ({
-      label: `S${i + 1} 专精`,
-      count,
-    })),
+    { label: "技能1→7", count: skill, shared: sharedSkill && skill > 0 },
+    { label: "技能专精", count: mastery.some(Boolean) ? mastery.join("/") : 0 },
     { label: "模组", count: uniequip },
-  ].filter(({ count }) => count > 0);
+  ];
 });
 </script>
 
 <template>
-  <AkCard
-    class="demand-card"
-    horizontal
-    hoverable
-    :href="`/w/${encodeURIComponent(operator.name)}`"
-  >
-    <template #cover>
-      <AkOpCard
-        class="demand-portrait"
-        avatar-only
-        aria-hidden="true"
-        :name="operator.name"
-        :avatar="avatar({ zh: operator.name, charId: operator.charId })"
-        :rarity="operator.rarity"
-        :profession="profession"
-        :profession-icon="media(`图标_职业_${profession}.png`)"
-      />
-    </template>
+  <a class="demand-card" :href="`/w/${encodeURIComponent(operator.name)}`">
+    <AkOpCard
+      class="demand-portrait"
+      size="sm"
+      avatar-only
+      aria-hidden="true"
+      :name="operator.name"
+      :avatar="avatar({ zh: operator.name, charId: operator.charId })"
+      :rarity="operator.rarity"
+      :profession="profession"
+      :profession-icon="media(`图标_职业_${profession}.png`)"
+    />
     <div class="demand-heading">
-      <strong>{{ operator.name }}</strong>
+      <strong :title="operator.name">{{ operator.name }}</strong>
       <span class="ak-sr-only">
         {{ operator.rarity }}星{{ profession }}，需求
       </span>
-      <span class="demand-count ak-num">
-        <span>×</span>{{ operator.total }}
-      </span>
+      <span class="ak-num">×{{ operator.total }}</span>
     </div>
-    <div class="demand-uses">
-      <span v-for="use in uses" :key="use.label">
-        {{ use.label }}<b v-if="uses.length > 1">×{{ use.count }}</b>
-      </span>
-    </div>
-  </AkCard>
+    <dl class="demand-uses">
+      <div
+        v-for="use in uses"
+        :key="use.label"
+        :class="{ 'is-zero': use.count === 0 }"
+      >
+        <dt>{{ use.label }}：</dt>
+        <dd>{{ use.count }}<small v-if="use.shared">共享</small></dd>
+      </div>
+    </dl>
+  </a>
 </template>
 
 <style scoped lang="scss">
 .demand-card {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  padding: var(--ak-space-2);
+  padding-block: var(--ak-space-1);
+  color: var(--ak-fg);
+  font-size: var(--ak-fs-sm);
+  text-decoration: none;
+  white-space: nowrap;
 
-  :deep(.ak-card__body) {
-    min-width: 0;
-    padding: 0 var(--ak-space-1) 0 var(--ak-space-3);
+  &:is(:hover, :focus-visible) .demand-portrait {
+    outline: 2px solid var(--ak-accent);
+    outline-offset: -2px;
   }
 }
 
 .demand-portrait.ak-op-card {
-  --_w: 64px;
-
-  flex: none;
-  border: 0;
   pointer-events: none;
-
-  :deep(.ak-op-card__prof) {
-    width: 20px;
-    height: 20px;
-
-    img {
-      width: 18px;
-      height: 18px;
-    }
-  }
+  border: 0;
 }
 
 .demand-heading {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--ak-space-1);
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
+  max-width: 100%;
+  margin: var(--ak-space-1) 0;
+  line-height: 1.5;
 
-.demand-count {
-  flex: none;
-  font-size: var(--ak-fs-h3);
-  color: var(--ak-link);
+  strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
-  span {
-    font-size: var(--ak-fs-sm);
-    margin-right: 2px;
+  .ak-num {
+    color: var(--ak-fg-muted);
   }
 }
 
 .demand-uses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px var(--ak-space-2);
-  margin-top: var(--ak-space-1);
-  font-size: var(--ak-fs-xs);
-  line-height: 1.4;
-  color: var(--ak-fg-muted);
+  display: grid;
+  grid-template-columns: max-content minmax(2.5em, max-content);
+  margin: 0;
+  line-height: 1.6;
 
-  > span {
-    white-space: nowrap;
+  > div {
+    display: contents;
   }
 
-  b {
-    margin-left: var(--ak-space-1);
-    color: var(--ak-fg);
+  dt {
+    margin: 0;
+    text-align: right;
+    font-weight: 400;
+  }
+
+  dd {
+    margin: 0;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
+    color: var(--ak-link);
+  }
+
+  .is-zero,
+  .is-zero dd {
+    color: var(--ak-fg-subtle);
+  }
+
+  small {
+    margin-left: var(--ak-space-1);
+    color: var(--ak-fg-muted);
+    font-size: var(--ak-fs-xs);
+    font-weight: 400;
+  }
+}
+
+@container (max-width: 42rem) {
+  .demand-card {
+    font-size: var(--ak-fs-xs);
+  }
+
+  .demand-portrait.ak-op-card {
+    --_w: 80px;
+  }
+}
+
+@container (max-width: 24rem) {
+  // 收窄全角标点，给 35/35/35 这样的专精用量留出空间。
+  .demand-heading strong,
+  .demand-uses dt {
+    font-feature-settings: "halt";
+  }
+
+  .demand-uses {
+    column-gap: 2px;
   }
 }
 </style>

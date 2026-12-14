@@ -75,6 +75,45 @@ describe("材料需求", () => {
     vi.unstubAllGlobals();
   });
 
+  it("每位干员的四行用途顺序固定，专精保留技能位置，全零时简写为 0", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        char_103_angel: {
+          ...amiya,
+          name: "能天使",
+          rarity: 6,
+          profession: "SNIPER",
+          elite: 4,
+          skill: 0,
+          mastery: [6, 6, 0],
+        },
+        char_002_amiya: { ...amiya, mastery: [0, 0, 0] },
+        char_1001_amiya2: {
+          ...amiya,
+          name: "阿米娅(近卫)",
+          profession: "WARRIOR",
+          mastery: [0, 3],
+        },
+      }),
+    );
+    const host = mount();
+    await settleQueries();
+    const cards = host.querySelectorAll(".demand-card");
+    for (const card of cards) {
+      expect(
+        Array.from(card.querySelectorAll("dt"), (el) => el.textContent),
+      ).toEqual(["精英化：", "技能1→7：", "技能专精：", "模组："]);
+    }
+    const values = Array.from(cards, (card) =>
+      Array.from(card.querySelectorAll("dd"), (el) => el.textContent?.trim()),
+    );
+    expect(values).toEqual([
+      ["4", "0", "6/6/0", "0"],
+      ["0", "2", "0", "0"],
+      ["0", "2共享", "0/3", "0"],
+    ]);
+  });
+
   it("切星级和翻页后仍可跨星级搜索，汇总不变，数据只取一次", async () => {
     const sixStars = Object.fromEntries(
       Array.from({ length: 13 }, (_, i) => [
@@ -105,8 +144,7 @@ describe("材料需求", () => {
     await nextTick();
     const card = host.querySelector<HTMLAnchorElement>(".demand-card")!;
     expect(decodeURIComponent(card.getAttribute("href")!)).toBe("/w/阿米娅");
-    expect(card.textContent).toContain("S2 专精");
-    expect(card.textContent).not.toContain("S1 专精");
+    expect(card.textContent).toContain("0/2/0");
     expect(host.querySelector(".demand-total strong")?.textContent).toBe("56");
 
     search.value = "无匹配";
