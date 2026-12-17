@@ -7,7 +7,6 @@ import {
   AkOpGrid,
   AkScope,
   AkSearch,
-  AkSpinner,
   AkTab,
   AkTabs,
 } from "@mooncellwiki/prts-design-vue";
@@ -19,6 +18,7 @@ import { onImageError } from "@/utils/charImage";
 import { useHostTheme } from "@/utils/useHostTheme";
 
 import DemandCard from "./DemandCard.vue";
+import DemandSkeleton from "./DemandSkeleton.vue";
 import DemandSummary from "./DemandSummary.vue";
 import { demandQuery } from "./data";
 
@@ -108,7 +108,7 @@ function toPage(n: number) {
     >
       <AkButton variant="link" @click="refetch()">重新加载</AkButton>
     </AkEmpty>
-    <AkSpinner v-else-if="!data" description="正在读取材料需求…" />
+    <DemandSkeleton v-else-if="!data" :page-size="PAGE_SIZE" />
     <AkEmpty v-else-if="!data.operators.length" title="暂无干员需求" />
     <template v-else>
       <DemandSummary :demand="data" />
