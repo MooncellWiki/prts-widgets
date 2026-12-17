@@ -11,14 +11,7 @@ import { defineConfig, type Plugin } from "vite";
 import { devWidgetLinks } from "./scripts/dev/vite-plugin.ts";
 import { gateTemplate, LEGACY_WIDGETS } from "./scripts/legacy/index.ts";
 
-const TARGET = [
-  "edge >= 81",
-  "firefox >= 70",
-  "chrome >= 70",
-  "safari >= 12",
-  "chromeAndroid >= 64",
-  "ios >= 12",
-];
+const TARGET = ["since 2020"];
 const BASE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const entries = readdirSync(path.join(BASE_DIR, "src/entries/widgets/")).filter(

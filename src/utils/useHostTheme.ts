@@ -27,7 +27,7 @@ export function useWikiDark(): Ref<boolean> {
   if (typeof system.addEventListener === "function") {
     useEventListener(system, "change", sync);
   } else {
-    // Safari 12 的 MediaQueryList 只提供 addListener / removeListener。
+    // Safari / iOS < 14 的 MediaQueryList 只提供 addListener / removeListener。
     system.addListener(sync);
     onScopeDispose(() => system.removeListener(sync));
   }
