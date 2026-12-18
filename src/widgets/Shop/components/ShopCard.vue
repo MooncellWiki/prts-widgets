@@ -19,94 +19,106 @@ withDefaults(
 </script>
 
 <template>
-  <div class="shop-card" :style="width ? { width } : undefined">
-    <div class="shop-card-icon" :style="{ background }">
+  <div class="shopitem">
+    <div class="shopitem-icon" :style="{ background }">
       <slot />
     </div>
-    <div
-      class="shop-card-info"
-      :class="{ 'shop-card-info-progress': progress }"
-    >
-      <div v-if="progress" class="shop-card-progress">
-        <span class="shop-card-pillar h-20px" />
-        <span class="shop-card-pillar h-16px opacity-76" />
-        <span class="shop-card-pillar h-12px opacity-55" />
+    <div v-if="progress" class="shopitem-info progress">
+      <div>
+        <div class="ladder-warpper">
+          <div class="ladder-pillar" style="opacity: 1; height: 20px"></div>
+          <div class="ladder-pillar" style="opacity: 0.7; height: 16px"></div>
+          <div class="ladder-pillar" style="opacity: 0.5; height: 12px"></div>
+        </div>
         &nbsp;阶梯商品
       </div>
-      <template v-else-if="stock !== undefined">
-        <div class="shop-card-stock" :class="{ 'opacity-40': stock < 0 }">
-          <i class="mdi mdi-package-variant-closed" />&nbsp;{{
-            stock < 0 ? "∞" : stock
-          }}
-        </div>
-        <div class="shop-card-divider" />
-      </template>
-      <div v-if="price !== undefined" class="shop-card-price">
-        <i class="mdi mdi-tag" />&nbsp;<span :style="{ color: priceColor }">{{
-          price
-        }}</span>
+    </div>
+    <div v-else class="shopitem-info">
+      <div
+        v-if="stock !== undefined"
+        :class="['shopitem-info-stock', { 'opacity-40': stock < 0 }]"
+      >
+        <span class="mdi mdi-package-variant-closed"></span>&nbsp;{{
+          stock < 0 ? "∞" : stock
+        }}
+      </div>
+      <div v-if="stock !== undefined" class="shopitem-info-divider"></div>
+      <div class="shopitem-info-price">
+        <span class="mdi mdi-tag"></span>&nbsp;<span
+          class="shopitem-price-number"
+          :style="`color:${priceColor}`"
+          >{{ price }}</span
+        >
       </div>
     </div>
   </div>
 </template>
 
-<style scoped>
-.shop-card {
+<style lang="scss" scoped>
+.shopitem {
+  border-radius: 3px;
+  box-shadow: #0001 0px 3px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 10.5em;
-  border: 1px solid lightgrey;
-  border-radius: 3px;
-  box-shadow: 0 3px 4px #0001;
-  overflow: hidden;
+  border: 1px solid;
+  border-color: lightgrey;
 }
 
-.shop-card-icon {
+.shopitem-icon {
   width: 100%;
-  padding: 0.3em 0;
   text-align: center;
-  line-height: 0;
+  padding: 0.3em 0;
 }
-
-.shop-card-info {
+.shopitem-info {
   display: flex;
-  justify-content: space-evenly;
-  width: 100%;
   background: #616161;
-  color: #fff;
+  color: white;
+  width: 100%;
+  justify-content: space-evenly;
+
+  .shopitem-info-stock {
+    margin: 0.1em 0;
+  }
+
+  .shopitem-info-divider {
+    background: #fff5;
+    width: 0.1em;
+  }
+
+  .shopitem-info-price {
+    margin: 0.1em 0;
+  }
 }
 
-.shop-card-info-progress {
+.shopitem-info.progress {
+  margin: 0.1em 0;
+  align-items: flex-end;
   background: #0098dc;
 }
-
-.shop-card-stock,
-.shop-card-price,
-.shop-card-progress {
-  margin: 0.1em 0;
-}
-
-.shop-card-progress {
-  display: flex;
-  align-items: flex-end;
-}
-
-.shop-card-pillar {
+.ladder-pillar {
+  vertical-align: bottom;
+  background: var(--pillar-color);
+  padding: 0px 1px;
   display: inline-block;
   width: 4px;
-  padding: 0 1px;
-  background: #fff;
+}
+.ladder-warpper {
+  display: inline-block;
+  --pillar-color: #fff;
 }
 
-.shop-card-divider {
-  width: 0.1em;
-  background: #fff5;
+html.skin-theme-clientpref-night {
+  .shopitem {
+    border-color: #54595d;
+  }
 }
 
-/* Vue 的 :global() 会把整个选择器替换成括号内的部分，暗色规则须整条写在括号里 */
-:global(.prts-widget-dark .shop-card) {
-  background: #202122;
-  border-color: #54595d;
+@media (prefers-color-scheme: dark) {
+  html.skin-theme-clientpref-os {
+    .shopitem {
+      border-color: #54595d;
+    }
+  }
 }
 </style>
