@@ -1,7 +1,7 @@
 import { createApp, nextTick, type App } from "vue";
 
 import { createPinia, disposePinia, type Pinia } from "pinia";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 
 import { createStores, prefetch } from "@/utils/pinia";
 import {
@@ -10,6 +10,10 @@ import {
   type OperatorCost,
 } from "@/widgets/ItemDemand/data";
 import ItemDemand from "@/widgets/ItemDemand/index.vue";
+
+import { injectShell } from "../scripts/prerender-template";
+import { renderShell } from "../src/prerender";
+import template from "../templates/ItemDemand.html?raw";
 
 import { settleQueries } from "./helpers/queries";
 
@@ -24,6 +28,17 @@ const amiya: OperatorCost = {
 };
 
 describe("材料需求", () => {
+  it("预渲染在空容器内放入骨架屏，保留道具参数", async () => {
+    const shell = await renderShell("ItemDemand");
+    assert.isNotNull(shell);
+    const result = injectShell(template, shell);
+    assert.isNotNull(result);
+    expect(result).toContain(
+      `<div id="root" data-item="<!--{$item}-->">${shell.html}</div>`,
+    );
+    expect(injectShell(result, shell)).toBeNull();
+  });
+
   it("阿米娅三种形态分别累计专精，共享技能仅计入术师卡片和汇总一次", () => {
     const demand = summarizeDemand({
       char_002_amiya: amiya,
@@ -303,8 +318,12 @@ describe("材料需求", () => {
       .mockResolvedValueOnce(Response.json({}));
     vi.stubGlobal("fetch", fetch);
     const host = mount();
-    expect(host.textContent).toContain("正在读取");
+    const loading = host.querySelector('[role="status"]');
+    expect(loading?.getAttribute("aria-label")).toContain("正在读取");
+    expect(loading?.querySelectorAll(".skeleton-card")).toHaveLength(12);
+    expect(host.querySelector("input, button, img")).toBeNull();
     await settleQueries();
+    expect(host.querySelector(".demand-skeleton")).toBeNull();
     expect(host.textContent).toContain("材料需求加载失败");
     expect(warn).toHaveBeenCalledWith(new Error("item/全新装置/demand 503"));
     host.querySelector<HTMLButtonElement>("button")!.click();

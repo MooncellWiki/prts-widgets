@@ -216,6 +216,7 @@ describe("小部件的 Pinia Colada 查询", () => {
     ["CVList", "n-skeleton"],
     ["EnemiesListV2", "ak-spinner"],
     ["HrCalculator", "ak-spinner"],
+    ["ItemDemand", "demand-skeleton"],
     ["BaseSkillList", "ak-spinner"],
     ["GachaSimulatorV2", "n-spin"],
   ])("外壳预渲染不取数，停在加载中（%s）", async (name, loading) => {
