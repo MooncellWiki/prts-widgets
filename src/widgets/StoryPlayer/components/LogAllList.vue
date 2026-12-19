@@ -80,7 +80,7 @@ function usesSpeakerColumn(blocks: readonly LogBlock[]): boolean {
 
 /**
  * 栅格列由顶层列表统一决定（子层通过 CSS 变量继承），保证各层缩进对齐：
- * 首列放播放按钮或进度标记，两者都没有时收起；整篇都是旁白、也没有选择时不留说话人
+ * 首列放跳转按钮或进度标记，两者都没有时收起；整篇都是旁白、也没有选择时不留说话人
  * 列（如 EG-11 NBT），否则每行左边都空出一百多像素。
  */
 const hasSpeakerColumn = computed(
@@ -92,7 +92,7 @@ const rootClass = computed(() =>
     ? undefined
     : {
         "log-all-list--root": true,
-        "log-all-list--play": props.seekMode === "button",
+        "log-all-list--jump": props.seekMode === "button",
         "log-all-list--no-marker":
           props.activeLineIndex === undefined && props.seekMode !== "button",
         "log-all-list--no-speaker": !hasSpeakerColumn.value,
@@ -159,7 +159,7 @@ const optionSelected = (block: LogChoiceBlock, optionIndex: number): boolean =>
 const choiceSelected = (block: LogChoiceBlock): boolean =>
   assignment.value.has(block.decisionId);
 
-// 只在播放中的全文面板绑定整行交互，避免拦截独立播放按钮的键盘事件。
+// 只在播放中的全文面板绑定整行交互，避免拦截独立跳转按钮的键盘事件。
 function rowSeekProps(lineIndex: number, audience: number) {
   if (props.seekMode !== "row") return;
   return {
@@ -199,11 +199,11 @@ function rowSeekProps(lineIndex: number, audience: number) {
         >
           <AkButton
             v-if="seekMode === 'button'"
-            class="log-play"
-            icon="play"
+            class="log-jump"
+            icon="linkin"
             size="xs"
             variant="ghost"
-            :label="`从第 ${row.entry.lineIndex} 行播放`"
+            :label="`跳转到第 ${row.entry.lineIndex} 行`"
             @click="emit('seek', row.entry.lineIndex, item.block.audience)"
           />
           <span v-else class="log-marker" aria-hidden="true">{{
@@ -290,9 +290,9 @@ function rowSeekProps(lineIndex: number, audience: number) {
   --log-marker-width: 0px;
 }
 
-.log-all-list--play {
-  --log-play-size: 24px;
-  --log-marker-width: calc(var(--log-play-size) + var(--ak-space-2));
+.log-all-list--jump {
+  --log-jump-size: 24px;
+  --log-marker-width: calc(var(--log-jump-size) + var(--ak-space-2));
 }
 
 .log-all-list--no-speaker {
@@ -325,10 +325,10 @@ function rowSeekProps(lineIndex: number, audience: number) {
   font-size: var(--ak-fs-sm);
 }
 
-.log-play.ak-btn--icon {
+.log-jump.ak-btn--icon {
   grid-column: 1;
-  width: var(--log-play-size);
-  min-height: var(--log-play-size);
+  width: var(--log-jump-size);
+  min-height: var(--log-jump-size);
   color: var(--ak-link);
 }
 
@@ -423,8 +423,8 @@ function rowSeekProps(lineIndex: number, audience: number) {
     grid-template-columns: var(--log-marker-width) minmax(0, 1fr);
   }
 
-  .log-play,
-  .log-play + .log-content {
+  .log-jump,
+  .log-jump + .log-content {
     grid-row: 1 / span 2;
     align-self: center;
   }
@@ -439,9 +439,17 @@ function rowSeekProps(lineIndex: number, audience: number) {
   }
 }
 
+@media (hover: hover) and (pointer: fine) {
+  /* 保留行首占位和 Tab 顺序，悬停时正文不会移动。 */
+  .log-row:not(:hover):not(:focus-within) > .log-jump {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 @media (pointer: coarse) {
-  .log-all-list--play {
-    --log-play-size: 36px;
+  .log-all-list--jump {
+    --log-jump-size: 36px;
   }
 }
 </style>

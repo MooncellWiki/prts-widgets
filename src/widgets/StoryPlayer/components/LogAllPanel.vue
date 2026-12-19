@@ -61,7 +61,7 @@ watch(
   >
     <template #header-extra>
       <span v-if="seekMode" class="log-all-seek-hint">{{
-        seekMode === "button" ? "点左侧播放按钮" : "点击文本行快进"
+        seekMode === "button" ? "点行首箭头播放" : "点击文本行快进"
       }}</span>
       <AkButton
         icon="x"

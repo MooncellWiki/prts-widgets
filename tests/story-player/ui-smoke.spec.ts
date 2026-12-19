@@ -60,7 +60,7 @@ describe("LogAllList UI smoke", () => {
     app.unmount();
   });
 
-  it("keeps text-only rows readable and seeks only from their play buttons", () => {
+  it("keeps text-only rows readable and seeks only from their jump buttons", () => {
     const onSeek = vi.fn();
     const host = document.createElement("div");
     const app = createApp(LogAllPanel, {
@@ -71,7 +71,7 @@ describe("LogAllList UI smoke", () => {
     app.mount(host);
 
     expect(host.querySelector(".log-all-seek-hint")?.textContent).toContain(
-      "播放按钮",
+      "行首箭头",
     );
     const rows = host.querySelectorAll<HTMLElement>(".log-row");
     expect(rows).toHaveLength(2);
@@ -85,7 +85,8 @@ describe("LogAllList UI smoke", () => {
     expect(onSeek).not.toHaveBeenCalled();
     const buttons = host.querySelectorAll<HTMLButtonElement>(".log-row button");
     expect(buttons).toHaveLength(2);
-    expect(buttons[1]!.getAttribute("aria-label")).toContain("第 2 行");
+    expect(buttons[1]!.getAttribute("aria-label")).toBe("跳转到第 2 行");
+    expect(buttons[1]!.title).toBe("跳转到第 2 行");
     const space = new KeyboardEvent("keydown", {
       key: " ",
       bubbles: true,
