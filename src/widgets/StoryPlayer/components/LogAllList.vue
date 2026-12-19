@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { AkButton } from "@mooncellwiki/prts-design-vue";
+
 import {
   formatConditionLabel,
   TRUE_CONDITION,
@@ -13,6 +15,8 @@ import {
 } from "../engine/log";
 
 import type { RuntimeChoiceSelection } from "../engine/types";
+
+export type LogSeekMode = "button" | "row";
 
 /**
  * 时间线式 Log All 列表（无外壳）：按 blocks 顺序渲染 LogDocument。
@@ -35,13 +39,13 @@ const props = defineProps<{
   blocks?: LogBlock[];
   /**
    * 当前屏幕正在显示的源行 lineNumber；命中时高亮并供外层滚动定位。
-   * 不传（undefined）表示没有播放进度可标（只加载文本），不留标记列；
+   * 不传（undefined）表示没有播放进度可标（只加载文本）；
    * null 表示在播放但还没有显示行
    */
   activeLineIndex?: number | null;
   /** runtime 实际执行过的选择历史，用于求值当前路径 */
   selections?: RuntimeChoiceSelection[];
-  seekable?: boolean;
+  seekMode?: LogSeekMode;
 }>();
 const emit = defineEmits<{ seek: [lineIndex: number, audience: number] }>();
 
@@ -76,7 +80,7 @@ function usesSpeakerColumn(blocks: readonly LogBlock[]): boolean {
 
 /**
  * 栅格列由顶层列表统一决定（子层通过 CSS 变量继承），保证各层缩进对齐：
- * 没有播放进度可标时不留标记列；整篇都是旁白、也没有选择时不留说话人
+ * 首列放播放按钮或进度标记，两者都没有时收起；整篇都是旁白、也没有选择时不留说话人
  * 列（如 EG-11 NBT），否则每行左边都空出一百多像素。
  */
 const hasSpeakerColumn = computed(
@@ -88,7 +92,9 @@ const rootClass = computed(() =>
     ? undefined
     : {
         "log-all-list--root": true,
-        "log-all-list--no-marker": props.activeLineIndex === undefined,
+        "log-all-list--play": props.seekMode === "button",
+        "log-all-list--no-marker":
+          props.activeLineIndex === undefined && props.seekMode !== "button",
         "log-all-list--no-speaker": !hasSpeakerColumn.value,
       },
 );
@@ -153,9 +159,24 @@ const optionSelected = (block: LogChoiceBlock, optionIndex: number): boolean =>
 const choiceSelected = (block: LogChoiceBlock): boolean =>
   assignment.value.has(block.decisionId);
 
-function seekOnClick(lineIndex: number, audience: number): void {
-  if (props.seekable && window.getSelection()?.isCollapsed !== false)
-    emit("seek", lineIndex, audience);
+// 只在播放中的全文面板绑定整行交互，避免拦截独立播放按钮的键盘事件。
+function rowSeekProps(lineIndex: number, audience: number) {
+  if (props.seekMode !== "row") return;
+  return {
+    class: "log-row--seekable",
+    role: "button",
+    tabindex: 0,
+    title: "快进到该行",
+    onClick() {
+      if (window.getSelection()?.isCollapsed !== false)
+        emit("seek", lineIndex, audience);
+    },
+    onKeydown(event: KeyboardEvent) {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      emit("seek", lineIndex, audience);
+    },
+  };
 }
 </script>
 
@@ -174,16 +195,18 @@ function seekOnClick(lineIndex: number, audience: number): void {
           :data-active-line="row.active"
           :aria-current="row.active === 'exact' ? 'step' : undefined"
           class="log-row"
-          :class="{ 'log-row--seekable': seekable }"
-          :role="seekable ? 'button' : undefined"
-          :tabindex="seekable ? 0 : undefined"
-          :title="seekable ? '快进到该行' : undefined"
-          @click="seekOnClick(row.entry.lineIndex, item.block.audience)"
-          @keydown.enter.space.prevent="
-            seekable && emit('seek', row.entry.lineIndex, item.block.audience)
-          "
+          v-bind="rowSeekProps(row.entry.lineIndex, item.block.audience)"
         >
-          <span class="log-marker" aria-hidden="true">{{
+          <AkButton
+            v-if="seekMode === 'button'"
+            class="log-play"
+            icon="play"
+            size="xs"
+            variant="ghost"
+            :label="`从第 ${row.entry.lineIndex} 行播放`"
+            @click="emit('seek', row.entry.lineIndex, item.block.audience)"
+          />
+          <span v-else class="log-marker" aria-hidden="true">{{
             row.active ? "▶" : ""
           }}</span>
           <strong v-if="row.entry.speaker" class="log-speaker">
@@ -246,7 +269,7 @@ function seekOnClick(lineIndex: number, audience: number): void {
           :blocks="item.block.blocks"
           :active-line-index="activeLineIndex"
           :selections="selections"
-          :seekable="seekable"
+          :seek-mode="seekMode"
           @seek="(lineIndex, audience) => emit('seek', lineIndex, audience)"
         />
       </div>
@@ -265,6 +288,11 @@ function seekOnClick(lineIndex: number, audience: number): void {
 
 .log-all-list--no-marker {
   --log-marker-width: 0px;
+}
+
+.log-all-list--play {
+  --log-play-size: 24px;
+  --log-marker-width: calc(var(--log-play-size) + var(--ak-space-2));
 }
 
 .log-all-list--no-speaker {
@@ -295,6 +323,13 @@ function seekOnClick(lineIndex: number, audience: number): void {
   align-items: start;
   padding: var(--ak-space-1) var(--ak-space-2);
   font-size: var(--ak-fs-sm);
+}
+
+.log-play.ak-btn--icon {
+  grid-column: 1;
+  width: var(--log-play-size);
+  min-height: var(--log-play-size);
+  color: var(--ak-link);
 }
 
 .log-row--seekable {
@@ -388,6 +423,12 @@ function seekOnClick(lineIndex: number, audience: number): void {
     grid-template-columns: var(--log-marker-width) minmax(0, 1fr);
   }
 
+  .log-play,
+  .log-play + .log-content {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
   .log-speaker {
     margin-right: 0;
     text-align: left;
@@ -395,6 +436,12 @@ function seekOnClick(lineIndex: number, audience: number): void {
 
   .log-content {
     grid-column: 2;
+  }
+}
+
+@media (pointer: coarse) {
+  .log-all-list--play {
+    --log-play-size: 36px;
   }
 }
 </style>

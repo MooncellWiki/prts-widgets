@@ -60,6 +60,64 @@ describe("LogAllList UI smoke", () => {
     app.unmount();
   });
 
+  it("keeps text-only rows readable and seeks only from their play buttons", () => {
+    const onSeek = vi.fn();
+    const host = document.createElement("div");
+    const app = createApp(LogAllPanel, {
+      document: buildLogAll(parseScript(['[name="A"]对白', "旁白"])),
+      onSeek,
+      seekMode: "button",
+    });
+    app.mount(host);
+
+    expect(host.querySelector(".log-all-seek-hint")?.textContent).toContain(
+      "播放按钮",
+    );
+    const rows = host.querySelectorAll<HTMLElement>(".log-row");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.hasAttribute("role")).toBe(false);
+      expect(row.hasAttribute("tabindex")).toBe(false);
+      expect(row.firstElementChild?.tagName).toBe("BUTTON");
+      row.click();
+      row.querySelector<HTMLElement>(".log-content")!.click();
+    }
+    expect(onSeek).not.toHaveBeenCalled();
+    const buttons = host.querySelectorAll<HTMLButtonElement>(".log-row button");
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1]!.getAttribute("aria-label")).toContain("第 2 行");
+    const space = new KeyboardEvent("keydown", {
+      key: " ",
+      bubbles: true,
+      cancelable: true,
+    });
+    buttons[1]!.dispatchEvent(space);
+    expect(space.defaultPrevented).toBe(false);
+    expect(onSeek).not.toHaveBeenCalled();
+    buttons[1]!.click();
+    expect(onSeek).toHaveBeenCalledTimes(1);
+    expect(onSeek.mock.calls[0]![0]).toBe(2);
+    app.unmount();
+  });
+
+  it("keeps row clicks and keyboard seeking in the playback overlay", () => {
+    const onSeek = vi.fn();
+    const { app, host } = mountLogAll({
+      activeLineIndex: null,
+      document: buildLogAll(parseScript(["旁白"])),
+      onSeek,
+      seekMode: "row",
+    });
+    const row = host.querySelector<HTMLElement>('.log-row[role="button"]')!;
+    expect(row.tabIndex).toBe(0);
+    expect(row.querySelector("button")).toBeNull();
+    row.click();
+    for (const key of ["Enter", " "])
+      row.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    expect(onSeek).toHaveBeenCalledTimes(3);
+    app.unmount();
+  });
+
   it("plans the selected branch for multiline rows sharing a source line", () => {
     const flow = analyzeStoryFlow(
       parseScript([
@@ -79,21 +137,18 @@ describe("LogAllList UI smoke", () => {
     const app = createApp(LogAllPanel, {
       document: buildLogDocument(flow),
       onSeek,
-      seekable: true,
+      seekMode: "button",
     });
     app.mount(host);
 
-    const rows = host.querySelectorAll<HTMLElement>(
-      '.log-branch .log-row[role="button"]',
+    const buttons = host.querySelectorAll<HTMLButtonElement>(
+      ".log-branch .log-row button",
     );
-    expect(Array.from(rows, (row) => row.textContent)).toEqual([
-      "A甲共同结尾",
-      "B乙共同结尾",
-    ]);
-    rows[0]!.click();
-    rows[1]!.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-    );
+    expect(
+      Array.from(buttons, (button) => button.closest(".log-row")?.textContent),
+    ).toEqual(["A甲共同结尾", "B乙共同结尾"]);
+    buttons[0]!.click();
+    buttons[1]!.click();
     expect(onSeek.mock.calls.map(([line]) => line)).toEqual([7, 7]);
     expect(onSeek.mock.results.map(({ value }) => value)).toEqual([
       { ok: true, plan: { choices: new Map(), degraded: false } },

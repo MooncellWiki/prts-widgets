@@ -701,7 +701,7 @@ defineExpose({
       class="story-transcript"
       :document="logAllDocument"
       :seek-error="logSeekError"
-      seekable
+      seek-mode="button"
       @close="closeLogAll"
       @seek="seekFromLog"
     />
@@ -755,7 +755,7 @@ defineExpose({
           :document="logAllDocument"
           :active-line-index="logAllActiveLineIndex"
           :selections="logAllSelections"
-          :seekable="!isPreloading"
+          :seek-mode="isPreloading ? undefined : 'row'"
           :seek-error="logSeekError"
           @close="closeLogAll"
           @seek="seekFromLog"
@@ -763,7 +763,8 @@ defineExpose({
 
         <AkMessage
           v-if="logSeekNotice && !showLogAll"
-          class="story-seek-notice"
+          class="story-seek-notice ak-scope"
+          data-theme="dark"
           :title="logSeekTitle"
           :variant="logSeekVariants[logSeekNotice.phase]"
           :closable="!logSeekActive"
@@ -1043,7 +1044,7 @@ defineExpose({
   z-index: 10;
 }
 
-.story-seek-notice {
+.story-seek-notice.ak-scope {
   position: absolute;
   top: var(--ak-space-3);
   left: 50%;
@@ -1052,6 +1053,9 @@ defineExpose({
   width: max-content;
   max-width: calc(100% - 2 * var(--ak-space-3));
   margin: 0;
+  color: var(--ak-fg);
+  background: var(--ak-bg-surface);
+  box-shadow: var(--ak-shadow-md);
   transform: translateX(-50%);
   overflow-wrap: anywhere;
 }
