@@ -3,7 +3,7 @@ import { onMounted, ref, watch } from "vue";
 
 import { AkButton, AkMessage, AkPanel } from "@mooncellwiki/prts-design-vue";
 
-import LogAllList from "./LogAllList.vue";
+import LogAllList, { type LogSeekMode } from "./LogAllList.vue";
 
 import type { LogDocument } from "../engine/log";
 import type { RuntimeChoiceSelection } from "../engine/types";
@@ -12,7 +12,7 @@ const props = defineProps<{
   document: LogDocument;
   activeLineIndex?: number | null;
   selections?: RuntimeChoiceSelection[];
-  seekable?: boolean;
+  seekMode?: LogSeekMode;
   seekError?: string | null;
 }>();
 const emit = defineEmits<{
@@ -60,7 +60,9 @@ watch(
     @keydown.esc.stop.prevent="emit('close')"
   >
     <template #header-extra>
-      <span v-if="seekable" class="log-all-seek-hint">点击文本行快进</span>
+      <span v-if="seekMode" class="log-all-seek-hint">{{
+        seekMode === "button" ? "点行首箭头播放" : "点击文本行快进"
+      }}</span>
       <AkButton
         icon="x"
         label="关闭剧情全文"
@@ -91,7 +93,7 @@ watch(
           :document="document"
           :active-line-index="activeLineIndex"
           :selections="selections"
-          :seekable="seekable"
+          :seek-mode="seekMode"
           @seek="(lineIndex, audience) => emit('seek', lineIndex, audience)"
         />
       </div>
