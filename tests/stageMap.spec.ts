@@ -2,8 +2,19 @@ import { createApp, nextTick } from "vue";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { levelPath, scenePairsOf } from "@/widgets/StageMap/data";
-import { EnemyIndex, prefabOf } from "@/widgets/StageMap/enemies";
+import {
+  fetchEnemyPrefabs,
+  fetchLevel,
+  fetchTileInfo,
+  levelPath,
+  scenePairsOf,
+} from "@/widgets/StageMap/data";
+import {
+  EnemyIndex,
+  normalizeEnemyPrefabs,
+  prefabOf,
+  type EnemyPrefabMap,
+} from "@/widgets/StageMap/enemies";
 import StageMap from "@/widgets/StageMap/index.vue";
 import {
   Board,
@@ -17,7 +28,14 @@ import {
 } from "@/widgets/StageMap/level";
 import { generateNextMap, PathGrid } from "@/widgets/StageMap/pathfinding";
 import { RoutePlanner } from "@/widgets/StageMap/routes";
-import { markOf, terrainOf, tileInfo } from "@/widgets/StageMap/tiles";
+import {
+  markOf,
+  normalizeTileInfo,
+  stripTileRichText,
+  terrainOf,
+  tileInfo,
+  type TileInfoMap,
+} from "@/widgets/StageMap/tiles";
 import {
   availableDifficulties,
   buildTimeline,
@@ -152,15 +170,54 @@ describe("tiles", () => {
     expect(markOf({ ...TILES["."], tileKey: "tile_healing" })).toBe("special");
   });
 
-  it("名称取游戏的地块说明，没有的按底色起名", () => {
-    expect(tileInfo(TILES[","]).name).toBe("不可放置位");
-    expect(tileInfo({ ...TILES["."], tileKey: "tile_grass" })).toEqual({
+  it("名称取 torappu 的地块说明，未加载或没有的按底色起名；仅剥离游戏富文本标签", () => {
+    const map: TileInfoMap = normalizeTileInfo({
+      tile_floor: {
+        name: "不可放置位",
+        description: "不可放置单位，可以通行",
+        isFunctional: false,
+      },
+      tile_grass: {
+        name: "草丛",
+        description: "置于其中的干员不会成为敌军远程攻击的目标",
+        isFunctional: true,
+      },
+      tile_alchemy_road: {
+        name: "塑能砖",
+        description: "部署我方干员时，发出一道<@ba.kw>能量束</>",
+        isFunctional: true,
+      },
+      tile_water: {
+        name: "清澈水域",
+        description: "可使用<蟹蟹抽水泵>采集<清水>",
+        isFunctional: true,
+      },
+    });
+    expect(stripTileRichText("发出一道<@ba.kw>能量束</>与<地穴>")).toBe(
+      "发出一道能量束与<地穴>",
+    );
+    expect(tileInfo(TILES[","], map).name).toBe("不可放置位");
+    expect(tileInfo({ ...TILES["."], tileKey: "tile_grass" }, map)).toEqual({
       name: "草丛",
       description: "置于其中的干员不会成为敌军远程攻击的目标",
     });
-    expect(tileInfo({ ...TILES["^"], tileKey: "tile_unknown_x" }).name).toBe(
-      "高台",
-    );
+    expect(
+      tileInfo({ ...TILES["."], tileKey: "tile_alchemy_road" }, map),
+    ).toEqual({
+      name: "塑能砖",
+      description: "部署我方干员时，发出一道能量束",
+    });
+    expect(tileInfo({ ...TILES["."], tileKey: "tile_water" }, map)).toEqual({
+      name: "清澈水域",
+      description: "可使用<蟹蟹抽水泵>采集<清水>",
+    });
+    expect(
+      tileInfo({ ...TILES["^"], tileKey: "tile_unknown_x" }, map).name,
+    ).toBe("高台");
+    expect(tileInfo({ ...TILES["."], tileKey: "tile_grass" })).toEqual({
+      name: "平地",
+      description: "",
+    });
   });
 });
 
@@ -975,9 +1032,38 @@ describe("转向", () => {
 });
 
 describe("敌人数据", () => {
-  it("预制体：快照里没有的按缺省值", () => {
-    expect(prefabOf("enemy_10002_trtrsl").delayToBorn).toBe(1);
-    expect(prefabOf("enemy_unknown")).toEqual({
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const samplePrefabs: EnemyPrefabMap = normalizeEnemyPrefabs({
+    enemy_10002_trtrsl: {
+      delayToBorn: 1,
+      onlyDelayToBornOnTileStart: false,
+      steeringFactor: 8,
+      maxSteeringForce: 10,
+    },
+    enemy_10103_mjcppp: {
+      delayToBorn: 1,
+      onlyDelayToBornOnTileStart: true,
+      steeringFactor: 8,
+      maxSteeringForce: 10,
+    },
+  });
+
+  it("预制体：未加载或表里没有的按缺省值", () => {
+    expect(prefabOf("enemy_10002_trtrsl", samplePrefabs).delayToBorn).toBe(1);
+    expect(
+      prefabOf("enemy_10103_mjcppp", samplePrefabs).noDelayOnStartTile,
+    ).toBe(true);
+    expect(prefabOf("enemy_10002_trtrsl")).toEqual({
+      delayToBorn: 0,
+      noDelayOnStartTile: false,
+      steeringFactor: 8,
+      maxSteeringForce: 10,
+    });
+    expect(prefabOf("enemy_unknown", samplePrefabs)).toEqual({
       delayToBorn: 0,
       noDelayOnStartTile: false,
       steeringFactor: 8,
@@ -987,37 +1073,40 @@ describe("敌人数据", () => {
 
   it("按 level 取，没定义的退回 0 级；关卡的 overwrittenData 再盖一层", () => {
     const field = <T>(m_value: T, m_defined = true) => ({ m_defined, m_value });
-    const index = new EnemyIndex({
-      enemies: [
-        {
-          Key: "enemy_x",
-          Value: [
-            {
-              level: 0,
-              enemyData: {
-                name: field("甲"),
-                prefabKey: field("enemy_x"),
-                levelType: field("ELITE" as const),
-                motion: field("WALK" as const),
-                notCountInTotal: field(false),
-                attributes: { moveSpeed: field(1.1) },
+    const index = new EnemyIndex(
+      {
+        enemies: [
+          {
+            Key: "enemy_x",
+            Value: [
+              {
+                level: 0,
+                enemyData: {
+                  name: field("甲"),
+                  prefabKey: field("enemy_x"),
+                  levelType: field("ELITE" as const),
+                  motion: field("WALK" as const),
+                  notCountInTotal: field(false),
+                  attributes: { moveSpeed: field(1.1) },
+                },
               },
-            },
-            {
-              level: 1,
-              enemyData: {
-                name: field("", false),
-                prefabKey: field("", false),
-                levelType: field("NORMAL" as const, false),
-                motion: field("WALK" as const, false),
-                notCountInTotal: field(false, false),
-                attributes: { moveSpeed: field(0.5) },
+              {
+                level: 1,
+                enemyData: {
+                  name: field("", false),
+                  prefabKey: field("", false),
+                  levelType: field("NORMAL" as const, false),
+                  motion: field("WALK" as const, false),
+                  notCountInTotal: field(false, false),
+                  attributes: { moveSpeed: field(0.5) },
+                },
               },
-            },
-          ],
-        },
-      ],
-    });
+            ],
+          },
+        ],
+      },
+      samplePrefabs,
+    );
     const info = index.resolve("enemy_x", {
       useDb: true,
       id: "enemy_x",
@@ -1039,6 +1128,115 @@ describe("敌人数据", () => {
         },
       }),
     ).toEqual({ "obt/main/level_easy_09-01": "Obt/Main/level_main_09-01" });
+  });
+
+  it("fetchLevel 优先读 gamedata/all/levels，404 时退回 gamedata/latest/levels，并处理 levelScenePairs 重定向", async () => {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.endsWith("/gamedata/latest/battle/battle_misc_table.json")) {
+          return new Response(
+            JSON.stringify({
+              levelScenePairs: {
+                "Obt/Main/level_easy_09-01": {
+                  levelId: "Obt/Main/level_main_09-01",
+                },
+              },
+            }),
+          );
+        }
+        if (url.endsWith("/gamedata/all/levels/obt/main/level_main_01-07.json"))
+          return new Response(JSON.stringify({ id: "01-07-all" }));
+        if (
+          url.endsWith(
+            "/gamedata/latest/levels/activities/act55side/level_act55side_01.json",
+          )
+        )
+          return new Response(JSON.stringify({ id: "act55-latest" }));
+        if (url.endsWith("/gamedata/all/levels/obt/main/level_main_09-01.json"))
+          return new Response(JSON.stringify({ id: "09-01-all" }));
+        return new Response("not found", { status: 404 });
+      }),
+    );
+
+    // 命中累积归档，不回退 latest
+    expect(await fetchLevel("Obt/Main/level_main_01-07")).toEqual({
+      id: "01-07-all",
+    });
+    expect(
+      requested.some((u) =>
+        u.endsWith("/gamedata/latest/levels/obt/main/level_main_01-07.json"),
+      ),
+    ).toBe(false);
+
+    // 归档 404 时退回 latest
+    expect(await fetchLevel("Activities/Act55Side/level_act55side_01")).toEqual(
+      { id: "act55-latest" },
+    );
+
+    // easy_ 按 levelScenePairs 重定向到 main_，同样优先读归档
+    expect(await fetchLevel("Obt/Main/level_easy_09-01")).toEqual({
+      id: "09-01-all",
+    });
+
+    // 两边都 404 时返回 null
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await fetchLevel("Activities/Missing/level_none")).toBeNull();
+    expect(errSpy).toHaveBeenCalledWith(
+      "[StageMap] 关卡数据读取失败",
+      "Activities/Missing/level_none",
+      expect.any(Error),
+    );
+  });
+
+  it("fetchEnemyPrefabs 和 fetchTileInfo 从 torappu assets 拉取并规范化", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: URL | string) => {
+        const url = String(input);
+        if (url.endsWith("/assets/enemy_prefab/prefabs.json")) {
+          return new Response(
+            JSON.stringify({
+              enemy_10002_trtrsl: {
+                delayToBorn: 1,
+                onlyDelayToBornOnTileStart: true,
+                steeringFactor: 8,
+                maxSteeringForce: 10,
+              },
+            }),
+          );
+        }
+        if (url.endsWith("/assets/tile_info/tiles.json")) {
+          return new Response(
+            JSON.stringify({
+              tile_trench: {
+                name: "战壕",
+                description: "发出一道<@ba.kw>屏障</>",
+                isFunctional: true,
+              },
+            }),
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }),
+    );
+
+    const prefabs = await fetchEnemyPrefabs();
+    expect(prefabs.enemy_10002_trtrsl).toEqual({
+      delayToBorn: 1,
+      noDelayOnStartTile: true,
+      steeringFactor: 8,
+      maxSteeringForce: 10,
+    });
+
+    const tiles = await fetchTileInfo();
+    expect(tiles.tile_trench).toEqual({
+      name: "战壕",
+      description: "发出一道屏障",
+    });
   });
 });
 
@@ -1110,10 +1308,93 @@ describe("StageMap", () => {
   });
 
   it("关卡文件取不到时退回地图截图", async () => {
-    const { host, app } = await mount({ level: null, stageId: "act53side_01" });
+    const { host, app } = await mount({
+      level: null,
+      stageId: "act53side_01",
+      enemyDb: Promise.reject(new Error("404")),
+      enemyPrefabs: Promise.reject(new Error("404")),
+      tileInfo: Promise.reject(new Error("404")),
+    });
     expect(host.querySelector<HTMLImageElement>(".sm-preview")?.src).toBe(
       "https://torappu.prts.wiki/assets/map_preview/act53side_01.png",
     );
+    app.unmount();
+  });
+
+  it("预制体与地块说明异步到达后，出兵时间与地块提示响应式更新", async () => {
+    let resolvePrefabs!: (value: EnemyPrefabMap) => void;
+    let resolveTiles!: (value: TileInfoMap) => void;
+    const enemyPrefabs = new Promise<EnemyPrefabMap>(
+      (resolve) => (resolvePrefabs = resolve),
+    );
+    const tileInfoPromise = new Promise<TileInfoMap>(
+      (resolve) => (resolveTiles = resolve),
+    );
+    const enemyDb = Promise.resolve({
+      enemies: [
+        {
+          Key: "enemy_1007_slime_2",
+          Value: [
+            {
+              level: 0,
+              enemyData: {
+                name: { m_defined: true, m_value: "源石虫·α" },
+                prefabKey: { m_defined: true, m_value: "enemy_1007_slime_2" },
+                levelType: { m_defined: true, m_value: "NORMAL" },
+                motion: { m_defined: true, m_value: "WALK" },
+                notCountInTotal: { m_defined: false, m_value: false },
+                attributes: { moveSpeed: { m_defined: true, m_value: 1 } },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const { host, app } = await mount({
+      level: level0107,
+      enemyDb,
+      enemyPrefabs,
+      tileInfo: tileInfoPromise,
+      stageId: "main_01-07",
+    });
+
+    // 预制体尚未到达：首组按默认 delayToBorn=0，时间 6 秒
+    expect(host.querySelector(".sm-step__now")?.textContent).toContain("6 秒");
+
+    // 异步注入预制体与地块说明
+    resolvePrefabs(
+      normalizeEnemyPrefabs({
+        enemy_1007_slime_2: {
+          delayToBorn: 0.5,
+          onlyDelayToBornOnTileStart: false,
+          steeringFactor: 8,
+          maxSteeringForce: 10,
+        },
+      }),
+    );
+    resolveTiles(
+      normalizeTileInfo({
+        tile_start: {
+          name: "测试侵入点",
+          description: "从<@ba.kw>这里</>出兵",
+          isFunctional: true,
+        },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+
+    // 首组出兵提前 0.5 秒（6 秒 → 5.5 秒）
+    expect(host.querySelector(".sm-step__now")?.textContent).toContain(
+      "5.5 秒",
+    );
+    // 地块提示更新为 torappu 下发的名称与去标签说明
+    const tips = [...host.querySelectorAll(".sm-tile")].map((el) =>
+      el.getAttribute("data-tip"),
+    );
+    expect(
+      tips.some((t) => t?.includes("测试侵入点") && t.includes("从这里出兵")),
+    ).toBe(true);
     app.unmount();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * 关卡文件（torappu gamedata/latest/levels/**.json，即游戏的 Torappu.LevelData）里用得到的字段。
+ * 关卡文件（torappu gamedata/all/levels/**.json 或 gamedata/latest/levels/**.json，即游戏的 Torappu.LevelData）里用得到的字段。
  * 枚举在 JSON 里都是字符串（"WALK" / "HIGHLAND" …），声明对着 2.7.81 dump.cs 的同名类型。
  */
 

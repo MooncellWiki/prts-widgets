@@ -1,9 +1,16 @@
 import { createApp } from "vue";
 
-import { fetchJson, fetchLevel, gamedata } from "@/widgets/StageMap/data";
-import type { EnemyDatabase } from "@/widgets/StageMap/enemies";
+import {
+  fetchEnemyPrefabs,
+  fetchJson,
+  fetchLevel,
+  fetchTileInfo,
+  gamedata,
+} from "@/widgets/StageMap/data";
+import type { EnemyDatabase, EnemyPrefabMap } from "@/widgets/StageMap/enemies";
 import StageMap from "@/widgets/StageMap/index.vue";
 import type { LevelData } from "@/widgets/StageMap/level";
+import type { TileInfoMap } from "@/widgets/StageMap/tiles";
 
 /**
  * 样式来自皮肤：Arknights 皮肤已加载全套，这两个模块是空操作；Vector / Minerva 上
@@ -16,21 +23,29 @@ const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
 // 关卡页的普通 / 突袭两段可能各嵌一份；module 脚本只执行一次，所以一次挂上页面里所有的
 const roots = document.querySelectorAll<HTMLElement>(".stage-map-root");
 if (roots.length > 0) {
-  // 敌人名字 / 地位只用在出兵表里，不挡地图：几份共用一次请求，交给组件自己等
+  // 敌人数据、预制体数值与地块说明不挡地图渲染：几份共用一次请求，交给组件自己等
   let enemyDb: Promise<EnemyDatabase> | undefined;
+  let enemyPrefabs: Promise<EnemyPrefabMap> | undefined;
+  let tileInfo: Promise<TileInfoMap> | undefined;
   for (const ele of roots) {
     const { levelId = "", stageId = "" } = ele.dataset;
     const level = fetchLevel<LevelData>(levelId);
     enemyDb ??= fetchJson<EnemyDatabase>(
       gamedata("levels/enemydata/enemy_database.json"),
     );
+    enemyPrefabs ??= fetchEnemyPrefabs();
+    tileInfo ??= fetchTileInfo();
     const db = enemyDb;
+    const prefabs = enemyPrefabs;
+    const tiles = tileInfo;
     (window.RLQ = window.RLQ || []).push([
       STYLE_MODULES,
       async () => {
         createApp(StageMap, {
           level: await level,
           enemyDb: db,
+          enemyPrefabs: prefabs,
+          tileInfo: tiles,
           stageId,
         }).mount(ele);
       },
