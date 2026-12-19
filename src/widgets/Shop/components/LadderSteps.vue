@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { createSharedComposable, useMediaQuery } from "@vueuse/core";
-
 import { wikiItemName } from "../utils";
 
 import ContractIcon from "./ContractIcon.vue";
@@ -8,10 +6,6 @@ import ItemIcon from "./ItemIcon.vue";
 import ShopCard from "./ShopCard.vue";
 
 import type { CharInfo, ProgressStep } from "../types";
-
-const isMobile = createSharedComposable(() =>
-  useMediaQuery("(max-width: 640px)"),
-)();
 
 // 阶梯商品逐档展示，档位角标 [n] 同原页面的「兑换阶梯表」
 withDefaults(
@@ -25,16 +19,8 @@ withDefaults(
 </script>
 
 <template>
-  <div
-    class="shop-list"
-    :style="`--grid-t:${isMobile ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)'}`"
-  >
-    <ShopCard
-      v-for="step in steps"
-      :key="step.order"
-      :price="step.price"
-      width="auto"
-    >
+  <div class="ladder-steps">
+    <ShopCard v-for="step in steps" :key="step.order" :price="step.price">
       <span class="ladder-steps-icon">
         <sup class="ladder-steps-order">[{{ step.order }}]</sup>
         <ContractIcon
@@ -55,17 +41,24 @@ withDefaults(
 </template>
 
 <style scoped>
-.shop-list {
+.ladder-steps {
   display: grid;
-  grid-template-columns: var(--grid-t);
-  align-items: center;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
   gap: 0.3em;
+}
+
+@media (max-width: 640px) {
+  .ladder-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .ladder-steps-icon {
   display: inline-flex;
   align-items: flex-start;
   padding: 0 0.4em;
+  line-height: 1;
 }
 
 .ladder-steps-order {

@@ -55,37 +55,31 @@ const src = computed(() =>
   vertical-align: middle;
 }
 
-/* 同 模板:物品数量角标/styles.css */
+/* 同 模板:物品数量角标/styles.css；在 AkScope 内随 PRTS Design 令牌切明暗，外部沿用 .prts-widget-dark */
 .item-icon-count {
+  --item-count-fg: var(--ak-fg, #000);
+  --item-count-halo: var(--ak-bg-surface, #fff);
   position: absolute;
   right: 2px;
   bottom: -3px;
-  color: #000;
+  color: var(--item-count-fg);
   font-size: 10pt;
   font-weight: bold;
   line-height: 1.1;
   white-space: nowrap;
   text-shadow:
-    -1px -1px 0 #fff,
-    1px -1px 0 #fff,
-    -1px 1px 0 #fff,
-    1px 1px 0 #fff,
-    -2px -2px 4px #fff,
-    2px -2px 4px #fff,
-    -2px 2px 4px #fff,
-    2px 2px 4px #fff;
+    -1px -1px 0 var(--item-count-halo),
+    1px -1px 0 var(--item-count-halo),
+    -1px 1px 0 var(--item-count-halo),
+    1px 1px 0 var(--item-count-halo),
+    -2px -2px 4px var(--item-count-halo),
+    2px -2px 4px var(--item-count-halo),
+    -2px 2px 4px var(--item-count-halo),
+    2px 2px 4px var(--item-count-halo);
 }
 
 :global(.prts-widget-dark .item-icon-count) {
-  color: #f1f3f5;
-  text-shadow:
-    -1px -1px 0 #111418,
-    1px -1px 0 #111418,
-    -1px 1px 0 #111418,
-    1px 1px 0 #111418,
-    -2px -2px 4px #000e,
-    2px -2px 4px #000e,
-    -2px 2px 4px #000e,
-    2px 2px 4px #000e;
+  --item-count-fg: #f1f3f5;
+  --item-count-halo: #111418;
 }
 </style>
