@@ -1,6 +1,7 @@
-import { assert, describe, expect, it } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import type { Context } from "@/widgets/StoryPlayer/context";
+import { createExecutionHandle } from "@/widgets/StoryPlayer/engine/execution";
 import { planChoicesForLine } from "@/widgets/StoryPlayer/engine/log/seek";
 import { analyzeStoryFlow } from "@/widgets/StoryPlayer/engine/log/symbolicFlow";
 import { parseScript } from "@/widgets/StoryPlayer/engine/parser";
@@ -364,11 +365,12 @@ describe("StoryRuntime seekToLine", () => {
     },
   );
 
-  it("seeks to a branch's nonblocking animtext and waits there for a click", async () => {
+  it("resumes the script delay at normal speed after seeking to a branch's nonblocking animtext", async () => {
     const script = [
       '[decision(options="A;B",values="1;2")]',
       '[predicate(references="2")]',
       '[animtext(name="group_location_stamp",block=false)]<p=2>拂晓</>',
+      "[delay(time=3)]",
       '[predicate(references="1;2")]',
       '[name="A"]after',
     ];
@@ -380,34 +382,62 @@ describe("StoryRuntime seekToLine", () => {
     runtime.seekToLine(3, result.plan.choices, (update) =>
       updates.push(update),
     );
-    await runtime.start();
+    const starting = runtime.start();
     expect(await waitForTerminal(updates, frames)).toEqual({
       phase: "reached",
       target: 3,
     });
     expect(renderer.animTextCalls).toHaveLength(1);
     expect(runtime.getDisplayedLineIndex()).toBe(3);
-    expect(runtime.getState()).toBe("waiting_input");
+    expect(runtime.getState()).toBe("waiting_timer");
     expect(runtime.getAutoPlayState().mode).toBe("default");
-    const advance = runtime.advance();
-    await frames.advance(100, 100);
-    await advance;
-    expect(runtime.getDisplayedLineIndex()).toBe(5);
+    await frames.advance(16, 2999);
+    expect(runtime.getDisplayedLineIndex()).toBe(3);
+    await frames.advance(1);
+    await starting;
+    expect(runtime.getDisplayedLineIndex()).toBe(6);
+    expect(runtime.getState()).toBe("waiting_input");
   });
 
-  it("can switch from a held stamp to automatic playback", async () => {
-    const { runtime, frames } = seekRuntime([
-      '[animtext(name="group_location_stamp",block=true)]<p=1>地点</>',
-      '[name="A"]after',
-    ]);
-    runtime.seekToLine(1, new Map(), () => {});
-    await runtime.start();
-    expect(runtime.getDisplayedLineIndex()).toBe(1);
-    expect(runtime.getState()).toBe("waiting_input");
-    runtime.setAutoPlayMode("button_auto");
-    await frames.advance(16, 16, 2000, 16, 16, 16);
-    expect(runtime.getDisplayedLineIndex()).toBe(2);
-  });
+  it.each([
+    { phase: "reached", duringLoad: () => {} },
+    {
+      phase: "aborted",
+      duringLoad: (runtime: StoryRuntime) => runtime.setAutoPlayMode("default"),
+    },
+  ])(
+    "preserves block=true while loading the target stamp (seek $phase)",
+    async ({ phase, duringLoad }) => {
+      const { runtime, renderer, frames } = seekRuntime([
+        '[animtext(name="group_location_stamp",block=true)]<p=1>地点</>',
+        '[name="A"]after',
+      ]);
+      const animation = createExecutionHandle(true);
+      const loading = Promise.withResolvers<typeof animation>();
+      const render = vi
+        .spyOn(renderer, "setAnimText")
+        .mockReturnValue(loading.promise);
+      const updates: LineSeekUpdate[] = [];
+      runtime.seekToLine(1, new Map(), (update) => updates.push(update));
+      const starting = runtime.start();
+      const onComplete = render.mock.calls[0]?.[1];
+      assert(onComplete);
+      expect(runtime.getDisplayedLineIndex()).toBeNull();
+      duringLoad(runtime);
+
+      loading.resolve(animation);
+      await frames.advance(16, 16);
+      expect(updates.at(-1)).toEqual({ phase, target: 1 });
+      expect(runtime.getDisplayedLineIndex()).toBe(1);
+      expect(runtime.getState()).toBe("running");
+      animation.end();
+      onComplete();
+      await frames.advance(16);
+      await starting;
+      expect(runtime.getDisplayedLineIndex()).toBe(2);
+      expect(runtime.getState()).toBe("waiting_input");
+    },
+  );
 
   it("lets theater advance past the target stamp without a manual click", async () => {
     const { runtime, frames } = seekRuntime([

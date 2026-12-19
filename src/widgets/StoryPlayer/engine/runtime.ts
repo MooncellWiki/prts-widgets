@@ -318,8 +318,6 @@ export class StoryRuntime {
       this.displayedLineIndex = lineNumber;
       return !this.destroyed && generation === this.playbackGeneration;
     };
-    const shouldHoldSeekTarget = (lineNumber: number) =>
-      this.lineSeek?.target === lineNumber && !this.isTheaterMode();
     this.dialogPanel = new DialogPanel(renderer, {
       beginTyping: (length) => this.beginTextTyping(length),
       prepareEndtip: () => this.prepareEndtip(),
@@ -328,9 +326,7 @@ export class StoryRuntime {
       typeWriterDelayMs: () => this.getCurrentSpeed().typeWriterDelayMs,
     });
     this.displayableExecutor = new DisplayableExecutor(renderer, {
-      scheduleAutoClick: () => this.scheduleAutoClick(),
       setDisplayedLine,
-      shouldHoldSeekTarget,
       calculateFadeMs: (seconds, fallback) =>
         this.calculateFadeMs(seconds, fallback),
       translateText: (text) => this.translateText(text),
@@ -360,7 +356,8 @@ export class StoryRuntime {
     this.stickerPanel = new StickerPanel(renderer, {
       animateRatio: () => this.getCurrentSpeed().animateRatio,
       beginTyping: (length) => this.beginTextTyping(length),
-      shouldHoldSeekTarget,
+      shouldHoldSeekTarget: (lineNumber) =>
+        this.lineSeek?.target === lineNumber && !this.isTheaterMode(),
       setDisplayedLine,
       typeWriterDelayMs: () => this.getCurrentSpeed().typeWriterDelayMs,
       translateText: (text) => this.translateText(text),

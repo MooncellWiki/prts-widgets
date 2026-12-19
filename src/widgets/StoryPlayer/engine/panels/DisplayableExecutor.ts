@@ -18,9 +18,7 @@ import type { ParsedCommandLine, StoryRenderer } from "../types";
 
 interface DisplayablePlayback {
   calculateFadeMs: (seconds: unknown, fallback: number) => number;
-  scheduleAutoClick: () => void;
   setDisplayedLine: (lineNumber: number) => boolean;
-  shouldHoldSeekTarget: (lineNumber: number) => boolean;
   translateText: (text: string) => string;
   warnInvalidParameter: (detail: string) => void;
 }
@@ -60,7 +58,6 @@ export class DisplayableExecutor extends ExecutorComponent {
     line: ParsedCommandLine,
     isCurrent?: () => boolean,
   ): ExecutorResult | Promise<ExecutorResult> {
-    // _ExecuteAnimatedText (2791 @ 0x184176860).
     const { args, trailingText } = line;
     const rawPosition = toString(exactArg(args, "pos"));
     // _GenParamWithCmd (2791 @ 0x184176B30) uses Command.TryGetParam<float[]>
@@ -84,9 +81,8 @@ export class DisplayableExecutor extends ExecutorComponent {
       );
     }
 
-    // 全文跳转到邮戳时由点击推进，避免阻塞动画稍后结束下一条命令。
-    const hold = this.playback.shouldHoldSeekTarget(line.lineNumber);
-    const block = !hold && toBoolean(exactArg(args, "block"));
+    // _ExecuteAnimatedText (2801 @ 0x18423A370) 仅在 block=true 时等待动画结束。
+    const block = toBoolean(exactArg(args, "block"));
     const input = {
       content: this.playback.translateText(trailingText),
       id: toString(exactArg(args, "id")),
@@ -102,16 +98,11 @@ export class DisplayableExecutor extends ExecutorComponent {
     // Web 贴图可能异步加载。跳段后不能再用上一段的行号覆盖当前高亮。
     const onReady = (ready: ExecutionHandle | void): ExecutorResult => {
       if (isCurrent?.() === false) return "continue";
-      if (joinAnimText(input.content)) {
-        // 加载期间可能取消跳转，上报行号前再确认一次。
-        const waitForClick =
-          hold && this.playback.shouldHoldSeekTarget(line.lineNumber);
-        if (!this.playback.setDisplayedLine(line.lineNumber)) return "continue";
-        if (waitForClick) {
-          // 邮戳没有打字机回调，切回自动播放时也要能继续。
-          this.playback.scheduleAutoClick();
-          return { handleClick: (finish) => finish() };
-        }
+      if (
+        joinAnimText(input.content) &&
+        !this.playback.setDisplayedLine(line.lineNumber)
+      ) {
+        return "continue";
       }
       return { animation: ready, block };
     };
