@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import MapBoard, { type BoardRoute } from "@/widgets/StageMap/MapBoard.vue";
 import StageMap from "@/widgets/StageMap/index.vue";
-import { Board } from "@/widgets/StageMap/level";
+import { Board, type MapData } from "@/widgets/StageMap/level";
 import type { PreviewMarker } from "@/widgets/StageMap/replay";
 
 import level0107 from "./fixtures/level_main_01-07.json";
@@ -245,16 +245,30 @@ describe("敌人 / 光标预览", () => {
     expect(playbackButton().textContent.trim()).toBe("暂停");
   });
 
-  it("回放使用随帧缩短的停驻红环，切换路线、倒拖和退出预览时保持正确", async () => {
+  it("停驻点在线上显示空心环，回放时红弧随帧缩短并在离开后恢复实心点", async () => {
     const level = structuredClone(level0107);
     const route = level.routes[1];
+    // 随机出生偏移使模拟轨迹和静态示意路线的起点不同。
+    Object.assign(level, { randomSeed: 1055433261 });
+    Object.assign(route, { spawnRandomRange: { x: 0.15, y: 0.15 } });
     route.checkpoints!.unshift({
       ...route.checkpoints![0],
       type: "WAIT_FOR_SECONDS",
       time: 3,
     });
     const toggle = mountStage(level);
-    expect(host.querySelector(".sm-stop")).not.toBeNull();
+    const planned = host.querySelector(".sm-stop")!;
+    expect(planned.getAttribute("data-tip")).toBe("停留 3 秒");
+    expect(planned.getAttribute("fill")).toBe("none");
+    expect(planned.querySelector("rect")).toBeNull();
+    expect(planned.querySelector(".sm-stop__seconds")?.textContent).toBe("3s");
+    expect(planned.querySelector(".sm-stop__ring")).not.toBeNull();
+    const plannedCenter = planned.getAttribute("transform")!.split(" scale")[0];
+    const center = () =>
+      host
+        .querySelector(".sm-wait")
+        ?.getAttribute("transform")
+        ?.split(" scale")[0];
     toggle.click();
     await nextTick();
     const slider = host.querySelector<HTMLInputElement>(".sm-replay__slider")!;
@@ -269,21 +283,95 @@ describe("敌人 / 光标预览", () => {
     expect(ring()).toBeNull();
     await seek(186);
     expect(ring()?.getAttribute("stroke-dashoffset")).toBe("0");
-    expect(host.querySelector(".sm-marker--enemy > circle")).not.toBeNull();
+    expect(host.querySelector(".sm-marker--enemy > circle")).toBeNull();
+    expect(host.querySelector(".sm-wait")?.getAttribute("fill")).toBe("none");
+    expect(ring()?.getAttribute("transform")).toBe("rotate(-90)");
+    expect(host.querySelector(".sm-wait text")?.textContent).toBe("3s");
+    const sampledCenter = center();
+    expect(sampledCenter).not.toBe(plannedCenter);
+    const start = host
+      .querySelector(".sm-route--active .sm-route__line")!
+      .getAttribute("points")!
+      .split(" ")[0];
+    const [x, y] = sampledCenter!.slice(10, -1).split(" ").map(Number);
+    expect(`${x.toFixed(1)},${y.toFixed(1)}`).toBe(start);
     await seek(231);
+    expect(host.querySelector(".sm-wait text")?.textContent).toBe("1.5s");
     expect(ring()?.getAttribute("stroke-dashoffset")).toBe("50");
     shapeRadio("示意路线").click();
     await nextTick();
     expect(ring()?.getAttribute("stroke-dashoffset")).toBe("50");
     expect(host.querySelector(".sm-stop")).toBeNull();
+    expect(center()).toBe(plannedCenter);
+    shapeRadio("模拟轨迹").click();
+    await nextTick();
+    expect(center()).toBe(sampledCenter);
+    await seek(275);
+    expect(host.querySelector(".sm-wait text")?.textContent).toBe("0.1s");
     await seek(276);
     expect(ring()).toBeNull();
+    expect(host.querySelector(".sm-marker--enemy > circle")).not.toBeNull();
     await seek(186);
     expect(ring()?.getAttribute("stroke-dashoffset")).toBe("0");
     toggle.click();
     await nextTick();
     expect(ring()).toBeNull();
     expect(host.querySelector(".sm-stop")).not.toBeNull();
+  });
+
+  it("近邻停驻环等比例收小，远处的环保持原尺寸，环心不偏移", () => {
+    const board = new Board(level0107.mapData as MapData);
+    const markers: PreviewMarker[] = [0, 0.55, 3].map((x) => ({
+      id: String(x),
+      kind: "enemy",
+      label: "敌人",
+      pos: { x, y: 0 },
+      fly: false,
+      trail: [],
+      active: true,
+      wait: { remaining: 60, total: 90 },
+    }));
+    mount(MapBoard, { board, routes: [], tokens: [], markers, mode: "flat" });
+    const rings = [...host.querySelectorAll(".sm-wait")].map((el) =>
+      el.getAttribute("transform")!,
+    );
+    expect(rings[0]).toMatch(/^translate\(20 .*scale\(0\./);
+    expect(rings[1]).toMatch(/^translate\(42 .*scale\(0\./);
+    expect(rings[2]).toMatch(/^translate\(140 .*scale\(1\)$/);
+  });
+
+  it("装置使用圆形裁剪，缺图时保留分类图标和计划激活标识", async () => {
+    const board = new Board(level0107.mapData as MapData);
+    mount(MapBoard, {
+      board,
+      routes: [],
+      mode: "flat",
+      tokens: [
+        {
+          pos: { row: 3, col: 3 },
+          kind: "chest",
+          name: "宝箱",
+          icon: "/test-chest.png",
+          hidden: true,
+        },
+      ],
+    });
+    const device = host.querySelector(".sm-token .sm-device")!;
+    expect(device.querySelector("rect")).toBeNull();
+    expect(
+      device.querySelector(".sm-device__rim")?.getAttribute("stroke-dasharray"),
+    ).toBe("3 2");
+    const img = device.querySelector("image")!;
+    expect(img.getAttribute("clip-path")).toBe(
+      `url(#${device.querySelector("clipPath")!.id})`,
+    );
+    img.dispatchEvent(new Event("load"));
+    await nextTick();
+    expect(img.getAttribute("opacity")).toBe("1");
+    img.dispatchEvent(new Event("error"));
+    await nextTick();
+    expect(img.getAttribute("opacity")).toBe("0");
+    expect(device.querySelector("path")).not.toBeNull();
   });
 
   it.each(["flat", "persp"] as const)(
@@ -364,4 +452,84 @@ describe("敌人 / 光标预览", () => {
       expect(host.querySelector(".sm-stops")).toBeNull();
     },
   );
+});
+
+it("选择器支持同名多段同时指定，全部选空后仍能更改组合", async () => {
+  const wave = level0107.waves[0];
+  const action = wave.fragments
+    .flatMap((f) => f.actions)
+    .find((a) => a.actionType === "SPAWN")!;
+  const fragment = (key: string, routeIndex: number) => ({
+    preDelay: 0,
+    actions: ["", key, "disabled"].map((id, i) => ({
+      ...action,
+      key: id,
+      routeIndex,
+      count: 1,
+      preDelay: 0,
+      randomSpawnGroupKey: "g1",
+      weight: i === 2 ? 0 : 1,
+    })),
+  });
+  mount(StageMap, {
+    level: {
+      ...level0107,
+      predefines: null,
+      branches: null,
+      runes: null,
+      waves: [
+        {
+          ...wave,
+          fragments: [fragment("one", 1), fragment("two", 2)],
+        },
+      ],
+    },
+  });
+  const buttons = [
+    ...host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="出兵设置"] [role="radio"]',
+    ),
+  ];
+  buttons[1].click();
+  await nextTick();
+  const selects = [
+    ...host.querySelectorAll<HTMLSelectElement>(".sm-choices select"),
+  ];
+  expect(selects.map((el) => el.getAttribute("aria-label"))).toEqual([
+    "第 1 波第 1 段 · g1",
+    "第 1 波第 2 段 · g1",
+  ]);
+  expect(selects[0].options[3].disabled).toBe(true);
+  expect(selects[0].options[1].textContent).toContain("不出怪 · 50%");
+  const choose = async (i: number, value: string) => {
+    selects[i].value = value;
+    selects[i].dispatchEvent(new Event("change", { bubbles: true }));
+    await nextTick();
+  };
+  await choose(0, "0");
+  await choose(1, "0");
+  expect(host.querySelector(".sm-spawns")).toBeNull();
+  expect(host.querySelector(".sm-summary")?.textContent).toContain(
+    "本次敌人 0",
+  );
+  await choose(0, "1");
+  await choose(1, "1");
+  buttons[0].click();
+  await nextTick();
+  expect(
+    [...host.querySelectorAll(".sm-row .sm-enemy__name")].map(
+      (el) => el.textContent,
+    ),
+  ).toEqual(["one", "two"]);
+  expect(host.querySelector(".sm-row.is-selected")?.textContent).toContain(
+    "two",
+  );
+  buttons[1].click();
+  await nextTick();
+  const reset = [
+    ...host.querySelectorAll<HTMLButtonElement>(".sm-choices button"),
+  ].find((el) => el.textContent.includes("全部自动"))!;
+  reset.click();
+  await nextTick();
+  expect(selects.map((el) => el.value)).toEqual(["-1", "-1"]);
 });

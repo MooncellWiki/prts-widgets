@@ -1,4 +1,4 @@
-import type { ActionData } from "./level";
+import type { ActionData, LevelData } from "./level";
 
 type Requirements = Map<string, ActionData>;
 interface CountTerm {
@@ -10,13 +10,47 @@ interface CountRange {
   max: number;
 }
 
+export interface RandomGroup {
+  id: string;
+  wave: number;
+  fragment: number;
+  key: string;
+  selected: number;
+  /** 本次同包保留的其他出兵动作。 */
+  followers: ActionData[];
+  options: {
+    action: ActionData;
+    probability: number;
+    enabled: boolean;
+    retained: boolean;
+  }[];
+}
+
+const groupId = (wave: number, fragment: number, key: string) =>
+  `${wave}:${fragment}:${key}`;
+
+/** UniformWithWeight 的整数权重区间。权重和为零时取第一项。 */
+export function weightedIndex(
+  weights: readonly number[],
+  random: () => number,
+) {
+  const total = weights.reduce((sum, w) => sum + Math.max(0, w), 0);
+  if (!total) return 0;
+  let ticket = Math.floor(random() * total);
+  for (let i = 0; i < weights.length; i++) {
+    ticket -= Math.max(0, weights[i]);
+    if (ticket < 0) return i;
+  }
+  return 0;
+}
+
 /**
  * 2.7.91：RandomGroupSchedulerPreprocessor.DoPreprocess 0x9A31A0、
  * Roguelike2SchedulerPreprocessor.DoPreprocess 0x971190：先在完整阶段里抽签，之后 Scheduler
  * 才检查 hiddenGroup。未抽中的选项（抽中空 key 时包括它自己）会删除同阶段的整个 pack。
  * 所以一个包保留下来的条件是：所有带这个包名的抽签选项都必须抽中，且 key 非空。
  */
-export function randomSpawns(actions: ActionData[]) {
+function groupActions(actions: ActionData[]) {
   const groups = new Map<string, ActionData[]>();
   for (const a of actions)
     if (
@@ -30,6 +64,34 @@ export function randomSpawns(actions: ActionData[]) {
       groups.set(a.randomSpawnGroupKey, list);
     }
 
+  return groups;
+}
+
+/** 只抽主波次。一次抽取保存到下一次主动重抽，和出生偏移使用不同的随机流。 */
+export function drawSpawns(
+  level: LevelData,
+  random = Math.random,
+  keep?: (id: string) => number | undefined,
+) {
+  const draws = new Map<string, number>();
+  for (const [w, wave] of (level.waves ?? []).entries())
+    for (const [f, fragment] of wave.fragments.entries())
+      for (const [key, list] of groupActions(fragment.actions)) {
+        const id = groupId(w, f, key);
+        draws.set(
+          id,
+          keep?.(id) ??
+            weightedIndex(
+              list.map((a) => a.weight),
+              random,
+            ),
+        );
+      }
+  return draws;
+}
+
+export function randomSpawns(actions: ActionData[]) {
+  const groups = groupActions(actions);
   const weights = new Map<ActionData, number>();
   const choices = new Map<string, ActionData[]>();
   for (const [key, list] of groups) {
@@ -79,6 +141,66 @@ export function randomSpawns(actions: ActionData[]) {
         ? requires
         : null,
     );
+  }
+
+  /** 同一组的下标只在当前波的当前片段中有效。选中空项仍需删除关联包。 */
+  function resolve(
+    wave: number,
+    fragment: number,
+    selections: ReadonlyMap<string, number>,
+    isEnabled: (action: ActionData) => boolean,
+  ) {
+    const winners = new Map<string, ActionData>();
+    const ids = new Map<string, string>();
+    const result: RandomGroup[] = [];
+    function keep(action: ActionData) {
+      const requires = conditions.get(action);
+      if (!requires) return false;
+      for (const [key, choice] of requires)
+        if (winners.get(key) !== choice) return false;
+      return true;
+    }
+    for (const [key, list] of groups) {
+      const id = groupId(wave, fragment, key);
+      ids.set(key, id);
+      const pick = list[selections.get(id) ?? -1];
+      winners.set(key, weights.get(pick) ? pick : choices.get(key)![0]);
+    }
+    const followers = new Map<string, ActionData[]>();
+    for (const a of actions) {
+      const pack = a.randomSpawnGroupPackKey;
+      if (
+        !pack ||
+        a.actionType !== "SPAWN" ||
+        !a.key ||
+        !isEnabled(a) ||
+        !keep(a)
+      )
+        continue;
+      const members = followers.get(pack) ?? [];
+      members.push(a);
+      followers.set(pack, members);
+    }
+    for (const [key, list] of groups) {
+      const winner = winners.get(key)!;
+      result.push({
+        id: ids.get(key)!,
+        wave,
+        fragment,
+        key,
+        selected: list.indexOf(winner),
+        followers: (
+          followers.get(winner.randomSpawnGroupPackKey ?? "") ?? []
+        ).filter((a) => a !== winner),
+        options: list.map((action) => ({
+          action,
+          probability: weights.get(action)!,
+          enabled: isEnabled(action),
+          retained: keep(action),
+        })),
+      });
+    }
+    return { keep, groups: result, ids };
   }
 
   function chance(a: ActionData): number | null {
@@ -160,5 +282,5 @@ export function randomSpawns(actions: ActionData[]) {
     return result;
   }
 
-  return { chance, countRange };
+  return { chance, countRange, resolve };
 }
