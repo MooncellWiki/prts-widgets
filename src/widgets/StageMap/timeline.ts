@@ -1,4 +1,5 @@
-import { randomSpawns } from "./randomSpawns";
+import { summonBranches } from "./devices";
+import { randomSpawns, type RandomGroup } from "./randomSpawns";
 
 import type {
   ActionData,
@@ -38,6 +39,8 @@ export interface SpawnGroup {
   extraRoute: boolean;
   /** 随机出兵：本动作保留下来的概率（含随包）；没有抽签条件时为 null */
   chance: number | null;
+  /** 直接控制这个出兵动作的主波次随机组。 */
+  randomGroupId?: string;
   /** 分支：哪一个分支的第几段 */
   branch: { key: string; phase: number } | null;
 }
@@ -70,6 +73,9 @@ export interface Timeline {
   /** 先主线，再按分支、段列出（各段独立从触发 F0 起算）。随机候选合排，不代表一次实战抽签。 */
   dispatches: PreviewDispatch[];
   groups: SpawnGroup[];
+  randomGroups: RandomGroup[];
+  /** 当前组合中由主波次激活的预设别名。 */
+  activations: Set<string>;
   /** 分支里的出兵：按分支、段排，时间从各段被触发时算 */
   branchGroups: SpawnGroup[];
   waves: WaveInfo[];
@@ -77,8 +83,16 @@ export interface Timeline {
   predefines: PredefinedInst[];
   /** 计入总数的敌人只数（游戏左上角的 0 / N）；有随机出兵时是最少 / 最多 */
   enemyCount: { min: number; max: number };
+  /** 当前难度所有组合的理论计数范围。 */
+  possibleCount: { min: number; max: number };
   /** 最后一只出现的时间（秒）= 关卡页的「最短用时」 */
   duration: number;
+}
+
+export interface DeviceEvent {
+  key: string;
+  frame: number;
+  active: boolean;
 }
 
 export interface TimelineOptions {
@@ -93,7 +107,10 @@ export interface TimelineOptions {
   enemyLifetime?: (event: PreviewDispatch) => number;
   /** 按实际派发顺序消耗出生随机数，包括不阻塞波次的实例。 */
   onSpawn?: (event: PreviewDispatch) => void;
-  selectedCandidate?: SpawnGroup | null;
+  /** 未提供时汇总所有候选。传入后，主波次的两套时钟只使用本局保留的动作。 */
+  selections?: ReadonlyMap<string, number>;
+  tokens?: readonly PredefinedInst[];
+  onDevice?: (event: DeviceEvent) => void;
 }
 
 const DIFFICULTY_BITS: Record<RuneData["difficultyMask"], number> = {
@@ -106,7 +123,7 @@ const DIFFICULTY_BITS: Record<RuneData["difficultyMask"], number> = {
 };
 
 /** LegacyInLevelRuneData.CheckValidForDifficulty 0x251D2F0：(difficulty & mask) == difficulty */
-const runeApplies = (rune: RuneData, difficulty: Difficulty) => {
+export const runeApplies = (rune: RuneData, difficulty: Difficulty) => {
   const bit = DIFFICULTY_BITS[difficulty];
   return (bit & DIFFICULTY_BITS[rune.difficultyMask]) === bit;
 };
@@ -154,53 +171,16 @@ export function belongsToGroup(
   );
 }
 
-/** 回放每个随机组只派发一个候选。默认首个正权重项，点选只替换该组并带上同包动作。 */
-function previewSelection(fragment: FragmentData, selected: SpawnGroup | null) {
-  const origin = selected && origins.get(selected);
-  const preferred = origin?.fragment === fragment ? origin.action : null;
-  const groups = new Map<string, ActionData[]>();
-  for (const a of fragment.actions) {
-    if (
-      !a.randomSpawnGroupKey ||
-      a.managedByScheduler === false ||
-      !["SPAWN", "EMPTY", "ACTIVATE_PREDEFINED"].includes(a.actionType)
-    )
-      continue;
-    const group = groups.get(a.randomSpawnGroupKey) ?? [];
-    group.push(a);
-    groups.set(a.randomSpawnGroupKey, group);
-  }
-  const winners = new Set<ActionData>(),
-    packs = new Set<string>();
-  for (const group of groups.values()) {
-    const winner =
-      (preferred && group.includes(preferred) ? preferred : undefined) ??
-      group.find(
-        (a) =>
-          preferred?.randomSpawnGroupPackKey &&
-          a.randomSpawnGroupPackKey === preferred.randomSpawnGroupPackKey,
-      ) ??
-      group.find((a) => a.weight > 0) ??
-      group[0];
-    winners.add(winner);
-    if (winner.randomSpawnGroupPackKey)
-      packs.add(winner.randomSpawnGroupPackKey);
-  }
-  return (a: ActionData) =>
-    winners.has(a) ||
-    (a.randomSpawnGroupPackKey
-      ? packs.has(a.randomSpawnGroupPackKey)
-      : !a.randomSpawnGroupKey || !groups.has(a.randomSpawnGroupKey));
-}
-
 interface PreparedAction {
   origin: Origin;
+  randomGroupId?: string;
   action: ActionData;
   bornDelay: number;
   chance: number | null;
 }
 
 interface PreparedFragment {
+  resolved: boolean;
   preDelay: number;
   actions: PreparedAction[];
 }
@@ -226,7 +206,13 @@ function scheduleGroups(
     first = Math.min(first, t);
     last = Math.max(last, t);
   };
-  for (const { action, bornDelay, chance, origin } of fragment.actions) {
+  for (const {
+    action,
+    bornDelay,
+    chance,
+    origin,
+    randomGroupId,
+  } of fragment.actions) {
     const t = fragment.preDelay + action.preDelay;
     if (action.actionType !== "SPAWN") {
       include(t);
@@ -246,6 +232,7 @@ function scheduleGroups(
         interval: action.interval,
         routeIndex: action.routeIndex,
         chance,
+        randomGroupId,
       });
       if (chance !== null) origins.set(groups[groups.length - 1], origin);
     }
@@ -335,6 +322,7 @@ function buildDispatches(
   phases: PreparedPhase[],
   enemyLifetime: TimelineOptions["enemyLifetime"],
   onSpawn: TimelineOptions["onSpawn"],
+  onDevice: TimelineOptions["onDevice"],
 ) {
   const dispatches: PreviewDispatch[] = [];
   function dispatchFragment(
@@ -348,7 +336,9 @@ function buildDispatches(
     let fragmentClear = 0;
     let waveClear = 0;
     for (const { offset, source, type } of expandQueue(fragment)) {
-      const { action, chance } = source;
+      const { action } = source;
+      // 表中保留基础概率。已抽签的回放无需在标记层再次按选中行筛选。
+      const chance = fragment.resolved ? null : source.chance;
       frame += delayFrames(f32(offset - previousOffset));
       previousOffset = offset;
       // 无效项及空预设激活仍等偏移，但既不派发也不占执行帧。
@@ -358,6 +348,16 @@ function buildDispatches(
           (type === "ACTIVATE_PREDEFINED" || type === "TRIGGER_PREDEFINED"))
       )
         continue;
+      if (
+        !branch &&
+        action.key &&
+        (type === "ACTIVATE_PREDEFINED" || type === "WITHDRAW_PREDEFINED")
+      )
+        onDevice?.({
+          key: action.key,
+          frame,
+          active: type === "ACTIVATE_PREDEFINED",
+        });
       if (type === "SPAWN" || type === "PREVIEW_CURSOR") {
         const event: PreviewDispatch = {
           kind: type === "SPAWN" ? "enemy" : "cursor",
@@ -430,7 +430,9 @@ export function buildTimeline(
     bornDelay = () => 0,
     enemyLifetime,
     onSpawn,
-    selectedCandidate,
+    selections,
+    tokens = level.predefines?.tokenInsts ?? [],
+    onDevice,
   }: TimelineOptions = {},
 ): Timeline {
   const runes = (level.runes ?? []).filter((r) => runeApplies(r, difficulty));
@@ -461,16 +463,25 @@ export function buildTimeline(
       predefineSwitch.set(p.key, p.value === 0);
   const predefines = [
     ...(level.predefines?.characterInsts ?? []),
-    ...(level.predefines?.tokenInsts ?? []),
+    ...tokens,
   ].map((inst) => {
     const hidden = predefineSwitch.get(inst.alias ?? inst.inst.characterKey);
     return hidden === undefined ? inst : { ...inst, hidden };
   });
 
   const enemyCount = { min: 0, max: 0 };
+  const possibleCount = { min: 0, max: 0 };
+
+  const randomGroups: RandomGroup[] = [];
+  const activations = new Set<string>();
 
   /** 两套时钟共用同一次难度、随机与出生动画预处理，不在预览层重新抽签。 */
-  function prepare(fragment: FragmentData, extraRoute: boolean) {
+  function prepare(
+    fragment: FragmentData,
+    wave: number,
+    fragmentIndex: number,
+  ) {
+    const extraRoute = wave < 0;
     const allActions = fragment.actions.map((a) =>
       !extraRoute &&
       (a.actionType === "SPAWN" || a.actionType === "DISPLAY_ENEMY_INFO") &&
@@ -481,20 +492,21 @@ export function buildTimeline(
     // 2.7.91 SchedulerDriver._InitScheduler 0x97CDC0：随机预处理先于隐藏组检查。
     // 未启用的选项仍占权重，抽中它时本组可能不出兵；随包动作也要一起计数。
     const random = randomSpawns(allActions);
-    const range = random.countRange((a) =>
+    const draw =
+      !extraRoute && selections
+        ? random.resolve(wave, fragmentIndex, selections, isEnabled)
+        : null;
+    if (draw) randomGroups.push(...draw.groups);
+    const counted = (a: ActionData) =>
       a.actionType !== "SPAWN" ||
       !isEnabled(a) ||
       !a.key ||
       a.notCountInTotal ||
       notCounted(a.key)
         ? 0
-        : a.count,
-    );
+        : a.count;
+    let total = 0;
     // 空 key 的出兵、EMPTY 都是随机组里「这次不出」的那一项（只出现在肉鸽关卡），随机预处理最后会删掉
-    const keep =
-      selectedCandidate === undefined
-        ? null
-        : previewSelection(fragment, selectedCandidate);
     const actions: PreparedAction[] = [];
     for (const [index, action] of allActions.entries()) {
       if (
@@ -503,19 +515,21 @@ export function buildTimeline(
         (action.actionType === "SPAWN" && !action.key)
       )
         continue;
-      if (
-        keep &&
-        (!keep(fragment.actions[index]) ||
-          (action.randomSpawnGroupKey &&
-            !action.key &&
-            action.actionType === "ACTIVATE_PREDEFINED"))
-      )
-        continue;
-      // 概率只用于静态表。回放已选定一局，不能在标记层再次剔除其他组的赢家。
-      const chance = keep ? null : random.chance(action);
+      if (draw && !draw.keep(action)) continue;
+      const chance = random.chance(action);
       if (chance === 0) continue;
+      if (draw) total += counted(action);
+      if (
+        !extraRoute &&
+        action.actionType === "ACTIVATE_PREDEFINED" &&
+        action.key &&
+        action.managedByScheduler !== false &&
+        action.isValid !== false
+      )
+        activations.add(action.key);
       actions.push({
         origin: { fragment, action: fragment.actions[index] },
+        randomGroupId: draw?.ids.get(action.randomSpawnGroupKey ?? ""),
         action,
         chance,
         bornDelay:
@@ -524,12 +538,20 @@ export function buildTimeline(
             : 0,
       });
     }
-    return { preDelay: fragment.preDelay, actions, range };
+    const possible = random.countRange(counted);
+    const range = draw ? { min: total, max: total } : possible;
+    return {
+      preDelay: fragment.preDelay,
+      actions,
+      range,
+      possible,
+      resolved: !!draw,
+    };
   }
 
-  const main = (level.waves ?? []).map((wave) => ({
+  const main = (level.waves ?? []).map((wave, w) => ({
     ...wave,
-    fragments: wave.fragments.map((fragment) => prepare(fragment, false)),
+    fragments: wave.fragments.map((fragment, f) => prepare(fragment, w, f)),
   }));
   const groups: SpawnGroup[] = [];
   const waves: WaveInfo[] = [];
@@ -546,6 +568,8 @@ export function buildTimeline(
       // Scheduler.Init：总数 = 波次里启用的 SPAWN 的 count 之和，去掉 notCountInTotal 的；随机组按每组最少 / 最多算
       enemyCount.min += fragment.range.min;
       enemyCount.max += fragment.range.max;
+      possibleCount.min += fragment.possible.min;
+      possibleCount.max += fragment.possible.max;
       groups.push(...done.groups);
       clock += done.length;
     }
@@ -561,9 +585,11 @@ export function buildTimeline(
   // Scheduler._DealBranchPhase 0x951450：每段像阶段一样排，时间从被触发时算
   const branchGroups: SpawnGroup[] = [];
   const phases: PreparedPhase[] = [];
-  for (const [key, branch] of Object.entries(level.branches ?? {}))
+  const summons = summonBranches(tokens);
+  for (const [key, branch] of Object.entries(level.branches ?? {})) {
+    if (summons.has(key)) continue;
     branch.phases.forEach((phase, i) => {
-      const fragment = prepare(phase, true);
+      const fragment = prepare(phase, -1, i);
       const where = { key, phase: i };
       phases.push({ branch: where, fragment });
       const done = scheduleGroups(fragment, 0, {
@@ -573,14 +599,18 @@ export function buildTimeline(
       });
       branchGroups.push(...done.groups.sort((a, b) => a.time - b.time));
     });
+  }
 
   let dispatches: PreviewDispatch[] | undefined;
   return {
     groups,
     branchGroups,
+    randomGroups,
+    activations,
     waves,
     predefines,
     enemyCount,
+    possibleCount,
     duration,
     // 只读静态表的调用方不排序逐只队列，也不做退场估算。
     get dispatches() {
@@ -589,6 +619,7 @@ export function buildTimeline(
         phases,
         enemyLifetime,
         onSpawn,
+        onDevice,
       ));
     },
   };

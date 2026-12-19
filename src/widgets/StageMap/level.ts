@@ -151,6 +151,7 @@ export interface PredefinedInst {
   direction: Direction;
   hidden: boolean;
   alias: string | null;
+  overrideSkillBlackboard?: BlackboardPair[] | null;
   inst: { characterKey: string; level: number; phase: string };
 }
 

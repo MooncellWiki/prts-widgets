@@ -9,6 +9,13 @@ import {
 
 import { fetchCharacterNames } from "./data";
 import {
+  deviceIcon,
+  deviceKey,
+  deviceKind,
+  deviceState,
+  placeTokens,
+} from "./devices";
+import {
   EnemyIndex,
   prefabOf,
   type EnemyDatabase,
@@ -24,11 +31,14 @@ import {
 } from "./motionPreview";
 import { effectiveSpeed, MapSpawnRandom, add, zero } from "./movement";
 import { PathGrid } from "./pathfinding";
+import { drawSpawns } from "./randomSpawns";
 import { createReplay, routeKey, scopeKey, type ReplayActor } from "./replay";
 import { gridOf, RoutePlanner, type RoutePath, type Steering } from "./routes";
 import {
   availableDifficulties,
   buildTimeline,
+  runeApplies,
+  type DeviceEvent,
   type SpawnGroup,
   type PreviewDispatch,
 } from "./timeline";
@@ -43,6 +53,7 @@ export function createStageMap(
   level: LevelData,
   options: {
     stageId?: string;
+    random?: () => number;
     enemyDb?: Promise<EnemyDatabase>;
     obstacles?: readonly RouteObstacle[];
     attractions?: (event: PreviewDispatch) => readonly Attraction[];
@@ -94,13 +105,68 @@ export function createStageMap(
       ? 0
       : prefab.delayToBorn;
   }
+  // 抽取和手动指定分开保存。切换视角、翻表、跳帧及加载敌人资料均不消耗随机数。
+  const draws = shallowRef(drawSpawns(level, options.random));
+  const pins = reactive(new Map<string, number>());
+  const selections = computed(() => new Map([...draws.value, ...pins]));
+  const placementRunes = computed(() =>
+    (level.runes ?? []).filter(
+      (r) =>
+        r.key === "level_predefine_tokens_random_spawn_on_tile" &&
+        runeApplies(r, state.difficulty),
+    ),
+  );
+  function place() {
+    return placeTokens(
+      board,
+      level.predefines?.tokenInsts ?? [],
+      placementRunes.value,
+      options.random,
+    );
+  }
+  const positions = shallowRef(place());
+  function shufflePositions() {
+    positions.value = place();
+  }
+  watch(
+    placementRunes,
+    (runes, old) => {
+      if (runes.length !== old.length || runes.some((r, i) => r !== old[i]))
+        shufflePositions();
+    },
+    { flush: "sync" },
+  );
+
   const timingOptions = {
+    get selections() {
+      return selections.value;
+    },
+    get tokens() {
+      return positions.value;
+    },
     notCounted: (key: string) => infoOf(key)?.notCountInTotal ?? false,
     bornDelay,
   };
   const timeline = computed(() =>
     buildTimeline(level, state.difficulty, timingOptions),
   );
+  function choose(id: string, index: number | null) {
+    if (index === null) pins.delete(id);
+    else if (
+      timeline.value.randomGroups.find((g) => g.id === id)?.options[index]
+        ?.probability
+    )
+      pins.set(id, index);
+    else return;
+    // 选定候选后，静态图立即指向这条路线。正在回放时保持所在范围及帧。
+    const row = timeline.value.groups.findIndex((g) => g.randomGroupId === id);
+    if (row >= 0) state.selected = row;
+  }
+  function reroll() {
+    draws.value = drawSpawns(level, options.random, (id) =>
+      pins.has(id) ? draws.value.get(id) : undefined,
+    );
+  }
   /** 出兵表与逐组翻看的顺序：波次里的按时间排，分支里的接在后面 */
   const groups = computed(() => [
     ...timeline.value.groups,
@@ -120,6 +186,14 @@ export function createStageMap(
     }
   }
   const step = (delta: number) => select(state.selected + delta);
+  watch(selections, () => {
+    state.selected = Math.min(
+      state.selected,
+      Math.max(0, groups.value.length - 1),
+    );
+    state.hover = null;
+    state.focusedRoute = null;
+  });
   // 换难度后出兵组变了：从头看
   watch(
     () => state.difficulty,
@@ -165,12 +239,8 @@ export function createStageMap(
     seed != null && Number.isInteger(seed) && seed >= 0 && seed <= 0x7fffffff
       ? seed
       : Date.now() | 0;
-  const candidate = computed(() =>
-    current.value?.chance != null && current.value.chance < 1
-      ? current.value
-      : undefined,
-  );
-  const replayActors = computed<ReplayActor[]>(() => {
+  const simulation = computed(() => {
+    const devices: DeviceEvent[] = [];
     const tracks = new WeakMap<PreviewDispatch, MotionTrack>();
     const streams = new Map<string, MapSpawnRandom>();
     const multiplier =
@@ -232,7 +302,7 @@ export function createStageMap(
       // 调度始终先扣 prefab 时长，实际 BORN 再检查出生格。
       bornDelay: (key) => enemyOf(key).prefab.delayToBorn,
       onSpawn: trackOf,
-      selectedCandidate: candidate.value ?? null,
+      onDevice: (event) => devices.push(event),
       // 先检查已退场实例，再进行当帧的位移更新。
       enemyLifetime: (e) => {
         const t = trackOf(e);
@@ -254,16 +324,23 @@ export function createStageMap(
             e.kind === "cursor" ? "路线预告" : enemyOf(e.key).name || e.key,
         });
     }
-    return list;
+    return { actors: list, devices };
   });
   const replay: ReturnType<typeof createReplay> = createReplay(
-    () => replayActors.value,
+    () => simulation.value.actors,
     () => current.value,
     () => {
       const hover = state.hover == null ? null : groups.value[state.hover];
       return hover && scopeKey(hover.branch) === replay.scope.value
         ? routeKey(hover)
         : state.focusedRoute;
+    },
+    {
+      lastDeviceFrame: () => simulation.value.devices.at(-1)?.frame ?? 0,
+      plannedStop: (event, index) =>
+        state.routeGeometry === "schematic"
+          ? pathOf(event)?.stops[index]?.at
+          : undefined,
     },
   );
   watch(
@@ -291,7 +368,7 @@ export function createStageMap(
     const seen = new Set<MotionTrack>();
     const enemyKeys = new Set<string>();
     const tracks = new Map<RoutePath, MotionTrack>();
-    for (const { event, track, fly } of replayActors.value) {
+    for (const { event, track, fly } of simulation.value.actors) {
       if (scopeKey(event.branch) !== replay.scope.value || seen.has(track))
         continue;
       seen.add(track);
@@ -393,14 +470,39 @@ export function createStageMap(
       (error) => console.error("[StageMap] 装置名称读取失败", error),
     );
 
-  /** 地图上的预设装置 / 单位（各难度都取 predefines，hidden 按难度改好，见 timeline.ts） */
-  const tokens = computed<BoardToken[]>(() =>
-    timeline.value.predefines.map((p) => ({
-      pos: p.position,
-      name: tokenNames.value?.[p.inst.characterKey] ?? p.inst.characterKey,
-      hidden: p.hidden,
-    })),
-  );
+  const deviceFrame = computed(() => {
+    if (!replay.enabled.value || replay.scope.value !== "main") return null;
+    const events = simulation.value.devices;
+    const frame = replay.frame.value;
+    for (let i = events.length - 1; i >= 0; i--)
+      if (events[i].frame <= frame) return events[i].frame;
+    return -1;
+  });
+  const tokenName = (id: string) => tokenNames.value?.[id]?.trim() || id;
+  const tokens = computed<BoardToken[]>(() => {
+    const { predefines, activations } = timeline.value;
+    const active =
+      deviceFrame.value === null
+        ? null
+        : deviceState(simulation.value.devices, deviceFrame.value);
+    return predefines
+      .filter((p) => {
+        const key = deviceKey(p);
+        return active
+          ? (active.get(key) ?? !p.hidden)
+          : !p.hidden || activations.has(key);
+      })
+      .map((p) => {
+        const id = p.inst.characterKey;
+        return {
+          pos: p.position,
+          name: tokenName(id),
+          hidden: !active && p.hidden,
+          kind: deviceKind(id),
+          icon: deviceIcon(id),
+        };
+      });
+  });
 
   const enemiesFailed = shallowRef(false);
   options.enemyDb?.then(
@@ -430,6 +532,13 @@ export function createStageMap(
     difficulties,
     state,
     timeline,
+    draws,
+    pins,
+    choose,
+    reroll,
+    placementRunes,
+    shufflePositions,
+    tokenName,
     groups,
     current,
     select,

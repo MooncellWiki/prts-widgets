@@ -51,6 +51,10 @@ export function createReplay(
   actors: () => ReplayActor[],
   selected: () => SpawnGroup | undefined,
   focus: () => string | null,
+  options: {
+    lastDeviceFrame?: () => number;
+    plannedStop?: (event: PreviewDispatch, index: number) => Vec2 | undefined;
+  } = {},
 ) {
   const enabled = ref(false),
     playing = ref(false),
@@ -86,7 +90,11 @@ export function createReplay(
     const prefixEnd = entries.map((e) => (last = Math.max(last, e.end)));
     return { entries, prefixEnd, last };
   });
-  const maxFrame = computed(() => scene.value.last);
+  const maxFrame = computed(() =>
+    enabled.value && scope.value === "main"
+      ? Math.max(scene.value.last, options.lastDeviceFrame?.() ?? 0)
+      : scene.value.last,
+  );
   const current = computed(() => {
     const { entries, prefixEnd } = scene.value,
       f = frame.value,
@@ -122,9 +130,14 @@ export function createReplay(
         }
         if (!trail.length) continue;
       }
+      // 只调整示意图的环心，模拟轨迹始终使用逐帧采样位置。
+      const stop =
+        head.stopIndex === undefined
+          ? undefined
+          : options.plannedStop?.(e, head.stopIndex);
       visible.push({
         kind: e.kind,
-        pos: head.pos,
+        pos: stop ?? head.pos,
         wait: head.wait,
         trail,
         fly,
