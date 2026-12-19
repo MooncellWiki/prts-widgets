@@ -3,6 +3,7 @@ import {
   type ExecutorResult,
   type PanelExecutors,
 } from "../ExecutorComponent";
+import { joinAnimText } from "../animText";
 import { resolveAvgDisplaySlot, resolveAvgDisplayStyle } from "../avgDisplay";
 import {
   exactArg,
@@ -12,11 +13,12 @@ import {
   toString,
 } from "../commandParams";
 
-import type { AnimationPreparation } from "../execution";
+import type { AnimationPreparation, ExecutionHandle } from "../execution";
 import type { ParsedCommandLine, StoryRenderer } from "../types";
 
 interface DisplayablePlayback {
   calculateFadeMs: (seconds: unknown, fallback: number) => number;
+  setDisplayedLine: (lineNumber: number) => boolean;
   translateText: (text: string) => string;
   warnInvalidParameter: (detail: string) => void;
 }
@@ -38,7 +40,7 @@ export class DisplayableExecutor extends ExecutorComponent {
 
   protected getExecutors(): PanelExecutors {
     return {
-      animtext: (line) => this.executeAnimText(line),
+      animtext: (line, isCurrent) => this.executeAnimText(line, isCurrent),
       avgdisplay: (line) => this.executeAvgDisplay(line),
     };
   }
@@ -54,8 +56,8 @@ export class DisplayableExecutor extends ExecutorComponent {
 
   private executeAnimText(
     line: ParsedCommandLine,
+    isCurrent?: () => boolean,
   ): ExecutorResult | Promise<ExecutorResult> {
-    // _ExecuteAnimatedText (2791 @ 0x184176860).
     const { args, trailingText } = line;
     const rawPosition = toString(exactArg(args, "pos"));
     // _GenParamWithCmd (2791 @ 0x184176B30) uses Command.TryGetParam<float[]>
@@ -79,7 +81,7 @@ export class DisplayableExecutor extends ExecutorComponent {
       );
     }
 
-    // Native attaches FinishCommand to InitView for a blocking stamp.
+    // _ExecuteAnimatedText (2801 @ 0x18423A370) 仅在 block=true 时等待动画结束。
     const block = toBoolean(exactArg(args, "block"));
     const input = {
       content: this.playback.translateText(trailingText),
@@ -92,7 +94,21 @@ export class DisplayableExecutor extends ExecutorComponent {
       input,
       block ? this.finishCommand : undefined,
     );
-    return this.withAnimation(animation, block);
+    // 2801 PlaybackPanel._ExecuteAnimText (0x1842A1CE0) 记录邮戳的有效分段。
+    // Web 贴图可能异步加载。跳段后不能再用上一段的行号覆盖当前高亮。
+    const onReady = (ready: ExecutionHandle | void): ExecutorResult => {
+      if (isCurrent?.() === false) return "continue";
+      if (
+        joinAnimText(input.content) &&
+        !this.playback.setDisplayedLine(line.lineNumber)
+      ) {
+        return "continue";
+      }
+      return { animation: ready, block };
+    };
+    return animation instanceof Promise
+      ? animation.then(onReady)
+      : onReady(animation);
   }
 
   private executeAvgDisplay(

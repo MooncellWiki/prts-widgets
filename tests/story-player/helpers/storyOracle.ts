@@ -33,7 +33,13 @@ export interface OracleChoice {
 export interface OracleEntry {
   lineIndex: number;
   speaker: string;
-  source: "dialogue" | "multiline" | "narration" | "sticker" | "subtitle";
+  source:
+    | "animtext"
+    | "dialogue"
+    | "multiline"
+    | "narration"
+    | "sticker"
+    | "subtitle";
   text: string;
 }
 
@@ -178,6 +184,17 @@ export function executeStoryPath(
           text: (peek()?.text ?? "") + text,
         };
         if (line.args.end === true) flush();
+        break;
+      }
+
+      case "animtext": {
+        // 实际语料的邮戳只有平铺的 <p=N>…</>。独立提取，避免复用被测解析器。
+        const parts = new Map<number, string>();
+        for (const match of line.content.matchAll(/<p=(\d+)>(.*?)<\/>/gs)) {
+          const id = Number(match[1]);
+          if (id > 0) parts.set(id, match[2]!);
+        }
+        append(line.lineNumber, "", [...parts.values()].join("\n"), "animtext");
         break;
       }
 

@@ -81,6 +81,58 @@ describe("buildLogAll（线性内容）", () => {
     ]);
   });
 
+  it("keeps the GO-4 location and time in one anonymous reader cell", () => {
+    const entries = collectAllEntries(
+      run([
+        '[animtext(id="at1",name="group_location_stamp",style="avg_both",block=false)]<p=1>“一镑十杯”酒馆</><p=2>1098年12月21日 5:05 P.M.</>',
+        "[animtextclean]",
+        '[name="醉醺醺的士兵"]啧，议长阁下做得好！',
+      ]),
+    );
+    expect(entries.map((entry) => entry.lineIndex)).toEqual([1, 3]);
+    expect(entries[0]).toEqual({
+      lineIndex: 1,
+      source: "animtext",
+      speaker: "",
+      spans: [
+        { color: null, text: "“一镑十杯”酒馆\n1098年12月21日 5:05 P.M." },
+      ],
+    });
+  });
+
+  it("reads populated animtext parts in insertion order without visual filters or rich tags", () => {
+    const lines = parseScript([
+      '[AnimText(style="avg_only_medium")]<p=2>望日前三日</>',
+      '[animtext(style="avg_only_heavy",hidelog=true)]<p=2><i>{@time}</i></><p=1><color=#ffffff>城墙之下</color></>',
+    ]);
+    const entries = collectAllEntries(buildLogAll(lines, { time: "拂晓" }));
+    expect(entries.map((entry) => entry.spans)).toEqual([
+      [{ color: null, text: "望日前三日" }],
+      [{ color: null, text: "拂晓\n城墙之下" }],
+    ]);
+  });
+
+  it("ends multiline even on empty animtext and skips empty entries", () => {
+    const document = run([
+      '[multiline(name="A")]前',
+      "[animtext]",
+      '[multiline(name="B")]后',
+      "[animtext]<p=1>地点</>",
+      "[animtext]<p=0>无效</>",
+    ]);
+    expect(
+      collectAllEntries(document).map((entry) => [
+        entry.lineIndex,
+        entry.speaker,
+        entry.spans[0]?.text,
+      ]),
+    ).toEqual([
+      [1, "A", "前"],
+      [3, "B", "后"],
+      [4, "", "地点"],
+    ]);
+  });
+
   it("keeps hidelog stickers and subtitles out of the document", () => {
     const document = run([
       '[Sticker(id="a",text="进列表")]',

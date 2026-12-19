@@ -1,3 +1,6 @@
+import { joinAnimText } from "../animText";
+import { expandStoryText } from "../textVariables";
+
 import { ConditionStore } from "./condition";
 import {
   initialRuntimeDecisionState,
@@ -330,6 +333,27 @@ export function analyzeStoryFlow(
           if (line.args.end === true)
             next = withFlushedMultiline(next, pending);
           nextStates.push(next);
+          break;
+        }
+
+        case "animtext": {
+          // 2801 AVGReaderModeAdapter._ProcessAnimText / _HandleAnimTextCommand
+          // (0x1842B6E20 / 0x1842B5710)：先结束累积，再将各段合为一条无署名文本。
+          const flushed = withFlushedMultiline(state, pending);
+          const text = joinAnimText(expandStoryText(line.content, variables));
+          if (text) {
+            emitText(
+              flushed,
+              {
+                lineIndex,
+                source: "animtext",
+                speaker: "",
+                spans: [{ color: null, text }],
+              },
+              pending,
+            );
+          }
+          nextStates.push(flushed);
           break;
         }
 

@@ -89,13 +89,20 @@ describe.skipIf(!corpusAvailable)("story log corpus", () => {
     "matches the independent runtime oracle on every reachable path",
     () => {
       const files = listStoryFiles(CORPUS_ROOT);
-      const compared = new Set<string>();
+      let decisionFiles = 0;
+      let animTextFiles = 0;
       for (const file of files) {
         const lines = parseScript(readFileSync(file, "utf8"));
-        const flowTraceCount = enumerateOracleTraces(lines, {}, 1);
-        if (flowTraceCount[0]!.choices.length === 0) continue; // 无 decision 的文件无需逐路径对比
+        const hasAnimText = lines.some(
+          (line) => line.kind === "command" && line.command === "animtext",
+        );
+        const hasDecision = lines.some(
+          (line) => line.kind === "command" && line.command === "decision",
+        );
+        if (!hasDecision && !hasAnimText) continue;
+        if (hasDecision) decisionFiles++;
+        if (hasAnimText) animTextFiles++;
 
-        compared.add(file);
         const document = buildLogAll(lines);
         const traces = enumerateOracleTraces(lines, {}, MAX_TRACES_PER_FILE);
         expect(traces.length, `${file} path count`).toBeGreaterThan(0);
@@ -120,7 +127,8 @@ describe.skipIf(!corpusAvailable)("story log corpus", () => {
           ).toEqual(oracle);
         }
       }
-      expect(compared.size).toBeGreaterThan(300); // 含 decision 的文件应有三四百个
+      expect(decisionFiles).toBeGreaterThan(300);
+      expect(animTextFiles).toBeGreaterThan(0);
     },
     600_000,
   );

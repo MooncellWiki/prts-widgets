@@ -191,7 +191,10 @@ function seekOnClick(lineIndex: number, audience: number): void {
           </strong>
           <span
             class="log-content"
-            :class="{ 'log-narration': row.entry.source === 'narration' }"
+            :class="{
+              'log-narration': row.entry.source === 'narration',
+              'log-animtext': row.entry.source === 'animtext',
+            }"
           >
             <span
               v-for="(span, si) in row.entry.spans"
@@ -330,6 +333,10 @@ function seekOnClick(lineIndex: number, audience: number): void {
   grid-column: 3;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.log-animtext {
+  white-space: pre-line;
 }
 
 .log-narration,
