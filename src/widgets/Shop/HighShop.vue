@@ -2,18 +2,19 @@
 import { computed, ref } from "vue";
 
 import {
+  AkPopover,
   AkScope,
   AkTabPane,
   AkTabs,
   AkTooltip,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { createSharedComposable, useMediaQuery } from "@vueuse/core";
 
 import { useHostTheme } from "@/utils/useHostTheme";
 
 import ContractIcon from "./components/ContractIcon.vue";
 import ItemIcon from "./components/ItemIcon.vue";
+import LadderPillar from "./components/LadderPillar.vue";
 import LadderSteps from "./components/LadderSteps.vue";
 import PoolCountdown from "./components/PoolCountdown.vue";
 import PriceTag from "./components/PriceTag.vue";
@@ -40,6 +41,8 @@ import type { CharInfo, HighGood } from "./types";
 const STANDARD_BG = "linear-gradient(135deg, #ffc107, #0000 70%)";
 const KERNEL_BG = "linear-gradient(135deg, #095c85, #0000 70%)";
 const KERNEL_SELECT_BG = "linear-gradient(135deg, #019bdb, #0af9ff 70%)";
+
+const theme = useHostTheme();
 
 const { data: shop, error } = useQuery(highShopQuery);
 const view = computed(() => shop.value?.view);
@@ -84,6 +87,11 @@ function goodContract(good: HighGood) {
   return contractOf(good.item!.id, good.displayName ?? "", good.price);
 }
 
+// 危机合约干员按最新上架优先倒序展示
+const reeditionOperators = computed(() =>
+  [...(view.value?.reeditionOperators ?? [])].reverse(),
+);
+
 // 每名危机合约干员的阶梯总价，全部相同时才显示「N/干员」
 const reeditionPerOperator = computed(() => {
   const totals = new Set(view.value?.reeditionOperators.map((l) => l.total));
@@ -97,55 +105,31 @@ const reeditionSkinCards = computed(() =>
   })),
 );
 
-const highshoptab = ref("ccops");
-
-//prts-design
-const prtstheme = useHostTheme();
-const isMobile = createSharedComposable(() =>
-  useMediaQuery("(max-width: 640px)"),
-)();
+const hasReedition = computed(
+  () =>
+    !!view.value &&
+    (view.value.reeditionOperators.length > 0 ||
+      view.value.reeditionSkins.length > 0),
+);
 </script>
 
 <template>
-  <AkScope class="ak-not-prose font-size-unset!" :theme="prtstheme">
+  <AkScope class="high-shop" :theme="theme">
     <div v-if="error" class="high-shop-status">
       高级凭证区数据加载失败：{{ error.message }}
     </div>
     <div v-else-if="!view" class="high-shop-status">正在加载高级凭证区……</div>
-    <div v-else>
-      <table class="wikitable max-w-45em whitespace-normal text-center table!">
+    <template v-else>
+      <table class="wikitable high-shop-table">
         <tbody>
           <tr>
-            <td
-              class="h-30px w-700px text-left align-middle"
-              colspan="2"
-              style="
-                background:
-                  linear-gradient(135deg, #847419 40%, #0000 40%),
-                  linear-gradient(45deg, #ece305 75%, #0000 75%),
-                  linear-gradient(135deg, #ece305 75%, #0000 75%),
-                  linear-gradient(
-                    180deg,
-                    #0000 20%,
-                    #493800 20% 25%,
-                    #fff14c 25% 30%,
-                    #4f4646 30%,
-                    #494949 70%,
-                    #fff14c 70% 75%,
-                    #191919 75% 80%,
-                    #0000 80%
-                  ),
-                  #ece305;
-              "
-            >
-              <span class="color-white font-bold">高级凭证区</span>
-            </td>
+            <td class="high-shop-banner" colspan="2">高级凭证区</td>
           </tr>
           <tr>
             <th colspan="2">干员合同</th>
           </tr>
           <tr v-if="view.kernelSelect">
-            <td class="kernel-select-bar">
+            <td class="kernel-select-bar" colspan="2">
               <i class="mdi mdi-target" /> <b>中坚甄选</b>进行中<template
                 v-if="kernelSelectCount"
                 >，共 <b>{{ kernelSelectCount }}</b> 名干员可供甄选</template
@@ -160,7 +144,7 @@ const isMobile = createSharedComposable(() =>
           </tr>
           <tr>
             <td colspan="2">
-              <div class="shop-list" style="--grid-t: repeat(4, 1fr)">
+              <div class="shop-list shop-list--compact-mobile">
                 <ShopCard
                   v-for="good in view.standard"
                   :key="good.goodId"
@@ -193,27 +177,35 @@ const isMobile = createSharedComposable(() =>
           </tr>
           <tr>
             <td colspan="2">
-              <div
-                class="shop-list"
-                :style="`--grid-t:${isMobile ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)'}`"
-              >
-                <ShopCard
+              <div class="shop-list shop-list--compact-mobile">
+                <AkPopover
                   v-for="ladder in view.ladders"
                   :key="ladder.good.goodId"
-                  progress
-                  :price="ladder.total"
+                  class="shop-ladder-popover"
+                  trigger="hover"
+                  placement="top"
+                  :title="`兑换阶梯（合计 ${ladder.total} 高级凭证）`"
                 >
-                  <ItemIcon
-                    :name="
-                      wikiItemName(
-                        ladder.steps[0].item,
-                        ladder.steps[0].displayName,
-                      )
-                    "
-                  >
-                    <i class="mdi mdi-autorenew mdi-rotate-90 ladder-badge" />
-                  </ItemIcon>
-                </ShopCard>
+                  <template #trigger>
+                    <div class="shop-ladder-trigger">
+                      <ShopCard progress :price="ladder.total">
+                        <ItemIcon
+                          :name="
+                            wikiItemName(
+                              ladder.steps[0].item,
+                              ladder.steps[0].displayName,
+                            )
+                          "
+                        >
+                          <i
+                            class="mdi mdi-autorenew mdi-rotate-90 ladder-badge"
+                          />
+                        </ItemIcon>
+                      </ShopCard>
+                    </div>
+                  </template>
+                  <LadderSteps :steps="ladder.steps" :chars="chars" />
+                </AkPopover>
               </div>
             </td>
           </tr>
@@ -222,7 +214,7 @@ const isMobile = createSharedComposable(() =>
           </tr>
           <tr>
             <td colspan="2">
-              <div class="shop-list" style="--grid-t: repeat(4, 1fr)">
+              <div class="shop-list">
                 <ShopCard
                   v-for="good in view.materials"
                   :key="good.goodId"
@@ -262,20 +254,10 @@ const isMobile = createSharedComposable(() =>
           :end="view.kernel[0].goodEndTime + 1"
         />
       </ul>
-      <table
-        class="wikitable w-[min(45em,100%)] whitespace-normal text-center table! overflow-visible!"
-      >
+      <table v-if="hasReedition" class="wikitable high-shop-table">
         <tbody>
           <tr>
-            <th
-              colspan="2"
-              class="text-left! color-white!"
-              style="
-                background:
-                  linear-gradient(135deg, #847419 10%, #ece305 25%, #0000 25%),
-                  #b7864c;
-              "
-            >
+            <th colspan="2" class="reedition-banner">
               常驻往期复刻
               <AkTooltip>
                 <template #trigger>
@@ -284,7 +266,7 @@ const isMobile = createSharedComposable(() =>
                 本部分物品为往期实装的时装和/或危机合约干员及其信物。<br />
                 <span
                   class="mdi mdi-circle-small"
-                />在未获得的情况下可消耗通用凭证/通用凭证兑换。<br />
+                />在未获得的情况下可消耗高级凭证/通用凭证兑换。<br />
                 <span
                   class="mdi mdi-circle-small"
                 />本部分物品的兑换状态与其它获取渠道互通，已获得时无法再兑换。
@@ -300,15 +282,17 @@ const isMobile = createSharedComposable(() =>
           </tr>
           <template v-if="expanded">
             <tr>
-              <td colspan="2" class="p-0!">
-                <AkTabs v-model="highshoptab" class="highshopreediton">
-                  <AkTabPane name="ccops" tab="危机合约干员及其信物">
-                    <table
-                      class="wikitable m-0 w-full inline-table whitespace-normal text-center"
-                    >
+              <td colspan="2" class="high-shop-reedition-cell">
+                <AkTabs class="high-shop-reedition">
+                  <AkTabPane
+                    v-if="view.reeditionOperators.length > 0"
+                    name="operators"
+                    tab="危机合约干员及其信物"
+                  >
+                    <table class="wikitable high-shop-subtable">
                       <tbody>
                         <tr>
-                          <td class="text-left">
+                          <td class="high-shop-cell-left">
                             于限定寻访对应的活动商店复刻上架后常驻高级凭证区/通用凭证区<br />
                             <img
                               :src="wikiImage('图标_晶体合约赏金.png')"
@@ -325,50 +309,44 @@ const isMobile = createSharedComposable(() =>
                           </td>
                         </tr>
                         <tr>
-                          <td class="text-left">
+                          <td class="high-shop-cell-left">
                             <span class="mdi mdi-account-badge" />
                             以下干员及其信物可供兑换：
-                            <div
-                              class="shop-list"
-                              :style="`--grid-t:${isMobile ? 'repeat(2, 1fr)' : 'repeat(4, 1fr)'}`"
-                            >
-                              <ShopCard
-                                v-for="ladder in view.reeditionOperators
-                                  .slice()
-                                  .reverse()"
+                            <div class="shop-list shop-list--compact-mobile">
+                              <AkPopover
+                                v-for="ladder in reeditionOperators"
                                 :key="ladder.good.goodId"
-                                progress
-                                :price="ladder.total"
+                                class="shop-ladder-popover"
+                                trigger="hover"
+                                placement="top"
+                                :title="`兑换阶梯（合计 ${ladder.total} 高级凭证）`"
                               >
-                                <ContractIcon
-                                  v-bind="
-                                    contractOf(
-                                      ladder.steps[0].item.id,
-                                      ladder.steps[0].displayName,
-                                      ladder.steps[0].price,
-                                    )
-                                  "
+                                <template #trigger>
+                                  <div class="shop-ladder-trigger">
+                                    <ShopCard progress :price="ladder.total">
+                                      <ContractIcon
+                                        v-bind="
+                                          contractOf(
+                                            ladder.steps[0].item.id,
+                                            ladder.steps[0].displayName,
+                                            ladder.steps[0].price,
+                                          )
+                                        "
+                                      />
+                                    </ShopCard>
+                                  </div>
+                                </template>
+                                <LadderSteps
+                                  :steps="ladder.steps"
+                                  :chars="chars"
                                 />
-                              </ShopCard>
+                              </AkPopover>
                             </div>
                           </td>
                         </tr>
                         <tr>
-                          <td class="text-left">
-                            <div class="ladder-warpper">
-                              <div
-                                class="ladder-pillar"
-                                style="opacity: 1; height: 20px"
-                              ></div>
-                              <div
-                                class="ladder-pillar"
-                                style="opacity: 0.7; height: 16px"
-                              ></div>
-                              <div
-                                class="ladder-pillar"
-                                style="opacity: 0.5; height: 12px"
-                              ></div>
-                            </div>
+                          <td class="high-shop-cell-left">
+                            <LadderPillar />
                             兑换阶梯表
                             <PriceTag
                               v-if="reeditionPerOperator !== null"
@@ -385,13 +363,15 @@ const isMobile = createSharedComposable(() =>
                       </tbody>
                     </table>
                   </AkTabPane>
-                  <AkTabPane name="reeditonoutfit" tab="往期时装">
-                    <table
-                      class="wikitable m-0 w-full inline-table whitespace-normal text-center"
-                    >
+                  <AkTabPane
+                    v-if="view.reeditionSkins.length > 0"
+                    name="skins"
+                    tab="往期时装"
+                  >
+                    <table class="wikitable high-shop-subtable">
                       <tbody>
                         <tr>
-                          <td class="text-left">
+                          <td class="high-shop-cell-left">
                             于<b>首次开放</b>的SideStory活动<b>（联动活动除外）</b>的活动商店复刻上架后常驻高级凭证区/通用凭证区<br />
                             <img
                               :src="wikiImage('图标_晶体合约赏金.png')"
@@ -408,7 +388,7 @@ const isMobile = createSharedComposable(() =>
                           </td>
                         </tr>
                         <tr>
-                          <th class="text-left!">
+                          <th class="high-shop-cell-left">
                             <b>小计</b>&nbsp;
                             <PriceTag
                               currency="高级凭证"
@@ -418,10 +398,7 @@ const isMobile = createSharedComposable(() =>
                         </tr>
                         <tr>
                           <td>
-                            <div
-                              class="shop-list"
-                              style="--grid-t: repeat(4, 1fr)"
-                            >
+                            <div class="shop-list">
                               <ShopCard
                                 v-for="{ good, entry } in reeditionSkinCards"
                                 :key="good.goodId"
@@ -468,51 +445,92 @@ const isMobile = createSharedComposable(() =>
       <div v-if="updatedAt" class="high-shop-updated">
         商店数据更新于 {{ formatCstTime(updatedAt.getTime() / 1000) }}
       </div>
-    </div>
+    </template>
   </AkScope>
 </template>
 
 <style lang="scss" scoped>
-.ak-scope[data-theme] {
+/* 旧皮肤正文容器字号小于 1rem，.ak-scope 默认的 1rem 会放大表格文字；unset 交回宿主继承
+   （Arknights 皮肤的 body.skin-arknights 自身已设 var(--ak-fs-body)，不受影响） */
+.high-shop {
+  font-size: unset;
+}
+
+/* 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；嵌在正文里不要那块底 */
+.high-shop.ak-scope[data-theme] {
   background-color: transparent;
 }
 
-.highshopreediton :deep(.ak-tabpanel) {
+/* Minerva 等皮肤给 .wikitable 设了 display: block / overflow: hidden，会破坏表格宽度并裁掉弹出层 */
+.high-shop-table {
+  display: table !important;
+  width: min(45em, 100%);
+  overflow: visible !important;
+  text-align: center;
+  white-space: normal;
+}
+
+.high-shop-subtable {
+  display: table !important;
+  width: 100%;
+  margin: 0 !important;
+  overflow: visible !important;
+  text-align: center;
+  white-space: normal;
+}
+
+.high-shop-table .high-shop-reedition-cell {
   padding: 0;
 }
 
-.ladder-pillar {
-  vertical-align: bottom;
-  background: var(--pillar-color);
-  padding: 0px 1px;
-  display: inline-block;
-  width: 4px;
-}
-.ladder-warpper {
-  display: inline-block;
-  --pillar-color: black;
-}
-html.skin-theme-clientpref-night {
-  .ladder-warpper {
-    --pillar-color: #fff;
-  }
+.high-shop-reedition :deep(.ak-tabpanel) {
+  padding: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  html.skin-theme-clientpref-os {
-    .ladder-warpper {
-      --pillar-color: #fff;
-    }
-  }
-}
-:deep(a) {
-  color: var(--ak-link);
-}
-:deep(a:hover) {
-  color: var(--ak-link-hover);
+.high-shop-subtable .high-shop-cell-left {
+  text-align: left;
 }
 
-/* 遗留物 */
+/* 挂在表格类下：Arknights 皮肤的 .wikitable > tbody > tr:hover > td 悬停底色（0,2,3）
+   比单个类（scoped 后 0,2,0）高，悬停时横幅底色会被换成浅灰、只剩白字 */
+.high-shop-table .high-shop-banner {
+  height: 30px;
+  color: #fff;
+  font-weight: bold;
+  text-align: left;
+  vertical-align: middle;
+  background:
+    linear-gradient(135deg, #847419 40%, #0000 40%),
+    linear-gradient(45deg, #ece305 75%, #0000 75%),
+    linear-gradient(135deg, #ece305 75%, #0000 75%),
+    linear-gradient(
+      180deg,
+      #0000 20%,
+      #493800 20% 25%,
+      #fff14c 25% 30%,
+      #4f4646 30%,
+      #494949 70%,
+      #fff14c 70% 75%,
+      #191919 75% 80%,
+      #0000 80%
+    ),
+    #ece305;
+}
+
+.high-shop-table .kernel-select-bar {
+  position: relative;
+  padding-right: 9em;
+  color: #fff;
+  text-align: left;
+  background: linear-gradient(45deg, #0af9ff, #019bdb);
+}
+
+.high-shop-table .reedition-banner {
+  color: #fff;
+  text-align: left;
+  background:
+    linear-gradient(135deg, #847419 10%, #ece305 25%, #0000 25%), #b7864c;
+}
 
 .kernel-select-link {
   position: absolute;
@@ -529,15 +547,34 @@ html.skin-theme-clientpref-night {
 
 .shop-list {
   display: grid;
-  grid-template-columns: var(--grid-t);
-  align-items: center;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
   gap: 0.3em;
 }
 
-.shop-list :deep(.shop-card) {
+@media (max-width: 640px) {
+  .shop-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .shop-list--compact-mobile {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.shop-ladder-popover {
+  display: block;
   width: 100%;
   min-width: 0;
-  box-sizing: border-box;
+}
+
+.shop-ladder-trigger {
+  width: 100%;
+  min-width: 0;
+}
+
+.shop-ladder-popover :deep(.ak-popover) {
+  max-width: min(400px, calc(100vw - 16px));
 }
 
 .ladder-badge {
@@ -555,7 +592,10 @@ html.skin-theme-clientpref-night {
   background: none;
   border: none;
   color: inherit;
+  font-family: inherit;
+  font-size: inherit;
   font-weight: normal;
+  line-height: inherit;
   cursor: pointer;
 }
 
@@ -569,12 +609,7 @@ html.skin-theme-clientpref-night {
 
 .high-shop-status,
 .high-shop-updated {
-  color: #72777d;
+  color: var(--ak-fg-muted, #72777d);
   font-size: 0.9em;
-}
-
-:global(.prts-widget-dark .high-shop-status),
-:global(.prts-widget-dark .high-shop-updated) {
-  color: #a2a9b1;
 }
 </style>

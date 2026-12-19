@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { createApp, nextTick, type App } from "vue";
 
+import { createPinia, disposePinia, type Pinia } from "pinia";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { createStores } from "@/utils/pinia";
+import HighShop from "@/widgets/Shop/HighShop.vue";
 import type {
   HighGood,
   HighShopData,
@@ -237,5 +242,201 @@ describe("kernelSelectIconName", () => {
     ["中坚甄选5星干员", 45, "中坚甄选5星干员"],
   ])("%s（%i）使用 %s 图标", (displayName, price, expected) => {
     expect(kernelSelectIconName(good(displayName, price))).toBe(expected);
+  });
+});
+
+describe("HighShop 组件渲染", () => {
+  const apps: App[] = [];
+  const pinias: Pinia[] = [];
+
+  afterEach(() => {
+    for (const app of apps.splice(0)) app.unmount();
+    for (const pinia of pinias.splice(0)) disposePinia(pinia);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function settle() {
+    for (let i = 0; i < 5; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextTick();
+    }
+  }
+
+  async function mountHighShop(
+    shopData: HighShopData,
+    options: { kernelSelectCount?: number } = {},
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = decodeURIComponent(
+          input instanceof Request ? input.url : String(input),
+        );
+        if (url.includes("shop_high.json")) {
+          return new Response(JSON.stringify(shopData), {
+            headers: { "Last-Modified": "Sun, 27 Sep 2026 04:00:00 GMT" },
+          });
+        }
+        if (url.includes("action=cargoquery")) {
+          return new Response(JSON.stringify({ cargoquery: [] }));
+        }
+        if (url.includes("action=ask")) {
+          const chars = Array.from(
+            { length: options.kernelSelectCount ?? 0 },
+            (_, i) => `干员${i + 1}`,
+          );
+          return new Response(
+            JSON.stringify({
+              query: {
+                results:
+                  chars.length > 0
+                    ? { pool: { printouts: { 商店兑换干员: chars } } }
+                    : {},
+              },
+            }),
+          );
+        }
+        if (url.includes("模板:时装回廊")) {
+          return new Response("");
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      }),
+    );
+
+    const pinia = createPinia();
+    pinias.push(pinia);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp(HighShop).use(createStores({ pinia }));
+    app.mount(host);
+    apps.push(app);
+    await settle();
+    return host;
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("阶梯兑换卡片展示总价与悬浮明细，复刻说明文案正确", async () => {
+    const host = await mountHighShop(highShop);
+
+    // 阶梯兑换：每张进度卡片均展示「阶梯商品」与总价，且带 AkPopover 档位明细
+    const popovers = host.querySelectorAll(".shop-ladder-popover");
+    expect(popovers).toHaveLength(3);
+    expect(
+      Array.from(popovers, (p) =>
+        p.querySelector(".shopitem-price-number")?.textContent?.trim(),
+      ),
+    ).toEqual(["258", "216", "138"]);
+    for (const p of popovers) {
+      expect(p.querySelector(".shopitem-info-progress")?.textContent).toContain(
+        "阶梯商品",
+      );
+      expect(p.querySelector(".ladder-steps")).not.toBeNull();
+    }
+    // 寻访凭证 5 档价格均在弹出卡片内可见
+    const firstLadderPrices = Array.from(
+      popovers[0].querySelectorAll(".ladder-steps .shopitem-price-number"),
+      (el) => el.textContent?.trim(),
+    );
+    expect(firstLadderPrices).toEqual(["10", "18", "40", "70", "120"]);
+
+    // 复刻表格提示文案：高级凭证/通用凭证（避免「通用凭证/通用凭证」笔误）
+    expect(host.textContent).toContain("可消耗高级凭证/通用凭证兑换");
+    expect(host.textContent).not.toContain("通用凭证/通用凭证");
+
+    // 展开常驻往期复刻：危机合约干员按最新优先倒序展示，卡片带总价与悬浮阶梯明细
+    host.querySelector<HTMLButtonElement>(".reedition-toggle")!.click();
+    await settle();
+    const tabs = Array.from(host.querySelectorAll('[role="tab"]'), (el) =>
+      el.textContent?.trim(),
+    );
+    expect(tabs).toEqual(["危机合约干员及其信物", "往期时装"]);
+    const operatorLinks = Array.from(
+      host.querySelectorAll<HTMLAnchorElement>(
+        ".high-shop-subtable .shop-ladder-trigger .contract-icon",
+      ),
+      (el) => el.getAttribute("title"),
+    );
+    expect(operatorLinks).toEqual(["埃拉托", "图耶", "稀音", "柏喙"]);
+    const operatorPrices = Array.from(
+      host.querySelectorAll(
+        ".high-shop-subtable .shop-ladder-trigger .shopitem-price-number",
+      ),
+      (el) => el.textContent?.trim(),
+    );
+    expect(operatorPrices).toEqual(["65", "65", "65", "65"]);
+  });
+
+  it("中坚甄选进行中时通知条占满两列并带甄选链接与人数", async () => {
+    const withSelect: HighShopData = {
+      ...highShop,
+      goodList: highShop.goodList.map((good) =>
+        good.goodId === "HS_17088"
+          ? {
+              ...good,
+              displayName: "中坚甄选6星干员",
+              item: { id: "fes_pick_6", count: 1, type: "CLASSIC_FES_PICK_6" },
+            }
+          : good,
+      ),
+    };
+    const host = await mountHighShop(withSelect, { kernelSelectCount: 12 });
+
+    const bar = host.querySelector<HTMLTableCellElement>(".kernel-select-bar");
+    expect(bar).not.toBeNull();
+    expect(bar?.colSpan).toBe(2);
+    expect(bar?.textContent).toContain("共 12 名干员可供甄选");
+    expect(bar?.querySelector(".kernel-select-link")).not.toBeNull();
+  });
+
+  it("展开常驻往期复刻：仅有往期时装时不会因危机合约干员为空崩溃，且默认展示时装页签", async () => {
+    const skinsOnly: HighShopData = {
+      ...highShop,
+      goodList: highShop.goodList.filter(
+        (good) =>
+          !(
+            good.goodType === "PROGRESS" &&
+            good.progressGoodId &&
+            highShop.progressGoodList[good.progressGoodId]?.[0]?.item.type ===
+              "CHAR"
+          ),
+      ),
+    };
+    const host = await mountHighShop(skinsOnly);
+
+    const toggle = host.querySelector<HTMLButtonElement>(".reedition-toggle");
+    expect(toggle).not.toBeNull();
+    toggle!.click();
+    await settle();
+
+    const tabs = Array.from(host.querySelectorAll('[role="tab"]'), (el) =>
+      el.textContent?.trim(),
+    );
+    expect(tabs).toEqual(["往期时装"]);
+    expect(host.textContent).toContain("小计");
+  });
+
+  it("两类常驻往期复刻均为空时不渲染复刻表格", async () => {
+    const noReedition: HighShopData = {
+      ...highShop,
+      goodList: highShop.goodList.filter((good) => {
+        if (good.item?.type === "CHAR_SKIN") return false;
+        if (
+          good.goodType === "PROGRESS" &&
+          good.progressGoodId &&
+          highShop.progressGoodList[good.progressGoodId]?.[0]?.item.type ===
+            "CHAR"
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    };
+    const host = await mountHighShop(noReedition);
+    expect(host.querySelectorAll(".high-shop-table")).toHaveLength(1);
+    expect(host.textContent).not.toContain("常驻往期复刻");
   });
 });
