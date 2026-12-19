@@ -445,12 +445,14 @@ describe("StoryRuntime", () => {
         expect(render).toHaveBeenCalledTimes(1);
         expect(runtime.getDisplayedLineIndex()).toBeNull();
 
+        const displayed: (number | null)[] = [];
+        runtime.onDisplayedLineChange((line) => displayed.push(line));
         resolve();
         await setImmediate();
         await renderer.frames.advance(16);
         await starting;
         await skipping;
-        expect(runtime.getDisplayedLineIndex()).toBe(4);
+        expect(displayed).toEqual([null, 4]);
       } finally {
         resolve();
         runtime.destroy();
@@ -459,11 +461,26 @@ describe("StoryRuntime", () => {
   );
 
   it.each([
-    [displayableCommands[0], displayableCommands[1]],
-    [displayableCommands[1], displayableCommands[0]],
+    {
+      firstCommand: displayableCommands[0],
+      next: displayableCommands[1],
+      beforeSkip: 1,
+      afterSkip: 1,
+    },
+    {
+      firstCommand: displayableCommands[1],
+      next: displayableCommands[0],
+      beforeSkip: null,
+      afterSkip: 4,
+    },
   ] as const)(
-    "lets a skipped $0.method animation finish the next displayable command",
-    async ({ blockingCommand, method }, next) => {
+    "lets a skipped $firstCommand.method animation finish the next displayable command",
+    async ({
+      firstCommand: { blockingCommand, method },
+      next,
+      beforeSkip,
+      afterSkip,
+    }) => {
       const renderer = new FakeRenderer();
       const firstAnimation = createExecutionHandle(true);
       const secondAnimation = createExecutionHandle(true);
@@ -492,12 +509,13 @@ describe("StoryRuntime", () => {
       try {
         await setImmediate();
         expect(runtime.getState()).toBe("running");
-        expect(runtime.getDisplayedLineIndex()).toBeNull();
+        // 只有 animtext 产生文本行。跳段保留上条高亮，直到新文本出现。
+        expect(runtime.getDisplayedLineIndex()).toBe(beforeSkip);
 
         skipping = runtime.skipNode();
         await setImmediate();
         expect(second).toHaveBeenCalledTimes(1);
-        expect(runtime.getDisplayedLineIndex()).toBeNull();
+        expect(runtime.getDisplayedLineIndex()).toBe(afterSkip);
         expect(clearAnimTexts).not.toHaveBeenCalled();
         expect(clearAvgDisplays).not.toHaveBeenCalled();
 

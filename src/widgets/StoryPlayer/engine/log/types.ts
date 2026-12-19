@@ -54,9 +54,9 @@ export interface LogTextSpan {
 }
 
 export type LogLineSource =
-  "dialogue" | "multiline" | "narration" | "sticker" | "subtitle";
+  "animtext" | "dialogue" | "multiline" | "narration" | "sticker" | "subtitle";
 
-/** 文本条目：对白/旁白/sticker/subtitle/multiline 累积结果 */
+/** 文本条目：对白、旁白、邮戳或合并后的多行文本 */
 export interface LogLineEntry {
   /** 源 ParsedLine.lineNumber；multiline 合成条目取最后一条指令的行号 */
   lineIndex: number;

@@ -1,10 +1,8 @@
 import { Container, Text, Texture } from "pixi.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  AnimTextPanel,
-  parseSplitContent,
-} from "@/widgets/StoryPlayer/engine/rendering/panels/AnimTextPanel";
+import { parseSplitContent } from "@/widgets/StoryPlayer/engine/animText";
+import { AnimTextPanel } from "@/widgets/StoryPlayer/engine/rendering/panels/AnimTextPanel";
 import type { AnimTextInput } from "@/widgets/StoryPlayer/engine/types";
 
 const { loadMock } = vi.hoisted(() => ({
@@ -211,17 +209,23 @@ describe("AnimTextPanel", () => {
 describe("parseSplitContent", () => {
   it("parses <p=N> ids like Int32.TryParse", () => {
     const warning = vi.fn();
-    expect(parseSplitContent("<p= 1 >a</><p=+2>b</>", warning)).toEqual([
-      "a",
-      "b",
-    ]);
+    expect(
+      parseSplitContent("<p= 1 >a</><p=+2>b</>", { onWarning: warning }),
+    ).toEqual(
+      new Map([
+        [0, "a"],
+        [1, "b"],
+      ]),
+    );
     expect(warning).not.toHaveBeenCalled();
 
     // N ≤ 0 hits the native LogError; a failed parse or Int32 overflow is
     // dropped silently.
     expect(
-      parseSplitContent("<p=-1>x</><p=abc>y</><p=99999999999>z</>", warning),
-    ).toEqual([]);
+      parseSplitContent("<p=-1>x</><p=abc>y</><p=99999999999>z</>", {
+        onWarning: warning,
+      }),
+    ).toEqual(new Map());
     expect(warning).toHaveBeenCalledTimes(1);
     expect(warning).toHaveBeenCalledWith(
       "animtext split content id should start with 1, not 0",
@@ -229,20 +233,29 @@ describe("parseSplitContent", () => {
   });
 
   it("keeps the last span for a repeated id", () => {
-    expect(parseSplitContent("<p=1>a</><p=1>b</>")).toEqual(["b"]);
+    expect(parseSplitContent("<p=1>a</><p=1>b</>")).toEqual(
+      new Map([[0, "b"]]),
+    );
   });
 
   it("closes the innermost p/@/$ span on </> and folds it into the parent", () => {
-    expect(parseSplitContent("<p=1>a<p=2>b</>c</>")).toEqual(["abc", "b"]);
-    expect(parseSplitContent("<p=1><$v>A</>B</><p=2>C</>")).toEqual([
-      "AB",
-      "C",
-    ]);
+    expect(parseSplitContent("<p=1>a<p=2>b</>c</>")).toEqual(
+      new Map([
+        [0, "abc"],
+        [1, "b"],
+      ]),
+    );
+    expect(parseSplitContent("<p=1><$v>A</>B</><p=2>C</>")).toEqual(
+      new Map([
+        [0, "AB"],
+        [1, "C"],
+      ]),
+    );
 
     const warning = vi.fn();
-    expect(parseSplitContent("<p=1><@cc.vup>A</>B</>", warning)).toEqual([
-      "AB",
-    ]);
+    expect(
+      parseSplitContent("<p=1><@cc.vup>A</>B</>", { onWarning: warning }),
+    ).toEqual(new Map([[0, "AB"]]));
     expect(warning).toHaveBeenCalledWith(
       "unsupported_visual animtext rich text style:@cc.vup",
     );
@@ -253,15 +266,17 @@ describe("parseSplitContent", () => {
       parseSplitContent(
         "<p=1><color=#ff0000>红</color><b>粗</b><i>斜</i><size=20>大</size></>",
       ),
-    ).toEqual([
-      "<color=#ff0000>红</color><b>粗</b><i>斜</i><size=20>大</size>",
-    ]);
+    ).toEqual(
+      new Map([
+        [0, "<color=#ff0000>红</color><b>粗</b><i>斜</i><size=20>大</size>"],
+      ]),
+    );
   });
 
   it("stores nothing for spans that never close", () => {
-    expect(parseSplitContent("<p=1>abc")).toEqual([]);
+    expect(parseSplitContent("<p=1>abc")).toEqual(new Map());
     // `color` only closes on `</color>`, so the bare `</>` stays inside it and
     // the enclosing <p=1> never closes.
-    expect(parseSplitContent("<p=1><color=#f00>A</></>")).toEqual([]);
+    expect(parseSplitContent("<p=1><color=#f00>A</></>")).toEqual(new Map());
   });
 });

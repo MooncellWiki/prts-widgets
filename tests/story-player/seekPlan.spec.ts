@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import type { Context } from "@/widgets/StoryPlayer/context";
 import { planChoicesForLine } from "@/widgets/StoryPlayer/engine/log/seek";
@@ -363,6 +363,68 @@ describe("StoryRuntime seekToLine", () => {
       expect(runtime.getDisplayedLineIndex()).toBe(script.length);
     },
   );
+
+  it("seeks to a branch's nonblocking animtext and waits there for a click", async () => {
+    const script = [
+      '[decision(options="A;B",values="1;2")]',
+      '[predicate(references="2")]',
+      '[animtext(name="group_location_stamp",block=false)]<p=2>拂晓</>',
+      '[predicate(references="1;2")]',
+      '[name="A"]after',
+    ];
+    const result = planFor(script, 3);
+    assert(result.ok);
+    expect(result.plan.choices).toEqual(new Map([[1, 1]]));
+    const { runtime, renderer, frames } = seekRuntime(script);
+    const updates: LineSeekUpdate[] = [];
+    runtime.seekToLine(3, result.plan.choices, (update) =>
+      updates.push(update),
+    );
+    await runtime.start();
+    expect(await waitForTerminal(updates, frames)).toEqual({
+      phase: "reached",
+      target: 3,
+    });
+    expect(renderer.animTextCalls).toHaveLength(1);
+    expect(runtime.getDisplayedLineIndex()).toBe(3);
+    expect(runtime.getState()).toBe("waiting_input");
+    expect(runtime.getAutoPlayState().mode).toBe("default");
+    const advance = runtime.advance();
+    await frames.advance(100, 100);
+    await advance;
+    expect(runtime.getDisplayedLineIndex()).toBe(5);
+  });
+
+  it("can switch from a held stamp to automatic playback", async () => {
+    const { runtime, frames } = seekRuntime([
+      '[animtext(name="group_location_stamp",block=true)]<p=1>地点</>',
+      '[name="A"]after',
+    ]);
+    runtime.seekToLine(1, new Map(), () => {});
+    await runtime.start();
+    expect(runtime.getDisplayedLineIndex()).toBe(1);
+    expect(runtime.getState()).toBe("waiting_input");
+    runtime.setAutoPlayMode("button_auto");
+    await frames.advance(16, 16, 2000, 16, 16, 16);
+    expect(runtime.getDisplayedLineIndex()).toBe(2);
+  });
+
+  it("lets theater advance past the target stamp without a manual click", async () => {
+    const { runtime, frames } = seekRuntime([
+      "[theater(mode=true)]",
+      '[animtext(name="group_location_stamp",block=false)]<p=1>地点</>',
+      '[name="A"]after',
+    ]);
+    const updates: LineSeekUpdate[] = [];
+    runtime.seekToLine(2, new Map(), (update) => updates.push(update));
+    await runtime.start();
+    expect(await waitForTerminal(updates, frames)).toEqual({
+      phase: "reached",
+      target: 2,
+    });
+    expect(runtime.getAutoPlayState().mode).toBe("button_auto");
+    expect(runtime.getDisplayedLineIndex()).toBe(3);
+  });
 
   it("keeps seeking across [theater], which switches mode on its own", async () => {
     // [theater(mode=true)] 切 button_auto，(mode=false) 的缓存恢复又把

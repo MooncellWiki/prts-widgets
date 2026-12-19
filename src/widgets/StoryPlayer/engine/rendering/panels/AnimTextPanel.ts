@@ -9,7 +9,7 @@ import {
 } from "pixi.js";
 
 import { STAMP_ASSETS } from "../../../assets";
-import { tryParseInt32 } from "../../commandParams";
+import { parseSplitContent } from "../../animText";
 import {
   createExecutionHandle,
   type AnimationPreparation,
@@ -50,177 +50,6 @@ function lerpKeyframes(
     }
   }
   return frames.at(-1)![1];
-}
-
-const SPLIT_TAG_PREFIX = "p=";
-
-/**
- * Native provenance: `Torappu.SharedFormatUtil.LightStringStream`. Indexes
- * UTF-16 code units, like the C# string it wraps.
- */
-class LightStringStream {
-  head = 0;
-
-  constructor(private readonly source: string) {}
-
-  get isEnd(): boolean {
-    return this.head >= this.source.length;
-  }
-
-  read(): string {
-    return this.source[this.head++]!;
-  }
-
-  range(start: number, end: number): string {
-    return this.source.slice(start, end);
-  }
-}
-
-/** Native provenance: `SharedFormatUtil.CheckIfStartTag` (2.7.71 VA 0x186301d80). */
-function isStartTag(tag: string): boolean {
-  return (
-    tag.startsWith("color") ||
-    tag === "b" ||
-    tag === "i" ||
-    tag.startsWith("@") ||
-    tag.startsWith("$") ||
-    tag.startsWith(SPLIT_TAG_PREFIX)
-  );
-}
-
-/**
- * Native provenance: `SharedFormatUtil.RichTextConvertTagsHandler`
- * (2.7.71 VA 0x186302390). Returns the converted span when `endTag` closes
- * `startTag`, or `null` to keep scanning. `color`/`b`/`i` close with their own
- * `</color>`/`</b>`/`</i>`; `@style` and `$` close with the bare `</>`.
- *
- * `@style` looks the template up in the common game data's rich-text style
- * table, which the widget does not load, so it takes native's style-not-found
- * branch (plain content) and warns.
- */
-function convertRichTextTag(
-  startTag: string,
-  endTag: string,
-  content: string,
-  onWarning?: (detail: string) => void,
-): string | null {
-  if (startTag.startsWith("@")) {
-    if (endTag !== "/") return null;
-    onWarning?.(`unsupported_visual animtext rich text style:${startTag}`);
-    return content;
-  }
-  if (startTag.startsWith("color")) {
-    if (endTag !== "/color") return null;
-    const color = startTag.slice(startTag.indexOf("=") + 1);
-    return `<color=${color}>${content}</color>`;
-  }
-  if (startTag === "i") return endTag === "/i" ? `<i>${content}</i>` : null;
-  if (startTag === "b") return endTag === "/b" ? `<b>${content}</b>` : null;
-  if (startTag.startsWith("$") && endTag === "/") return content;
-  return null;
-}
-
-/**
- * Native provenance: `FormatUtil._HandleAvgSplitContentTextTags`
- * (2.7.71 VA 0x181f108b0). A `<p=N>` span closes only on the bare `</>`; N is
- * parsed with `Int32.TryParse`, `dict[N - 1] = content` is an upsert (a repeated
- * N keeps the last span), and N ≤ 0 logs
- * `[FormatUtil]Avg split content id should start with 1, not 0` without
- * storing. A failed parse still closes the span, silently.
- */
-function closeTag(
-  startTag: string | null,
-  endTag: string,
-  content: string,
-  slots: string[],
-  onWarning?: (detail: string) => void,
-): string | null {
-  if (!startTag) return null;
-  if (!startTag.startsWith(SPLIT_TAG_PREFIX))
-    return convertRichTextTag(startTag, endTag, content, onWarning);
-  if (endTag !== "/") return null;
-  const id = tryParseInt32(startTag.slice(SPLIT_TAG_PREFIX.length));
-  if (id !== null) {
-    if (id - 1 >= 0) slots[id - 1] = content;
-    else onWarning?.("animtext split content id should start with 1, not 0");
-  }
-  return content;
-}
-
-/**
- * Native provenance: `FormatUtil._FormatAvgSplitContentTextTag`
- * (2.7.71 VA 0x181f0fb50). Recursive descent over `<tag>` tokens: a
- * recognised start tag opens a nested frame that returns when `closeTag`
- * accepts an end tag (so `</>` closes the innermost `p=`/`@`/`$` span), an
- * unrecognised tag is kept literally, and an unclosed frame runs to the end of
- * the input without storing anything. A nested frame's result is also
- * appended to its parent, so `<p=1>a<p=2>b</>c</>` yields slot 0 = `abc`.
- */
-function formatSplitContentTag(
-  stream: LightStringStream,
-  startTag: string | null,
-  slots: string[],
-  onWarning?: (detail: string) => void,
-): string {
-  let output = "";
-  let inTag = false;
-  let tagStart = 0;
-  let tagLength = 0;
-  while (!stream.isEnd) {
-    const char = stream.read();
-    if (char === "<") {
-      if (inTag && tagLength > 0)
-        output += `<${stream.range(tagStart, tagStart + tagLength)}`;
-      tagStart = stream.head;
-      tagLength = 0;
-      inTag = true;
-    } else if (char === ">" && inTag) {
-      inTag = false;
-      const tag = stream.range(tagStart, tagStart + tagLength);
-      tagStart = 0;
-      tagLength = 0;
-      const closed = closeTag(startTag, tag, output, slots, onWarning);
-      if (closed !== null) return closed;
-      output += isStartTag(tag)
-        ? formatSplitContentTag(stream, tag, slots, onWarning)
-        : `<${tag}>`;
-    } else if (inTag) {
-      tagLength += 1;
-    } else {
-      output += char;
-    }
-  }
-  if (tagLength > 0)
-    output += `<${stream.range(tagStart, tagStart + tagLength)}`;
-  return output;
-}
-
-/**
- * Native provenance: `Torappu.FormatUtil.FormatAvgSplitContentTextFromData`
- * (2.7.71 VA 0x181f0a270), consumed by `AnimatedTextStampView.InitView`
- * (2.7.71 VA 0x183ed1470):
- * - the literal two-character `\n` is unescaped into a real newline before
- *   tag parsing;
- * - each closed `<p=N>…</>` stores its (rich-text converted) inner text at
- *   index N - 1;
- * - `InitView` fills `_textArray[i]` (serialized prefab order: `text_main`,
- *   `text_sub`) via `dict.TryGetValue(i)`, `String.Empty` on a miss — slot i ←
- *   `<p=i+1>` by index, NOT document order: a stamp that only writes `<p=2>`
- *   fills the sub slot and leaves the main slot empty.
- */
-export function parseSplitContent(
-  content: string,
-  onWarning?: (detail: string) => void,
-): string[] {
-  const slots: string[] = [];
-  if (!content) return slots;
-  formatSplitContentTag(
-    new LightStringStream(content.replaceAll(String.raw`\n`, "\n")),
-    null,
-    slots,
-    onWarning,
-  );
-  return slots;
 }
 
 /**
@@ -339,15 +168,17 @@ export class AnimTextPanel {
     );
     gradient.anchor.set(0.5);
     gradient.alpha = 0.15;
-    const parts = parseSplitContent(input.content, this.onWarning);
+    const parts = parseSplitContent(input.content, {
+      onWarning: this.onWarning,
+    });
     // Prefab fonts come from DynFontLoader: text_main loads
     // SourceHanSansCN-Heavy, text_sub NotoSansHans-Medium, both FontStyle
     // Normal.
-    const main = this.text(parts[0] ?? "", 30, {
+    const main = this.text(parts.get(0) ?? "", 30, {
       fontFamily: [ANIMTEXT_MAIN_FONT_FAMILY, "sans-serif"],
       fontWeight: ANIMTEXT_MAIN_FONT_WEIGHT,
     });
-    const sub = this.text(parts[1] ?? "", 26, {
+    const sub = this.text(parts.get(1) ?? "", 26, {
       fontFamily: [DIALOG_FONT_FAMILY, "sans-serif"],
       fontWeight: DIALOG_FONT_WEIGHT,
     });

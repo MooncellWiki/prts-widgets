@@ -250,8 +250,11 @@ describe("StoryRuntime", () => {
       new FakeAudio(),
     );
 
+    const displayed: (number | null)[] = [];
+    runtime.onDisplayedLineChange((line) => displayed.push(line));
     await runtime.start();
 
+    expect(displayed).toEqual([null, 1, 2]);
     expect(renderer.animTextCalls).toEqual([
       {
         content: "<p=1>地点</><p=2>时间</>",
