@@ -60,6 +60,7 @@ export const PROFESSIONS = [
       { name: "猎手", iconKey: "hunter" },
       { name: "回环射手", iconKey: "loopshooter" },
       { name: "裂空炮手", iconKey: "skybreaker" },
+      { name: "阵地射手", iconKey: "mechanizedrifleman" },
     ],
   },
   {
