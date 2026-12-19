@@ -84,9 +84,12 @@ describe("材料需求", () => {
   });
 
   it.each([
-    [320, 2],
+    [280, 2],
+    [320, 3],
     [390, 3],
+    [600, 4],
     [788, 4],
+    [980, 6],
     [1128, 6],
   ])("结果区宽 %i px 时每行排 %i 名干员", async (width, columns) => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(
@@ -103,7 +106,7 @@ describe("材料需求", () => {
     );
   });
 
-  it("每位干员的四行用途顺序固定，专精保留技能位置，全零时简写为 0", async () => {
+  it("用图形标记展示三组养成用量，专精保留技能位置，全零时简写为 0", async () => {
     vi.stubGlobal("fetch", async () =>
       Response.json({
         char_103_angel: {
@@ -134,13 +137,32 @@ describe("材料需求", () => {
     await settleQueries();
     const cards = host.querySelectorAll(".demand-card");
     for (const card of cards) {
-      expect(
-        Array.from(card.querySelectorAll("dt"), (el) => el.textContent),
-      ).toEqual(["精英化：", "技能1→7：", "技能专精：", "模组："]);
+      expect(card.querySelectorAll(".demand-use")).toHaveLength(3);
+      expect(card.querySelector(".demand-use--skill dt")?.textContent).toBe(
+        "技能培养",
+      );
     }
-    const values = Array.from(cards, (card) =>
-      Array.from(card.querySelectorAll("dd"), (el) => el.textContent?.trim()),
-    );
+    const values = Array.from(cards, (card) => {
+      const masteries = card.querySelector(".demand-masteries")!;
+      const bySkill = Array.from(
+        masteries.querySelectorAll(".demand-mastery .demand-value"),
+        (el) => el.textContent?.trim(),
+      );
+      return [
+        card
+          .querySelector(".demand-use--elite .demand-value")
+          ?.textContent?.trim(),
+        card
+          .querySelector(".demand-skill-basic .demand-value")
+          ?.textContent?.replaceAll(/\s+/g, ""),
+        bySkill.length
+          ? bySkill.join("/")
+          : masteries.querySelector(".demand-value")?.textContent?.trim(),
+        card
+          .querySelector(".demand-use--module .demand-value")
+          ?.textContent?.trim(),
+      ];
+    });
     expect(values).toEqual([
       ["4", "0", "6/6/0", "0"],
       ["0", "2", "0", "0"],
@@ -208,13 +230,18 @@ describe("材料需求", () => {
     await nextTick();
     const card = host.querySelector<HTMLAnchorElement>(".demand-card")!;
     expect(decodeURIComponent(card.getAttribute("href")!)).toBe("/w/阿米娅");
-    expect(card.textContent).toContain("0/2/0");
+    expect(
+      Array.from(card.querySelectorAll(".demand-mastery .demand-value"), (el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(["0", "2", "0"]);
     const summary = host.querySelector(".demand-summary")!;
     expect(summary.textContent).not.toContain("全新装置");
-    expect(summary.querySelector("img")).toBeNull();
+    expect(summary.querySelectorAll(".demand-glyph")).toHaveLength(4);
     expect(
       Array.from(summary.querySelectorAll(".ak-stat"), (stat) => [
-        stat.querySelector(".ak-stat__label")?.textContent,
+        stat.querySelector(".demand-glyph")?.getAttribute("aria-label") ??
+          stat.querySelector(".ak-stat__label")?.textContent,
         stat.querySelector(".ak-stat__value")?.textContent,
       ]),
     ).toEqual([

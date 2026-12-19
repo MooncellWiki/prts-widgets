@@ -5,6 +5,8 @@ import { type professionMap, sum } from "@/utils/utils";
 
 import type { Rarity } from "@mooncellwiki/prts-design-vue";
 
+export type DemandKind = "elite" | "skill" | "mastery" | "module";
+
 export interface OperatorCost {
   name?: string | null;
   profession: keyof typeof professionMap;
@@ -47,10 +49,10 @@ export function summarizeDemand(costs: Record<string, OperatorCost>) {
     operators,
     total: elite + skill + mastery + uniequip,
     breakdown: [
-      { label: "精英化", count: elite },
-      { label: "技能 1→7", count: skill },
-      { label: "技能专精", count: mastery },
-      { label: "模组", count: uniequip },
+      { kind: "elite" as const, count: elite },
+      { kind: "skill" as const, count: skill },
+      { kind: "mastery" as const, count: mastery },
+      { kind: "module" as const, count: uniequip },
     ],
   };
 }

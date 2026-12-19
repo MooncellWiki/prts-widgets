@@ -73,9 +73,9 @@ if (isClient && !("ResizeObserver" in window)) {
   });
 }
 const columns = computed(() => {
-  if (width.value <= 336) return 2;
-  if (width.value <= 512) return 3;
-  if (width.value <= 864) return 4;
+  if (width.value < 300) return 2;
+  if (width.value < 560) return 3;
+  if (width.value < 864) return 4;
   return 6;
 });
 
@@ -93,7 +93,7 @@ function toPage(n: number) {
   <AkScope
     class="item-demand-widget ak-not-prose"
     :class="{
-      'demand--narrow': width <= 672,
+      'demand--narrow': width <= 600,
       'demand--compact': width <= 384,
       'demand--two-columns': columns === 2,
     }"
@@ -163,8 +163,8 @@ function toPage(n: number) {
 .demand-results {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--ak-space-4);
-  margin-top: var(--ak-space-4);
+  gap: var(--ak-space-3);
+  margin-top: var(--ak-space-3);
   scroll-margin-top: var(--ak-space-3);
 
   .skin-arknights & {
@@ -175,12 +175,16 @@ function toPage(n: number) {
 .demand-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--ak-space-4);
+  gap: var(--ak-space-3);
 }
 
 .demand-tabs {
   flex: 1;
   min-width: 0;
+
+  :deep(.ak-tab) {
+    padding: var(--ak-space-2) var(--ak-space-3);
+  }
 
   :deep(.ak-tab small) {
     color: var(--ak-fg-muted);
@@ -193,12 +197,12 @@ function toPage(n: number) {
 }
 
 .demand-search {
-  width: 200px;
+  width: 180px;
 }
 
 .demand-grid.ak-op-grid {
   grid-template-columns: repeat(var(--demand-columns), minmax(0, 1fr));
-  gap: var(--ak-space-3) 0;
+  gap: var(--ak-space-2) 0;
 }
 
 .demand--narrow {
