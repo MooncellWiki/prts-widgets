@@ -13,6 +13,7 @@ import {
   prefabOf,
   type EnemyDatabase,
   type EnemyInfo,
+  type EnemyPrefabMap,
 } from "./enemies";
 import { Board, type Difficulty, type LevelData } from "./level";
 import { motionLines } from "./motionLines";
@@ -35,6 +36,7 @@ import {
 
 import type { BoardRoute, BoardToken } from "./MapBoard.vue";
 import type { ViewMode } from "./camera";
+import type { TileInfoMap } from "./tiles";
 
 /** 同时画出的其它路线：选中那组出发前这么多秒内出发的（同 map.ark-nights.com 的默认值） */
 export const TRAIL_SECONDS = 10;
@@ -44,6 +46,8 @@ export function createStageMap(
   options: {
     stageId?: string;
     enemyDb?: Promise<EnemyDatabase>;
+    enemyPrefabs?: Promise<EnemyPrefabMap>;
+    tileInfo?: Promise<TileInfoMap>;
     obstacles?: readonly RouteObstacle[];
     attractions?: (event: PreviewDispatch) => readonly Attraction[];
   },
@@ -80,7 +84,14 @@ export function createStageMap(
     routeGeometry: "sampled" as "schematic" | "sampled",
   });
 
-  const enemies = shallowRef<EnemyIndex | null>(null);
+  const enemyDbData = shallowRef<EnemyDatabase | null>(null);
+  const enemyPrefabs = shallowRef<EnemyPrefabMap | null>(null);
+  const tileInfoMap = shallowRef<TileInfoMap | null>(null);
+  const enemies = computed(() =>
+    enemyDbData.value
+      ? new EnemyIndex(enemyDbData.value, enemyPrefabs.value)
+      : null,
+  );
   const refs = new Map((level.enemyDbRefs ?? []).map((r) => [r.id, r]));
   const infoOf = (key: string) => enemies.value?.resolve(key, refs.get(key));
   const START_TILES = new Set(["tile_start", "tile_flystart"]);
@@ -404,11 +415,19 @@ export function createStageMap(
 
   const enemiesFailed = shallowRef(false);
   options.enemyDb?.then(
-    (db) => (enemies.value = new EnemyIndex(db)),
+    (db) => (enemyDbData.value = db),
     (error) => {
       console.error("[StageMap] 敌人数据读取失败", error);
       enemiesFailed.value = true;
     },
+  );
+  options.enemyPrefabs?.then(
+    (prefabs) => (enemyPrefabs.value = prefabs),
+    (error) => console.error("[StageMap] 敌人预制体数据读取失败", error),
+  );
+  options.tileInfo?.then(
+    (info) => (tileInfoMap.value = info),
+    (error) => console.error("[StageMap] 地块说明读取失败", error),
   );
   function enemyOf(key: string): EnemyInfo {
     return (
@@ -419,7 +438,7 @@ export function createStageMap(
         motion: "WALK",
         notCountInTotal: false,
         moveSpeed: 1,
-        prefab: prefabOf(key),
+        prefab: prefabOf(key, enemyPrefabs.value),
       }
     );
   }
@@ -439,6 +458,7 @@ export function createStageMap(
     boardRoutes,
     replay,
     tokens,
+    tileInfoMap,
     enemiesFailed,
     enemyOf,
   };

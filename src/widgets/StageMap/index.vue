@@ -22,9 +22,10 @@ import PreviewControls from "./PreviewControls.vue";
 import SpawnTable from "./SpawnTable.vue";
 import { createStageMap, stageMapKey, TRAIL_SECONDS } from "./store";
 
-import type { EnemyDatabase } from "./enemies";
+import type { EnemyDatabase, EnemyPrefabMap } from "./enemies";
 import type { Difficulty, LevelData } from "./level";
 import type { RouteObstacle, Attraction } from "./motionPreview";
+import type { TileInfoMap } from "./tiles";
 import type { PreviewDispatch } from "./timeline";
 
 /**
@@ -35,9 +36,11 @@ import type { PreviewDispatch } from "./timeline";
  * 根节点标 ak-not-prose，不吃皮肤的正文排版。
  */
 const props = defineProps<{
-  /** 取不到（新活动的关卡文件不在 gamedata 里）时是 null：退回关卡页原先的地图截图 */
+  /** 取不到（归档和最新版本都没有这一关的关卡文件）时是 null：退回关卡页原先的地图截图 */
   level: LevelData | null;
   enemyDb?: Promise<EnemyDatabase>;
+  enemyPrefabs?: Promise<EnemyPrefabMap>;
+  tileInfo?: Promise<TileInfoMap>;
   stageId?: string;
   obstacles?: readonly RouteObstacle[];
   attractions?: (event: PreviewDispatch) => readonly Attraction[];
@@ -53,9 +56,17 @@ const store = props.level
         return props.attractions;
       },
       enemyDb: props.enemyDb,
+      enemyPrefabs: props.enemyPrefabs,
+      tileInfo: props.tileInfo,
     })
   : null;
-if (store) provide(stageMapKey, store);
+if (store) {
+  provide(stageMapKey, store);
+} else {
+  props.enemyDb?.catch(() => {});
+  props.enemyPrefabs?.catch(() => {});
+  props.tileInfo?.catch(() => {});
+}
 
 const theme = useHostTheme();
 
@@ -163,6 +174,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
                 :board="store.board"
                 :routes="store.boardRoutes.value"
                 :tokens="store.tokens.value"
+                :tile-info-map="store.tileInfoMap.value"
                 :mode="store.state.view"
                 :markers="
                   store.replay.enabled.value
@@ -170,7 +182,10 @@ const { tip, handlers: tipHandlers } = useHoverTip(
                     : undefined
                 "
               />
-              <MapLegend :board="store.board" />
+              <MapLegend
+                :board="store.board"
+                :tile-info-map="store.tileInfoMap.value"
+              />
               <PreviewControls v-if="store.replay.enabled.value" />
             </AkScope>
           </div>
