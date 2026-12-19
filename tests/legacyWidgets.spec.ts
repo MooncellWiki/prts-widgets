@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { BRANCHES } from "@/widgets/CharList/professions";
+
 import {
   gateTemplate,
   LEGACY_BASE,
@@ -273,5 +275,17 @@ describe("legacyFiles", () => {
     expect(files).toContain("HrCalculator.Bi5TIb90.js");
     expect(files).toContain("EnemiesListV2.ObDWedKn.js");
     expect(files).toContain("ItemList.CLwRFmsM.js");
+  });
+
+  it("旧版干员一览的分支筛选快照与当前 professions.ts 保持同步", () => {
+    const filterData = JSON.parse(
+      LEGACY_WIDGETS.CharList.data!["filter-filter"],
+    ) as {
+      filters: { filter: { field: string; cbt: string[] }[] }[];
+    };
+    const subProfession = filterData.filters[0].filter.find(
+      (f) => f.field === "subProfession",
+    );
+    expect(subProfession?.cbt).toEqual(BRANCHES.map((b) => b.name));
   });
 });
