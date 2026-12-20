@@ -38,8 +38,12 @@ async function getMemoryData() {
   const medalData = Object.entries(jsonMedal.medal)
     .filter(
       ([key]: [string, any]) =>
-        jsonMedal.category.storyMedal.medal.includes(key) ||
-        jsonMedal.category.hiddenMedal.medal.includes(key),
+        Object.values(jsonMedal.category.storyMedal.subCategory as object).some(
+          (sub) => sub.medal.includes(key),
+        ) ||
+        Object.values(
+          jsonMedal.category.hiddenMedal.subCategory as object,
+        ).some((sub) => sub.medal.includes(key)),
     )
     .map(([, value]: [string, any]) => {
       return {
