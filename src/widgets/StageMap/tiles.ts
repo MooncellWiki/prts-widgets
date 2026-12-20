@@ -1,5 +1,3 @@
-import TILE_INFO from "./tile-info.json";
-
 import type { TileData } from "./level";
 
 /**
@@ -61,18 +59,48 @@ export const TERRAIN_NAMES: Record<Exclude<Terrain, "none">, string> = {
   void: "禁入区",
 };
 
-/** stage_table.tileInfo 的快照（名称、说明，富文本标签已去掉）：[名称, 说明] */
-const INFO: Record<string, string[]> = TILE_INFO;
+/** torappu assets/tile_info/tiles.json 单条结构（原样来自 stage_table.tileInfo） */
+export interface RawTileInfo {
+  name: string;
+  description: string;
+  isFunctional?: boolean;
+}
 
 export interface TileInfo {
   name: string;
   description: string;
 }
 
-/** tileInfo 里没有的（多是活动专属地块，游戏里也不在地块说明里出现）按底色起名，说明留空 */
-export function tileInfo(t: TileData): TileInfo {
-  const info = INFO[t.tileKey];
-  if (info) return { name: info[0], description: info[1] };
+export type TileInfoMap = Readonly<Record<string, TileInfo>>;
+
+/** 去掉游戏富文本标签（<@ba.kw>…</>、<$…>），保留正文里的中文尖括号（<地穴>、<荒季> 等） */
+export function stripTileRichText(text: string): string {
+  return text.replace(/<[@$][^>]*>|<\/>/g, "");
+}
+
+/** 校验并规范化 torappu 的 tile_info/tiles.json */
+export function normalizeTileInfo(raw: unknown): TileInfoMap {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, TileInfo> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const entry = value as Partial<RawTileInfo>;
+    if (typeof entry.name !== "string") continue;
+    out[key] = {
+      name: stripTileRichText(entry.name),
+      description:
+        typeof entry.description === "string"
+          ? stripTileRichText(entry.description)
+          : "",
+    };
+  }
+  return out;
+}
+
+/** tileInfo 里没有的（或尚未加载完成时）按底色起名，说明留空 */
+export function tileInfo(t: TileData, map?: TileInfoMap | null): TileInfo {
+  const info = map?.[t.tileKey];
+  if (info) return info;
   const terrain = terrainOf(t);
   return {
     name: terrain === "none" ? "" : TERRAIN_NAMES[terrain],

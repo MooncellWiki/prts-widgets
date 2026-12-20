@@ -2,6 +2,7 @@ import {
   computed,
   inject,
   reactive,
+  ref,
   shallowRef,
   watch,
   type InjectionKey,
@@ -13,6 +14,8 @@ import {
   prefabOf,
   type EnemyDatabase,
   type EnemyInfo,
+  type EnemyPrefab,
+  type EnemyPrefabMap,
 } from "./enemies";
 import { Board, type Difficulty, type LevelData } from "./level";
 import { motionLines } from "./motionLines";
@@ -29,12 +32,16 @@ import { gridOf, RoutePlanner, type RoutePath, type Steering } from "./routes";
 import {
   availableDifficulties,
   buildTimeline,
-  type SpawnGroup,
+  sameSpawnOrigin,
+  spawnOriginOf,
   type PreviewDispatch,
+  type SpawnGroup,
+  type SpawnOrigin,
 } from "./timeline";
 
 import type { BoardRoute, BoardToken } from "./MapBoard.vue";
 import type { ViewMode } from "./camera";
+import type { TileInfoMap } from "./tiles";
 
 /** 同时画出的其它路线：选中那组出发前这么多秒内出发的（同 map.ark-nights.com 的默认值） */
 export const TRAIL_SECONDS = 10;
@@ -44,6 +51,8 @@ export function createStageMap(
   options: {
     stageId?: string;
     enemyDb?: Promise<EnemyDatabase>;
+    enemyPrefabs?: Promise<EnemyPrefabMap>;
+    tileInfo?: Promise<TileInfoMap>;
     obstacles?: readonly RouteObstacle[];
     attractions?: (event: PreviewDispatch) => readonly Attraction[];
   },
@@ -63,30 +72,36 @@ export function createStageMap(
     : stageId.endsWith("#s")
       ? "SIX_STAR"
       : undefined;
-  const state = reactive({
-    difficulty:
-      preferred && difficulties.includes(preferred)
-        ? preferred
-        : difficulties[0],
-    /** 选中的出兵组（timeline.groups 的下标） */
-    selected: 0,
-    /** 鼠标停在出兵表哪一行上：先在地图上预览它的路线，不改选中 */
-    hover: null as number | null,
-    /** 画出全部路线，而不只是选中那组前后的 */
-    showAll: false,
-    /** 立体（同游戏镜头）/ 俯视 */
-    view: "persp" as ViewMode,
-    focusedRoute: null as string | null,
-    routeGeometry: "sampled" as "schematic" | "sampled",
-  });
+  const difficulty = ref<Difficulty>(
+    preferred && difficulties.includes(preferred) ? preferred : difficulties[0],
+  );
 
-  const enemies = shallowRef<EnemyIndex | null>(null);
+  const enemyDbData = shallowRef<EnemyDatabase | null>(null);
+  const enemyPrefabs = shallowRef<EnemyPrefabMap | null>(null);
+  const tileInfoMap = shallowRef<TileInfoMap | null>(null);
+  const enemies = computed(() =>
+    enemyDbData.value
+      ? new EnemyIndex(enemyDbData.value, enemyPrefabs.value)
+      : null,
+  );
   const refs = new Map((level.enemyDbRefs ?? []).map((r) => [r.id, r]));
   const infoOf = (key: string) => enemies.value?.resolve(key, refs.get(key));
+  function enemyOf(key: string): EnemyInfo {
+    return (
+      infoOf(key) ?? {
+        id: key,
+        name: "",
+        rank: "normal",
+        motion: "WALK",
+        notCountInTotal: false,
+        moveSpeed: 1,
+        prefab: prefabOf(key, enemyPrefabs.value),
+      }
+    );
+  }
   const START_TILES = new Set(["tile_start", "tile_flystart"]);
   function bornDelay(key: string, routeIndex: number, extraRoute: boolean) {
-    const prefab = infoOf(key)?.prefab;
-    if (!prefab) return 0;
+    const { prefab } = enemyOf(key);
     const start = (extraRoute ? level.extraRoutes : level.routes)?.[routeIndex]
       ?.startPosition;
     const tile = start && board.tile(start.row, start.col);
@@ -99,13 +114,50 @@ export function createStageMap(
     bornDelay,
   };
   const timeline = computed(() =>
-    buildTimeline(level, state.difficulty, timingOptions),
+    buildTimeline(level, difficulty.value, timingOptions),
   );
   /** 出兵表与逐组翻看的顺序：波次里的按时间排，分支里的接在后面 */
   const groups = computed(() => [
     ...timeline.value.groups,
     ...timeline.value.branchGroups,
   ]);
+  /** 用户显式选中的出兵动作：预制体晚到导致出兵表重排时，按原始动作重新定位行号 */
+  const selectedOrigin = shallowRef<SpawnOrigin | null>(null);
+  const selectedIndex = computed({
+    get() {
+      const list = groups.value;
+      if (list.length === 0) return 0;
+      if (selectedOrigin.value) {
+        const index = list.findIndex((g) =>
+          sameSpawnOrigin(g, selectedOrigin.value!),
+        );
+        if (index >= 0) return index;
+      }
+      return 0;
+    },
+    set(index: number) {
+      const list = groups.value;
+      if (list.length === 0) {
+        selectedOrigin.value = null;
+        return;
+      }
+      const clamped = Math.min(Math.max(index, 0), list.length - 1);
+      selectedOrigin.value = spawnOriginOf(list[clamped]) ?? null;
+    },
+  });
+  const state = reactive({
+    difficulty,
+    /** 选中的出兵组（groups 的下标；用户选中后随原始出兵动作重排更新） */
+    selected: selectedIndex,
+    /** 鼠标停在出兵表哪一行上：先在地图上预览它的路线，不改选中 */
+    hover: null as number | null,
+    /** 画出全部路线，而不只是选中那组前后的 */
+    showAll: false,
+    /** 立体（同游戏镜头）/ 俯视 */
+    view: "persp" as ViewMode,
+    focusedRoute: null as string | null,
+    routeGeometry: "sampled" as "schematic" | "sampled",
+  });
   const current = computed<SpawnGroup | undefined>(
     () => groups.value[state.selected],
   );
@@ -113,7 +165,7 @@ export function createStageMap(
   function select(index: number) {
     const n = groups.value.length;
     if (n === 0) return;
-    state.selected = Math.min(Math.max(index, 0), n - 1);
+    state.selected = index;
     if (replay.enabled.value && current.value) {
       replay.scope.value = scopeKey(current.value.branch);
       state.focusedRoute = routeKey(current.value);
@@ -122,25 +174,43 @@ export function createStageMap(
   const step = (delta: number) => select(state.selected + delta);
   // 换难度后出兵组变了：从头看
   watch(
-    () => state.difficulty,
+    difficulty,
     () => {
-      state.selected = 0;
+      selectedOrigin.value = null;
       state.hover = null;
     },
+    { flush: "sync" },
   );
 
+  /**
+   * 转向参数（MoveController._CalculateSteeringForce 0x958210）：
+   * 关闭平滑转向时 factor / maxForce 均为 100；开启且预制体数据已就位时用预制体数值，
+   * 否则退回地面 / 飞行的常见默认值。静态路线与模拟轨迹共用同一套口径。
+   */
+  function steeringParams(prefab: EnemyPrefab, fly: boolean) {
+    if (level.options.steeringEnabled === false)
+      return { factor: 100, maxForce: 100 };
+    if (enemyPrefabs.value)
+      return {
+        factor: prefab.steeringFactor,
+        maxForce: prefab.maxSteeringForce,
+      };
+    return {
+      factor: fly ? 20 : 8,
+      maxForce: fly ? 100 : 10,
+    };
+  }
+
   /** 这组敌人的转向数值；敌人数据还没回来时不知道，按瞬间转向画 */
-  function steeringOf(g: Pick<SpawnGroup, "key">): Steering | undefined {
+  function steeringOf(
+    g: Pick<SpawnGroup, "key" | "extraRoute" | "routeIndex">,
+  ): Steering | undefined {
     const info = infoOf(g.key);
     if (!info) return undefined;
+    const fly = routeData(g)?.motionMode === "FLY";
     return {
       speed: info.moveSpeed * (level.options.moveMultiplier ?? 1),
-      // 关掉平滑转向时 _CalculateSteeringForce 用 100
-      factor:
-        level.options.steeringEnabled === false
-          ? 100
-          : info.prefab.steeringFactor,
-      maxForce: info.prefab.maxSteeringForce,
+      ...steeringParams(info.prefab, fly),
     };
   }
 
@@ -206,7 +276,6 @@ export function createStageMap(
         START_TILES.has(startTile.tileKey)
           ? 0
           : (info?.prefab.delayToBorn ?? 0);
-      const smooth = level.options.steeringEnabled !== false;
       const track = buildMotionTrack(planner, route, {
         kind: e.kind,
         spawnRandomOffset: jitter,
@@ -215,8 +284,7 @@ export function createStageMap(
         steering: info
           ? {
               speed: effectiveSpeed(info.moveSpeed, multiplier),
-              factor: smooth ? (fly ? 20 : 8) : 100,
-              maxForce: smooth ? (fly ? 100 : 10) : 100,
+              ...steeringParams(info.prefab, fly),
             }
           : undefined,
         bornDelay: delay,
@@ -284,6 +352,14 @@ export function createStageMap(
   watch(replay.enabled, (on) => {
     if (!on) state.focusedRoute = null;
   });
+  watch(
+    groups,
+    () => {
+      if (replay.enabled.value && state.focusedRoute !== null)
+        state.focusedRoute = current.value ? routeKey(current.value) : null;
+    },
+    { flush: "sync" },
+  );
   // 光标沿 next 链吸附，不能借用敌人的惯性轨迹。两种画法都按实际光标采样。
   const replayPaths = computed(() => {
     const paths = new Map<RoutePath, string>();
@@ -404,25 +480,20 @@ export function createStageMap(
 
   const enemiesFailed = shallowRef(false);
   options.enemyDb?.then(
-    (db) => (enemies.value = new EnemyIndex(db)),
+    (db) => (enemyDbData.value = db),
     (error) => {
       console.error("[StageMap] 敌人数据读取失败", error);
       enemiesFailed.value = true;
     },
   );
-  function enemyOf(key: string): EnemyInfo {
-    return (
-      infoOf(key) ?? {
-        id: key,
-        name: "",
-        rank: "normal",
-        motion: "WALK",
-        notCountInTotal: false,
-        moveSpeed: 1,
-        prefab: prefabOf(key),
-      }
-    );
-  }
+  options.enemyPrefabs?.then(
+    (prefabs) => (enemyPrefabs.value = prefabs),
+    (error) => console.error("[StageMap] 敌人预制体数据读取失败", error),
+  );
+  options.tileInfo?.then(
+    (info) => (tileInfoMap.value = info),
+    (error) => console.error("[StageMap] 地块说明读取失败", error),
+  );
 
   return {
     board,
@@ -439,6 +510,7 @@ export function createStageMap(
     boardRoutes,
     replay,
     tokens,
+    tileInfoMap,
     enemiesFailed,
     enemyOf,
   };

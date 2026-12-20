@@ -10,7 +10,13 @@ import {
   type ViewMode,
 } from "./camera";
 import { gridLabel, type Board, type GridPos, type Vec2 } from "./level";
-import { markOf, terrainOf, tileInfo, type TileMark } from "./tiles";
+import {
+  markOf,
+  terrainOf,
+  tileInfo,
+  type TileInfoMap,
+  type TileMark,
+} from "./tiles";
 
 import type { PreviewMarker } from "./replay";
 import type { RoutePath } from "./routes";
@@ -39,6 +45,7 @@ const props = defineProps<{
   board: Board;
   routes: BoardRoute[];
   tokens: BoardToken[];
+  tileInfoMap?: TileInfoMap | null;
   mode: ViewMode;
   /** 不传时只显示静态地图；空数组表示已开启预览，但当前帧没有标记。 */
   markers?: readonly PreviewMarker[];
@@ -177,7 +184,7 @@ const cells = computed(() => {
               .join("")
           : loop(lo);
       }
-      const { name, description } = tileInfo(tile);
+      const { name, description } = tileInfo(tile, props.tileInfoMap);
       const center = P(col + 0.5, row + 0.5, h);
       out.push({
         key: `${row}-${col}`,
