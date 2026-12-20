@@ -52,7 +52,8 @@ export function createReplay(
   selected: () => SpawnGroup | undefined,
   focus: () => string | null,
   options: {
-    lastDeviceFrame?: () => number;
+    deviceScopes?: () => readonly { key: string; label: string }[];
+    lastDeviceFrame?: (scope: string) => number;
     plannedStop?: (event: PreviewDispatch, index: number) => Vec2 | undefined;
   } = {},
 ) {
@@ -63,13 +64,16 @@ export function createReplay(
   const scope = ref("main");
   const scopes = computed(() => {
     const choices = new Map<string, string>([["main", "主波次"]]);
-    if (enabled.value)
+    if (enabled.value) {
       for (const { event: e } of actors())
         if (e.branch)
           choices.set(
             scopeKey(e.branch),
             `${e.branch.key} · 第 ${e.branch.phase + 1} 段`,
           );
+      for (const s of options.deviceScopes?.() ?? [])
+        choices.set(s.key, s.label);
+    }
     return [...choices].map(([key, label]) => ({ key, label }));
   });
   const scene = computed(() => {
@@ -91,8 +95,8 @@ export function createReplay(
     return { entries, prefixEnd, last };
   });
   const maxFrame = computed(() =>
-    enabled.value && scope.value === "main"
-      ? Math.max(scene.value.last, options.lastDeviceFrame?.() ?? 0)
+    enabled.value
+      ? Math.max(scene.value.last, options.lastDeviceFrame?.(scope.value) ?? 0)
       : scene.value.last,
   );
   const current = computed(() => {
@@ -236,13 +240,26 @@ export function createReplay(
     if (on === enabled.value) return;
     if (!on) pause();
     enabled.value = on;
-    if (on) scope.value = scopeKey(selected()?.branch ?? null);
+    if (on) {
+      const target = scopeKey(selected()?.branch ?? null);
+      scope.value = scopes.value.some((s) => s.key === target)
+        ? target
+        : (scopes.value[0]?.key ?? "main");
+    }
   }
   function selectScope(key: string) {
     if (!scopes.value.some((s) => s.key === key)) return;
     scope.value = key;
   }
   watch(scope, () => seek(0), { flush: "sync" });
+  watch(
+    [scope, scopes],
+    ([key, list]) => {
+      if (enabled.value && !list.some((s) => s.key === key))
+        scope.value = list[0]?.key ?? "main";
+    },
+    { flush: "sync" },
+  );
   watch(maxFrame, (end) => {
     if (enabled.value && frame.value > end) seek(end);
   });

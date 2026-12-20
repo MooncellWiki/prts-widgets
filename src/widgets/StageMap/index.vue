@@ -49,8 +49,15 @@ const props = defineProps<{
   attractions?: (event: PreviewDispatch) => readonly Attraction[];
 }>();
 
-const store = props.level
-  ? createStageMap(props.level, {
+const validLevel =
+  Array.isArray(props.level?.mapData?.map) &&
+  props.level.mapData.map.length > 0 &&
+  (props.level.mapData.map[0]?.length ?? 0) > 0 &&
+  Array.isArray(props.level.mapData.tiles)
+    ? props.level
+    : null;
+const store = validLevel
+  ? createStageMap(validLevel, {
       stageId: props.stageId,
       get obstacles() {
         return props.obstacles;
@@ -73,11 +80,11 @@ if (store) {
 
 const theme = useHostTheme();
 const panel = ref("table");
+const hasRandomSpawns = computed(
+  () => !!store && store.timeline.value.randomGroups.length > 0,
+);
 const canChoose = computed(
-  () =>
-    !!store &&
-    (store.timeline.value.randomGroups.length > 0 ||
-      store.placementRunes.value.length > 0),
+  () => hasRandomSpawns.value || !!store?.canShufflePositions.value,
 );
 
 /* 排布看根节点自己的宽度，不看视口：≥ WIDE 地图与出兵表左右并排，< 640 是手机排布 */
@@ -178,7 +185,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
             敌人 / 光标预览
           </AkSwitch>
           <span class="sm-summary">
-            {{ canChoose ? "本次敌人" : "敌人" }} <b>{{ enemyCount }}</b>
+            {{ hasRandomSpawns ? "本次敌人" : "敌人" }} <b>{{ enemyCount }}</b>
             <template v-if="store.timeline.value.groups.length">
               · 最后一只出现于
               <b>{{ seconds(store.timeline.value.duration) }}</b></template
@@ -283,6 +290,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
               <SpawnTable
                 v-if="store.groups.value.length > 0"
                 v-show="!canChoose || panel === 'table'"
+                :visible="!canChoose || panel === 'table'"
               />
               <p v-if="store.enemiesFailed.value" class="sm-note">
                 敌人数据读取失败，表里只有敌人编号。

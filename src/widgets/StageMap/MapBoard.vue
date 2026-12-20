@@ -38,6 +38,7 @@ export interface BoardRoute {
 }
 
 export interface BoardToken {
+  id?: string;
   pos: GridPos;
   name: string;
   kind?: DeviceKind;
@@ -289,20 +290,66 @@ function fitRings(rings: { at: ScreenPoint; scale: number }[]) {
 const ringTransform = (at: ScreenPoint, scale: number) =>
   `translate(${at.x} ${at.y}) scale(${scale})`;
 
+// 最后十秒显示到十分之一秒，倒计时归零的那一帧立即切回圆点。
+const remainingSeconds = (frames: number) =>
+  frames <= 300 ? Math.ceil(frames / 3) / 10 : Math.ceil(frames / 30);
+
 const markerMarks = computed(() => {
-  const marks = (props.markers ?? [])
-    .map((m) => ({
-      marker: m,
-      scale: 1,
-      at: routePoint(m.pos, m.fly),
-      tail:
-        m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
-    }))
-    .sort(
+  const raw = (props.markers ?? []).map((m) => ({
+    marker: m,
+    scale: 1,
+    at: routePoint(m.pos, m.fly),
+    tail:
+      m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
+    waitLabel: "",
+    waitTip: "",
+  }));
+  const marks: typeof raw = [];
+  // 同坐标同时停驻的多只敌人聚合为一个倒计时环，优先展示高亮 / 最先结束停驻的实例。
+  const waitGroups: { at: ScreenPoint; entries: typeof raw }[] = [];
+  for (const item of raw) {
+    if (item.marker.kind === "enemy" && item.marker.wait) {
+      const existing = waitGroups.find(
+        (g) => Math.hypot(g.at.x - item.at.x, g.at.y - item.at.y) < 0.5,
+      );
+      if (existing) existing.entries.push(item);
+      else waitGroups.push({ at: item.at, entries: [item] });
+    } else {
+      marks.push(item);
+    }
+  }
+  for (const { entries } of waitGroups) {
+    entries.sort(
       (a, b) =>
-        Number(a.marker.active) - Number(b.marker.active) ||
-        b.at.depth - a.at.depth,
+        Number(b.marker.active) - Number(a.marker.active) ||
+        a.marker.wait!.remaining - b.marker.wait!.remaining,
     );
+    const lead = entries[0];
+    const sec = remainingSeconds(lead.marker.wait!.remaining);
+    marks.push({
+      ...lead,
+      marker:
+        entries.length === 1
+          ? lead.marker
+          : {
+              ...lead.marker,
+              active: entries.some((e) => e.marker.active),
+              label: entries.map((e) => e.marker.label).join("、"),
+            },
+      waitLabel: entries.length === 1 ? `${sec}s` : `${sec}s×${entries.length}`,
+      waitTip: entries
+        .map(
+          (e) =>
+            `${e.marker.label} · 停驻剩余 ${(e.marker.wait!.remaining / 30).toFixed(2)} 秒`,
+        )
+        .join("；"),
+    });
+  }
+  marks.sort(
+    (a, b) =>
+      Number(a.marker.active) - Number(b.marker.active) ||
+      b.at.depth - a.at.depth,
+  );
   fitRings(marks.filter((m) => m.marker.wait));
   return marks;
 });
@@ -362,22 +409,48 @@ const STOP_LABEL: Record<string, string> = {
   WAIT_CURRENT_WAVE_TIME: "等到本波开始后",
   WAIT_BOSSRUSH_WAVE: "等到下一波",
 };
-const labelSize = (seconds: number) =>
-  Math.min(11, 38 / (String(seconds).length + 1));
-// 最后十秒显示到十分之一秒，倒计时归零的那一帧立即切回圆点。
-const remainingSeconds = (frames: number) =>
-  frames <= 300 ? Math.ceil(frames / 3) / 10 : Math.ceil(frames / 30);
+const labelSize = (text: string) => Math.min(11, 38 / Math.max(1, text.length));
 const plannedStops = computed(() => {
-  const stops = ordered.value.flatMap(({ path, state }) =>
+  const raw = ordered.value.flatMap(({ path, state }) =>
     state === "active"
-      ? path.stops.map(({ at, type, time }) => ({
-          at: routePoint(at, path.motion === "FLY"),
-          scale: 1,
-          seconds: Math.round(time * 10) / 10,
-          tip: `${STOP_LABEL[type] ?? type} ${Math.round(time * 10) / 10} 秒`,
-        }))
+      ? path.stops.map(({ at, type, time }) => {
+          const seconds = Math.round(time * 10) / 10;
+          return {
+            at: routePoint(at, path.motion === "FLY"),
+            type,
+            seconds,
+            tip: `${STOP_LABEL[type] ?? type} ${seconds} 秒`,
+          };
+        })
       : [],
   );
+  // 同坐标多次停驻（如连续等待）合并为一个环，环心仍在原坐标，避免文字叠在一起。
+  const groups: {
+    at: ScreenPoint;
+    scale: number;
+    entries: typeof raw;
+  }[] = [];
+  for (const item of raw) {
+    const existing = groups.find(
+      (g) => Math.hypot(g.at.x - item.at.x, g.at.y - item.at.y) < 0.5,
+    );
+    if (existing) existing.entries.push(item);
+    else groups.push({ at: item.at, scale: 1, entries: [item] });
+  }
+  const stops = groups.map(({ at, scale, entries }) => {
+    const label =
+      entries.length === 1
+        ? `${entries[0].seconds}s`
+        : entries.every((e) => e.type === "WAIT_FOR_SECONDS")
+          ? `${entries.map((e) => e.seconds).join("+")}s`
+          : entries.map((e) => `${e.seconds}s`).join("/");
+    return {
+      at,
+      scale,
+      label,
+      tip: entries.map((e) => e.tip).join("；"),
+    };
+  });
   fitRings(stops);
   return stops;
 });
@@ -546,7 +619,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
     <g v-memo="[tokenMarks]" class="sm-tokens">
       <g
         v-for="(t, i) in tokenMarks"
-        :key="i"
+        :key="t.id ?? i"
         :class="['sm-token', { 'is-hidden': t.hidden }]"
         :data-tip="t.tip"
         :transform="`translate(${t.center.x} ${t.center.y})`"
@@ -569,7 +642,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 
     <g v-if="markers !== undefined" class="sm-markers" pointer-events="none">
       <g
-        v-for="{ marker, at, tail, scale } in markerMarks"
+        v-for="{ marker, at, tail, scale, waitLabel, waitTip } in markerMarks"
         :key="marker.id"
         :class="[
           'sm-marker',
@@ -585,10 +658,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
             fill="none"
             :transform="ringTransform(at, scale)"
           >
-            <title>
-              {{ marker.label }} · 停驻剩余
-              {{ (marker.wait.remaining / 30).toFixed(2) }} 秒
-            </title>
+            <title>{{ waitTip }}</title>
             <circle class="sm-wait__track" :r="STOP_RADIUS" />
             <circle
               class="sm-wait__arc"
@@ -604,9 +674,9 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
               class="sm-stop__seconds"
               dominant-baseline="central"
               text-anchor="middle"
-              :font-size="labelSize(remainingSeconds(marker.wait.remaining))"
+              :font-size="labelSize(waitLabel)"
             >
-              {{ `${remainingSeconds(marker.wait.remaining)}s` }}
+              {{ waitLabel }}
             </text>
           </g>
           <circle v-else :cx="at.x" :cy="at.y" r="4.5" />
@@ -623,7 +693,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 
     <g v-if="markers === undefined" class="sm-stops">
       <g
-        v-for="({ at, scale, tip, seconds }, i) in plannedStops"
+        v-for="({ at, scale, tip, label }, i) in plannedStops"
         :key="i"
         class="sm-stop"
         fill="none"
@@ -639,9 +709,9 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
           class="sm-stop__seconds"
           dominant-baseline="central"
           text-anchor="middle"
-          :font-size="labelSize(seconds)"
+          :font-size="labelSize(label)"
         >
-          {{ `${seconds}s` }}
+          {{ label }}
         </text>
       </g>
     </g>

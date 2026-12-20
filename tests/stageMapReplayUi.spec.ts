@@ -1,6 +1,14 @@
-import { createApp, nextTick, type App, type Component } from "vue";
+import {
+  createApp,
+  defineComponent,
+  h,
+  nextTick,
+  ref,
+  type App,
+  type Component,
+} from "vue";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import MapBoard, { type BoardRoute } from "@/widgets/StageMap/MapBoard.vue";
 import StageMap from "@/widgets/StageMap/index.vue";
@@ -11,7 +19,7 @@ import level0107 from "./fixtures/level_main_01-07.json";
 
 let app: App;
 const host = document.createElement("div");
-function mount(component: Component, props: Record<string, unknown>) {
+function mount(component: Component, props: Record<string, unknown> = {}) {
   document.body.append(host);
   app = createApp(component, props);
   app.mount(host);
@@ -532,4 +540,289 @@ it("选择器支持同名多段同时指定，全部选空后仍能更改组合"
   reset.click();
   await nextTick();
   expect(selects.map((el) => el.value)).toEqual(["-1", "-1"]);
+});
+
+it("同坐标连续停驻点聚合为一个环，不叠字；DeviceGlyph 切换为无图再切回同图会重置 loaded", async () => {
+  const board = new Board(level0107.mapData as MapData);
+  const routes: BoardRoute[] = [
+    {
+      state: "active",
+      path: {
+        motion: "WALK",
+        start: { x: 1, y: 1 },
+        end: { x: 3, y: 1 },
+        patrol: false,
+        legs: [
+          {
+            kind: "walk",
+            points: [
+              { x: 1, y: 1 },
+              { x: 3, y: 1 },
+            ],
+          },
+        ],
+        stops: [
+          { at: { x: 2, y: 1 }, type: "WAIT_FOR_SECONDS", time: 5 },
+          { at: { x: 2, y: 1 }, type: "WAIT_FOR_SECONDS", time: 7 },
+        ],
+      },
+    },
+  ];
+  const tokens = ref([
+    {
+      id: "0",
+      pos: { row: 3, col: 3 },
+      kind: "chest" as const,
+      name: "宝箱",
+      icon: "/a.png" as string | undefined,
+      hidden: false,
+    },
+  ]);
+  const Wrapper = defineComponent({
+    setup: () => () =>
+      h(MapBoard, {
+        board,
+        routes,
+        tokens: tokens.value,
+        mode: "flat",
+      }),
+  });
+  mount(Wrapper);
+  const stops = host.querySelectorAll(".sm-stop");
+  expect(stops).toHaveLength(1);
+  expect(stops[0].querySelector(".sm-stop__seconds")?.textContent).toBe("5+7s");
+  expect(stops[0].getAttribute("data-tip")).toBe("停留 5 秒；停留 7 秒");
+
+  const img1 = host.querySelector(".sm-device image")!;
+  img1.dispatchEvent(new Event("load"));
+  await nextTick();
+  expect(img1.getAttribute("opacity")).toBe("1");
+  tokens.value = [{ ...tokens.value[0], icon: "/b.png" }];
+  await nextTick();
+  const imgB = host.querySelector(".sm-device image")!;
+  expect(imgB.getAttribute("opacity")).toBe("0");
+  // 已卸载的旧图晚到 load/error 不得影响当前图状态
+  img1.dispatchEvent(new Event("load"));
+  await nextTick();
+  expect(imgB.getAttribute("opacity")).toBe("0");
+  imgB.dispatchEvent(new Event("load"));
+  await nextTick();
+  expect(imgB.getAttribute("opacity")).toBe("1");
+  img1.dispatchEvent(new Event("error"));
+  await nextTick();
+  expect(imgB.getAttribute("opacity")).toBe("1");
+
+  tokens.value = [{ ...tokens.value[0], icon: undefined }];
+  await nextTick();
+  expect(host.querySelector(".sm-device image")).toBeNull();
+  tokens.value = [{ ...tokens.value[0], icon: "/b.png" }];
+  await nextTick();
+  const img2 = host.querySelector(".sm-device image")!;
+  expect(img2.getAttribute("opacity")).toBe("0");
+  expect(host.querySelector(".sm-device path")).not.toBeNull();
+  app.unmount();
+
+  // 回放中同坐标多只停驻敌人聚合为一个倒计时环，优先高亮 / 剩余最短者，避免文字叠字
+  mount(MapBoard, {
+    board,
+    routes: [],
+    tokens: [],
+    mode: "flat",
+    markers: [
+      {
+        id: "0",
+        kind: "enemy",
+        label: "敌人A",
+        pos: { x: 2, y: 1 },
+        fly: false,
+        trail: [],
+        active: false,
+        wait: { remaining: 60, total: 150 },
+      },
+      {
+        id: "1",
+        kind: "enemy",
+        label: "敌人B",
+        pos: { x: 2, y: 1 },
+        fly: false,
+        trail: [],
+        active: true,
+        wait: { remaining: 120, total: 150 },
+      },
+      {
+        id: "2",
+        kind: "enemy",
+        label: "敌人C",
+        pos: { x: 2, y: 1 },
+        fly: false,
+        trail: [],
+        active: true,
+        wait: { remaining: 90, total: 150 },
+      },
+    ],
+  });
+  const waitRings = host.querySelectorAll(".sm-wait");
+  expect(waitRings).toHaveLength(1);
+  expect(waitRings[0].querySelector("text")?.textContent).toBe("3s×3");
+  expect(waitRings[0].querySelector("title")?.textContent).toBe(
+    "敌人C · 停驻剩余 3.00 秒；敌人B · 停驻剩余 4.00 秒；敌人A · 停驻剩余 2.00 秒",
+  );
+});
+
+it("出兵表头像失败不串行到新敌人，空选项带包不显示随包未保留，仅落位符文显示敌人而非本次敌人", async () => {
+  const wave = level0107.waves[0];
+  const action = wave.fragments
+    .flatMap((f) => f.actions)
+    .find((a) => a.actionType === "SPAWN")!;
+  mount(StageMap, {
+    level: {
+      ...level0107,
+      predefines: null,
+      branches: null,
+      runes: null,
+      waves: [
+        {
+          ...wave,
+          fragments: [
+            {
+              preDelay: 0,
+              actions: [
+                {
+                  ...action,
+                  key: "enemy_fail",
+                  routeIndex: 1,
+                  count: 1,
+                  preDelay: 0,
+                  randomSpawnGroupKey: "g1",
+                  randomSpawnGroupPackKey: "p1",
+                  weight: 1,
+                },
+                {
+                  ...action,
+                  key: "",
+                  actionType: "EMPTY",
+                  routeIndex: 1,
+                  count: 1,
+                  preDelay: 0,
+                  randomSpawnGroupKey: "g1",
+                  randomSpawnGroupPackKey: "p2",
+                  weight: 1,
+                },
+                {
+                  ...action,
+                  key: "enemy_ok",
+                  routeIndex: 1,
+                  count: 1,
+                  preDelay: 0,
+                  randomSpawnGroupKey: "g1",
+                  randomSpawnGroupPackKey: null,
+                  weight: 1,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  });
+  // 模拟第一个敌人头像加载失败
+  const buttons = [
+    ...host.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="出兵设置"] [role="radio"]',
+    ),
+  ];
+  buttons[1].click();
+  await nextTick();
+  const select = host.querySelector<HTMLSelectElement>(".sm-choices select")!;
+  // 选中第 1 项 enemy_fail
+  select.value = "0";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await nextTick();
+  buttons[0].click();
+  await nextTick();
+  const imgFail = host.querySelector<HTMLImageElement>(".sm-enemy__icon")!;
+  imgFail.dispatchEvent(new Event("error"));
+  await nextTick();
+  expect(imgFail.style.visibility).toBe("hidden");
+  // 直接切到 enemy_ok（不经过空选项，表格持续挂载）：图片节点因 :key="g.key" 重建，不继承 visibility: hidden
+  buttons[1].click();
+  await nextTick();
+  select.value = "2";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await nextTick();
+  buttons[0].click();
+  await nextTick();
+  const imgOk = host.querySelector<HTMLImageElement>(".sm-enemy__icon")!;
+  expect(imgOk).not.toBe(imgFail);
+  expect(imgOk.style.visibility).not.toBe("hidden");
+  // 切到空选项（带 pack p2）：不应显示「随包未保留」
+  buttons[1].click();
+  await nextTick();
+  select.value = "1";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await nextTick();
+  expect(host.querySelector(".sm-choices small")?.textContent).toBe(
+    "关联包 p2",
+  );
+  app.unmount();
+
+  // 仅含有效落位符文、无随机出怪时，顶部摘要显示「敌人」而非「本次敌人」
+  const fetchSpy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response("{}"));
+  try {
+    mount(StageMap, {
+      level: {
+        ...level0107,
+        branches: null,
+        predefines: {
+          characterInsts: null,
+          tokenInsts: [
+            {
+              position: { row: 3, col: 3 },
+              direction: "UP",
+              hidden: false,
+              alias: "box#1",
+              inst: {
+                characterKey: "trap_223_dynbox",
+                level: 1,
+                phase: "PHASE_0",
+              },
+            },
+          ],
+        },
+        runes: [
+          {
+            key: "level_predefine_tokens_random_spawn_on_tile",
+            difficultyMask: "ALL",
+            blackboard: [
+              { key: "token_key", valueStr: "trap_223_dynbox", value: 0 },
+              { key: "tile", valueStr: "tile_road", value: 0 },
+            ],
+          },
+        ],
+      },
+    });
+    await nextTick();
+    const summary = host.querySelector(".sm-summary")!.textContent!;
+    expect(summary).toContain("敌人");
+    expect(summary).not.toContain("本次敌人");
+    app.unmount();
+
+    // 空地图（如 level_sandbox2_empty 中 mapData.map 为 null）安全回退到预览图，不抛错
+    mount(StageMap, {
+      stageId: "sandbox2_empty",
+      level: {
+        ...level0107,
+        mapData: { map: null as unknown as number[][], tiles: [] },
+      },
+    });
+    await nextTick();
+    expect(host.querySelector(".sm-board")).toBeNull();
+    expect(
+      host.querySelector<HTMLImageElement>(".sm-preview")?.getAttribute("src"),
+    ).toContain("sandbox2_empty.png");
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

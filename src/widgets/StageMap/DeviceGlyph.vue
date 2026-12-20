@@ -1,16 +1,30 @@
 <script setup lang="ts">
-import { ref, useId } from "vue";
+import { ref, useId, useTemplateRef, watch } from "vue";
 
 import type { DeviceKind } from "./devices";
 
-defineProps<{
+const props = defineProps<{
   kind?: DeviceKind;
   icon?: string;
   planned?: boolean;
   label?: string;
 }>();
 const clip = `sm-device-${useId()}`;
+const img = useTemplateRef<SVGImageElement>("img");
 const loaded = ref("");
+watch(
+  () => props.icon,
+  () => {
+    loaded.value = "";
+  },
+);
+function onLoad(event: Event) {
+  if (event.currentTarget === img.value && props.icon)
+    loaded.value = props.icon;
+}
+function onError(event: Event) {
+  if (event.currentTarget === img.value) loaded.value = "";
+}
 </script>
 
 <template>
@@ -59,6 +73,7 @@ const loaded = ref("");
     </g>
     <image
       v-if="icon"
+      ref="img"
       :key="icon"
       :href="icon"
       x="1"
@@ -67,8 +82,8 @@ const loaded = ref("");
       height="22"
       :clip-path="`url(#${clip})`"
       :opacity="loaded === icon ? 1 : 0"
-      @load="loaded = icon"
-      @error="loaded = ''"
+      @load="onLoad"
+      @error="onError"
     />
     <circle
       class="sm-device__rim"

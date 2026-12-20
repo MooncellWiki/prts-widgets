@@ -16,7 +16,7 @@ export interface RandomGroup {
   fragment: number;
   key: string;
   selected: number;
-  /** 本次同包保留的其他出兵动作。 */
+  /** 本次同包保留的其他出兵或装置激活动作。 */
   followers: ActionData[];
   options: {
     action: ActionData;
@@ -29,19 +29,29 @@ export interface RandomGroup {
 const groupId = (wave: number, fragment: number, key: string) =>
   `${wave}:${fragment}:${key}`;
 
-/** UniformWithWeight 的整数权重区间。权重和为零时取第一项。 */
+/** 连续权重区间抽签（对应 JS [0, 1) 随机流）。权重和为零时取第一项，越界兜底取最后一项正权重。 */
 export function weightedIndex(
   weights: readonly number[],
   random: () => number,
 ) {
-  const total = weights.reduce((sum, w) => sum + Math.max(0, w), 0);
-  if (!total) return 0;
-  let ticket = Math.floor(random() * total);
+  let total = 0;
+  let lastPositive = 0;
   for (let i = 0; i < weights.length; i++) {
-    ticket -= Math.max(0, weights[i]);
+    const w = Math.max(0, weights[i]);
+    if (w > 0) {
+      total += w;
+      lastPositive = i;
+    }
+  }
+  if (!total) return 0;
+  let ticket = random() * total;
+  for (let i = 0; i < weights.length; i++) {
+    const w = Math.max(0, weights[i]);
+    if (!w) continue;
+    ticket -= w;
     if (ticket < 0) return i;
   }
-  return 0;
+  return lastPositive;
 }
 
 /**
@@ -171,7 +181,7 @@ export function randomSpawns(actions: ActionData[]) {
       const pack = a.randomSpawnGroupPackKey;
       if (
         !pack ||
-        a.actionType !== "SPAWN" ||
+        (a.actionType !== "SPAWN" && a.actionType !== "ACTIVATE_PREDEFINED") ||
         !a.key ||
         !isEnabled(a) ||
         !keep(a)
@@ -201,6 +211,46 @@ export function randomSpawns(actions: ActionData[]) {
       });
     }
     return { keep, groups: result, ids };
+  }
+
+  /**
+   * 2.8.01 PhaseData.FetchActionsWithRandomSpawn 0x2472940：分支回放按段解析，
+   * 保留各组最近一次点选及其关联包；未点选的组优先取首个可生效的非空选项。
+   */
+  function resolveBranch(
+    preferred: readonly ActionData[],
+    isEnabled: (action: ActionData) => boolean,
+  ) {
+    const winners = new Map<string, ActionData>();
+    for (const pick of preferred) {
+      const requires = conditions.get(pick);
+      if (!requires) continue;
+      for (const [key, choice] of requires) winners.set(key, choice);
+    }
+    for (const [key, list] of groups) {
+      if (winners.has(key)) continue;
+      const candidate = list.find((a) => {
+        if (a.actionType === "EMPTY" || !a.key || !isEnabled(a)) return false;
+        const req = conditions.get(a);
+        if (!req) return false;
+        for (const [k, c] of req)
+          if (winners.has(k) && winners.get(k) !== c) return false;
+        return true;
+      });
+      if (candidate) {
+        for (const [k, c] of conditions.get(candidate)!) winners.set(k, c);
+      } else {
+        winners.set(key, choices.get(key)![0]);
+      }
+    }
+    function keep(action: ActionData) {
+      const requires = conditions.get(action);
+      if (!requires) return false;
+      for (const [key, choice] of requires)
+        if (winners.get(key) !== choice) return false;
+      return true;
+    }
+    return { keep };
   }
 
   function chance(a: ActionData): number | null {
@@ -282,5 +332,5 @@ export function randomSpawns(actions: ActionData[]) {
     return result;
   }
 
-  return { chance, countRange, resolve };
+  return { chance, countRange, resolve, resolveBranch };
 }

@@ -1,4 +1,4 @@
-import { summonBranches } from "./devices";
+import { deviceKey, predefineIndexMap, summonBranches } from "./devices";
 import { randomSpawns, type RandomGroup } from "./randomSpawns";
 
 import type {
@@ -74,8 +74,8 @@ export interface Timeline {
   dispatches: PreviewDispatch[];
   groups: SpawnGroup[];
   randomGroups: RandomGroup[];
-  /** 当前组合中由主波次激活的预设别名。 */
-  activations: Set<string>;
+  /** 当前组合中由主波次或非召唤分支激活的预设下标（对应 predefines，首匹配）。 */
+  activations: Set<number>;
   /** 分支里的出兵：按分支、段排，时间从各段被触发时算 */
   branchGroups: SpawnGroup[];
   waves: WaveInfo[];
@@ -90,9 +90,12 @@ export interface Timeline {
 }
 
 export interface DeviceEvent {
+  /** 在 Timeline.predefines 中的实例下标（同 BattleController 首匹配语义）。 */
+  index: number;
   key: string;
   frame: number;
   active: boolean;
+  branch: SpawnGroup["branch"];
 }
 
 export interface TimelineOptions {
@@ -109,6 +112,8 @@ export interface TimelineOptions {
   onSpawn?: (event: PreviewDispatch) => void;
   /** 未提供时汇总所有候选。传入后，主波次的两套时钟只使用本局保留的动作。 */
   selections?: ReadonlyMap<string, number>;
+  /** 传入后（含空数组），分支回放按段各自解析随机组，保留各组最近一次点选及其关联包。 */
+  branchSelections?: readonly SpawnOrigin[];
   tokens?: readonly PredefinedInst[];
   onDevice?: (event: DeviceEvent) => void;
 }
@@ -341,6 +346,7 @@ function expandQueue(fragment: PreparedFragment) {
 function buildDispatches(
   waves: PreparedWave[],
   phases: PreparedPhase[],
+  predefineIndex: ReadonlyMap<string, number>,
   enemyLifetime: TimelineOptions["enemyLifetime"],
   onSpawn: TimelineOptions["onSpawn"],
   onDevice: TimelineOptions["onDevice"],
@@ -370,15 +376,19 @@ function buildDispatches(
       )
         continue;
       if (
-        !branch &&
         action.key &&
         (type === "ACTIVATE_PREDEFINED" || type === "WITHDRAW_PREDEFINED")
-      )
-        onDevice?.({
-          key: action.key,
-          frame,
-          active: type === "ACTIVATE_PREDEFINED",
-        });
+      ) {
+        const index = predefineIndex.get(action.key);
+        if (index !== undefined)
+          onDevice?.({
+            index,
+            key: action.key,
+            frame,
+            active: type === "ACTIVATE_PREDEFINED",
+            branch,
+          });
+      }
       if (type === "SPAWN" || type === "PREVIEW_CURSOR") {
         const event: PreviewDispatch = {
           kind: type === "SPAWN" ? "enemy" : "cursor",
@@ -452,6 +462,7 @@ export function buildTimeline(
     enemyLifetime,
     onSpawn,
     selections,
+    branchSelections,
     tokens = level.predefines?.tokenInsts ?? [],
     onDevice,
   }: TimelineOptions = {},
@@ -486,15 +497,16 @@ export function buildTimeline(
     ...(level.predefines?.characterInsts ?? []),
     ...tokens,
   ].map((inst) => {
-    const hidden = predefineSwitch.get(inst.alias ?? inst.inst.characterKey);
+    const hidden = predefineSwitch.get(deviceKey(inst));
     return hidden === undefined ? inst : { ...inst, hidden };
   });
+  const predefineIndex = predefineIndexMap(predefines);
 
   const enemyCount = { min: 0, max: 0 };
   const possibleCount = { min: 0, max: 0 };
 
   const randomGroups: RandomGroup[] = [];
-  const activations = new Set<string>();
+  const activations = new Set<number>();
 
   /** 两套时钟共用同一次难度、随机与出生动画预处理，不在预览层重新抽签。 */
   function prepare(
@@ -517,6 +529,17 @@ export function buildTimeline(
       !extraRoute && selections
         ? random.resolve(wave, fragmentIndex, selections, isEnabled)
         : null;
+    const branchDraw =
+      extraRoute && branchSelections !== undefined
+        ? random.resolveBranch(
+            branchSelections
+              .filter((o) => o.fragment === fragment)
+              .map((o) => allActions[o.index])
+              .filter((a): a is ActionData => a !== undefined),
+            isEnabled,
+          )
+        : null;
+    const keeper = draw?.keep ?? branchDraw?.keep ?? null;
     if (draw) randomGroups.push(...draw.groups);
     const counted = (a: ActionData) =>
       a.actionType !== "SPAWN" ||
@@ -536,18 +559,19 @@ export function buildTimeline(
         (action.actionType === "SPAWN" && !action.key)
       )
         continue;
-      if (draw && !draw.keep(action)) continue;
+      if (keeper && !keeper(action)) continue;
       const chance = random.chance(action);
       if (chance === 0) continue;
       if (draw) total += counted(action);
       if (
-        !extraRoute &&
         action.actionType === "ACTIVATE_PREDEFINED" &&
         action.key &&
         action.managedByScheduler !== false &&
         action.isValid !== false
-      )
-        activations.add(action.key);
+      ) {
+        const target = predefineIndex.get(action.key);
+        if (target !== undefined) activations.add(target);
+      }
       actions.push({
         origin: { fragment, action: fragment.actions[index], index },
         randomGroupId: draw?.ids.get(action.randomSpawnGroupKey ?? ""),
@@ -566,7 +590,7 @@ export function buildTimeline(
       actions,
       range,
       possible,
-      resolved: !!draw,
+      resolved: !!(draw || branchDraw),
     };
   }
 
@@ -638,6 +662,7 @@ export function buildTimeline(
       return (dispatches ??= buildDispatches(
         main,
         phases,
+        predefineIndex,
         enemyLifetime,
         onSpawn,
         onDevice,

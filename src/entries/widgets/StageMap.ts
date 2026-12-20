@@ -34,7 +34,7 @@ if (roots.length > 0) {
   let enemyDb: Promise<EnemyDatabase> | undefined;
   let enemyPrefabs: Promise<EnemyPrefabMap> | undefined;
   let tileInfo: Promise<TileInfoMap> | undefined;
-  for (const ele of roots) {
+  for (const [index, ele] of roots.entries()) {
     const { levelId = "", stageId = "" } = ele.dataset;
     const levelResult = fetchLevelWithPreview<LevelData>(levelId);
     enemyDb ??= observeUnhandled(
@@ -51,14 +51,17 @@ if (roots.length > 0) {
       STYLE_MODULES,
       async () => {
         const { level, mapPreviewId } = await levelResult;
-        createApp(StageMap, {
+        const app = createApp(StageMap, {
           level,
           mapPreviewId,
           enemyDb: db,
           enemyPrefabs: prefabs,
           tileInfo: tiles,
           stageId,
-        }).mount(ele);
+        });
+        // 同页多张地图各自独立 createApp，隔离 useId() 避免 SVG clipPath / marker ID 冲突
+        app.config.idPrefix = `sm-${index}`;
+        app.mount(ele);
       },
     ]);
   }

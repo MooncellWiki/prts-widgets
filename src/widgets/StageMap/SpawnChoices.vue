@@ -3,43 +3,66 @@ import { computed } from "vue";
 
 import { AkButton } from "@mooncellwiki/prts-design-vue";
 
-import { deviceKey, deviceKind, deviceLabels } from "./devices";
-import { gridLabel } from "./level";
+import { deviceKind, deviceLabels, predefineIndexMap } from "./devices";
+import { gridLabel, type ActionData } from "./level";
 import { useStageMap } from "./store";
 
 import type { RandomGroup } from "./randomSpawns";
 
 const store = useStageMap();
-const { timeline, pins, draws, placementRunes } = store;
-const devices = computed(
-  () => new Map(timeline.value.predefines.map((p) => [deviceKey(p), p])),
+const { timeline, pins, draws, canShufflePositions } = store;
+const deviceIndexes = computed(() =>
+  predefineIndexMap(timeline.value.predefines),
 );
+
+function describeDevice(key: string) {
+  const index = deviceIndexes.value.get(key);
+  const p = index === undefined ? undefined : timeline.value.predefines[index];
+  if (!p) return key;
+  const id = p.inst.characterKey;
+  const name = store.tokenName(id);
+  const kind = deviceKind(id);
+  const tag =
+    kind && name !== deviceLabels[kind] ? `${deviceLabels[kind]} · ` : "";
+  return `${tag}${name} ${gridLabel(p.position)}`;
+}
 
 function describe(option: RandomGroup["options"][number]) {
   const { action: a } = option;
   if (!a.key || a.actionType === "EMPTY")
     return a.actionType === "ACTIVATE_PREDEFINED" ? "不放置" : "不出怪";
-  if (a.actionType === "ACTIVATE_PREDEFINED") {
-    const p = devices.value.get(a.key);
-    if (!p) return a.key;
-    const id = p.inst.characterKey;
-    const name = store.tokenName(id);
-    const kind = deviceKind(id);
-    const tag =
-      kind && name !== deviceLabels[kind] ? `${deviceLabels[kind]} · ` : "";
-    return `${tag}${name} ${gridLabel(p.position)}`;
-  }
+  if (a.actionType === "ACTIVATE_PREDEFINED") return describeDevice(a.key);
   return `${store.enemyOf(a.key).name || a.key} ×${a.count} · 路线 ${a.routeIndex} · +${Number(a.preDelay.toFixed(2))}s`;
 }
+
+function describeFollower(a: ActionData) {
+  if (a.actionType === "ACTIVATE_PREDEFINED") return describeDevice(a.key);
+  return `${store.enemyOf(a.key).name || a.key} ×${a.count} · 路线 ${a.routeIndex}`;
+}
+
 const rows = computed(() =>
   timeline.value.randomGroups.map((group) => {
     const { wave, fragment, key, id, options, selected } = group;
     const pick = options[selected];
+    const empty = !pick.action.key || pick.action.actionType === "EMPTY";
     const pack = pick.action.randomSpawnGroupPackKey;
     const labels = options.map((o, i) => {
       const pct = Number((o.probability * 100).toFixed(2));
       return `${i + 1}. ${describe(o)} · ${pct}%${o.enabled ? "" : " · 未启用"}`;
     });
+    const followers = group.followers.map(describeFollower).join("、");
+    const note = !pick.enabled
+      ? "当前难度未启用此动作"
+      : pack && !empty && !pick.retained
+        ? "随包未保留"
+        : "";
+    const meta = [
+      pack ? `关联包 ${pack}` : "",
+      followers ? `同时选择 ${followers}` : "",
+      note,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return {
       id,
       wave,
@@ -48,18 +71,7 @@ const rows = computed(() =>
       options,
       labels,
       automatic: labels[draws.value.get(id)!],
-      pack,
-      followers: group.followers
-        .map(
-          (a) =>
-            `${store.enemyOf(a.key).name || a.key} ×${a.count} · 路线 ${a.routeIndex}`,
-        )
-        .join("、"),
-      note: !pick.enabled
-        ? "当前难度未启用此动作"
-        : pack && !pick.retained
-          ? "随包未保留"
-          : "",
+      meta,
     };
   }),
 );
@@ -83,7 +95,7 @@ const rows = computed(() =>
         >全部自动</AkButton
       >
       <AkButton
-        v-if="placementRunes.length"
+        v-if="canShufflePositions"
         size="sm"
         @click="store.shufflePositions"
         >重排装置</AkButton
@@ -95,7 +107,7 @@ const rows = computed(() =>
     <p v-if="rows.length">
       每组抽一项，手动指定后保留。百分比为基础占比，局内事件可能改变结果。仅选择主波次，不触发召唤。
     </p>
-    <p v-if="placementRunes.length">装置位置按关卡指定地块抽取，可单独重排。</p>
+    <p v-if="canShufflePositions">装置位置按关卡指定地块抽取，可单独重排。</p>
     <div class="sm-choices-list">
       <template v-for="(row, i) in rows" :key="row.id">
         <h4
@@ -131,11 +143,7 @@ const rows = computed(() =>
               {{ label }}
             </option>
           </select>
-          <small v-if="row.pack || row.note">
-            <span v-if="row.pack">关联包 {{ row.pack }}</span>
-            <span v-if="row.followers"> · 同时选择 {{ row.followers }}</span>
-            {{ row.note }}
-          </small>
+          <small v-if="row.meta">{{ row.meta }}</small>
         </label>
       </template>
     </div>

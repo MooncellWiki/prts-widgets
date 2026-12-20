@@ -11,9 +11,9 @@ import {
 import { fetchCharacterNames } from "./data";
 import {
   deviceIcon,
-  deviceKey,
   deviceKind,
   deviceState,
+  hasPlacementTargets,
   placeTokens,
 } from "./devices";
 import {
@@ -131,6 +131,13 @@ export function createStageMap(
         runeApplies(r, difficulty.value),
     ),
   );
+  const canShufflePositions = computed(() =>
+    hasPlacementTargets(
+      board,
+      level.predefines?.tokenInsts ?? [],
+      placementRunes.value,
+    ),
+  );
   function place() {
     return placeTokens(
       board,
@@ -174,8 +181,12 @@ export function createStageMap(
       pins.set(id, index);
     else return;
     // 选定候选后，静态图立即指向这条路线。正在回放时保持所在范围及帧。
-    const row = timeline.value.groups.findIndex((g) => g.randomGroupId === id);
-    if (row >= 0) state.selected = row;
+    if (!replay.enabled.value) {
+      const row = timeline.value.groups.findIndex(
+        (g) => g.randomGroupId === id,
+      );
+      if (row >= 0) state.selected = row;
+    }
   }
   function reroll() {
     draws.value = drawSpawns(level, options.random, (id) =>
@@ -189,6 +200,8 @@ export function createStageMap(
   ]);
   /** 用户显式选中的出兵动作：预制体晚到导致出兵表重排时，按原始动作重新定位行号 */
   const selectedOrigin = shallowRef<SpawnOrigin | null>(null);
+  /** 分支各随机组最近一次点选：跨组切换时不互相覆盖。 */
+  const branchPicks = shallowRef<SpawnOrigin[]>([]);
   const selectedIndex = computed({
     get() {
       const list = groups.value;
@@ -208,7 +221,26 @@ export function createStageMap(
         return;
       }
       const clamped = Math.min(Math.max(index, 0), list.length - 1);
-      selectedOrigin.value = spawnOriginOf(list[clamped]) ?? null;
+      const picked = list[clamped];
+      const origin = spawnOriginOf(picked) ?? null;
+      selectedOrigin.value = origin;
+      if (
+        origin &&
+        picked.branch &&
+        picked.chance != null &&
+        picked.chance < 1
+      ) {
+        const groupKey = origin.action.randomSpawnGroupKey;
+        branchPicks.value = [
+          ...branchPicks.value.filter(
+            (p) =>
+              p.fragment !== origin.fragment ||
+              (p.index !== origin.index &&
+                (!groupKey || p.action.randomSpawnGroupKey !== groupKey)),
+          ),
+          origin,
+        ];
+      }
     },
   });
   const state = reactive({
@@ -233,8 +265,14 @@ export function createStageMap(
     if (n === 0) return;
     state.selected = index;
     if (replay.enabled.value && current.value) {
-      replay.scope.value = scopeKey(current.value.branch);
-      state.focusedRoute = routeKey(current.value);
+      const target = scopeKey(current.value.branch);
+      if (replay.scopes.value.some((s) => s.key === target)) {
+        replay.scope.value = target;
+        state.focusedRoute = routeKey(current.value);
+      } else {
+        replay.scope.value = replay.scopes.value[0]?.key ?? "main";
+        state.focusedRoute = null;
+      }
     }
   }
   const step = (delta: number) => select(state.selected + delta);
@@ -247,6 +285,7 @@ export function createStageMap(
     difficulty,
     () => {
       selectedOrigin.value = null;
+      branchPicks.value = [];
       state.hover = null;
     },
     { flush: "sync" },
@@ -306,7 +345,7 @@ export function createStageMap(
       ? seed
       : Date.now() | 0;
   const simulation = computed(() => {
-    const devices: DeviceEvent[] = [];
+    const rawDevices: DeviceEvent[] = [];
     const tracks = new WeakMap<PreviewDispatch, MotionTrack>();
     const streams = new Map<string, MapSpawnRandom>();
     const multiplier =
@@ -361,12 +400,13 @@ export function createStageMap(
       tracks.set(e, track);
       return track;
     }
-    const data = buildTimeline(level, state.difficulty, {
+    const data = buildTimeline(level, difficulty.value, {
       ...timingOptions,
+      branchSelections: branchPicks.value,
       // 调度始终先扣 prefab 时长，实际 BORN 再检查出生格。
       bornDelay: (key) => enemyOf(key).prefab.delayToBorn,
       onSpawn: trackOf,
-      onDevice: (event) => devices.push(event),
+      onDevice: (event) => rawDevices.push(event),
       // 先检查已退场实例，再进行当帧的位移更新。
       enemyLifetime: (e) => {
         const t = trackOf(e);
@@ -388,6 +428,18 @@ export function createStageMap(
             e.kind === "cursor" ? "路线预告" : enemyOf(e.key).name || e.key,
         });
     }
+    // 仅保留实际引起显隐状态切换的装置事件，避免重复撤离/激活虚增回放时长。
+    const stateByScope = new Map<string, Map<number, boolean>>();
+    const devices: DeviceEvent[] = [];
+    for (const e of rawDevices) {
+      const scope = scopeKey(e.branch);
+      let visible = stateByScope.get(scope);
+      if (!visible) stateByScope.set(scope, (visible = new Map()));
+      const prev = visible.get(e.index) ?? !data.predefines[e.index]?.hidden;
+      if (prev === e.active) continue;
+      visible.set(e.index, e.active);
+      devices.push(e);
+    }
     return { actors: list, devices };
   });
   const replay: ReturnType<typeof createReplay> = createReplay(
@@ -400,7 +452,22 @@ export function createStageMap(
         : state.focusedRoute;
     },
     {
-      lastDeviceFrame: () => simulation.value.devices.at(-1)?.frame ?? 0,
+      deviceScopes: () => {
+        const seen = new Map<string, string>();
+        for (const e of simulation.value.devices)
+          if (e.branch)
+            seen.set(
+              scopeKey(e.branch),
+              `${e.branch.key} · 第 ${e.branch.phase + 1} 段`,
+            );
+        return [...seen].map(([key, label]) => ({ key, label }));
+      },
+      lastDeviceFrame: (scope) => {
+        let last = 0;
+        for (const e of simulation.value.devices)
+          if (scopeKey(e.branch) === scope) last = Math.max(last, e.frame);
+        return last;
+      },
       plannedStop: (event, index) =>
         state.routeGeometry === "schematic"
           ? pathOf(event)?.stops[index]?.at
@@ -542,9 +609,16 @@ export function createStageMap(
       (error) => console.error("[StageMap] 装置名称读取失败", error),
     );
 
+  const scopedDevices = computed(() =>
+    replay.enabled.value
+      ? simulation.value.devices.filter(
+          (e) => scopeKey(e.branch) === replay.scope.value,
+        )
+      : null,
+  );
   const deviceFrame = computed(() => {
-    if (!replay.enabled.value || replay.scope.value !== "main") return null;
-    const events = simulation.value.devices;
+    const events = scopedDevices.value;
+    if (!events) return null;
     const frame = replay.frame.value;
     for (let i = events.length - 1; i >= 0; i--)
       if (events[i].frame <= frame) return events[i].frame;
@@ -554,26 +628,26 @@ export function createStageMap(
   const tokens = computed<BoardToken[]>(() => {
     const { predefines, activations } = timeline.value;
     const active =
-      deviceFrame.value === null
-        ? null
-        : deviceState(simulation.value.devices, deviceFrame.value);
-    return predefines
-      .filter((p) => {
-        const key = deviceKey(p);
-        return active
-          ? (active.get(key) ?? !p.hidden)
-          : !p.hidden || activations.has(key);
-      })
-      .map((p) => {
-        const id = p.inst.characterKey;
-        return {
-          pos: p.position,
-          name: tokenName(id),
-          hidden: !active && p.hidden,
-          kind: deviceKind(id),
-          icon: deviceIcon(id),
-        };
+      scopedDevices.value && deviceFrame.value !== null
+        ? deviceState(scopedDevices.value, deviceFrame.value)
+        : null;
+    const out: BoardToken[] = [];
+    for (const [index, p] of predefines.entries()) {
+      const visible = active
+        ? (active.get(index) ?? !p.hidden)
+        : !p.hidden || activations.has(index);
+      if (!visible) continue;
+      const id = p.inst.characterKey;
+      out.push({
+        id: String(index),
+        pos: p.position,
+        name: tokenName(id),
+        hidden: !active && p.hidden,
+        kind: deviceKind(id),
+        icon: deviceIcon(id),
       });
+    }
+    return out;
   });
 
   const enemiesFailed = shallowRef(false);
@@ -604,6 +678,7 @@ export function createStageMap(
     choose,
     reroll,
     placementRunes,
+    canShufflePositions,
     shufflePositions,
     tokenName,
     groups,

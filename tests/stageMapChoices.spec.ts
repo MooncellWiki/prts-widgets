@@ -5,6 +5,7 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import {
   deviceIcon,
   deviceKind,
+  hasPlacementTargets,
   placeTokens,
 } from "@/widgets/StageMap/devices";
 import {
@@ -88,7 +89,7 @@ afterEach(() => {
 });
 
 describe("主波次抽签", () => {
-  it("宝箱权重的边界、零权重、全零组", () => {
+  it("宝箱权重的边界、零权重、全零组、浮点权重与越界兜底", () => {
     const box = [850, 105, 30, 15];
     expect(
       [0, 849, 850, 954, 955, 984, 985, 999].map((t) =>
@@ -97,6 +98,8 @@ describe("主波次抽签", () => {
     ).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
     expect(weightedIndex([0, 0, 5], () => 0)).toBe(2);
     expect(weightedIndex([0, 0], () => 0.95)).toBe(0);
+    expect(weightedIndex([0.2, 0.8], () => 0.9)).toBe(1);
+    expect(weightedIndex([0, 5, 0], () => 1)).toBe(1);
   });
   it("跨波、跨段同名组独立，重抽、翻表和跳帧不覆盖指定值", async () => {
     const pair = () => [
@@ -184,12 +187,17 @@ describe("主波次抽签", () => {
       ],
       [spawn("next", null)],
     );
+    data.predefines = {
+      characterInsts: null,
+      tokenInsts: [token("trap_065_normbox", "chest")],
+    };
     const picks = drawSpawns(data, () => 0);
     const both = buildTimeline(data, "NORMAL", { selections: picks });
-    expect(both.activations.has("chest")).toBe(true);
+    expect(both.activations.has(0)).toBe(true);
     expect(both.randomGroups[0].followers.map((a) => a.key)).toEqual([
       "c",
       "companion",
+      "chest",
     ]);
     expect(both.enemyCount).toEqual({ min: 6, max: 6 });
     expect(both.dispatches.filter((e) => e.kind === "cursor")).toHaveLength(2);
@@ -338,9 +346,362 @@ describe("装置", () => {
     ]);
     expect(JSON.stringify(list)).toBe(original);
     expect(deviceKind("trap_001_crate")).toBe("obstacle");
+    expect(deviceKind("trap_623_xb2fke")).toBe("mimic");
     expect(deviceIcon("trap_108_smbox")).toBe(
       "https://torappu.prts.wiki/assets/char_avatar/trap_108_smbox.png",
     );
+    expect(deviceIcon("trap_405_xbroadblock")).toBe(
+      "https://torappu.prts.wiki/assets/char_avatar/trap_405_xbroadblock.png",
+    );
+    expect(deviceIcon("trap_623_xb2fke")).toBe(
+      "https://torappu.prts.wiki/assets/char_avatar/trap_623_xb2fke.png",
+    );
     expect(deviceIcon("trap_065_normbox")).toBeUndefined();
+  });
+
+  it("落位按 SortByWeight (weight * random 降序)、同优先级符文逆序及 Blackboard 语义执行", () => {
+    const tile = fixture.mapData.tiles[0];
+    const board = new Board({
+      map: [[0, 1, 2, 3]],
+      tiles: [
+        {
+          ...tile,
+          tileKey: "t1",
+          blackboard: [
+            { key: "VALUE", value: 99, valueStr: "ignored" },
+            { key: "Value", value: 1.9, valueStr: null },
+          ],
+        },
+        {
+          ...tile,
+          tileKey: "t2",
+          blackboard: [{ key: "value", value: 2.9, valueStr: null }],
+        },
+        {
+          ...tile,
+          tileKey: "t3",
+          blackboard: [{ key: "value", value: -0.1, valueStr: null }],
+        },
+        {
+          ...tile,
+          tileKey: "t4",
+          blackboard: [{ key: "value", value: 0, valueStr: null }],
+        },
+      ],
+    });
+    // SortByWeight：t1 = floor(1.9) * 0.9 = 0.9 > t2 = floor(2.9) * 0.4 = 0.8，t1 排前；
+    // 同时验证空 valueStr 重复键被跳过、大小写不敏感。
+    const seq = [0.9, 0.4];
+    let i = 0;
+    const single = placeTokens(
+      board,
+      [token("trap_A", "a", 2)],
+      [
+        {
+          key: "level_predefine_tokens_random_spawn_on_tile",
+          difficultyMask: "ALL",
+          blackboard: [
+            { key: "TOKEN_KEY", valueStr: "", value: 0 },
+            { key: "TOKEN_KEY", valueStr: "|trap_A|", value: 0 },
+            { key: "token_key", valueStr: "trap_IGNORED", value: 0 },
+            { key: "TILE", valueStr: "", value: 0 },
+            { key: "tile", valueStr: "t1|t2", value: 0 },
+          ],
+        },
+      ],
+      () => seq[i++] ?? 0,
+    );
+    expect(single[0].position).toEqual({ row: 0, col: 0 });
+
+    // 负小数按 Math.floor(-0.1) = -1（而非 trunc = 0）：t3 得分 -0.5 < t4 得分 0，故选中 t4 (col 3)。
+    const negWeight = placeTokens(
+      board,
+      [token("trap_A", "a", 0)],
+      [
+        {
+          key: "level_predefine_tokens_random_spawn_on_tile",
+          difficultyMask: "ALL",
+          blackboard: [
+            { key: "token_key", valueStr: "trap_A", value: 0 },
+            { key: "tile", valueStr: "t3|t4", value: 0 },
+          ],
+        },
+      ],
+      () => 0.5,
+    );
+    expect(negWeight[0].position).toEqual({ row: 0, col: 3 });
+
+    // 同优先级 500 符文逆序执行（真实争抢）：两项符文都偏好 t2 (权重 2 > t1 权重 1)，
+    // 后写的符文（trap_B）先执行并占领 t2 (col 1)，先写的符文（trap_A）顺延到 t1 (col 0)。
+    const multi = placeTokens(
+      board,
+      [token("trap_A", "a", 2), token("trap_B", "b", 3)],
+      [
+        {
+          key: "level_predefine_tokens_random_spawn_on_tile",
+          difficultyMask: "ALL",
+          blackboard: [
+            { key: "token_key", valueStr: "trap_A", value: 0 },
+            { key: "tile", valueStr: "t1|t2", value: 0 },
+          ],
+        },
+        {
+          key: "level_predefine_tokens_random_spawn_on_tile",
+          difficultyMask: "ALL",
+          blackboard: [
+            { key: "token_key", valueStr: "trap_B", value: 0 },
+            { key: "tile", valueStr: "t1|t2", value: 0 },
+          ],
+        },
+      ],
+      () => 0.5,
+    );
+    expect(multi.map((t) => t.position)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+    ]);
+
+    expect(
+      hasPlacementTargets(
+        board,
+        [token("trap_OTHER", "x")],
+        [
+          {
+            key: "level_predefine_tokens_random_spawn_on_tile",
+            difficultyMask: "ALL",
+            blackboard: [
+              { key: "token_key", valueStr: "trap_A", value: 0 },
+              { key: "tile", valueStr: "t1|t2", value: 0 },
+            ],
+          },
+        ],
+      ),
+    ).toBe(false);
+    // 仅有 1 个候选地块时重排无意义，hasPlacementTargets 返回 false
+    expect(
+      hasPlacementTargets(
+        board,
+        [token("trap_A", "a")],
+        [
+          {
+            key: "level_predefine_tokens_random_spawn_on_tile",
+            difficultyMask: "ALL",
+            blackboard: [
+              { key: "token_key", valueStr: "trap_A", value: 0 },
+              { key: "tile", valueStr: "t1", value: 0 },
+            ],
+          },
+        ],
+      ),
+    ).toBe(false);
+  });
+
+  it("含落位符文时 createStageMap 正常初始化，重抽保持原选中行不漂移", () => {
+    const data = level(
+      [spawn("", "g1"), spawn("prefix", "g1")],
+      [spawn("anchor", null)],
+    );
+    data.predefines = {
+      characterInsts: null,
+      tokenInsts: [token("trap_223_dynbox", "box#1")],
+    };
+    data.runes = [
+      {
+        key: "level_predefine_tokens_random_spawn_on_tile",
+        difficultyMask: "ALL",
+        blackboard: [
+          { key: "token_key", valueStr: "trap_223_dynbox", value: 0 },
+          { key: "tile", valueStr: "tile_road", value: 0 },
+        ],
+      },
+    ];
+    const random = vi.fn(() => 0);
+    const s = scope.run(() => createStageMap(data, { random }))!;
+    expect(s.canShufflePositions.value).toBe(true);
+    expect(s.groups.value.map((g) => g.key)).toEqual(["anchor"]);
+    s.select(0);
+    random.mockReturnValue(0.99);
+    s.reroll();
+    expect(s.groups.value.map((g) => g.key)).toEqual(["prefix", "anchor"]);
+    expect(s.current.value?.key).toBe("anchor");
+    expect(s.state.selected).toBe(1);
+  });
+
+  it("分支多随机组独立记忆且不互相重置，首项为空时优先非空，改主波次选项不丢弃当前分支范围", () => {
+    const data = level([
+      spawn("main_a", "mg", { routeIndex: 1 }),
+      spawn("main_b", "mg", { routeIndex: 1 }),
+    ]);
+    data.extraRoutes = fixture.routes;
+    data.branches = {
+      event_branch: {
+        phases: [
+          {
+            preDelay: 0,
+            actions: [
+              spawn("r1_a", "r1", {
+                routeIndex: 1,
+                randomSpawnGroupPackKey: "wa1",
+              }),
+              spawn("r1_b", "r1", {
+                routeIndex: 1,
+                randomSpawnGroupPackKey: "wa2",
+              }),
+              spawn("r1_b_follow", null, {
+                routeIndex: 1,
+                randomSpawnGroupPackKey: "wa2",
+              }),
+              spawn("r2_a", "r2", { routeIndex: 1 }),
+              spawn("r2_b", "r2", { routeIndex: 1 }),
+            ],
+          },
+        ],
+      },
+      empty_first: {
+        phases: [
+          {
+            preDelay: 0,
+            actions: [
+              spawn("", "g1", { routeIndex: 1 }),
+              spawn("real_spawn", "g1", { routeIndex: 1 }),
+            ],
+          },
+        ],
+      },
+    };
+    const s = scope.run(() => createStageMap(data, { random: () => 0 }))!;
+    // 静态表保留分支全部候选
+    expect(s.timeline.value.branchGroups.map((g) => g.key)).toEqual([
+      "r1_a",
+      "r1_b",
+      "r1_b_follow",
+      "r2_a",
+      "r2_b",
+      "real_spawn",
+    ]);
+    // 从主波次进入回放，直接切到分支范围：默认每组选首个非空正权重（r1_a + r2_a），不再 0 敌人
+    s.replay.setEnabled(true);
+    const branchScope = s.replay.scopes.value.find((x) =>
+      x.label.includes("event_branch"),
+    )!;
+    s.replay.selectScope(branchScope.key);
+    s.replay.seek(50);
+    expect(s.replay.markers.value.map((m) => m.label).sort()).toEqual([
+      "r1_a",
+      "r2_a",
+    ]);
+    // 点选随包跟班 r1_b_follow：替换为 r1_b + r1_b_follow，同时保留 r2_a
+    const followIdx = s.groups.value.findIndex((g) => g.key === "r1_b_follow");
+    s.select(followIdx);
+    s.replay.seek(50);
+    expect(s.replay.markers.value.map((m) => m.label).sort()).toEqual([
+      "r1_b",
+      "r1_b_follow",
+      "r2_a",
+    ]);
+    // 再点选同分支另一组 r2_b：应同时保留 r1_b + r1_b_follow，不再把 r1 重置回 r1_a
+    const r2bIdx = s.groups.value.findIndex((g) => g.key === "r2_b");
+    s.select(r2bIdx);
+    s.replay.seek(50);
+    expect(s.replay.markers.value.map((m) => m.label).sort()).toEqual([
+      "r1_b",
+      "r1_b_follow",
+      "r2_b",
+    ]);
+
+    // 首项为空 key 的分支也能直接出现在范围列表并回放，修改主波次随机组时不丢失当前分支范围
+    const emptyFirstScope = s.replay.scopes.value.find((x) =>
+      x.label.includes("empty_first"),
+    )!;
+    expect(emptyFirstScope.label).toBe("empty_first · 第 1 段");
+    s.replay.selectScope(emptyFirstScope.key);
+    const beforeMax = s.replay.maxFrame.value;
+    expect(beforeMax).toBeGreaterThan(0);
+    s.replay.seek(50);
+    s.choose(s.timeline.value.randomGroups[0].id, 1);
+    expect(s.replay.scope.value).toBe(emptyFirstScope.key);
+    expect(s.replay.maxFrame.value).toBe(beforeMax);
+    expect(s.replay.frame.value).toBe(50);
+    expect(s.replay.markers.value.map((m) => m.label)).toEqual(["real_spawn"]);
+  });
+
+  it("纯装置分支在静态图显示虚线，主波次回放保持隐藏，分支回放可切换并按帧激活", () => {
+    const data = level([spawn("e1", null, { routeIndex: 1 })]);
+    data.predefines = {
+      characterInsts: null,
+      tokenInsts: [token("trap_041_fcanon", "canon#1", 2, true)],
+    };
+    data.branches = {
+      summon_fcanon: {
+        phases: [
+          {
+            preDelay: 0,
+            actions: [
+              spawn("canon#1", null, {
+                actionType: "ACTIVATE_PREDEFINED",
+                preDelay: 1,
+              }),
+            ],
+          },
+        ],
+      },
+    };
+    const s = scope.run(() => createStageMap(data, {}))!;
+    expect(s.tokens.value).toHaveLength(1);
+    expect(s.tokens.value[0]).toMatchObject({ hidden: true });
+    s.replay.setEnabled(true);
+    // 主波次回放中未触发分支，装置保持隐藏
+    expect(s.tokens.value).toEqual([]);
+    const branchScope = s.replay.scopes.value.find((x) =>
+      x.label.includes("summon_fcanon"),
+    );
+    expect(branchScope?.label).toBe("summon_fcanon · 第 1 段");
+    s.replay.selectScope(branchScope!.key);
+    expect(s.replay.maxFrame.value).toBe(30);
+    s.replay.seek(29);
+    expect(s.tokens.value).toEqual([]);
+    s.replay.seek(30);
+    expect(s.tokens.value).toHaveLength(1);
+    expect(s.tokens.value[0]).toMatchObject({ hidden: false });
+  });
+
+  it("同名预设仅首匹配实例响应激活与撤离，空 alias 正确回退，卡牌激活与重复撤离不延长回放", () => {
+    const data = level([
+      spawn("dup#1", null, { actionType: "ACTIVATE_PREDEFINED", preDelay: 1 }),
+      spawn("dup#1", null, { actionType: "WITHDRAW_PREDEFINED", preDelay: 2 }),
+      spawn("dup#1", null, { actionType: "WITHDRAW_PREDEFINED", preDelay: 20 }),
+      spawn("hidden_card_only", null, {
+        actionType: "ACTIVATE_PREDEFINED",
+        preDelay: 10,
+      }),
+    ]);
+    data.predefines = {
+      characterInsts: null,
+      tokenInsts: [
+        token("trap_065_normbox", "dup#1", 1, true),
+        token("trap_065_normbox", "dup#1", 2, false),
+        { ...token("trap_097_hstone", "", 3, true), alias: "" },
+      ],
+    };
+    data.runes = [
+      {
+        key: "level_predefines_enable",
+        difficultyMask: "ALL",
+        blackboard: [{ key: "trap_097_hstone", value: 1, valueStr: null }],
+      },
+    ];
+    const s = scope.run(() => createStageMap(data, {}))!;
+    // 静态图：dup#1[0] 由激活显示（col 1），dup#1[1] 默认可见（col 2），空 alias 通过 characterKey 启用（col 3）
+    expect(s.tokens.value.map((t) => t.pos.col)).toEqual([1, 2, 3]);
+    s.replay.setEnabled(true);
+    // 仅统计实际引起显隐变化的事件：F31 激活、F62 首次撤离；F300+ 卡牌激活与 F600+ 重复撤离都不延长 maxFrame
+    expect(s.replay.maxFrame.value).toBe(62);
+    s.replay.seek(30);
+    expect(s.tokens.value.map((t) => t.pos.col)).toEqual([2, 3]);
+    s.replay.seek(31);
+    expect(s.tokens.value.map((t) => t.pos.col)).toEqual([1, 2, 3]);
+    // 撤离同样仅影响首匹配实例（col 1），同名第二个实例（col 2）保持可见
+    s.replay.seek(62);
+    expect(s.tokens.value.map((t) => t.pos.col)).toEqual([2, 3]);
   });
 });
