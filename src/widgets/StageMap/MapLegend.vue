@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import DeviceGlyph from "./DeviceGlyph.vue";
+import { deviceLabels, type DeviceKind } from "./devices";
 import {
   markOf,
   terrainOf,
@@ -11,6 +13,7 @@ import {
   type TileMark,
 } from "./tiles";
 
+import type { BoardToken } from "./MapBoard.vue";
 import type { Board } from "./level";
 
 /**
@@ -19,8 +22,14 @@ import type { Board } from "./level";
  */
 const props = defineProps<{
   board: Board;
+  tokens?: BoardToken[];
   tileInfoMap?: TileInfoMap | null;
 }>();
+const kinds = computed(() => [
+  ...new Set(
+    (props.tokens ?? []).map((t) => t.kind).filter((k): k is DeviceKind => !!k),
+  ),
+]);
 
 const TERRAIN_ORDER: Exclude<Terrain, "none">[] = [
   "high",
@@ -97,6 +106,20 @@ const items = computed(() => {
       <i :class="['sm-swatch', `sm-swatch--${item.kind}`]" aria-hidden="true" />
       {{ item.name }}
     </li>
+    <li
+      v-for="kind in kinds"
+      :key="kind"
+      :data-tip="
+        kind === 'obstacle'
+          ? '可能改变通行条件，路线预估不模拟装置状态变化'
+          : undefined
+      "
+      :tabindex="kind === 'obstacle' ? 0 : undefined"
+    >
+      <DeviceGlyph :kind="kind" width="16" height="16" />
+      {{ deviceLabels[kind] }}
+    </li>
+    <li v-if="tokens?.some((t) => t.hidden)">虚线圆框表示稍后出现</li>
   </ul>
 </template>
 

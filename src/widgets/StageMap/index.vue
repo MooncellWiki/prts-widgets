@@ -19,9 +19,11 @@ import { useHoverTip } from "@/utils/useHoverTip";
 import MapBoard from "./MapBoard.vue";
 import MapLegend from "./MapLegend.vue";
 import PreviewControls from "./PreviewControls.vue";
+import SpawnChoices from "./SpawnChoices.vue";
 import SpawnTable from "./SpawnTable.vue";
 import { createStageMap, stageMapKey, TRAIL_SECONDS } from "./store";
 
+import type { TrapInfoMap } from "./devices";
 import type { EnemyDatabase, EnemyPrefabMap } from "./enemies";
 import type { Difficulty, LevelData } from "./level";
 import type { RouteObstacle, Attraction } from "./motionPreview";
@@ -41,6 +43,7 @@ const props = defineProps<{
   enemyDb?: Promise<EnemyDatabase>;
   enemyPrefabs?: Promise<EnemyPrefabMap>;
   tileInfo?: Promise<TileInfoMap>;
+  trapInfo?: Promise<TrapInfoMap>;
   stageId?: string;
   /** battle_misc_table.levelScenePairs 里的 hookedMapPreviewId；回退截图时优先于 stageId */
   mapPreviewId?: string;
@@ -48,8 +51,15 @@ const props = defineProps<{
   attractions?: (event: PreviewDispatch) => readonly Attraction[];
 }>();
 
-const store = props.level
-  ? createStageMap(props.level, {
+const validLevel =
+  Array.isArray(props.level?.mapData?.map) &&
+  props.level.mapData.map.length > 0 &&
+  (props.level.mapData.map[0]?.length ?? 0) > 0 &&
+  Array.isArray(props.level.mapData.tiles)
+    ? props.level
+    : null;
+const store = validLevel
+  ? createStageMap(validLevel, {
       stageId: props.stageId,
       get obstacles() {
         return props.obstacles;
@@ -60,6 +70,7 @@ const store = props.level
       enemyDb: props.enemyDb,
       enemyPrefabs: props.enemyPrefabs,
       tileInfo: props.tileInfo,
+      trapInfo: props.trapInfo,
     })
   : null;
 if (store) {
@@ -68,9 +79,17 @@ if (store) {
   props.enemyDb?.catch(() => {});
   props.enemyPrefabs?.catch(() => {});
   props.tileInfo?.catch(() => {});
+  props.trapInfo?.catch(() => {});
 }
 
 const theme = useHostTheme();
+const panel = ref("table");
+const hasRandomSpawns = computed(
+  () => !!store && store.timeline.value.randomGroups.length > 0,
+);
+const canChoose = computed(
+  () => hasRandomSpawns.value || !!store?.canShufflePositions.value,
+);
 
 /* 排布看根节点自己的宽度，不看视口：≥ WIDE 地图与出兵表左右并排，< 640 是手机排布 */
 const WIDE = 900;
@@ -91,8 +110,11 @@ const difficultyName = (d: Difficulty) =>
   })[d];
 
 const enemyCount = computed(() => {
-  const { min, max } = store!.timeline.value.enemyCount;
-  return min === max ? `${min}` : `${min}–${max}`;
+  const {
+    enemyCount,
+    possibleCount: { min, max },
+  } = store!.timeline.value;
+  return min === max ? String(min) : `${enemyCount.min}（范围 ${min}–${max}）`;
 });
 
 const previewId = computed(
@@ -167,8 +189,11 @@ const { tip, handlers: tipHandlers } = useHoverTip(
             敌人 / 光标预览
           </AkSwitch>
           <span class="sm-summary">
-            敌人 <b>{{ enemyCount }}</b> · 最后一只出现于
-            <b>{{ seconds(store.timeline.value.duration) }}</b>
+            {{ hasRandomSpawns ? "本次敌人" : "敌人" }} <b>{{ enemyCount }}</b>
+            <template v-if="store.timeline.value.groups.length">
+              · 最后一只出现于
+              <b>{{ seconds(store.timeline.value.duration) }}</b></template
+            >
           </span>
         </div>
 
@@ -193,6 +218,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
               />
               <MapLegend
                 :board="store.board"
+                :tokens="store.tokens.value"
                 :tile-info-map="store.tileInfoMap.value"
               />
               <PreviewControls v-if="store.replay.enabled.value" />
@@ -202,7 +228,22 @@ const { tip, handlers: tipHandlers } = useHoverTip(
           <!-- 宽排布时出兵表在右栏，高度跟着地图走（表格自己滚） -->
           <div class="sm-side">
             <div class="sm-side__inner">
+              <AkRadioGroup
+                v-if="canChoose"
+                v-model="panel"
+                size="sm"
+                label="出兵设置"
+              >
+                <AkRadioButton value="table">出兵表</AkRadioButton>
+                <AkRadioButton value="random">{{
+                  store.timeline.value.randomGroups.length
+                    ? `随机分支 · ${store.timeline.value.randomGroups.length}`
+                    : "装置位置"
+                }}</AkRadioButton>
+              </AkRadioGroup>
+              <SpawnChoices v-if="canChoose" v-show="panel === 'random'" />
               <div
+                v-show="!canChoose || panel === 'table'"
                 class="sm-step"
                 tabindex="0"
                 aria-label="出兵顺序：方向键前后翻"
@@ -250,7 +291,11 @@ const { tip, handlers: tipHandlers } = useHoverTip(
                 <span v-else class="sm-step__now">这一关没有出兵</span>
               </div>
 
-              <SpawnTable v-if="store.groups.value.length > 0" />
+              <SpawnTable
+                v-if="store.groups.value.length > 0"
+                v-show="!canChoose || panel === 'table'"
+                :visible="!canChoose || panel === 'table'"
+              />
               <p v-if="store.enemiesFailed.value" class="sm-note">
                 敌人数据读取失败，表里只有敌人编号。
               </p>

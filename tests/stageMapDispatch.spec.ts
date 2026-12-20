@@ -403,16 +403,14 @@ it("预览独立选择各组首个正权重动作，换组只替换本组并带�
       ),
     ),
   );
-  const groups = buildTimeline(lv, "NORMAL").groups;
-  const runSelection = (selectedCandidate: (typeof groups)[number] | null) =>
-    buildTimeline(lv, "NORMAL", { selectedCandidate })
+  const plan = buildTimeline(lv, "NORMAL", { selections: new Map() });
+  const [x, y] = plan.randomGroups;
+  const runSelection = (...entries: [string, number][]) =>
+    buildTimeline(lv, "NORMAL", { selections: new Map(entries) })
       .dispatches.map((e) => e.key)
       .sort();
-  expect(runSelection(null)).toEqual(["a", "c"]);
-  expect(runSelection(groups.find((g) => g.key === "b")!)).toEqual([
-    "b",
-    "c",
-    "follow",
-  ]);
-  expect(runSelection(groups.find((g) => g.key === "d")!)).toEqual(["a", "d"]);
+  expect(runSelection()).toEqual(["a", "c"]);
+  expect(runSelection([x.id, 2])).toEqual(["b", "c", "follow"]);
+  expect(runSelection([y.id, 1])).toEqual(["a", "d"]);
+  expect(runSelection([x.id, 2], [y.id, 1])).toEqual(["b", "d", "follow"]);
 });

@@ -35,9 +35,12 @@ export interface WaitCountdown {
 export interface MotionTrack {
   /** 包含此帧。到达终点的那一帧仍可采样；空路线为 0。 */
   duration: number;
-  sample: (
-    ageFrame: number,
-  ) => { pos: Vec2; part: number; wait?: WaitCountdown } | null;
+  sample: (ageFrame: number) => {
+    pos: Vec2;
+    part: number;
+    wait?: WaitCountdown;
+    stopIndex?: number;
+  } | null;
 }
 export interface MotionOptions {
   kind: "enemy" | "cursor";
@@ -105,7 +108,7 @@ type Action =
   | Move
   | { kind: "hide" }
   | { kind: "appear"; pos: Vec2 }
-  | { kind: "wait"; ticks: number; deadline: number | null };
+  | { kind: "wait"; ticks: number; deadline: number | null; stopIndex: number };
 
 const waitTicks = (cp: CheckpointData) =>
   Math.max(0, Math.round(finite(cp.time) / DT));
@@ -152,6 +155,8 @@ function actionsFor(
     ),
   });
   const actions: Action[] = [];
+  // 与 RoutePath.stops 顺序一致。巡逻回跳时复用原停驻点。
+  let stopIndex = 0;
   let firstPatrol = -1,
     lastMoveIsPatrol = false;
   for (const cp of route.checkpoints ?? []) {
@@ -177,11 +182,15 @@ function actionsFor(
       case "WAIT_CURRENT_FRAGMENT_TIME":
         actions.push({
           kind: "wait",
+          stopIndex: stopIndex++,
           ticks: waitTicks(cp),
           deadline: waitDeadline(cp, opts),
         });
         break;
-      // ALERT、WAIT_BOSSRUSH_WAVE 缺少外部事件时按参考引擎作为瞬时事件。
+      case "WAIT_BOSSRUSH_WAVE":
+        // 缺少外部事件时不计时，静态路线仍包含这处停驻点。
+        stopIndex++;
+        break;
     }
   }
   return {
@@ -645,7 +654,10 @@ function enemyTrack(
               total: recent.waitThrough - recent.waitStart,
             }
           : undefined;
-      return { pos: { ...recent.pos }, part: recent.part, wait };
+      const action = actions[recent.action];
+      const stopIndex =
+        wait && action?.kind === "wait" ? action.stopIndex : undefined;
+      return { pos: { ...recent.pos }, part: recent.part, wait, stopIndex };
     },
   };
 }

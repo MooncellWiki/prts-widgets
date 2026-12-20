@@ -151,6 +151,7 @@ export interface PredefinedInst {
   direction: Direction;
   hidden: boolean;
   alias: string | null;
+  overrideSkillBlackboard?: BlackboardPair[] | null;
   inst: { characterKey: string; level: number; phase: string };
 }
 
@@ -196,10 +197,14 @@ export class Board {
   readonly width: number;
   readonly height: number;
   readonly blockEdges: BlockEdge[];
-  constructor(private readonly data: MapData) {
-    this.height = data.map.length;
-    this.width = data.map[0]?.length ?? 0;
-    this.blockEdges = data.blockEdges ?? [];
+  private readonly map: number[][];
+  private readonly tiles: TileData[];
+  constructor(data: MapData) {
+    this.map = Array.isArray(data?.map) ? data.map : [];
+    this.tiles = Array.isArray(data?.tiles) ? data.tiles : [];
+    this.height = this.map.length;
+    this.width = this.map[0]?.length ?? 0;
+    this.blockEdges = data?.blockEdges ?? [];
   }
 
   /** Map.CheckGridValid */
@@ -208,8 +213,8 @@ export class Board {
   }
 
   tile(row: number, col: number): TileData | undefined {
-    const index = this.data.map[this.height - 1 - row]?.[col];
-    return index === undefined ? undefined : this.data.tiles[index];
+    const index = this.map[this.height - 1 - row]?.[col];
+    return index === undefined ? undefined : this.tiles[index];
   }
 }
 

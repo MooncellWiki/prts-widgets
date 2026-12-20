@@ -1,4 +1,4 @@
-import { effectScope, nextTick } from "vue";
+import { effectScope, nextTick, ref } from "vue";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -110,5 +110,33 @@ describe("StageMap 回放", () => {
     owner.stop();
     expect(cancel).toHaveBeenCalledWith(1);
     expect(r.playing.value).toBe(false);
+  });
+
+  it("当前分支范围消失或选中不可回放分支时，自动回退到主波次并归零", () => {
+    const branchActor = actor("enemy", 5, 1);
+    branchActor.event.branch = { key: "ephemeral", phase: 0 };
+    const list = ref<ReplayActor[]>([actor("enemy", 0), branchActor]);
+    const selected = ref<
+      { branch: { key: string; phase: number } | null } | undefined
+    >({ branch: { key: "unplayable", phase: 0 } });
+    const owner = effectScope();
+    const r = owner.run(() =>
+      createReplay(
+        () => list.value,
+        () => selected.value as never,
+        () => null,
+      ),
+    )!;
+    // 开启回放时，选中行所属分支不在 scopes 中，应回退到主波次
+    r.setEnabled(true);
+    expect(r.scope.value).toBe("main");
+    const branchKey = r.scopes.value[1].key;
+    r.selectScope(branchKey);
+    r.seek(20);
+    expect(r.scope.value).toBe(branchKey);
+    list.value = [actor("enemy", 0)];
+    expect(r.scope.value).toBe("main");
+    expect(r.frame.value).toBe(0);
+    owner.stop();
   });
 });

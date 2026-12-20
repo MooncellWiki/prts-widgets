@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 
+import DeviceGlyph from "./DeviceGlyph.vue";
 import {
   bounds,
   createCamera,
   HIGHLAND_HEIGHT,
+  UNIT,
   polygon,
   type ScreenPoint,
   type ViewMode,
 } from "./camera";
+import { deviceLabels, type DeviceKind } from "./devices";
 import { gridLabel, type Board, type GridPos, type Vec2 } from "./level";
 import {
   markOf,
@@ -35,8 +38,11 @@ export interface BoardRoute {
 }
 
 export interface BoardToken {
+  id?: string;
   pos: GridPos;
   name: string;
+  kind?: DeviceKind;
+  icon?: string;
   /** 默认不出场（hidden 预设，由出兵动作激活） */
   hidden: boolean;
 }
@@ -263,20 +269,90 @@ function routePoint(p: Vec2, fly: boolean, shadow = false) {
 const points = (pts: Vec2[], fly: boolean, shadow = false) =>
   polygon(pts.map((p) => routePoint(p, fly, shadow)));
 
-const markerMarks = computed(() =>
-  (props.markers ?? [])
-    .map((m) => ({
-      marker: m,
-      at: routePoint(m.pos, m.fly),
-      tail:
-        m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
-    }))
-    .sort(
+// 相邻停驻点等比例收小，环心始终在路线原坐标上。只比较横向距离在一圈内的点。
+const STOP_RADIUS = UNIT * 0.32;
+function fitRings(rings: { at: ScreenPoint; scale: number }[]) {
+  const diameter = STOP_RADIUS * 2 + 4;
+  const sorted = [...rings].sort((a, b) => a.at.x - b.at.x);
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j];
+      const dx = b.at.x - a.at.x;
+      if (dx >= diameter) break;
+      const gap = Math.hypot(dx, b.at.y - a.at.y);
+      const scale = Math.max(0.74, gap / diameter);
+      a.scale = Math.min(a.scale, scale);
+      b.scale = Math.min(b.scale, scale);
+    }
+  }
+}
+const ringTransform = (at: ScreenPoint, scale: number) =>
+  `translate(${at.x} ${at.y}) scale(${scale})`;
+
+// 最后十秒显示到十分之一秒，倒计时归零的那一帧立即切回圆点。
+const remainingSeconds = (frames: number) =>
+  frames <= 300 ? Math.ceil(frames / 3) / 10 : Math.ceil(frames / 30);
+
+const markerMarks = computed(() => {
+  const raw = (props.markers ?? []).map((m) => ({
+    marker: m,
+    scale: 1,
+    at: routePoint(m.pos, m.fly),
+    tail:
+      m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
+    waitLabel: "",
+    waitTip: "",
+  }));
+  const marks: typeof raw = [];
+  // 同坐标同时停驻的多只敌人聚合为一个倒计时环，优先展示高亮 / 最先结束停驻的实例。
+  const waitGroups: { at: ScreenPoint; entries: typeof raw }[] = [];
+  for (const item of raw) {
+    if (item.marker.kind === "enemy" && item.marker.wait) {
+      const existing = waitGroups.find(
+        (g) => Math.hypot(g.at.x - item.at.x, g.at.y - item.at.y) < 0.5,
+      );
+      if (existing) existing.entries.push(item);
+      else waitGroups.push({ at: item.at, entries: [item] });
+    } else {
+      marks.push(item);
+    }
+  }
+  for (const { entries } of waitGroups) {
+    entries.sort(
       (a, b) =>
-        Number(a.marker.active) - Number(b.marker.active) ||
-        b.at.depth - a.at.depth,
-    ),
-);
+        Number(b.marker.active) - Number(a.marker.active) ||
+        a.marker.wait!.remaining - b.marker.wait!.remaining,
+    );
+    const lead = entries[0];
+    const sec = remainingSeconds(lead.marker.wait!.remaining);
+    marks.push({
+      ...lead,
+      marker:
+        entries.length === 1
+          ? lead.marker
+          : {
+              ...lead.marker,
+              active: entries.some((e) => e.marker.active),
+              label: entries.map((e) => e.marker.label).join("、"),
+            },
+      waitLabel: entries.length === 1 ? `${sec}s` : `${sec}s×${entries.length}`,
+      waitTip: entries
+        .map(
+          (e) =>
+            `${e.marker.label} · 停驻剩余 ${(e.marker.wait!.remaining / 30).toFixed(2)} 秒`,
+        )
+        .join("；"),
+    });
+  }
+  marks.sort(
+    (a, b) =>
+      Number(a.marker.active) - Number(b.marker.active) ||
+      b.at.depth - a.at.depth,
+  );
+  fitRings(marks.filter((m) => m.marker.wait));
+  return marks;
+});
 
 /** 先画暗的，再画选中的，选中的压在上面 */
 const ordered = computed(() =>
@@ -291,24 +367,40 @@ const layers = computed(() => [
   { key: "active", routes: props.routes.filter((r) => r.state === "active") },
 ]);
 
-const tokenMarks = computed(() =>
-  props.tokens.map((t) => {
-    const { row, col } = t.pos;
-    const h = heightAt(row, col);
-    return {
-      ...t,
-      outline: polygon(
-        [
-          [col + 0.22, row + 0.22],
-          [col + 0.78, row + 0.22],
-          [col + 0.78, row + 0.78],
-          [col + 0.22, row + 0.78],
-        ].map(([x, y]) => P(x, y, h)),
-      ),
-      center: P(col + 0.5, row + 0.5, h),
-    };
-  }),
-);
+const tokenMarks = computed(() => {
+  const cells = new Map<string, BoardToken[]>();
+  for (const t of props.tokens) {
+    const key = gridLabel(t.pos);
+    const list = cells.get(key) ?? [];
+    list.push(t);
+    cells.set(key, list);
+  }
+  return [...cells.values()].flatMap((list) =>
+    list.map((t, i) => {
+      const { row, col } = t.pos;
+      const h = heightAt(row, col);
+      const n = Math.ceil(Math.sqrt(list.length));
+      const rows = Math.ceil(list.length / n);
+      const x = col + ((i % n) + 0.5) / n,
+        y = row + 1 - (Math.floor(i / n) + 0.5) / rows;
+      // 装置以格心为基准，在俯视图占格宽的八成，立体图随地面缩放。
+      const radius = 0.4 / n;
+      const width = P(x + radius, y, h).x - P(x - radius, y, h).x;
+      const height = P(x, y - radius, h).y - P(x, y + radius, h).y;
+      const label =
+        t.kind && !t.name.includes(deviceLabels[t.kind])
+          ? ` · ${deviceLabels[t.kind]}`
+          : "";
+      return {
+        ...t,
+        width,
+        height,
+        center: P(x, y, h),
+        tip: `${gridLabel(t.pos)} · ${t.name}${label}${t.hidden ? "（之后出现）" : ""}`,
+      };
+    }),
+  );
+});
 
 const STOP_LABEL: Record<string, string> = {
   WAIT_FOR_SECONDS: "停留",
@@ -317,15 +409,51 @@ const STOP_LABEL: Record<string, string> = {
   WAIT_CURRENT_WAVE_TIME: "等到本波开始后",
   WAIT_BOSSRUSH_WAVE: "等到下一波",
 };
-/** 停留秒数取一位小数（数据里有 42.450001 这种） */
-const secs = (t: number) => Math.round(t * 10) / 10;
-const stopTip = (type: string, time: number) =>
-  `${STOP_LABEL[type] ?? type} ${secs(time)} 秒`;
-/** 停留标签：底框按文字宽度定（Bender 11px 的数字约 6.5 单位宽） */
-const stopLabel = (time: number) => {
-  const text = `${secs(time)}s`;
-  return { text, width: 10 + text.length * 6.5 };
-};
+const labelSize = (text: string) => Math.min(11, 38 / Math.max(1, text.length));
+const plannedStops = computed(() => {
+  const raw = ordered.value.flatMap(({ path, state }) =>
+    state === "active"
+      ? path.stops.map(({ at, type, time }) => {
+          const seconds = Math.round(time * 10) / 10;
+          return {
+            at: routePoint(at, path.motion === "FLY"),
+            type,
+            seconds,
+            tip: `${STOP_LABEL[type] ?? type} ${seconds} 秒`,
+          };
+        })
+      : [],
+  );
+  // 同坐标多次停驻（如连续等待）合并为一个环，环心仍在原坐标，避免文字叠在一起。
+  const groups: {
+    at: ScreenPoint;
+    scale: number;
+    entries: typeof raw;
+  }[] = [];
+  for (const item of raw) {
+    const existing = groups.find(
+      (g) => Math.hypot(g.at.x - item.at.x, g.at.y - item.at.y) < 0.5,
+    );
+    if (existing) existing.entries.push(item);
+    else groups.push({ at: item.at, scale: 1, entries: [item] });
+  }
+  const stops = groups.map(({ at, scale, entries }) => {
+    const label =
+      entries.length === 1
+        ? `${entries[0].seconds}s`
+        : entries.every((e) => e.type === "WAIT_FOR_SECONDS")
+          ? `${entries.map((e) => e.seconds).join("+")}s`
+          : entries.map((e) => `${e.seconds}s`).join("/");
+    return {
+      at,
+      scale,
+      label,
+      tip: entries.map((e) => e.tip).join("；"),
+    };
+  });
+  fitRings(stops);
+  return stops;
+});
 
 const id = useId();
 const arrow = (state: string) => `url(#${id}-arrow-${state})`;
@@ -428,25 +556,6 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
       </g>
     </g>
 
-    <g v-memo="[tokenMarks]" class="sm-tokens">
-      <g
-        v-for="(t, i) in tokenMarks"
-        :key="i"
-        :class="['sm-token', { 'is-hidden': t.hidden }]"
-        :data-tip="`${gridLabel(t.pos)} · ${t.name}${t.hidden ? '（之后出现）' : ''}`"
-      >
-        <polygon :points="t.outline" />
-        <text
-          :x="t.center.x"
-          :y="t.center.y"
-          dominant-baseline="central"
-          text-anchor="middle"
-        >
-          {{ t.name.slice(0, 1) }}
-        </text>
-      </g>
-    </g>
-
     <g
       v-memo="[layers, cells, markers !== undefined]"
       class="sm-routes"
@@ -498,18 +607,42 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
           </template>
           <rect
             class="sm-route__start"
-            :x="routePoint(r.path.start, r.path.motion === 'FLY').x - 4"
-            :y="routePoint(r.path.start, r.path.motion === 'FLY').y - 4"
-            width="8"
-            height="8"
+            :x="routePoint(r.path.start, r.path.motion === 'FLY').x - 2.5"
+            :y="routePoint(r.path.start, r.path.motion === 'FLY').y - 2.5"
+            width="5"
+            height="5"
           />
         </g>
       </g>
     </g>
 
+    <g v-memo="[tokenMarks]" class="sm-tokens">
+      <g
+        v-for="(t, i) in tokenMarks"
+        :key="t.id ?? i"
+        :class="['sm-token', { 'is-hidden': t.hidden }]"
+        :data-tip="t.tip"
+        :transform="`translate(${t.center.x} ${t.center.y})`"
+        tabindex="0"
+        role="img"
+        :aria-label="t.tip"
+      >
+        <DeviceGlyph
+          :kind="t.kind"
+          :icon="t.icon"
+          :label="t.name"
+          :planned="t.hidden"
+          :x="-t.width / 2"
+          :y="-t.height / 2"
+          :width="t.width"
+          :height="t.height"
+        />
+      </g>
+    </g>
+
     <g v-if="markers !== undefined" class="sm-markers" pointer-events="none">
       <g
-        v-for="{ marker, at, tail } in markerMarks"
+        v-for="{ marker, at, tail, scale, waitLabel, waitTip } in markerMarks"
         :key="marker.id"
         :class="[
           'sm-marker',
@@ -519,27 +652,34 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
       >
         <title>{{ marker.label }}</title>
         <template v-if="marker.kind === 'enemy'">
-          <circle :cx="at.x" :cy="at.y" r="4.5" />
           <g
             v-if="marker.wait"
             class="sm-wait"
-            :transform="`translate(${at.x} ${at.y}) rotate(-90)`"
+            fill="none"
+            :transform="ringTransform(at, scale)"
           >
-            <title>
-              {{ marker.label }} · 停驻剩余
-              {{ (marker.wait.remaining / 30).toFixed(2) }} 秒
-            </title>
-            <circle class="sm-wait__track" r="9" />
+            <title>{{ waitTip }}</title>
+            <circle class="sm-wait__track" :r="STOP_RADIUS" />
             <circle
               class="sm-wait__arc"
-              r="9"
+              transform="rotate(-90)"
+              :r="STOP_RADIUS"
               pathLength="100"
               stroke-dasharray="100 100"
               :stroke-dashoffset="
                 100 * (1 - marker.wait.remaining / marker.wait.total)
               "
             />
+            <text
+              class="sm-stop__seconds"
+              dominant-baseline="central"
+              text-anchor="middle"
+              :font-size="labelSize(waitLabel)"
+            >
+              {{ waitLabel }}
+            </text>
           </g>
+          <circle v-else :cx="at.x" :cy="at.y" r="4.5" />
         </template>
         <template v-else>
           <polyline v-if="tail" class="sm-marker__tail" :points="tail" />
@@ -551,34 +691,29 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
       </g>
     </g>
 
-    <!-- 静态图标注规划停留点，回放时改为各实例的倒计时，不遮挡标记。 -->
-    <g v-if="markers === undefined" v-memo="[ordered, cells]" class="sm-stops">
-      <template v-for="(r, i) in ordered" :key="i">
-        <g
-          v-for="(s, j) in r.state === 'active' ? r.path.stops : []"
-          :key="j"
-          class="sm-stop"
-          :data-tip="stopTip(s.type, s.time)"
+    <g v-if="markers === undefined" class="sm-stops">
+      <g
+        v-for="({ at, scale, tip, label }, i) in plannedStops"
+        :key="i"
+        class="sm-stop"
+        fill="none"
+        :transform="ringTransform(at, scale)"
+        :data-tip="tip"
+        role="img"
+        :aria-label="tip"
+        tabindex="0"
+      >
+        <circle class="sm-wait__track" :r="STOP_RADIUS" />
+        <circle class="sm-stop__ring" :r="STOP_RADIUS" />
+        <text
+          class="sm-stop__seconds"
+          dominant-baseline="central"
+          text-anchor="middle"
+          :font-size="labelSize(label)"
         >
-          <rect
-            :x="
-              routePoint(s.at, r.path.motion === 'FLY').x -
-              stopLabel(s.time).width / 2
-            "
-            :y="routePoint(s.at, r.path.motion === 'FLY').y - 9"
-            :width="stopLabel(s.time).width"
-            height="18"
-          />
-          <text
-            :x="routePoint(s.at, r.path.motion === 'FLY').x"
-            :y="routePoint(s.at, r.path.motion === 'FLY').y"
-            dominant-baseline="central"
-            text-anchor="middle"
-          >
-            {{ stopLabel(s.time).text }}
-          </text>
-        </g>
-      </template>
+          {{ label }}
+        </text>
+      </g>
     </g>
   </svg>
 </template>
@@ -618,19 +753,35 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 }
 
 .sm-wait {
-  fill: none;
   pointer-events: stroke;
+}
+
+.sm-stop {
+  cursor: help;
+  pointer-events: all;
 }
 
 .sm-wait__track {
   stroke: var(--ak-gray-950);
-  stroke-width: 4;
-  stroke-opacity: 0.85;
+  stroke-width: 3.6;
+  stroke-opacity: 0.52;
 }
 
+.sm-stop__ring,
 .sm-wait__arc {
   stroke: var(--ak-red-500);
-  stroke-width: 2.5;
+  stroke-width: 2.8;
+}
+
+.sm-stop__seconds {
+  fill: #fff;
+  stroke: #222;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+  font-family: var(--ak-font-label);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .sm-marker--cursor {
@@ -644,7 +795,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 .sm-marker__tail {
   fill: none;
   stroke: currentColor;
-  stroke-width: 3;
+  stroke-width: 2;
   stroke-linecap: round;
 }
 
@@ -758,21 +909,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 }
 
 .sm-token {
-  polygon {
-    fill: var(--ak-bg-surface);
-    stroke: var(--ak-yellow-600);
-    stroke-width: 2;
-  }
-
-  text {
-    font-size: 13px;
-    font-weight: 700;
-    fill: var(--ak-fg);
-  }
-
-  &.is-hidden polygon {
-    stroke-dasharray: 3 3;
-  }
+  cursor: help;
 }
 
 // 立体时路线在地上的影子：同游戏里单位脚下的阴影，看得出路线离地多高
@@ -780,12 +917,12 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
   fill: none;
   stroke: #000;
   stroke-opacity: 0.45;
-  stroke-width: 3;
+  stroke-width: 1.6;
   stroke-linejoin: round;
   stroke-linecap: round;
 
   .sm-route--dim & {
-    stroke-width: 2;
+    stroke-width: 1.2;
     stroke-opacity: 0.25;
   }
 }
@@ -798,13 +935,13 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 
 .sm-route--dim .sm-route__line {
   stroke: var(--sm-route-dim);
-  stroke-width: 2;
+  stroke-width: 1.6;
   opacity: 0.6;
 }
 
 .sm-route--active .sm-route__line {
   stroke: var(--sm-route);
-  stroke-width: 4;
+  stroke-width: 2.4;
 }
 
 // 飞行路线虚线
@@ -819,7 +956,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 
 .sm-route .sm-route__line--teleport {
   stroke-dasharray: 1 9;
-  stroke-width: 2;
+  stroke-width: 1.4;
 }
 
 .sm-route__line.is-unreachable {
@@ -830,9 +967,9 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 .sm-route__flow {
   fill: none;
   stroke: var(--ak-bg-canvas);
-  stroke-width: 2;
+  stroke-width: 1.1;
   stroke-linecap: round;
-  stroke-dasharray: 2 14;
+  stroke-dasharray: 3 13;
   animation: sm-flow 0.8s linear infinite;
 }
 
@@ -863,19 +1000,6 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 
   .sm-route--dim & {
     fill: var(--sm-route-dim);
-  }
-}
-
-.sm-stop {
-  rect {
-    fill: var(--ak-bg-inverse);
-  }
-
-  text {
-    font-family: var(--ak-font-label);
-    font-weight: 700;
-    font-size: 11px;
-    fill: var(--ak-fg-inverse);
   }
 }
 </style>

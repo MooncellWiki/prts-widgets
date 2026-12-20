@@ -12,29 +12,37 @@ import { useStageMap } from "./store";
  * 点一行（或在地图下方逐组前后翻）选中它，地图上画出它的路线；选中行滚进可见区。
  * 时间按「出现即被击倒」算，跟关卡页的「最短用时」同一个口径。
  */
+const props = withDefaults(defineProps<{ visible?: boolean }>(), {
+  visible: true,
+});
 const store = useStageMap();
 const { state, groups, timeline } = store;
 
 const seconds = (t: number) => `${Math.round(t * 10) / 10}s`;
 
 const scroller = useTemplateRef<HTMLElement>("scroller");
+async function scrollSelectedIntoView(i = state.selected) {
+  if (!props.visible) return;
+  await nextTick();
+  const row = scroller.value?.querySelector<HTMLElement>(`[data-index="${i}"]`);
+  const box = scroller.value;
+  if (!row || !box || !box.clientHeight) return;
+  // 只在表格自己的滚动区里挪，不带着整页滚
+  const top = row.offsetTop - (box.querySelector("thead")?.offsetHeight ?? 0);
+  if (top < box.scrollTop) box.scrollTop = top;
+  else if (row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)
+    box.scrollTop = row.offsetTop + row.offsetHeight - box.clientHeight;
+}
 watch(
   () => state.selected,
-  async (i) => {
-    await nextTick();
-    const row = scroller.value?.querySelector<HTMLElement>(
-      `[data-index="${i}"]`,
-    );
-    const box = scroller.value;
-    if (!row || !box) return;
-    // 只在表格自己的滚动区里挪，不带着整页滚
-    const top = row.offsetTop - (box.querySelector("thead")?.offsetHeight ?? 0);
-    if (top < box.scrollTop) box.scrollTop = top;
-    else if (
-      row.offsetTop + row.offsetHeight >
-      box.scrollTop + box.clientHeight
-    )
-      box.scrollTop = row.offsetTop + row.offsetHeight - box.clientHeight;
+  (i) => {
+    scrollSelectedIntoView(i);
+  },
+);
+watch(
+  () => props.visible,
+  (on) => {
+    if (on) scrollSelectedIntoView();
   },
 );
 
@@ -110,6 +118,7 @@ function sectionOf(i: number) {
             <td>
               <span class="sm-enemy" :data-rank="store.enemyOf(g.key).rank">
                 <img
+                  :key="g.key"
                   class="sm-enemy__icon"
                   :src="enemyIcon(g.key)"
                   alt=""
