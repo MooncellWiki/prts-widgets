@@ -1,5 +1,6 @@
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
 
+import { normalizeTrapInfo, type TrapInfoMap } from "./devices";
 import { normalizeEnemyPrefabs, type EnemyPrefabMap } from "./enemies";
 import { normalizeTileInfo, type TileInfoMap } from "./tiles";
 
@@ -51,6 +52,13 @@ export function fetchEnemyPrefabs(): Promise<EnemyPrefabMap> {
 export function fetchTileInfo(): Promise<TileInfoMap> {
   return fetchJson<unknown>(asset("tile_info/tiles.json")).then(
     normalizeTileInfo,
+  );
+}
+
+/** 装置元信息（torappu TrapInfo 任务从头像清单、Token 预制体与肉鸽配置表产出） */
+export function fetchTrapInfo(): Promise<TrapInfoMap> {
+  return fetchJson<unknown>(asset("trap_info/traps.json")).then(
+    normalizeTrapInfo,
   );
 }
 

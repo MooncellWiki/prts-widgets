@@ -7,6 +7,7 @@ import {
   fetchLevel,
   fetchLevelWithPreview,
   fetchTileInfo,
+  fetchTrapInfo,
   levelPath,
   scenePairsOf,
 } from "@/widgets/StageMap/data";
@@ -1309,7 +1310,7 @@ describe("敌人数据", () => {
     }
   });
 
-  it("fetchEnemyPrefabs 和 fetchTileInfo 从 torappu assets 拉取并规范化", async () => {
+  it("fetchEnemyPrefabs、fetchTileInfo 和 fetchTrapInfo 从 torappu assets 拉取并规范化", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: URL | string) => {
@@ -1337,6 +1338,15 @@ describe("敌人数据", () => {
             }),
           );
         }
+        if (url.endsWith("/assets/trap_info/traps.json")) {
+          return new Response(
+            JSON.stringify({
+              trap_001_crate: { avatar: true, affectsPath: true },
+              trap_068_badbox: { box: "bad" },
+              empty: {},
+            }),
+          );
+        }
         return new Response("not found", { status: 404 });
       }),
     );
@@ -1353,6 +1363,12 @@ describe("敌人数据", () => {
     expect(tiles.tile_trench).toEqual({
       name: "战壕",
       description: "发出一道屏障",
+    });
+
+    const traps = await fetchTrapInfo();
+    expect(traps).toEqual({
+      trap_001_crate: { avatar: true, affectsPath: true },
+      trap_068_badbox: { avatar: false, affectsPath: false, box: "bad" },
     });
   });
 });

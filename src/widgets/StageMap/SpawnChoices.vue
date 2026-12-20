@@ -21,7 +21,7 @@ function describeDevice(key: string) {
   if (!p) return key;
   const id = p.inst.characterKey;
   const name = store.tokenName(id);
-  const kind = deviceKind(id);
+  const kind = deviceKind(id, store.trapInfoMap.value);
   const tag =
     kind && name !== deviceLabels[kind] ? `${deviceLabels[kind]} · ` : "";
   return `${tag}${name} ${gridLabel(p.position)}`;

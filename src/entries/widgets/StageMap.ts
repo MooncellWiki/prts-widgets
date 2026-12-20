@@ -5,8 +5,10 @@ import {
   fetchJson,
   fetchLevelWithPreview,
   fetchTileInfo,
+  fetchTrapInfo,
   gamedata,
 } from "@/widgets/StageMap/data";
+import type { TrapInfoMap } from "@/widgets/StageMap/devices";
 import type { EnemyDatabase, EnemyPrefabMap } from "@/widgets/StageMap/enemies";
 import StageMap from "@/widgets/StageMap/index.vue";
 import type { LevelData } from "@/widgets/StageMap/level";
@@ -30,10 +32,11 @@ function observeUnhandled<T>(promise: Promise<T>): Promise<T> {
 // 关卡页的普通 / 突袭两段可能各嵌一份；module 脚本只执行一次，所以一次挂上页面里所有的
 const roots = document.querySelectorAll<HTMLElement>(".stage-map-root");
 if (roots.length > 0) {
-  // 敌人数据、预制体数值与地块说明不挡地图渲染：几份共用一次请求，交给组件自己等
+  // 敌人数据、预制体数值、地块说明与装置元信息不挡地图渲染：几份共用一次请求，交给组件自己等
   let enemyDb: Promise<EnemyDatabase> | undefined;
   let enemyPrefabs: Promise<EnemyPrefabMap> | undefined;
   let tileInfo: Promise<TileInfoMap> | undefined;
+  let trapInfo: Promise<TrapInfoMap> | undefined;
   for (const [index, ele] of roots.entries()) {
     const { levelId = "", stageId = "" } = ele.dataset;
     const levelResult = fetchLevelWithPreview<LevelData>(levelId);
@@ -44,9 +47,11 @@ if (roots.length > 0) {
     );
     enemyPrefabs ??= observeUnhandled(fetchEnemyPrefabs());
     tileInfo ??= observeUnhandled(fetchTileInfo());
+    trapInfo ??= observeUnhandled(fetchTrapInfo());
     const db = enemyDb;
     const prefabs = enemyPrefabs;
     const tiles = tileInfo;
+    const traps = trapInfo;
     (window.RLQ = window.RLQ || []).push([
       STYLE_MODULES,
       async () => {
@@ -57,6 +62,7 @@ if (roots.length > 0) {
           enemyDb: db,
           enemyPrefabs: prefabs,
           tileInfo: tiles,
+          trapInfo: traps,
           stageId,
         });
         // 同页多张地图各自独立 createApp，隔离 useId() 避免 SVG clipPath / marker ID 冲突

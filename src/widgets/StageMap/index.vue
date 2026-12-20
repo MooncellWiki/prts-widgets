@@ -23,6 +23,7 @@ import SpawnChoices from "./SpawnChoices.vue";
 import SpawnTable from "./SpawnTable.vue";
 import { createStageMap, stageMapKey, TRAIL_SECONDS } from "./store";
 
+import type { TrapInfoMap } from "./devices";
 import type { EnemyDatabase, EnemyPrefabMap } from "./enemies";
 import type { Difficulty, LevelData } from "./level";
 import type { RouteObstacle, Attraction } from "./motionPreview";
@@ -42,6 +43,7 @@ const props = defineProps<{
   enemyDb?: Promise<EnemyDatabase>;
   enemyPrefabs?: Promise<EnemyPrefabMap>;
   tileInfo?: Promise<TileInfoMap>;
+  trapInfo?: Promise<TrapInfoMap>;
   stageId?: string;
   /** battle_misc_table.levelScenePairs 里的 hookedMapPreviewId；回退截图时优先于 stageId */
   mapPreviewId?: string;
@@ -68,6 +70,7 @@ const store = validLevel
       enemyDb: props.enemyDb,
       enemyPrefabs: props.enemyPrefabs,
       tileInfo: props.tileInfo,
+      trapInfo: props.trapInfo,
     })
   : null;
 if (store) {
@@ -76,6 +79,7 @@ if (store) {
   props.enemyDb?.catch(() => {});
   props.enemyPrefabs?.catch(() => {});
   props.tileInfo?.catch(() => {});
+  props.trapInfo?.catch(() => {});
 }
 
 const theme = useHostTheme();

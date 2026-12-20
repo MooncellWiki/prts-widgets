@@ -1,4 +1,9 @@
-import { deviceKey, predefineIndexMap, summonBranches } from "./devices";
+import {
+  deviceKey,
+  predefineIndexMap,
+  summonBranches,
+  type TrapInfoMap,
+} from "./devices";
 import { randomSpawns, type RandomGroup } from "./randomSpawns";
 
 import type {
@@ -115,6 +120,7 @@ export interface TimelineOptions {
   /** 传入后（含空数组），分支回放按段各自解析随机组，保留各组最近一次点选及其关联包。 */
   branchSelections?: readonly SpawnOrigin[];
   tokens?: readonly PredefinedInst[];
+  trapInfo?: TrapInfoMap | null;
   onDevice?: (event: DeviceEvent) => void;
 }
 
@@ -464,6 +470,7 @@ export function buildTimeline(
     selections,
     branchSelections,
     tokens = level.predefines?.tokenInsts ?? [],
+    trapInfo,
     onDevice,
   }: TimelineOptions = {},
 ): Timeline {
@@ -630,7 +637,7 @@ export function buildTimeline(
   // Scheduler._DealBranchPhase 0x951450：每段像阶段一样排，时间从被触发时算
   const branchGroups: SpawnGroup[] = [];
   const phases: PreparedPhase[] = [];
-  const summons = summonBranches(tokens);
+  const summons = summonBranches(tokens, trapInfo);
   for (const [key, branch] of Object.entries(level.branches ?? {})) {
     if (summons.has(key)) continue;
     branch.phases.forEach((phase, i) => {

@@ -15,6 +15,7 @@ import {
   deviceState,
   hasPlacementTargets,
   placeTokens,
+  type TrapInfoMap,
 } from "./devices";
 import {
   EnemyIndex,
@@ -64,6 +65,7 @@ export function createStageMap(
     enemyDb?: Promise<EnemyDatabase>;
     enemyPrefabs?: Promise<EnemyPrefabMap>;
     tileInfo?: Promise<TileInfoMap>;
+    trapInfo?: Promise<TrapInfoMap>;
     obstacles?: readonly RouteObstacle[];
     attractions?: (event: PreviewDispatch) => readonly Attraction[];
   },
@@ -90,6 +92,7 @@ export function createStageMap(
   const enemyDbData = shallowRef<EnemyDatabase | null>(null);
   const enemyPrefabs = shallowRef<EnemyPrefabMap | null>(null);
   const tileInfoMap = shallowRef<TileInfoMap | null>(null);
+  const trapInfoMap = shallowRef<TrapInfoMap | null>(null);
   const enemies = computed(() =>
     enemyDbData.value
       ? new EnemyIndex(enemyDbData.value, enemyPrefabs.value)
@@ -165,6 +168,9 @@ export function createStageMap(
     },
     get tokens() {
       return positions.value;
+    },
+    get trapInfo() {
+      return trapInfoMap.value;
     },
     notCounted: (key: string) => infoOf(key)?.notCountInTotal ?? false,
     bornDelay,
@@ -643,8 +649,8 @@ export function createStageMap(
         pos: p.position,
         name: tokenName(id),
         hidden: !active && p.hidden,
-        kind: deviceKind(id),
-        icon: deviceIcon(id),
+        kind: deviceKind(id, trapInfoMap.value),
+        icon: deviceIcon(id, trapInfoMap.value),
       });
     }
     return out;
@@ -665,6 +671,10 @@ export function createStageMap(
   options.tileInfo?.then(
     (info) => (tileInfoMap.value = info),
     (error) => console.error("[StageMap] 地块说明读取失败", error),
+  );
+  options.trapInfo?.then(
+    (info) => (trapInfoMap.value = info),
+    (error) => console.error("[StageMap] 装置信息读取失败", error),
   );
 
   return {
@@ -691,6 +701,7 @@ export function createStageMap(
     replay,
     tokens,
     tileInfoMap,
+    trapInfoMap,
     enemiesFailed,
     enemyOf,
   };

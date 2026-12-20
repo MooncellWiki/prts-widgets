@@ -11,62 +11,75 @@ import {
 
 import type { DeviceEvent } from "./timeline";
 
-// 各主题的宝箱使用不同的角色和皮肤。按角色 ID 分类，不能靠别名、权重或中文名称猜测。
-const kinds = {
-  chest: [
-    "051_vultres",
-    "065_normbox",
-    "108_smbox",
-    "757_skzbox",
-    "223_dynbox",
-    "321_shnbox",
-    "416_gtreasure",
-    "481_gtreasureb",
-    "530_xb2gtr",
-  ],
-  thorn: [
-    "066_rarebox",
-    "109_smrbox",
-    "224_dyrbox",
-    "322_shrbox",
-    "422_streasure",
-    "531_xb2str",
-  ],
-  mimic: [
-    "068_badbox",
-    "110_smbbox",
-    "758_skzmbx",
-    "225_dysbox",
-    "323_shsbox",
-    "623_xb2fke",
-  ],
-  obstacle: [
-    "001_crate",
-    "020_roadblock",
-    "027_stone",
-    "032_mound",
-    "097_hstone",
-    "118_rockfl",
-    "163_foolcrate",
-    "207_mufrwl",
-    "208_mufrst",
-    "405_xbroadblock",
-    "425_xbwall",
-    "457_xbfort",
-    "461_xbhydr",
-    "480_roadblockxb",
-    "594_xb2ostn",
-    "629_xb2frt",
-    "1105_accrate",
-    "1640_akbtst",
-  ],
-};
-export type DeviceKind = keyof typeof kinds;
-const byId = new Map<string, DeviceKind>();
-for (const kind of Object.keys(kinds) as DeviceKind[])
-  for (const id of kinds[kind]) byId.set(`trap_${id}`, kind);
+/**
+ * 装置分类与头像可用性均由 torappu TrapInfo 任务从游戏原始数据产出到
+ * assets/trap_info/traps.json，不在此硬编码具体 trap_* ID：
+ * - avatar：arts/charavatars/ 清单中是否存在 char_avatar/<id>.png（CharacterUtil.LoadCharAvatar）
+ * - affectsPath：Token 预制体是否通过 _rewriteTileOptions 改写地块通行/移动代价/高度
+ *   （Tile.RefreshTileOptionsViaToken 0x91B940）
+ * - box：roguelike_topic_table.details[*].gameConst 中的宝箱角色
+ *   （RoguelikeBattleUtil.CheckIsGoldTrap 0xDC39C0 / CheckIsRogue2GoldTrap 0xDC3BC0）
+ */
+export type DeviceKind = "chest" | "thorn" | "mimic" | "obstacle";
+export type RoguelikeBoxKind = "gold" | "norm" | "rare" | "bad" | "tool";
 
-export const deviceKind = (id: string) => byId.get(id);
+/** torappu assets/trap_info/traps.json 单条结构（默认 false / 缺省字段已省略） */
+export interface RawTrapInfo {
+  avatar?: boolean;
+  affectsPath?: boolean;
+  box?: RoguelikeBoxKind;
+}
+
+export interface TrapInfo {
+  avatar: boolean;
+  affectsPath: boolean;
+  box?: RoguelikeBoxKind;
+}
+
+export type TrapInfoMap = Readonly<Record<string, TrapInfo>>;
+
+const BOX_KINDS = new Set<RoguelikeBoxKind>([
+  "gold",
+  "norm",
+  "rare",
+  "bad",
+  "tool",
+]);
+
+/** 校验并规范化 torappu 的 trap_info/traps.json */
+export function normalizeTrapInfo(raw: unknown): TrapInfoMap {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, TrapInfo> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const entry = value as Partial<RawTrapInfo>;
+    const avatar = entry.avatar === true;
+    const affectsPath = entry.affectsPath === true;
+    const box =
+      typeof entry.box === "string" &&
+      BOX_KINDS.has(entry.box as RoguelikeBoxKind)
+        ? (entry.box as RoguelikeBoxKind)
+        : undefined;
+    if (!avatar && !affectsPath && !box) continue;
+    out[key.toLowerCase()] = { avatar, affectsPath, ...(box ? { box } : {}) };
+  }
+  return out;
+}
+
+export function deviceKind(
+  id: string,
+  trapInfo?: TrapInfoMap | null,
+): DeviceKind | undefined {
+  const info = trapInfo?.[id.toLowerCase()];
+  if (!info) return undefined;
+  if (info.box === "gold" || info.box === "norm" || info.box === "tool")
+    return "chest";
+  if (info.box === "rare") return "thorn";
+  if (info.box === "bad") return "mimic";
+  if (info.affectsPath) return "obstacle";
+  return undefined;
+}
+
 export const deviceLabels: Record<DeviceKind, string> = {
   chest: "宝箱",
   thorn: "刺箱",
@@ -74,23 +87,8 @@ export const deviceLabels: Record<DeviceKind, string> = {
   obstacle: "通行相关装置",
 };
 
-// 只有部分装置有独立头像。其他装置直接用矢量标识，避免逐项请求缺失的资源。
-const portraits = new Set([
-  "trap_001_crate",
-  "trap_027_stone",
-  "trap_108_smbox",
-  "trap_109_smrbox",
-  "trap_110_smbbox",
-  "trap_118_rockfl",
-  "trap_405_xbroadblock",
-  "trap_425_xbwall",
-  "trap_457_xbfort",
-  "trap_594_xb2ostn",
-  "trap_629_xb2frt",
-  "trap_623_xb2fke",
-]);
-export const deviceIcon = (id: string) =>
-  portraits.has(id)
+export const deviceIcon = (id: string, trapInfo?: TrapInfoMap | null) =>
+  trapInfo?.[id.toLowerCase()]?.avatar
     ? `${TORAPPU_ENDPOINT}/assets/char_avatar/${id}.png`
     : undefined;
 
@@ -111,10 +109,13 @@ export function predefineIndexMap(predefines: readonly PredefinedInst[]) {
 }
 
 /** 只排除可确认是怪箱召唤的分支。branch_id 可沿用其他主题的别名。 */
-export function summonBranches(tokens: readonly PredefinedInst[]) {
+export function summonBranches(
+  tokens: readonly PredefinedInst[],
+  trapInfo?: TrapInfoMap | null,
+) {
   const keys = new Set<string>();
   for (const token of tokens) {
-    if (deviceKind(token.inst.characterKey) !== "mimic") continue;
+    if (deviceKind(token.inst.characterKey, trapInfo) !== "mimic") continue;
     for (const entry of token.overrideSkillBlackboard ?? [])
       if (entry.key === "branch_id" && entry.valueStr) keys.add(entry.valueStr);
   }
