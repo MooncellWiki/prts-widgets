@@ -28,6 +28,7 @@
 - AudioPlayerV2 [Widget:AudioPlayerV2/dev](https://prts.wiki/w/Widget:AudioPlayerV2/dev)
 - 道具一览 [Widget:ItemList/dev](https://prts.wiki/w/Widget:ItemList/dev)
 - 剧情播放器 [Widget:StoryPlayer/dev](https://prts.wiki/w/Widget:StoryPlayer/dev)
+- 剧情导航 [Widget:StoryNavigation/dev](https://prts.wiki/w/Widget:StoryNavigation/dev)（默认定位当前页面，可用 `page=TW-ST-1 老栎树下/NBT` 指定剧情页）
 - 剧情资源概览 [Widget:StoryAssetExplorer/dev](https://prts.wiki/w/Widget:StoryAssetExplorer/dev)
 - 时装商店 [Widget:SkinShop/dev](https://prts.wiki/w/Widget:SkinShop/dev)
 - 时装回廊 [Widget:SkinGalleryV2/dev](https://prts.wiki/w/Widget:SkinGalleryV2/dev)
