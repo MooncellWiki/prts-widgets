@@ -221,7 +221,9 @@ function locate() {
           @keydown="onKey($event, index)"
         >
           <span class="sn-chap__meta">
-            <span class="sn-code"><Highlight :text="chapter.code" /></span>
+            <span v-if="chapter.code" class="sn-code"
+              ><Highlight :text="chapter.code"
+            /></span>
             <span><Highlight :text="categories[chapter.category]" /></span>
           </span>
           <span><Highlight :text="chapter.name" /></span>

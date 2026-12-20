@@ -44,8 +44,8 @@ const chapters: Chapter[] = [
   },
   {
     id: "main-sp",
-    name: "主线特殊剧情",
-    code: "SP",
+    name: "主线",
+    code: "",
     category: "special",
     items: [
       {
@@ -116,9 +116,18 @@ describe("剧情导航", () => {
     );
   });
 
+  it("章节代号为空时只显示分类和章名，保留关卡代号", async () => {
+    await mount();
+    expect(active().querySelector(".sn-code")?.textContent).toBe("TW");
+    await search("特殊剧情");
+    expect(active().querySelector(".sn-code")).toBeNull();
+    expect(active().textContent).toBe("特殊剧情主线");
+    expect(get(".sn-ep .sn-code").textContent).toBe("15-17");
+  });
+
   it("仅将指定分支标为当前，切章后独立剧情整行可点", async () => {
     await mount("15-17 “她”/END/SP2");
-    expect(active().textContent).toContain("主线特殊剧情");
+    expect(active().textContent).toContain("主线");
     expect(get("[aria-current]").textContent).toBe("SIDE:REJECT");
     expect(get("a").textContent).toBe("SIDE:ACCEPT");
     await key("ArrowUp");
