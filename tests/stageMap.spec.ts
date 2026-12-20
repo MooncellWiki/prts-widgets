@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchEnemyPrefabs,
   fetchLevel,
+  fetchLevelWithPreview,
   fetchTileInfo,
   levelPath,
   scenePairsOf,
@@ -26,8 +27,11 @@ import {
   type RouteData,
   type TileData,
 } from "@/widgets/StageMap/level";
+import { buildMotionTrack } from "@/widgets/StageMap/motionPreview";
+import { effectiveSpeed } from "@/widgets/StageMap/movement";
 import { generateNextMap, PathGrid } from "@/widgets/StageMap/pathfinding";
 import { RoutePlanner } from "@/widgets/StageMap/routes";
+import { createStageMap } from "@/widgets/StageMap/store";
 import {
   markOf,
   normalizeTileInfo,
@@ -1117,17 +1121,32 @@ describe("敌人数据", () => {
     expect(info.prefab.delayToBorn).toBe(1);
   });
 
-  it("关卡文件路径小写；levelScenePairs 指向实际读的那份", () => {
+  it("关卡文件路径小写；levelScenePairs 保留关卡路径与映射预览图 ID", () => {
     expect(levelPath("Obt/Main/level_main_01-07")).toBe(
       "levels/obt/main/level_main_01-07.json",
     );
     expect(
       scenePairsOf({
         levelScenePairs: {
-          "Obt/Main/level_easy_09-01": { levelId: "Obt/Main/level_main_09-01" },
+          "Obt/Main/level_easy_09-01": {
+            levelId: "Obt/Main/level_main_09-01",
+            hookedMapPreviewId: "main_09-01",
+          },
+          "Activities/ACT1BOSSRUSH/level_bossrush1_ex01": {
+            levelId: "Activities/ACT1BOSSRUSH/level_bossrush1_ex01",
+            hookedMapPreviewId: null,
+          },
         },
       }),
-    ).toEqual({ "obt/main/level_easy_09-01": "Obt/Main/level_main_09-01" });
+    ).toEqual({
+      "obt/main/level_easy_09-01": {
+        levelId: "Obt/Main/level_main_09-01",
+        hookedMapPreviewId: "main_09-01",
+      },
+      "activities/act1bossrush/level_bossrush1_ex01": {
+        levelId: "Activities/ACT1BOSSRUSH/level_bossrush1_ex01",
+      },
+    });
   });
 
   it("fetchLevel 优先读 gamedata/all/levels，404 时退回 gamedata/latest/levels，并处理 levelScenePairs 重定向", async () => {
@@ -1143,6 +1162,11 @@ describe("敌人数据", () => {
               levelScenePairs: {
                 "Obt/Main/level_easy_09-01": {
                   levelId: "Obt/Main/level_main_09-01",
+                  hookedMapPreviewId: "main_09-01",
+                },
+                "Activities/ACT21side/Mission/level_act21side_01_m": {
+                  levelId: "Activities/ACT21side/level_act21side_01",
+                  hookedMapPreviewId: "act21side_01",
                 },
               },
             }),
@@ -1177,19 +1201,112 @@ describe("敌人数据", () => {
       { id: "act55-latest" },
     );
 
-    // easy_ 按 levelScenePairs 重定向到 main_，同样优先读归档
-    expect(await fetchLevel("Obt/Main/level_easy_09-01")).toEqual({
-      id: "09-01-all",
+    // easy_ 按 levelScenePairs 重定向到 main_，同样优先读归档并带上 hookedMapPreviewId
+    expect(await fetchLevelWithPreview("Obt/Main/level_easy_09-01")).toEqual({
+      level: { id: "09-01-all" },
+      mapPreviewId: "main_09-01",
     });
 
-    // 两边都 404 时返回 null
+    // 关卡文件缺失时仍保留 hookedMapPreviewId 供截图回退
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      await fetchLevelWithPreview(
+        "Activities/ACT21side/Mission/level_act21side_01_m",
+      ),
+    ).toEqual({
+      level: null,
+      mapPreviewId: "act21side_01",
+    });
+
+    // 两边都 404 且不在映射表时返回 null
     expect(await fetchLevel("Activities/Missing/level_none")).toBeNull();
     expect(errSpy).toHaveBeenCalledWith(
       "[StageMap] 关卡数据读取失败",
       "Activities/Missing/level_none",
       expect.any(Error),
     );
+  });
+
+  it("直连 404 且共享请求提前失败、映射表与挂载晚到时，不触发 unhandledrejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    try {
+      vi.resetModules();
+      let resolveMisc!: (resp: Response) => void;
+      const miscPromise = new Promise<Response>((resolve) => {
+        resolveMisc = resolve;
+      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: URL | string) => {
+          const url = String(input);
+          if (url.endsWith("/gamedata/latest/battle/battle_misc_table.json"))
+            return miscPromise;
+          if (
+            url.endsWith("/gamedata/all/levels/obt/main/level_main_09-01.json")
+          )
+            return Promise.resolve(
+              new Response(JSON.stringify({ ...level0107, predefines: null })),
+            );
+          if (
+            url.endsWith(
+              "/gamedata/latest/levels/enemydata/enemy_database.json",
+            )
+          )
+            return Promise.resolve(
+              new Response(JSON.stringify({ enemies: [] })),
+            );
+          // 模拟 easy_09-01 直连、prefabs.json、tiles.json 先返回 404
+          return Promise.resolve(new Response("not found", { status: 404 }));
+        }),
+      );
+
+      const root = document.createElement("div");
+      root.className = "stage-map-root";
+      root.dataset.levelId = "Obt/Main/level_easy_09-01";
+      root.dataset.stageId = "easy_09-01";
+      document.body.append(root);
+
+      const rlqQueue: [string[], () => void | Promise<void>][] = [];
+      (window as unknown as { RLQ: typeof rlqQueue }).RLQ = rlqQueue;
+
+      await import("@/entries/widgets/StageMap");
+
+      // 让快速 404 的 Promise 先落定并跨过一轮事件循环，挂载与 battle_misc_table 仍未完成
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+
+      // battle_misc_table 晚到，且把挂载延迟到下一轮事件循环
+      resolveMisc(
+        new Response(
+          JSON.stringify({
+            levelScenePairs: {
+              "Obt/Main/level_easy_09-01": {
+                levelId: "Obt/Main/level_main_09-01",
+                hookedMapPreviewId: "main_09-01",
+              },
+            },
+          }),
+        ),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      expect(rlqQueue).toHaveLength(1);
+      await rlqQueue[0][1]();
+      await new Promise((r) => setTimeout(r, 20));
+      await nextTick();
+
+      expect(root.querySelector(".sm-board")).not.toBeNull();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      document.body.innerHTML = "";
+      delete (window as unknown as { RLQ?: unknown }).RLQ;
+    }
   });
 
   it("fetchEnemyPrefabs 和 fetchTileInfo 从 torappu assets 拉取并规范化", async () => {
@@ -1307,21 +1424,39 @@ describe("StageMap", () => {
     app.unmount();
   });
 
-  it("关卡文件取不到时退回地图截图", async () => {
+  it("关卡文件取不到时优先用 hookedMapPreviewId 截图，图片加载失败时退回空状态", async () => {
     const { host, app } = await mount({
       level: null,
-      stageId: "act53side_01",
+      stageId: "easy_09-01",
+      mapPreviewId: "main_09-01",
       enemyDb: Promise.reject(new Error("404")),
       enemyPrefabs: Promise.reject(new Error("404")),
       tileInfo: Promise.reject(new Error("404")),
     });
-    expect(host.querySelector<HTMLImageElement>(".sm-preview")?.src).toBe(
-      "https://torappu.prts.wiki/assets/map_preview/act53side_01.png",
+    const img = host.querySelector<HTMLImageElement>(".sm-preview");
+    expect(img?.src).toBe(
+      "https://torappu.prts.wiki/assets/map_preview/main_09-01.png",
     );
+
+    // 截图也 404 时显示空状态
+    img!.dispatchEvent(new Event("error"));
+    await nextTick();
+    expect(host.querySelector(".sm-preview")).toBeNull();
+    expect(host.textContent).toContain("没有这一关的地图数据");
     app.unmount();
+
+    // 没有映射图 ID 时退回 stageId（去掉难度后缀）
+    const fallback = await mount({
+      level: null,
+      stageId: "act53side_01#f#",
+    });
+    expect(
+      fallback.host.querySelector<HTMLImageElement>(".sm-preview")?.src,
+    ).toBe("https://torappu.prts.wiki/assets/map_preview/act53side_01.png");
+    fallback.app.unmount();
   });
 
-  it("预制体与地块说明异步到达后，出兵时间与地块提示响应式更新", async () => {
+  it("预制体与地块说明异步到达后，出兵时间、地块提示响应式更新且保持用户选中项", async () => {
     let resolvePrefabs!: (value: EnemyPrefabMap) => void;
     let resolveTiles!: (value: TileInfoMap) => void;
     const enemyPrefabs = new Promise<EnemyPrefabMap>(
@@ -1330,42 +1465,109 @@ describe("StageMap", () => {
     const tileInfoPromise = new Promise<TileInfoMap>(
       (resolve) => (resolveTiles = resolve),
     );
-    const enemyDb = Promise.resolve({
-      enemies: [
+    // 构造两组时间相邻的出兵：组 A（75 秒，无延迟，路线 #0）和组 B（76 秒，延迟 2 秒 → 74 秒，路线 #1）
+    const level = levelWith({
+      mapData: mapData(["S.E", "S.E"]),
+      routes: [
+        route({
+          startPosition: { row: 1, col: 0 },
+          endPosition: { row: 1, col: 2 },
+        }),
+        route({
+          startPosition: { row: 0, col: 0 },
+          endPosition: { row: 0, col: 2 },
+        }),
+      ],
+      waves: [
         {
-          Key: "enemy_1007_slime_2",
-          Value: [
+          preDelay: 0,
+          postDelay: 0,
+          maxTimeWaitingForNextWave: -1,
+          fragments: [
             {
-              level: 0,
-              enemyData: {
-                name: { m_defined: true, m_value: "源石虫·α" },
-                prefabKey: { m_defined: true, m_value: "enemy_1007_slime_2" },
-                levelType: { m_defined: true, m_value: "NORMAL" },
-                motion: { m_defined: true, m_value: "WALK" },
-                notCountInTotal: { m_defined: false, m_value: false },
-                attributes: { moveSpeed: { m_defined: true, m_value: 1 } },
-              },
+              preDelay: 0,
+              actions: [
+                action({
+                  key: "enemy_early",
+                  preDelay: 10,
+                  count: 1,
+                  routeIndex: 0,
+                }),
+                action({
+                  key: "enemy_mask",
+                  preDelay: 75,
+                  count: 3,
+                  routeIndex: 0,
+                }),
+                action({
+                  key: "enemy_letter",
+                  preDelay: 76,
+                  count: 1,
+                  routeIndex: 1,
+                }),
+              ],
             },
           ],
         },
       ],
     });
+    const field = <T>(m_value: T) => ({ m_defined: true, m_value });
+    const mkEnemy = (key: string, name: string) => ({
+      Key: key,
+      Value: [
+        {
+          level: 0,
+          enemyData: {
+            name: field(name),
+            prefabKey: field(key),
+            levelType: field("NORMAL" as const),
+            motion: field("WALK" as const),
+            notCountInTotal: field(false),
+            attributes: { moveSpeed: field(1) },
+          },
+        },
+      ],
+    });
+    const enemyDb = Promise.resolve({
+      enemies: [
+        mkEnemy("enemy_early", "先遣虫"),
+        mkEnemy("enemy_mask", "戴面具的孩童"),
+        mkEnemy("enemy_letter", "浮空信件"),
+      ],
+    });
     const { host, app } = await mount({
-      level: level0107,
+      level,
       enemyDb,
       enemyPrefabs,
       tileInfo: tileInfoPromise,
-      stageId: "main_01-07",
+      stageId: "act_to_01",
     });
 
-    // 预制体尚未到达：首组按默认 delayToBorn=0，时间 6 秒
-    expect(host.querySelector(".sm-step__now")?.textContent).toContain("6 秒");
+    // 开启回放并点击第 2 组「75 秒 · 戴面具的孩童 ×3（路线 #0）」
+    const toggle = [...host.querySelectorAll("label")]
+      .find((el) => el.textContent.includes("敌人 / 光标预览"))!
+      .querySelector<HTMLInputElement>('[role="switch"]')!;
+    toggle.click();
+    await nextTick();
+    host.querySelectorAll<HTMLElement>(".sm-row")[1].click();
+    await nextTick();
+    expect(host.querySelector(".sm-step__now")?.textContent).toContain("2 / 3");
+    expect(host.querySelector(".sm-step__now")?.textContent).toContain(
+      "戴面具的孩童",
+    );
 
-    // 异步注入预制体与地块说明
+    const activeRoute = () =>
+      host
+        .querySelector(".sm-route--active .sm-route__line")
+        ?.getAttribute("points") ?? null;
+    const routeBefore = activeRoute();
+    expect(routeBefore).not.toBeNull();
+
+    // 异步注入预制体（浮空信件 delayToBorn=2 → 76s 提前到 74s，排到戴面具的孩童前面）与地块说明
     resolvePrefabs(
       normalizeEnemyPrefabs({
-        enemy_1007_slime_2: {
-          delayToBorn: 0.5,
+        enemy_letter: {
+          delayToBorn: 2,
           onlyDelayToBornOnTileStart: false,
           steeringFactor: 8,
           maxSteeringForce: 10,
@@ -1384,10 +1586,31 @@ describe("StageMap", () => {
     await new Promise((r) => setTimeout(r, 0));
     await nextTick();
 
-    // 首组出兵提前 0.5 秒（6 秒 → 5.5 秒）
+    // 重排后行号自动挪到第 3 组，选中项仍是「戴面具的孩童」，不会被顶成「浮空信件」
+    const rows = host.querySelectorAll<HTMLElement>(".sm-row");
+    expect(rows[1].textContent).toContain("74s");
+    expect(rows[1].textContent).toContain("浮空信件");
+    expect(rows[1].classList.contains("is-selected")).toBe(false);
+    expect(rows[2].textContent).toContain("75s");
+    expect(rows[2].textContent).toContain("戴面具的孩童");
+    expect(rows[2].classList.contains("is-selected")).toBe(true);
+    expect(host.querySelector(".sm-step__now")?.textContent).toContain("3 / 3");
     expect(host.querySelector(".sm-step__now")?.textContent).toContain(
-      "5.5 秒",
+      "戴面具的孩童",
     );
+    // 预览高亮和切回静态后的高亮路线仍停留在路线 #0
+    expect(activeRoute()).toBe(routeBefore);
+    toggle.click();
+    await nextTick();
+    const staticRoute = activeRoute();
+    expect(staticRoute).not.toBeNull();
+    rows[1].click();
+    await nextTick();
+    expect(activeRoute()).not.toBe(staticRoute);
+    rows[2].click();
+    await nextTick();
+    expect(activeRoute()).toBe(staticRoute);
+
     // 地块提示更新为 torappu 下发的名称与去标签说明
     const tips = [...host.querySelectorAll(".sm-tile")].map((el) =>
       el.getAttribute("data-tip"),
@@ -1396,5 +1619,192 @@ describe("StageMap", () => {
       tips.some((t) => t?.includes("测试侵入点") && t.includes("从这里出兵")),
     ).toBe(true);
     app.unmount();
+  });
+
+  it("模拟轨迹使用预制体转向参数，且关闭平滑转向时与静态路线统一按 100 / 100", async () => {
+    const makeLevel = (steeringEnabled?: boolean) =>
+      levelWith({
+        options: {
+          characterLimit: 8,
+          maxLifePoint: 3,
+          initialCost: 10,
+          maxCost: 99,
+          costIncreaseTime: 1,
+          moveMultiplier: 0.5,
+          ...(steeringEnabled === undefined ? {} : { steeringEnabled }),
+        },
+        mapData: mapData(["S##", ".##", "..E"]),
+        routes: [
+          route({
+            motionMode: "WALK",
+            startPosition: { row: 2, col: 0 },
+            endPosition: { row: 0, col: 2 },
+            allowDiagonalMove: false,
+          }),
+        ],
+        waves: [
+          {
+            preDelay: 0,
+            postDelay: 0,
+            maxTimeWaitingForNextWave: -1,
+            fragments: [
+              {
+                preDelay: 0,
+                actions: [action({ key: "enemy_debris", routeIndex: 0 })],
+              },
+            ],
+          },
+        ],
+      });
+    const enemyDb = Promise.resolve({
+      enemies: [
+        {
+          Key: "enemy_debris",
+          Value: [
+            {
+              level: 0,
+              enemyData: {
+                name: { m_defined: true, m_value: "行星碎屑" },
+                prefabKey: { m_defined: true, m_value: "enemy_debris" },
+                levelType: { m_defined: true, m_value: "NORMAL" as const },
+                motion: { m_defined: true, m_value: "WALK" as const },
+                notCountInTotal: { m_defined: true, m_value: false },
+                attributes: { moveSpeed: { m_defined: true, m_value: 2 } },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const prefabs = normalizeEnemyPrefabs({
+      enemy_debris: {
+        delayToBorn: 0,
+        onlyDelayToBornOnTileStart: false,
+        steeringFactor: 20,
+        maxSteeringForce: 100,
+      },
+    });
+
+    const lv = makeLevel();
+    const withPrefabs = createStageMap(lv, {
+      enemyDb,
+      enemyPrefabs: Promise.resolve(prefabs),
+    });
+    const withoutPrefabs = createStageMap(lv, { enemyDb });
+    await new Promise((r) => setTimeout(r, 0));
+
+    withPrefabs.replay.setEnabled(true);
+    withoutPrefabs.replay.setEnabled(true);
+    const planner = new RoutePlanner(new PathGrid(withPrefabs.board));
+    const expectedFast = buildMotionTrack(planner, lv.routes![0]!, {
+      kind: "enemy",
+      steering: {
+        speed: effectiveSpeed(2, 0.5),
+        factor: 20,
+        maxForce: 100,
+      },
+      bornDelay: 0,
+      startFrame: 1,
+      waveStartFrame: 1,
+      fragmentStartFrame: 1,
+    });
+    const expectedDefault = buildMotionTrack(planner, lv.routes![0]!, {
+      kind: "enemy",
+      steering: {
+        speed: effectiveSpeed(2, 0.5),
+        factor: 8,
+        maxForce: 10,
+      },
+      bornDelay: 0,
+      startFrame: 1,
+      waveStartFrame: 1,
+      fragmentStartFrame: 1,
+    });
+    // 预制体 20/100 拐弯更快，回放时长与带预制体参数的一致，且区别于默认 8/10
+    expect(expectedFast.duration).not.toBe(expectedDefault.duration);
+    expect(withPrefabs.replay.maxFrame.value).toBe(1 + expectedFast.duration);
+    expect(withoutPrefabs.replay.maxFrame.value).toBe(
+      1 + expectedDefault.duration,
+    );
+
+    // 关闭平滑转向时，静态路线和回放均使用 factor=100 / maxForce=100
+    const noSmoothLv = makeLevel(false);
+    const noSmooth = createStageMap(noSmoothLv, {
+      enemyDb,
+      enemyPrefabs: Promise.resolve(prefabs),
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    noSmooth.replay.setEnabled(true);
+    const expectedInstant = buildMotionTrack(planner, noSmoothLv.routes![0]!, {
+      kind: "enemy",
+      steering: {
+        speed: effectiveSpeed(2, 0.5),
+        factor: 100,
+        maxForce: 100,
+      },
+      bornDelay: 0,
+      startFrame: 1,
+      waveStartFrame: 1,
+      fragmentStartFrame: 1,
+    });
+    expect(noSmooth.replay.maxFrame.value).toBe(1 + expectedInstant.duration);
+    const staticPath = noSmooth.pathOf(noSmooth.groups.value[0]);
+    const expectedStatic = planner.plan(noSmoothLv.routes![0], {
+      speed: 2 * 0.5,
+      factor: 100,
+      maxForce: 100,
+    });
+    expect(staticPath).toEqual(expectedStatic);
+  });
+
+  it("敌人数据库失败时，出兵表仍复用已取得的预制体出生延迟", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const lv = levelWith({
+      mapData: mapData(["S.E"]),
+      routes: [
+        route({
+          startPosition: { row: 0, col: 1 }, // tile_road（空降点，不跳过延迟）
+          endPosition: { row: 0, col: 2 },
+        }),
+        route({
+          startPosition: { row: 0, col: 0 }, // tile_start（标记 noDelayOnStartTile 时跳过延迟）
+          endPosition: { row: 0, col: 2 },
+        }),
+      ],
+      waves: [
+        {
+          preDelay: 0,
+          postDelay: 0,
+          maxTimeWaitingForNextWave: -1,
+          fragments: [
+            {
+              preDelay: 0,
+              actions: [
+                action({ key: "enemy_drop", preDelay: 10, routeIndex: 0 }),
+                action({ key: "enemy_drop", preDelay: 20, routeIndex: 1 }),
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const store = createStageMap(lv, {
+      enemyDb: Promise.reject(new Error("500")),
+      enemyPrefabs: Promise.resolve(
+        normalizeEnemyPrefabs({
+          enemy_drop: {
+            delayToBorn: 1.5,
+            onlyDelayToBornOnTileStart: true,
+            steeringFactor: 8,
+            maxSteeringForce: 10,
+          },
+        }),
+      ),
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(store.enemiesFailed.value).toBe(true);
+    expect(store.groups.value.map((g) => g.time)).toEqual([8.5, 20]);
+    expect(store.timeline.value.duration).toBe(20);
   });
 });

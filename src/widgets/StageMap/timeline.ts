@@ -134,8 +134,29 @@ const bbStrings = (rune: RuneData, key: string) =>
     .filter((p) => p.key === key && p.valueStr)
     .map((p) => p.valueStr!);
 
-type Origin = { fragment: FragmentData; action: ActionData };
-const origins = new WeakMap<PreviewDispatch | SpawnGroup, Origin>();
+export interface SpawnOrigin {
+  readonly fragment: FragmentData;
+  readonly action: ActionData;
+  readonly index: number;
+}
+const origins = new WeakMap<PreviewDispatch | SpawnGroup, SpawnOrigin>();
+
+export function spawnOriginOf(group: SpawnGroup): SpawnOrigin | undefined {
+  return origins.get(group);
+}
+
+export function sameSpawnOrigin(
+  group: SpawnGroup,
+  origin: SpawnOrigin,
+): boolean {
+  const current = origins.get(group);
+  return (
+    !!current &&
+    current.fragment === origin.fragment &&
+    current.action === origin.action &&
+    current.index === origin.index
+  );
+}
 
 export function belongsToGroup(
   event: PreviewDispatch,
@@ -194,7 +215,7 @@ function previewSelection(fragment: FragmentData, selected: SpawnGroup | null) {
 }
 
 interface PreparedAction {
-  origin: Origin;
+  origin: SpawnOrigin;
   action: ActionData;
   bornDelay: number;
   chance: number | null;
@@ -247,7 +268,7 @@ function scheduleGroups(
         routeIndex: action.routeIndex,
         chance,
       });
-      if (chance !== null) origins.set(groups[groups.length - 1], origin);
+      origins.set(groups[groups.length - 1], origin);
     }
     if (action.autoPreviewRoute) {
       include(start - 3);
@@ -515,7 +536,7 @@ export function buildTimeline(
       const chance = keep ? null : random.chance(action);
       if (chance === 0) continue;
       actions.push({
-        origin: { fragment, action: fragment.actions[index] },
+        origin: { fragment, action: fragment.actions[index], index },
         action,
         chance,
         bornDelay:

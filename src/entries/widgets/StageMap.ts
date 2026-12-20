@@ -3,7 +3,7 @@ import { createApp } from "vue";
 import {
   fetchEnemyPrefabs,
   fetchJson,
-  fetchLevel,
+  fetchLevelWithPreview,
   fetchTileInfo,
   gamedata,
 } from "@/widgets/StageMap/data";
@@ -20,6 +20,13 @@ import type { TileInfoMap } from "@/widgets/StageMap/tiles";
  */
 const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
 
+// 挂载前（等 RLQ 与关卡加载期间）若共享请求提前失败，避免触发未处理的 rejection；
+// 原 Promise 本身仍保持 rejected，组件挂载后的错误处理照常执行。
+function observeUnhandled<T>(promise: Promise<T>): Promise<T> {
+  promise.catch(() => {});
+  return promise;
+}
+
 // 关卡页的普通 / 突袭两段可能各嵌一份；module 脚本只执行一次，所以一次挂上页面里所有的
 const roots = document.querySelectorAll<HTMLElement>(".stage-map-root");
 if (roots.length > 0) {
@@ -29,20 +36,24 @@ if (roots.length > 0) {
   let tileInfo: Promise<TileInfoMap> | undefined;
   for (const ele of roots) {
     const { levelId = "", stageId = "" } = ele.dataset;
-    const level = fetchLevel<LevelData>(levelId);
-    enemyDb ??= fetchJson<EnemyDatabase>(
-      gamedata("levels/enemydata/enemy_database.json"),
+    const levelResult = fetchLevelWithPreview<LevelData>(levelId);
+    enemyDb ??= observeUnhandled(
+      fetchJson<EnemyDatabase>(
+        gamedata("levels/enemydata/enemy_database.json"),
+      ),
     );
-    enemyPrefabs ??= fetchEnemyPrefabs();
-    tileInfo ??= fetchTileInfo();
+    enemyPrefabs ??= observeUnhandled(fetchEnemyPrefabs());
+    tileInfo ??= observeUnhandled(fetchTileInfo());
     const db = enemyDb;
     const prefabs = enemyPrefabs;
     const tiles = tileInfo;
     (window.RLQ = window.RLQ || []).push([
       STYLE_MODULES,
       async () => {
+        const { level, mapPreviewId } = await levelResult;
         createApp(StageMap, {
-          level: await level,
+          level,
+          mapPreviewId,
           enemyDb: db,
           enemyPrefabs: prefabs,
           tileInfo: tiles,

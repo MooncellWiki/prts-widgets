@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, provide, useTemplateRef } from "vue";
+import { computed, provide, ref, useTemplateRef, watch } from "vue";
 
 import {
   AkButton,
@@ -42,6 +42,8 @@ const props = defineProps<{
   enemyPrefabs?: Promise<EnemyPrefabMap>;
   tileInfo?: Promise<TileInfoMap>;
   stageId?: string;
+  /** battle_misc_table.levelScenePairs 里的 hookedMapPreviewId；回退截图时优先于 stageId */
+  mapPreviewId?: string;
   obstacles?: readonly RouteObstacle[];
   attractions?: (event: PreviewDispatch) => readonly Attraction[];
 }>();
@@ -93,9 +95,16 @@ const enemyCount = computed(() => {
   return min === max ? `${min}` : `${min}–${max}`;
 });
 
+const previewId = computed(
+  () => props.mapPreviewId?.trim() || props.stageId?.replace(/#.*$/, "") || "",
+);
+const previewFailed = ref(false);
+watch(previewId, () => {
+  previewFailed.value = false;
+});
 const preview = computed(() =>
-  props.stageId
-    ? `${TORAPPU_ENDPOINT}/assets/map_preview/${encodeURIComponent(props.stageId.replace(/#.*$/, ""))}.png`
+  !previewFailed.value && previewId.value
+    ? `${TORAPPU_ENDPOINT}/assets/map_preview/${encodeURIComponent(previewId.value)}.png`
     : "",
 );
 
@@ -257,6 +266,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
           :src="preview"
           alt="地图"
           loading="lazy"
+          @error="previewFailed = true"
         />
         <AkEmpty v-else title="没有这一关的地图数据" />
       </template>
