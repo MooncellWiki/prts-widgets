@@ -9,6 +9,7 @@ import {
   TERRAIN_NAMES,
   tileInfo,
   type Terrain,
+  type TileInfoMap,
   type TileMark,
 } from "./tiles";
 
@@ -19,7 +20,11 @@ import type { Board } from "./level";
  * 图例：只列这张图上有的。底色五种按高低排；起点 / 终点等有专门画法的各一项；
  * 其余功能地块（角标）按游戏的地块名一项一个，悬停看说明。
  */
-const props = defineProps<{ board: Board; tokens?: BoardToken[] }>();
+const props = defineProps<{
+  board: Board;
+  tokens?: BoardToken[];
+  tileInfoMap?: TileInfoMap | null;
+}>();
 const kinds = computed(() => [
   ...new Set(
     (props.tokens ?? []).map((t) => t.kind).filter((k): k is DeviceKind => !!k),
@@ -64,7 +69,7 @@ const items = computed(() => {
       if (!mark) continue;
       marks.add(mark);
       if (mark === "special") {
-        const info = tileInfo(tile);
+        const info = tileInfo(tile, props.tileInfoMap);
         // 同名的（几种朝向的转角冰面、地面 / 高台两种草毯）并成一项
         if (info.name && !specials.has(info.name))
           specials.set(info.name, info);
