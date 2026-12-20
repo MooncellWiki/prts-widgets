@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, useTemplateRef, watch } from "vue";
+import { nextTick, ref, useTemplateRef, watch } from "vue";
 
 import { onImageError } from "@/utils/charImage";
 
@@ -10,13 +10,17 @@ import { useStageMap } from "./store";
  * 出兵表：一行一个出兵动作（同一种敌人、同一条路线连着出几只），按出现时间排，波次之间插一行分隔；
  * 由装置 / 关卡事件触发的分支接在后面，按分支、段分隔，时间写成「触发后 +N 秒」。
  * 点一行（或在地图下方逐组前后翻）选中它，地图上画出它的路线；选中行滚进可见区。
- * 时间按「出现即被击倒」算，跟关卡页的「最短用时」同一个口径。
+ * 静态时间与关卡页「最短用时」同口径。回放显示每组首只敌人的模拟出生帧，多只时可展开逐只查看。
  */
 const props = withDefaults(defineProps<{ visible?: boolean }>(), {
   visible: true,
 });
 const store = useStageMap();
-const { state, groups, timeline } = store;
+const { state, groups, timeline, spawnFrames } = store;
+const expanded = ref<number | null>(null);
+watch(spawnFrames, () => {
+  expanded.value = null;
+});
 
 const seconds = (t: number) => `${Math.round(t * 10) / 10}s`;
 
@@ -54,6 +58,8 @@ const waitNote = (maxWait: number) =>
 function sectionOf(i: number) {
   const g = groups.value[i];
   const prev = groups.value[i - 1];
+  const plan = store.phases.value;
+  const phase = plan.areas.length ? `第 ${plan.groupPhase(g) + 1} 阶段 · ` : "";
   if (g.branch) {
     if (
       prev?.branch?.key === g.branch.key &&
@@ -65,16 +71,20 @@ function sectionOf(i: number) {
     );
     const many = new Set(phases.map((b) => b.branch!.phase)).size > 1;
     return {
-      title: `触发出兵 · ${g.branch.key}${many ? ` 第 ${g.branch.phase + 1} 段` : ""}`,
-      note: "由装置或关卡事件触发，时间从触发时算",
+      title: `${phase}触发出兵 · ${g.branch.key}${many ? ` 第 ${g.branch.phase + 1} 段` : ""}`,
+      note: spawnFrames.value
+        ? "分支触发时为 F0"
+        : "由装置或关卡事件触发，时间从触发时算",
     };
   }
   if (timeline.value.waves.length < 2 || prev?.wave === g.wave) return null;
   return {
-    title: `第 ${g.wave + 1} 波`,
-    note: `${seconds(timeline.value.waves[g.wave].start)} 开始${
-      g.wave > 0 ? waitNote(timeline.value.waves[g.wave - 1].maxWait) : ""
-    }`,
+    title: `${phase}第 ${g.wave + 1} 波`,
+    note: spawnFrames.value
+      ? `F${spawnFrames.value.waves[g.wave]} 开始`
+      : `${seconds(timeline.value.waves[g.wave].start)} 开始${
+          g.wave > 0 ? waitNote(timeline.value.waves[g.wave - 1].maxWait) : ""
+        }`,
   };
 }
 </script>
@@ -83,14 +93,22 @@ function sectionOf(i: number) {
   <div ref="scroller" class="sm-spawns">
     <table class="ak-table ak-table--compact sm-table">
       <colgroup>
-        <col style="width: 4.5em" />
+        <col :style="{ width: spawnFrames ? '5.25em' : '4.5em' }" />
         <col />
         <col style="width: 5em" />
         <col style="width: 4.5em" />
       </colgroup>
       <thead>
         <tr>
-          <th scope="col" class="num">时间</th>
+          <th
+            v-if="spawnFrames"
+            scope="col"
+            class="num"
+            data-tip="按每秒 30 帧推算。每组显示首只敌人的出生帧，点击数量下方的「逐只帧号」查看全部。"
+          >
+            出生帧
+          </th>
+          <th v-else scope="col" class="num">时间</th>
           <th scope="col">敌人</th>
           <th scope="col" class="num">数量</th>
           <th scope="col">路线</th>
@@ -112,7 +130,15 @@ function sectionOf(i: number) {
             @mouseenter="state.hover = i"
             @mouseleave="state.hover = null"
           >
-            <td class="num">
+            <td v-if="spawnFrames" class="num sm-frame">
+              <template v-if="spawnFrames.groups[i].length"
+                >F{{ spawnFrames.groups[i][0] }}</template
+              >
+              <span v-else class="sm-sub" data-tip="本次预览未派发该组敌人"
+                >—</span
+              >
+            </td>
+            <td v-else class="num">
               {{ g.branch ? `+${seconds(g.time)}` : seconds(g.time) }}
             </td>
             <td>
@@ -153,7 +179,19 @@ function sectionOf(i: number) {
             </td>
             <td class="num">
               ×{{ g.count }}
-              <span v-if="g.count > 1" class="sm-sub sm-interval">
+              <button
+                v-if="spawnFrames && spawnFrames.groups[i].length > 1"
+                type="button"
+                class="sm-frames-btn"
+                :aria-expanded="expanded === i"
+                @click.stop="expanded = expanded === i ? null : i"
+              >
+                {{ expanded === i ? "收起帧号" : "逐只帧号" }}
+              </button>
+              <span
+                v-else-if="!spawnFrames && g.count > 1"
+                class="sm-sub sm-interval"
+              >
                 每 {{ seconds(g.interval) }}
               </span>
             </td>
@@ -181,6 +219,11 @@ function sectionOf(i: number) {
                   无
                 </span>
               </button>
+            </td>
+          </tr>
+          <tr v-if="spawnFrames && expanded === i" class="sm-frame-list">
+            <td colspan="4">
+              {{ spawnFrames.groups[i].map((f) => `F${f}`).join(" · ") }}
             </td>
           </tr>
         </template>
@@ -264,6 +307,30 @@ a.sm-enemy__name {
   &:hover {
     color: var(--ak-link-hover);
   }
+}
+
+.sm-frame {
+  white-space: nowrap;
+}
+
+.sm-frames-btn {
+  all: unset;
+  display: block;
+  margin-left: auto;
+  color: var(--ak-link);
+  cursor: pointer;
+  font-size: var(--ak-fs-xs);
+  white-space: nowrap;
+
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+  }
+}
+
+.sm-frame-list td {
+  background: var(--ak-bg-surface-2);
+  font-size: var(--ak-fs-sm);
+  white-space: normal;
 }
 
 .sm-interval {

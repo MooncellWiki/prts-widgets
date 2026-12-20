@@ -33,7 +33,7 @@ function jump() {
       </AkButton>
       <span class="sm-replay__clock">
         {{ replay.scope.value !== "main" ? "触发后" : "时间" }}
-        <b>{{ seconds(frame) }}</b> / {{ seconds(maxFrame) }} 秒
+        <b>{{ seconds(frame) }}</b> / {{ seconds(maxFrame) }} 秒 · F{{ frame }}
       </span>
       <input
         class="sm-replay__slider"

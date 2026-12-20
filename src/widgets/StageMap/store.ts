@@ -26,6 +26,7 @@ import {
   type EnemyPrefabMap,
 } from "./enemies";
 import { Board, type Difficulty, type LevelData } from "./level";
+import { inArea, isCameraMove, mapPhases, phaseStarts } from "./mapPhases";
 import { motionLines } from "./motionLines";
 import {
   buildMotionTrack,
@@ -88,6 +89,13 @@ export function createStageMap(
   const difficulty = ref<Difficulty>(
     preferred && difficulties.includes(preferred) ? preferred : difficulties[0],
   );
+
+  const phases = computed(() => mapPhases(level, board, difficulty.value));
+  // -1 为全图。没有出兵行的阶段也允许手动取景，正常情况由表中选项或回放进度决定。
+  const manualPhase = ref<number | null>(null);
+  function followPhase() {
+    if (manualPhase.value !== -1) manualPhase.value = null;
+  }
 
   const enemyDbData = shallowRef<EnemyDatabase | null>(null);
   const enemyPrefabs = shallowRef<EnemyPrefabMap | null>(null);
@@ -199,11 +207,38 @@ export function createStageMap(
       pins.has(id) ? draws.value.get(id) : undefined,
     );
   }
-  /** 出兵表与逐组翻看的顺序：波次里的按时间排，分支里的接在后面 */
-  const groups = computed(() => [
-    ...timeline.value.groups,
-    ...timeline.value.branchGroups,
-  ]);
+  // 静态表沿用最短用时。模拟时同一秒的多个动作可能以不同顺序派发，按各自时钟的首只帧号排列。
+  const spawnTable = computed(() => {
+    const list = [...timeline.value.groups, ...timeline.value.branchGroups];
+    if (!replay.enabled.value) return { groups: list, frames: null };
+    const { waveFrames, enemyFrames, lastSpawn } = simulation.value;
+    // 每波、每段分支独立排序。可点选的互斥分支候选固定在原位，否则逐组翻看会反复切换同一组。
+    const sectionOf = (g: SpawnGroup) =>
+      g.branch && g.chance != null && g.chance < 1 ? g : (g.branch ?? g.wave);
+    let section = 0;
+    const rows = list.map((group, i) => {
+      if (i && sectionOf(group) !== sectionOf(list[i - 1])) section++;
+      const origin = spawnOriginOf(group);
+      const frames = origin && enemyFrames.get(origin.fragment)?.[origin.index];
+      return { group, section, frames: frames ?? [] };
+    });
+    rows.sort(
+      (a, b) =>
+        a.section - b.section ||
+        (a.frames[0] ?? Number.MAX_SAFE_INTEGER) -
+          (b.frames[0] ?? Number.MAX_SAFE_INTEGER),
+    );
+    return {
+      groups: rows.map((r) => r.group),
+      frames: {
+        waves: waveFrames,
+        last: lastSpawn,
+        groups: rows.map((r) => r.frames),
+      },
+    };
+  });
+  const groups = computed(() => spawnTable.value.groups);
+  const spawnFrames = computed(() => spawnTable.value.frames);
   /** 用户显式选中的出兵动作：预制体晚到导致出兵表重排时，按原始动作重新定位行号 */
   const selectedOrigin = shallowRef<SpawnOrigin | null>(null);
   /** 分支各随机组最近一次点选：跨组切换时不互相覆盖。 */
@@ -269,11 +304,13 @@ export function createStageMap(
   function select(index: number) {
     const n = groups.value.length;
     if (n === 0) return;
+    followPhase();
     state.selected = index;
     if (replay.enabled.value && current.value) {
       const target = scopeKey(current.value.branch);
       if (replay.scopes.value.some((s) => s.key === target)) {
         replay.scope.value = target;
+        if (target === "main") seekGroupPhase(current.value);
         state.focusedRoute = routeKey(current.value);
       } else {
         replay.scope.value = replay.scopes.value[0]?.key ?? "main";
@@ -291,6 +328,7 @@ export function createStageMap(
     difficulty,
     () => {
       selectedOrigin.value = null;
+      manualPhase.value = null;
       branchPicks.value = [];
       state.hover = null;
     },
@@ -406,12 +444,27 @@ export function createStageMap(
       tracks.set(e, track);
       return track;
     }
+    const waveFrames: number[] = [],
+      cameraFrames: number[] = [];
+    // 静态表和回放分别预处理动作。用原始片段及动作下标关联，区分同名、同路或同一随机包内的出兵。
+    const enemyFrames = new Map<SpawnOrigin["fragment"], number[][]>();
+    let lastSpawn: number | undefined;
     const data = buildTimeline(level, difficulty.value, {
+      onWaveStart: (frame) => waveFrames.push(frame),
+      onOpera: (key, frame) => {
+        if (isCameraMove(key)) cameraFrames.push(frame);
+      },
       ...timingOptions,
       branchSelections: branchPicks.value,
       // 调度始终先扣 prefab 时长，实际 BORN 再检查出生格。
       bornDelay: (key) => enemyOf(key).prefab.delayToBorn,
-      onSpawn: trackOf,
+      onSpawn(event, { fragment, index }) {
+        let rows = enemyFrames.get(fragment);
+        if (!rows) enemyFrames.set(fragment, (rows = []));
+        (rows[index] ??= []).push(event.frame);
+        if (!event.branch) lastSpawn = event.frame;
+        trackOf(event);
+      },
       onDevice: (event) => rawDevices.push(event),
       // 先检查已退场实例，再进行当帧的位移更新。
       enemyLifetime: (e) => {
@@ -446,7 +499,15 @@ export function createStageMap(
       visible.set(e.index, e.active);
       devices.push(e);
     }
-    return { actors: list, devices };
+    const starts = phaseStarts(phases.value, waveFrames, cameraFrames);
+    return {
+      actors: list,
+      devices,
+      starts,
+      waveFrames,
+      enemyFrames,
+      lastSpawn,
+    };
   });
   const replay: ReturnType<typeof createReplay> = createReplay(
     () => simulation.value.actors,
@@ -469,7 +530,11 @@ export function createStageMap(
         return [...seen].map(([key, label]) => ({ key, label }));
       },
       lastDeviceFrame: (scope) => {
-        let last = 0;
+        // 「授法」主波次以切镜结束，后续出兵由独立分支触发。
+        let last =
+          scope === "main"
+            ? Math.max(0, ...simulation.value.starts.filter(Number.isFinite))
+            : 0;
         for (const e of simulation.value.devices)
           if (scopeKey(e.branch) === scope) last = Math.max(last, e.frame);
         return last;
@@ -497,6 +562,100 @@ export function createStageMap(
   );
   watch(replay.enabled, (on) => {
     if (!on) state.focusedRoute = null;
+    else if (
+      current.value &&
+      replay.scope.value === "main" &&
+      manualPhase.value === null
+    )
+      seekGroupPhase(current.value);
+  });
+
+  // 主波次按实际调度帧切镜（含等待放行）。分支独立计时，不借用主线时钟。
+  const replayPhase = computed(() => {
+    const plan = phases.value;
+    if (!plan.areas.length || !replay.enabled.value) return 0;
+    const scope = replay.scope.value;
+    if (scope !== "main") {
+      const actor = simulation.value.actors.find(
+        (a) => scopeKey(a.event.branch) === scope,
+      );
+      const route = actor && routeData(actor.event);
+      if (route) return Math.max(0, plan.at(route.startPosition));
+      const device = simulation.value.devices.find(
+        (e) => scopeKey(e.branch) === scope,
+      );
+      const pos = device && timeline.value.predefines[device.index]?.position;
+      return pos ? Math.max(0, plan.at(pos)) : 0;
+    }
+    const { starts } = simulation.value;
+    for (let i = starts.length - 1; i > 0; i--)
+      if (starts[i] <= replay.frame.value) return i;
+    return 0;
+  });
+  const phaseIndex = computed(() => {
+    if (manualPhase.value !== null) return manualPhase.value;
+    if (replay.enabled.value) return replayPhase.value;
+    const group = groups.value[state.hover ?? state.selected];
+    return group ? phases.value.groupPhase(group) : 0;
+  });
+  const area = computed(() => phases.value.areas[phaseIndex.value]);
+  function seekGroupPhase(group: SpawnGroup) {
+    const plan = phases.value;
+    if (!plan.areas.length || group.branch) return;
+    const index = plan.groupPhase(group);
+    if (index !== replayPhase.value)
+      replay.seek(simulation.value.starts[index]);
+  }
+  function selectPhase(index: number) {
+    if (index === -1) {
+      manualPhase.value = -1;
+      return;
+    }
+    const plan = phases.value;
+    if (!plan.areas[index]) return;
+    manualPhase.value = null;
+    state.hover = null;
+    // 从全图回到当前阶段只是改变取景，不重置播放进度或已选路线。
+    if (phaseIndex.value === index) return;
+    const row = groups.value.findIndex((g) => plan.groupPhase(g) === index);
+    if (row < 0) {
+      if (
+        replay.enabled.value &&
+        Number.isFinite(simulation.value.starts[index])
+      ) {
+        replay.selectScope("main");
+        replay.seek(simulation.value.starts[index]);
+      } else manualPhase.value = index;
+      return;
+    }
+    select(row);
+    if (replay.enabled.value) {
+      state.focusedRoute = null;
+      replay.seek(
+        groups.value[row].branch ? 0 : simulation.value.starts[index],
+      );
+    }
+  }
+  watch([replayPhase, replay.scope], followPhase);
+  // 进度条跨过换景帧时同步定位出兵表，不调用 select，避免反向跳帧或触发分支。
+  watch([replayPhase, replay.scope, current], ([index, scope, selected]) => {
+    const plan = phases.value;
+    if (!replay.enabled.value || !plan.areas.length) return;
+    const same = (g: SpawnGroup) =>
+      scopeKey(g.branch) === scope && plan.groupPhase(g) === index;
+    if (selected && same(selected)) return;
+    state.focusedRoute = null;
+    const first = groups.value.find(same);
+    if (first) selectedOrigin.value = spawnOriginOf(first) ?? null;
+  });
+  const branchStart = computed(() => {
+    const index = phaseIndex.value;
+    if (!replay.enabled.value || replay.scope.value !== "main" || !area.value)
+      return -1;
+    const first = groups.value.findIndex(
+      (g) => phases.value.groupPhase(g) === index,
+    );
+    return groups.value[first]?.branch ? first : -1;
   });
   watch(
     groups,
@@ -642,7 +801,7 @@ export function createStageMap(
       const visible = active
         ? (active.get(index) ?? !p.hidden)
         : !p.hidden || activations.has(index);
-      if (!visible) continue;
+      if (!visible || (area.value && !inArea(area.value, p.position))) continue;
       const id = p.inst.characterKey;
       out.push({
         id: String(index),
@@ -679,6 +838,11 @@ export function createStageMap(
 
   return {
     board,
+    phases,
+    phaseIndex,
+    area,
+    selectPhase,
+    branchStart,
     mapSeed,
     difficulties,
     state,
@@ -698,6 +862,7 @@ export function createStageMap(
     pathOf,
     routeData,
     boardRoutes,
+    spawnFrames,
     replay,
     tokens,
     tileInfoMap,

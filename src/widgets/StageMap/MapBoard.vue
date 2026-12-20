@@ -13,6 +13,7 @@ import {
 } from "./camera";
 import { deviceLabels, type DeviceKind } from "./devices";
 import { gridLabel, type Board, type GridPos, type Vec2 } from "./level";
+import { inView, wholeMap, type MapArea } from "./mapPhases";
 import {
   markOf,
   terrainOf,
@@ -49,6 +50,7 @@ export interface BoardToken {
 
 const props = defineProps<{
   board: Board;
+  area?: MapArea;
   routes: BoardRoute[];
   tokens: BoardToken[];
   tileInfoMap?: TileInfoMap | null;
@@ -65,10 +67,13 @@ const CUBE = 0.9;
 const WALK_LIFT = 0.15;
 const FLY_HEIGHT = 0.8;
 
+const area = computed(() => props.area ?? wholeMap(props.board));
 const camera = computed(() =>
-  createCamera(props.mode, props.board.width, props.board.height),
+  createCamera(props.mode, area.value.width, area.value.height),
 );
-const P = (x: number, y: number, z = 0) => camera.value.project(x, y, z);
+// 地块、轨迹、装置、停驻点共用原图坐标，只在投影时减去视口原点。
+const P = (x: number, y: number, z = 0) =>
+  camera.value.project(x - area.value.left, y - area.value.bottom, z);
 const persp = computed(() => props.mode === "persp");
 
 function heightAt(row: number, col: number) {
@@ -105,10 +110,11 @@ interface Cell {
 
 const cells = computed(() => {
   const { board } = props;
-  const camX = board.width / 2;
+  const { left, bottom, width, height } = area.value;
+  const camX = left + width / 2;
   const out: Cell[] = [];
-  for (let row = 0; row < board.height; row++)
-    for (let col = 0; col < board.width; col++) {
+  for (let row = bottom; row < bottom + height; row++)
+    for (let col = left; col < left + width; col++) {
       const tile = board.tile(row, col);
       if (!tile) continue;
       const terrain = terrainOf(tile);
@@ -226,27 +232,29 @@ const cells = computed(() => {
 });
 
 const rows = computed(() =>
-  Array.from({ length: props.board.height }, (_, row) => ({
-    label: String(row),
-    at: P(-0.62, row + 0.5),
+  Array.from({ length: area.value.height }, (_, row) => ({
+    label: String(row + area.value.bottom),
+    at: P(area.value.left - 0.62, area.value.bottom + row + 0.5),
   })),
 );
 const cols = computed(() =>
-  Array.from({ length: props.board.width }, (_, col) => ({
-    label: String(col),
-    at: P(col + 0.5, -0.42),
+  Array.from({ length: area.value.width }, (_, col) => ({
+    label: String(col + area.value.left),
+    at: P(area.value.left + col + 0.5, area.value.bottom - 0.42),
   })),
 );
 
 const viewBox = computed(() => {
-  const { width, height } = props.board;
+  const { left, bottom, width, height } = area.value;
+  const right = left + width,
+    top = bottom + height;
   const pts = [
-    P(-0.8, -0.8),
-    P(width, -0.8),
-    P(-0.8, height),
-    P(width, height),
-    P(-0.8, height, CUBE),
-    P(width, height, CUBE),
+    P(left - 0.8, bottom - 0.8),
+    P(right, bottom - 0.8),
+    P(left - 0.8, top),
+    P(right, top),
+    P(left - 0.8, top, CUBE),
+    P(right, top, CUBE),
   ];
   const b = bounds(pts, 6);
   return `${b.x.toFixed(1)} ${b.y.toFixed(1)} ${b.width.toFixed(1)} ${b.height.toFixed(1)}`;
@@ -266,6 +274,20 @@ function routePoint(p: Vec2, fly: boolean, shadow = false) {
         : ground + WALK_LIFT;
   return P(p.x + 0.5, p.y + 0.5, z);
 }
+// 共享地形上，路线可能从当前镜头边界穿过，裁掉镜头外的折线和光标尾迹。
+const routeClip = computed(() => {
+  const { left, bottom, width, height } = area.value;
+  const right = left + width,
+    top = bottom + height;
+  return polygon([
+    P(left, bottom),
+    P(right, bottom),
+    P(right, bottom, CUBE),
+    P(right, top, CUBE),
+    P(left, top, CUBE),
+    P(left, bottom, CUBE),
+  ]);
+});
 const points = (pts: Vec2[], fly: boolean, shadow = false) =>
   polygon(pts.map((p) => routePoint(p, fly, shadow)));
 
@@ -295,15 +317,17 @@ const remainingSeconds = (frames: number) =>
   frames <= 300 ? Math.ceil(frames / 3) / 10 : Math.ceil(frames / 30);
 
 const markerMarks = computed(() => {
-  const raw = (props.markers ?? []).map((m) => ({
-    marker: m,
-    scale: 1,
-    at: routePoint(m.pos, m.fly),
-    tail:
-      m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
-    waitLabel: "",
-    waitTip: "",
-  }));
+  const raw = (props.markers ?? [])
+    .filter((m) => !props.area || inView(props.area, m.pos))
+    .map((m) => ({
+      marker: m,
+      scale: 1,
+      at: routePoint(m.pos, m.fly),
+      tail:
+        m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
+      waitLabel: "",
+      waitTip: "",
+    }));
   const marks: typeof raw = [];
   // 同坐标同时停驻的多只敌人聚合为一个倒计时环，优先展示高亮 / 最先结束停驻的实例。
   const waitGroups: { at: ScreenPoint; entries: typeof raw }[] = [];
@@ -355,16 +379,29 @@ const markerMarks = computed(() => {
 });
 
 /** 先画暗的，再画选中的，选中的压在上面 */
+const visibleRoutes = computed(() => {
+  const view = props.area;
+  if (!view) return props.routes;
+  return props.routes.filter(
+    ({ path }) =>
+      inView(view, path.start) ||
+      inView(view, path.end) ||
+      path.legs.some((leg) => leg.points.some((p) => inView(view, p))),
+  );
+});
 const ordered = computed(() =>
-  [...props.routes].sort(
+  [...visibleRoutes.value].sort(
     (a, b) => Number(a.state === "active") - Number(b.state === "active"),
   ),
 );
 
 // 每种明暗只合成一次。把透明度加到单条折线上会让共线路段越来越深。
 const layers = computed(() => [
-  { key: "dim", routes: props.routes.filter((r) => r.state === "dim") },
-  { key: "active", routes: props.routes.filter((r) => r.state === "active") },
+  { key: "dim", routes: visibleRoutes.value.filter((r) => r.state === "dim") },
+  {
+    key: "active",
+    routes: visibleRoutes.value.filter((r) => r.state === "active"),
+  },
 ]);
 
 const tokenMarks = computed(() => {
@@ -413,15 +450,17 @@ const labelSize = (text: string) => Math.min(11, 38 / Math.max(1, text.length));
 const plannedStops = computed(() => {
   const raw = ordered.value.flatMap(({ path, state }) =>
     state === "active"
-      ? path.stops.map(({ at, type, time }) => {
-          const seconds = Math.round(time * 10) / 10;
-          return {
-            at: routePoint(at, path.motion === "FLY"),
-            type,
-            seconds,
-            tip: `${STOP_LABEL[type] ?? type} ${seconds} 秒`,
-          };
-        })
+      ? path.stops
+          .filter((s) => !props.area || inView(props.area, s.at))
+          .map(({ at, type, time }) => {
+            const seconds = Math.round(time * 10) / 10;
+            return {
+              at: routePoint(at, path.motion === "FLY"),
+              type,
+              seconds,
+              tip: `${STOP_LABEL[type] ?? type} ${seconds} 秒`,
+            };
+          })
       : [],
   );
   // 同坐标多次停驻（如连续等待）合并为一个环，环心仍在原坐标，避免文字叠在一起。
@@ -468,9 +507,12 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
     ]"
     :viewBox="viewBox"
     role="img"
-    :aria-label="`地图 ${board.width} × ${board.height}`"
+    :aria-label="`地图 ${area.width} × ${area.height}`"
   >
     <defs>
+      <clipPath v-if="props.area" :id="`${id}-view`">
+        <polygon :points="routeClip" />
+      </clipPath>
       <marker
         v-for="state in ['active', 'dim']"
         :id="`${id}-arrow-${state}`"
@@ -559,6 +601,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
     <g
       v-memo="[layers, cells, markers !== undefined]"
       class="sm-routes"
+      :clip-path="props.area ? `url(#${id}-view)` : undefined"
       aria-hidden="true"
     >
       <g
@@ -682,7 +725,12 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
           <circle v-else :cx="at.x" :cy="at.y" r="4.5" />
         </template>
         <template v-else>
-          <polyline v-if="tail" class="sm-marker__tail" :points="tail" />
+          <polyline
+            v-if="tail"
+            class="sm-marker__tail"
+            :points="tail"
+            :clip-path="props.area ? `url(#${id}-view)` : undefined"
+          />
           <g :transform="`translate(${at.x} ${at.y})`">
             <path d="M0,-5.5 5.5,0 0,5.5 -5.5,0 Z" />
             <circle class="sm-marker__core" r="1.6" />

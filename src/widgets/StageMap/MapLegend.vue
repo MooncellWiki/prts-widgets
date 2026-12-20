@@ -3,6 +3,7 @@ import { computed } from "vue";
 
 import DeviceGlyph from "./DeviceGlyph.vue";
 import { deviceLabels, type DeviceKind } from "./devices";
+import { wholeMap, type MapArea } from "./mapPhases";
 import {
   markOf,
   terrainOf,
@@ -22,6 +23,7 @@ import type { Board } from "./level";
  */
 const props = defineProps<{
   board: Board;
+  area?: MapArea;
   tokens?: BoardToken[];
   tileInfoMap?: TileInfoMap | null;
 }>();
@@ -60,8 +62,9 @@ const items = computed(() => {
   const marks = new Set<TileMark>();
   const specials = new Map<string, { name: string; description: string }>();
   const { board } = props;
-  for (let row = 0; row < board.height; row++)
-    for (let col = 0; col < board.width; col++) {
+  const { left, bottom, width, height } = props.area ?? wholeMap(board);
+  for (let row = bottom; row < bottom + height; row++)
+    for (let col = left; col < left + width; col++) {
       const tile = board.tile(row, col);
       if (!tile) continue;
       terrains.add(terrainOf(tile));
