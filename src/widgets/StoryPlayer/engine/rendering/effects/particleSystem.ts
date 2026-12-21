@@ -126,6 +126,7 @@ function integrate(
   noiseOrigin: Vector3,
   age: number,
   dt: number,
+  scroll: number,
 ) {
   const { baseVelocity, acceleration, particle, lifetime } = state;
   const { position, velocity } = particle;
@@ -137,7 +138,7 @@ function integrate(
     ? curlNoise(
         position,
         noiseOrigin,
-        Math.fround((age + dt) * noise.scrollSpeed.scalar),
+        scroll,
         frequency,
         sample(noise.strength, t) / (noise.damping ? frequency : 1),
       )
@@ -171,8 +172,7 @@ function updateAppearance(system: ParticleSystem, state: State, age: number) {
   }
 }
 
-/** One world-space system instance. The supported EmissionModule starts
- * all particles in a single burst, so they share the system's clock. */
+/** The single burst at t=0 gives every particle the same age. */
 export function createParticleSystem(
   system: ParticleSystem,
   space: EmitterSpace,
@@ -180,25 +180,35 @@ export function createParticleSystem(
   const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
   const noiseOrigin = noiseOffset(Math.floor(Math.random() * 0x100000000));
   const states = Array.from({ length: count }, () => spawn(system, space));
+  let systemTime = 0;
   let age = 0;
   return {
     particles: states.map((state) => state.particle),
     advanceTime(seconds: number) {
       // Update1b (0xAD772F) divides long frames into equal simulation steps.
       const steps = Math.ceil(seconds / maxParticleStep);
-      const dt = steps ? seconds / steps : 0;
-      const end = age + seconds;
-      for (const state of states) {
-        if (!state.particle.alive) continue;
-        if (end >= state.lifetime) {
-          state.particle.alive = false;
-          continue;
+      const step = steps ? seconds / steps : 0;
+      for (let i = 0; i < steps; i++) {
+        // UnityPlayer 2801 (0xAD557B–0xAD55FA) clamps a burst particle's
+        // birth fraction to 1e-6. The system still takes the full step.
+        const dt = systemTime === 0 ? step * 1e-6 : step;
+        systemTime += step;
+        const scroll = system.NoiseModule
+          ? Math.fround(systemTime * system.NoiseModule.scrollSpeed.scalar)
+          : 0;
+        const end = age + dt;
+        for (const state of states) {
+          if (!state.particle.alive) continue;
+          if (end >= state.lifetime) {
+            state.particle.alive = false;
+            continue;
+          }
+          integrate(system, state, noiseOrigin, age, dt, scroll);
         }
-        for (let i = 0; i < steps; i++)
-          integrate(system, state, noiseOrigin, age + i * dt, dt);
-        updateAppearance(system, state, end);
+        age = end;
       }
-      age = end;
+      for (const state of states)
+        if (state.particle.alive) updateAppearance(system, state, age);
     },
   };
 }

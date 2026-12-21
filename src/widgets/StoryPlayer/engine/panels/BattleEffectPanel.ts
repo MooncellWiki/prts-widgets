@@ -22,14 +22,14 @@ export class BattleEffectPanel extends ExecutorComponent {
   protected getExecutors(): PanelExecutors {
     return {
       effect: ({ args }) => {
-        const name = battleEffectName(args, this.variables);
-        if (!name) {
+        if (Object.keys(args).length === 0) {
           this.renderer.resetBattleEffects();
           return "continue";
         }
+        const name = battleEffectName(args, this.variables);
         const url = battleEffectUrl(name);
         if (!url) {
-          this.warnUnsupported(name);
+          this.warnUnsupported(name || "missing name");
           return "continue";
         }
         const param = (key: string) =>
