@@ -20,7 +20,10 @@ interface Binding {
 }
 export interface Clip {
   m_Name: string;
-  m_ClipBindingConstant: { genericBindings: Binding[] };
+  m_ClipBindingConstant: {
+    genericBindings: Binding[];
+    pptrCurveMapping?: unknown[];
+  };
   m_MuscleClip: {
     m_StartTime: number;
     m_StopTime: number;
@@ -40,13 +43,14 @@ export interface Clip {
 export interface AnimatedNode {
   local: Pose;
   active: boolean;
+  materialVisible?: boolean;
   properties: Map<number, number[]>;
   particles?: Map<number, (value: number) => void>;
 }
 export function property(node: AnimatedNode, name: string) {
   return node.properties.get(propertyId(name) & 0xfffffff);
 }
-function bind(node: AnimatedNode, b: Binding) {
+function bind(node: AnimatedNode, b: Binding, pointers?: unknown[]) {
   const a = b.attribute;
   if (b.typeID === 4) {
     return {
@@ -71,7 +75,9 @@ function bind(node: AnimatedNode, b: Binding) {
   return {
     size: 1,
     write: (v: number) => {
-      if (b.typeID === 198) node.particles?.get(a)?.(v);
+      if (b.isPPtrCurve && b.typeID === 199)
+        node.materialVisible = !!pointers?.[Math.round(v)];
+      else if (b.typeID === 198) node.particles?.get(a)?.(v);
       else if (b.typeID === 1) node.active = v > 0.5;
       else values[index] = v;
     },
@@ -101,7 +107,12 @@ export function bindClip(clip: Clip, targets: Map<number, AnimatedNode>) {
     const target = targets.get(b.path);
     const offset = index;
     index += b.typeID === 4 ? (b.attribute === 2 ? 4 : 3) : 1;
-    return target ? { ...bind(target, b), offset } : null;
+    return target
+      ? {
+          ...bind(target, b, clip.m_ClipBindingConstant.pptrCurveMapping),
+          offset,
+        }
+      : null;
   });
   const values = new Float64Array(stream.curveCount + constants.data.length);
   values.set(constants.data, stream.curveCount);
