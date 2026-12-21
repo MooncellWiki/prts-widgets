@@ -6,10 +6,10 @@ import { AkDivider, AkPopover, AkScope } from "@mooncellwiki/prts-design-vue";
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
 import { getImagePath } from "@/utils/utils";
 
-import type { CharMemory, Memory } from "./types";
+import type { CharMemory } from "./types";
 
-const getSrcMedal = (mmr: Memory) =>
-  `${TORAPPU_ENDPOINT}/assets/medal_icon/${mmr.medal.id}.png`;
+const getSrcMedal = (id: string) =>
+  `${TORAPPU_ENDPOINT}/assets/medal_icon/${id}.png`;
 
 const getSrcElite = (elite: string) =>
   getImagePath(`图标_升级_精英化${elite || "0"}.png`);
@@ -78,6 +78,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
             <div class="ml-memory__name-row">
               <span>{{ mmr.name }}</span>
               <AkPopover
+                v-if="mmr.medal"
                 class="ml-medal-popover"
                 trigger="hover"
                 placement="top-end"
@@ -85,13 +86,13 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
                 <template #trigger>
                   <div class="ml-memory__medal-trigger">
                     <span class="mdi mdi-medal ml-memory__medal-icon"></span>
-                    <img :src="getSrcMedal(mmr)" width="20" />
+                    <img :src="getSrcMedal(mmr.medal.id)" width="20" />
                   </div>
                 </template>
                 <div class="ml-medal">
-                  <img :src="getSrcMedal(mmr)" width="80" />
+                  <img :src="getSrcMedal(mmr.medal.id)" width="80" />
                   <span class="ml-medal__name">
-                    {{ mmr.medal.medal }}
+                    {{ mmr.medal.name }}
                   </span>
                   <span class="ml-medal__desc">
                     {{ mmr.medal.desc }}
