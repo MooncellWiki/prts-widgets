@@ -87,24 +87,9 @@ export function instantiateEffect(
           batch.upload();
         });
       } else if (system) {
-        const texture = asset.textures.get(
-          surface.maps._MainTex.m_Texture!.$ref,
-        )!;
-        const advance = attachParticleSystem(
-          input,
-          {
-            system,
-            renderer,
-            texture,
-            tint: surface.colors._TintColor,
-            transform: {
-              m_LocalScale: n.local.scale,
-              m_LocalRotation: n.local.rotation,
-            },
-          },
-          root,
+        draws.push(
+          attachParticleSystem(node, asset, root, system, renderer, surface),
         );
-        draws.push((_, dt) => advance(dt));
       }
     }
   });

@@ -38,6 +38,7 @@ export interface Gradient {
 interface Shape {
   type: number;
   angle: number;
+  length: number;
   radius: { value: number };
   radiusThickness: number;
   arc: { value: number; mode: number; spread: number };
@@ -51,6 +52,7 @@ interface Shape {
 }
 
 export interface ParticleSystem {
+  lengthInSec: number;
   looping: boolean;
   prewarm: boolean;
   playOnAwake: boolean;
@@ -61,6 +63,9 @@ export interface ParticleSystem {
   InitialModule: {
     maxNumParticles: number;
     size3D: boolean;
+    startSizeY: Curve;
+    startSizeZ: Curve;
+    startRotation: Curve;
     gravityModifier: Curve;
     startLifetime: Curve;
     startSize: Curve;
@@ -151,11 +156,10 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     system.looping ||
     system.prewarm ||
     !system.playOnAwake ||
-    system.simulationSpeed !== 1 ||
-    !constant(system.startDelay, 0)
+    system.simulationSpeed !== 1
   )
     return "ParticleSystem timing";
-  if (system.moveWithTransform !== 1 || system.scalingMode !== 1)
+  if (system.moveWithTransform > 1 || system.scalingMode !== 1)
     return "ParticleSystem simulation space or scaling";
   const {
     InitialModule: initial,
@@ -169,7 +173,6 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   } = system;
   if (
     !initial ||
-    initial.size3D ||
     !constant(initial.gravityModifier, 0) ||
     ![initial.startLifetime, initial.startSize, initial.startSpeed].every(
       startValue,
@@ -192,21 +195,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     burst.countCurve.scalar > initial.maxNumParticles
   )
     return "EmissionModule (expected one burst at t=0)";
-  if (
-    shape?.type !== 4 ||
-    shape.radiusThickness !== 1 ||
-    shape.arc.value !== 360 ||
-    shape.arc.mode !== 0 ||
-    shape.arc.spread !== 0 ||
-    shape.m_Texture ||
-    !uniform(shape.m_Position, 0) ||
-    !uniform(shape.m_Rotation, 0) ||
-    !uniform(shape.m_Scale, 1) ||
-    shape.randomDirectionAmount ||
-    shape.sphericalDirectionAmount ||
-    shape.randomPositionAmount
-  )
-    return "ShapeModule (expected a full cone base)";
+  if (shape && ![4, 8].includes(shape.type)) return "ShapeModule";
   if (
     force &&
     (force.inWorldSpace ||
@@ -223,7 +212,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
       noise.separateAxes ||
       noise.remapEnabled ||
       !overLifetime(noise.strength) ||
-      noise.scrollSpeed.minMaxState !== 0 ||
+      !overLifetime(noise.scrollSpeed) ||
       !constant(noise.positionAmount, 1) ||
       !constant(noise.rotationAmount, 0) ||
       !constant(noise.sizeAmount, 0))
@@ -236,10 +225,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
       !overLifetime(limit.magnitude))
   )
     return "ClampVelocityModule";
-  if (
-    size &&
-    (!size.separateAxes || !overLifetime(size.curve) || !overLifetime(size.y))
-  )
+  if (size && (!overLifetime(size.curve) || !overLifetime(size.y)))
     return "SizeModule";
   if (
     color &&

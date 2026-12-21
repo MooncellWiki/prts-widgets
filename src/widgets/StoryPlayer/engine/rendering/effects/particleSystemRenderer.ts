@@ -1,48 +1,16 @@
-import { Matrix, Sprite, type Container, type Texture } from "pixi.js";
+import { Matrix, type Container } from "pixi.js";
 
+import { geometryBatch, paint } from "./material";
 import { createParticleSystem, type Particle } from "./particleSystem";
+import { vec, mul, rotate, add } from "./transform";
 
-import type { BattleEffectInput } from "../../types";
-import type { Renderer } from "./effectPrefab";
-import type { ParticleSystem, Color, Vector3 } from "./particleModules";
-import type { Quaternion } from "./transform";
-interface LoadedEmitter {
-  system: ParticleSystem;
-  renderer: Renderer;
-  texture: Texture;
-  tint: Color;
-  transform: { m_LocalRotation: Quaternion; m_LocalScale: Vector3 };
-}
-
-const radians = Math.PI / 180;
-// PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
-// half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
+import type { EffectAsset } from "./effectAsset";
+import type { EffectNode } from "./effectInstance";
+import type { Renderer, Surface } from "./effectPrefab";
+import type { ParticleSystem, Vector3 } from "./particleModules";
 const pixelsPerUnit = 100;
 const cameraZ = -10;
 const planeDistance = 100;
-
-// The bound transform has identity ancestors. Apply the emitter
-// quaternion first, then the command's Unity Euler angles in Z-X-Y order.
-function rotate(input: BattleEffectInput, emitter: LoadedEmitter, v: Vector3) {
-  const q = emitter.transform.m_LocalRotation;
-  const tx = 2 * (q.y * v.z - q.z * v.y);
-  const ty = 2 * (q.z * v.x - q.x * v.z);
-  const tz = 2 * (q.x * v.y - q.y * v.x);
-  const x = v.x + q.w * tx + q.y * tz - q.z * ty;
-  const y = v.y + q.w * ty + q.z * tx - q.x * tz;
-  const z = v.z + q.w * tz + q.x * ty - q.y * tx;
-  const rx = input.rotationX * radians;
-  const ry = input.rotationY * radians;
-  const rz = input.rotationZ * radians;
-  const zx = x * Math.cos(rz) - y * Math.sin(rz);
-  const zy = x * Math.sin(rz) + y * Math.cos(rz);
-  const xz = zy * Math.sin(rx) + z * Math.cos(rx);
-  return {
-    x: zx * Math.cos(ry) + xz * Math.sin(ry),
-    y: zy * Math.cos(rx) - z * Math.sin(rx),
-    z: xz * Math.cos(ry) - zx * Math.sin(ry),
-  };
-}
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
 // Non-freeform stretch with zero velocity scale and
@@ -55,8 +23,8 @@ function stretchMatrix(
   velocity: Vector3,
   sizeX: number,
   sizeY: number,
-  renderer: LoadedEmitter["renderer"],
-  texture: Texture,
+  renderer: Renderer,
+  texture: { width: number; height: number },
 ) {
   const { x, y, z } = position;
   const { x: vx, y: vy, z: vz } = velocity;
@@ -84,64 +52,117 @@ function stretchMatrix(
   return true;
 }
 
-// Torappu/Particles/Additive. Pixi sprites multiply the texture by the
-// particle color and twice the material tint before additive blending.
-function draw(
-  sprite: Sprite,
-  matrix: Matrix,
+// View / Local billboard. Local space is projected at render time so
+// already-emitted particles follow the current Animator transform.
+function billboard(
+  m: Matrix,
+  p: Vector3,
   particle: Particle,
-  emitter: LoadedEmitter,
+  r: Renderer,
+  node: EffectNode,
 ) {
-  const { renderer, tint } = emitter;
-  const { position, velocity, sizeX, sizeY, color } = particle;
-  sprite.visible =
-    particle.alive &&
-    stretchMatrix(
-      matrix,
-      position,
-      velocity,
-      sizeX,
-      sizeY,
-      renderer,
-      sprite.texture,
-    );
-  if (!sprite.visible) return;
-  sprite.setFromMatrix(matrix);
-  sprite.tint = [
-    Math.min(1, color.r * 2 * tint.r),
-    Math.min(1, color.g * 2 * tint.g),
-    Math.min(1, color.b * 2 * tint.b),
-  ];
-  sprite.alpha = Math.min(1, color.a * 2 * tint.a);
+  const c = Math.cos(particle.rotation),
+    s = Math.sin(particle.rotation);
+  const axis = (v: Vector3) =>
+    r.m_RenderAlignment === 2 ? rotate(node.world.rotation, v) : v;
+  const right = mul(axis(vec(c, -s)), particle.sizeX * 100);
+  const up = mul(axis(vec(s, c)), particle.sizeY * 100);
+  const origin = add(
+    mul(p, 100),
+    add(mul(right, r.m_Pivot.x - 0.5), mul(up, r.m_Pivot.y)),
+  );
+  m.set(right.x, -right.y, -up.x, up.y, origin.x, -origin.y);
+  return true;
 }
-
 export function attachParticleSystem(
-  input: BattleEffectInput,
-  emitter: LoadedEmitter,
-  parent: Container,
+  node: EffectNode,
+  asset: EffectAsset,
+  root: Container,
+  system: ParticleSystem,
+  renderer: Renderer,
+  surface: Surface,
 ) {
-  const instance = createParticleSystem(emitter.system, {
-    position: {
-      x: input.x / pixelsPerUnit,
-      y: input.y / pixelsPerUnit,
-      z: cameraZ + planeDistance,
-    },
-    scale: emitter.transform.m_LocalScale.x,
-    rotate: (v) => rotate(input, emitter, v),
-  });
-  const sprites = instance.particles.map(() => {
-    const sprite = new Sprite({
-      texture: emitter.texture,
-      blendMode: "add",
-      eventMode: "none",
-    });
-    sprite.anchor.set(0, 0.5);
-    return parent.addChild(sprite);
-  });
+  const local = system.moveWithTransform === 0;
+  const origin = () =>
+    add(
+      mul(node.world.position, 1 / pixelsPerUnit),
+      vec(0, 0, cameraZ + planeDistance),
+    );
   const matrix = new Matrix();
-  return (seconds: number) => {
+  let instance: ReturnType<typeof createParticleSystem> | undefined;
+  let batch: ReturnType<typeof geometryBatch> | undefined;
+  let capacity = 0;
+  return (time: number, seconds: number) => {
+    if (!node.visible) {
+      if (batch) batch.mesh.visible = false;
+      instance = undefined;
+      return;
+    }
+    instance ??= createParticleSystem(system, {
+      position: local ? vec() : origin(),
+      scale: node.local.scale.x,
+      rotate: (v) => (local ? v : rotate(node.world.rotation, v)),
+    });
     instance.advanceTime(seconds);
-    for (let i = 0; i < sprites.length; i++)
-      draw(sprites[i], matrix, instance.particles[i], emitter);
+    const live = instance.active
+      ? instance.particles.filter((p) => p.alive)
+      : [];
+    if (!live.length) {
+      if (batch) batch.mesh.visible = false;
+      return;
+    }
+    if (!batch || capacity < live.length) {
+      batch?.mesh.destroy();
+      capacity = 2 ** Math.ceil(Math.log2(live.length));
+      const indices = new Uint32Array(capacity * 6);
+      for (let i = 0; i < capacity; i++) {
+        const j = i * 4;
+        indices.set([j, j + 1, j + 2, j, j + 2, j + 3], i * 6);
+      }
+      batch = geometryBatch(
+        root,
+        asset,
+        surface,
+        renderer.m_SortingOrder,
+        capacity * 4,
+        indices,
+      );
+    }
+    batch.mesh.visible = true;
+    const style = paint(node, surface, time);
+    let j = 0;
+    for (const p of live) {
+      const position = local
+        ? add(origin(), rotate(node.world.rotation, p.position))
+        : p.position;
+      const velocity = local
+        ? rotate(node.world.rotation, p.velocity)
+        : p.velocity;
+      if (renderer.m_RenderMode === 1) {
+        if (
+          !stretchMatrix(
+            matrix,
+            position,
+            velocity,
+            p.sizeX,
+            p.sizeY,
+            renderer,
+            { width: 1, height: 1 },
+          )
+        )
+          continue;
+      } else billboard(matrix, position, p, renderer, node);
+      for (let i = 0; i < 4; i++) {
+        const u = i === 1 || i === 2 ? 1 : 0,
+          v = i < 2 ? 1 : 0;
+        const pos = vec(
+          matrix.tx + matrix.a * u + matrix.c * (0.5 - v),
+          -(matrix.ty + matrix.b * u + matrix.d * (0.5 - v)),
+        );
+        batch.vertex(j++, pos, u, v, p.color, style);
+      }
+    }
+    batch.mesh.geometry.positions.fill(0, j * 2);
+    batch.upload();
   };
 }

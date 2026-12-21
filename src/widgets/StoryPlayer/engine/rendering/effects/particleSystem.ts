@@ -7,6 +7,7 @@ import {
   type Vector3,
 } from "./particleModules";
 import { curlNoise, noiseOffset } from "./particleNoise";
+import { vec, add, scale, mul, rotate, euler } from "./transform";
 
 // PC 2801 globalgamemanagers, TimeManager.Maximum_Particle_Timestep.
 const maxParticleStep = Math.fround(0.0333333);
@@ -22,6 +23,7 @@ export interface Particle {
   velocity: Vector3;
   sizeX: number;
   sizeY: number;
+  rotation: number;
   color: Color;
   alive: boolean;
 }
@@ -35,7 +37,9 @@ function startCone(
   radiusSample: number,
 ) {
   const azimuth = arcSample * Math.PI * 2;
-  const r = Math.sqrt(mix(1, 0.01, radiusSample));
+  const r = Math.sqrt(
+    mix(1, Math.max(0.01, 1 - shape.radiusThickness), radiusSample),
+  );
   const x = r * Math.cos(azimuth);
   const y = r * Math.sin(azimuth);
   const angle = (shape.angle * Math.PI) / 180;
@@ -62,9 +66,29 @@ function spawn(system: ParticleSystem, space: EmitterSpace) {
   const lifetime = sample(initial.startLifetime);
   const size = space.scale * sample(initial.startSize);
   const speed = sample(initial.startSpeed);
-  const cone = startCone(system.ShapeModule, Math.random(), Math.random());
-  const offset = space.rotate(cone.position);
-  const direction = space.rotate(cone.direction);
+  const shape = system.ShapeModule;
+  let offset = vec(),
+    direction = vec(0, 0, 1);
+  if (shape) {
+    const cone = startCone(shape, Math.random(), Math.random());
+    // PC ShapeModule::Start 0xF0FC13 selects ConeVolume for type 8.
+    const depth = shape.type === 8 ? shape.length * Math.random() : 0;
+    const q = euler(shape.m_Rotation);
+    offset = add(
+      shape.m_Position,
+      rotate(
+        q,
+        scale(add(cone.position, mul(cone.direction, depth)), shape.m_Scale),
+      ),
+    );
+    direction = rotate(q, cone.direction);
+  }
+  offset = space.rotate(offset);
+  direction = space.rotate(direction);
+  const sizeY = initial.size3D
+    ? space.scale * sample(initial.startSizeY)
+    : size;
+
   const force = system.ForceModule;
   const acceleration = space.rotate({
     x: 0,
@@ -85,6 +109,7 @@ function spawn(system: ParticleSystem, space: EmitterSpace) {
   return {
     lifetime,
     size,
+    sizeY,
     acceleration,
     color,
     baseVelocity,
@@ -92,7 +117,8 @@ function spawn(system: ParticleSystem, space: EmitterSpace) {
       position,
       velocity: { ...baseVelocity },
       sizeX: size,
-      sizeY: size,
+      sizeY,
+      rotation: sample(initial.startRotation),
       color: { ...color },
       alive: true,
     },
@@ -126,6 +152,7 @@ function integrate(
   noiseOrigin: Vector3,
   age: number,
   dt: number,
+  scroll: number,
 ) {
   const { baseVelocity, acceleration, particle, lifetime } = state;
   const { position, velocity } = particle;
@@ -137,7 +164,7 @@ function integrate(
     ? curlNoise(
         position,
         noiseOrigin,
-        Math.fround((age + dt) * noise.scrollSpeed.scalar),
+        scroll,
         frequency,
         sample(noise.strength, t) / (noise.damping ? frequency : 1),
       )
@@ -160,7 +187,14 @@ function updateAppearance(system: ParticleSystem, state: State, age: number) {
   const t = age / lifetime;
   if (system.SizeModule) {
     particle.sizeX = size * sample(system.SizeModule.curve, t);
-    particle.sizeY = size * sample(system.SizeModule.y, t);
+    particle.sizeY =
+      state.sizeY *
+      sample(
+        system.SizeModule.separateAxes
+          ? system.SizeModule.y
+          : system.SizeModule.curve,
+        t,
+      );
   }
   const gradient = system.ColorModule?.gradient.maxGradient;
   if (gradient) {
@@ -180,23 +214,40 @@ export function createParticleSystem(
   const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
   const noiseOrigin = noiseOffset(Math.floor(Math.random() * 0x100000000));
   const states = Array.from({ length: count }, () => spawn(system, space));
-  let age = 0;
+  let age = -sample(system.startDelay);
+  let scroll = 0;
   return {
     particles: states.map((state) => state.particle),
+    get active() {
+      return age >= 0;
+    },
     advanceTime(seconds: number) {
       // Update1b (0xAD772F) divides long frames into equal simulation steps.
+      if (age < 0) {
+        age += seconds;
+        if (age < 0) return;
+        seconds = age;
+        age = 0;
+      }
       const steps = Math.ceil(seconds / maxParticleStep);
       const dt = steps ? seconds / steps : 0;
       const end = age + seconds;
+      for (let i = 0; i < steps; i++) {
+        const t = age + i * dt;
+        const noise = system.NoiseModule;
+        if (noise)
+          scroll = Math.fround(
+            scroll +
+              dt *
+                sample(noise.scrollSpeed, Math.min(1, t / system.lengthInSec)),
+          );
+        for (const state of states)
+          if (end < state.lifetime)
+            integrate(system, state, noiseOrigin, t, dt, scroll);
+      }
       for (const state of states) {
-        if (!state.particle.alive) continue;
-        if (end >= state.lifetime) {
-          state.particle.alive = false;
-          continue;
-        }
-        for (let i = 0; i < steps; i++)
-          integrate(system, state, noiseOrigin, age + i * dt, dt);
-        updateAppearance(system, state, end);
+        state.particle.alive = end < state.lifetime;
+        if (state.particle.alive) updateAppearance(system, state, end);
       }
       age = end;
     },
