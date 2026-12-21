@@ -45,7 +45,7 @@ async function load(url: string): Promise<LoadedEffect> {
     );
     for (const node of prefab.nodes)
       for (const draw of node.draws)
-        for (const mesh of [draw.mesh, ...(draw.variants ?? [])]) {
+        for (const mesh of [node.shape, draw.mesh, ...(draw.variants ?? [])]) {
           if (!mesh || meshes.has(mesh)) continue;
           const attr = (name: string, width: number) => {
             const a = mesh.attributes[name];

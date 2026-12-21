@@ -2,6 +2,7 @@ import { Matrix, type Container } from "pixi.js";
 
 import { geometryBatch, paint } from "./material";
 import { createParticleSystem, type Particle } from "./particleSystem";
+import { trails } from "./trails";
 import { euler, vec, mul, rotate, add } from "./transform";
 
 import type { EffectAsset, MeshData } from "./effectAsset";
@@ -64,8 +65,12 @@ function billboard(
   r: Renderer,
   node: EffectNode,
 ) {
-  const c = Math.cos(particle.rotation),
-    s = Math.sin(particle.rotation);
+  const angle =
+    r.m_RenderAlignment === 4
+      ? particle.rotation - Math.atan2(particle.velocity.y, particle.velocity.x)
+      : particle.rotation;
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
   const tilt = euler(
     vec(
       (particle.rotationX * 180) / Math.PI,
@@ -95,8 +100,24 @@ export function attachParticleSystem(
   renderer: Renderer,
   surface: Surface,
   meshes: MeshData[],
+  births: Map<number, ReturnType<typeof vec>[]>,
+  systemId?: number,
+  shapeMesh?: MeshData,
+  trailSurface?: Surface,
 ) {
-  const local = system.moveWithTransform === 0;
+  const queue = births.get(systemId ?? -1);
+  const local = system.moveWithTransform === 0 && !queue;
+  const drawTrails = system.TrailModule
+    ? trails(
+        root,
+        asset,
+        node,
+        trailSurface ?? surface,
+        renderer,
+        system.TrailModule,
+      )
+    : undefined;
+  let children: ReturnType<typeof createParticleSystem>[] = [];
   const origin = () =>
     add(
       mul(node.world.position, 1 / pixelsPerUnit),
@@ -111,26 +132,61 @@ export function attachParticleSystem(
     if (!node.visible) {
       for (const group of groups) group([], time);
       instance = undefined;
+      children = [];
+      if (queue) queue.length = 0;
+      drawTrails?.(time);
       return;
     }
-    instance ??= createParticleSystem(system, {
-      get position() {
-        return local ? vec() : origin();
-      },
-      get stopped() {
-        return node.stopEmitting;
-      },
-      get scale() {
-        return system.scalingMode === 0
-          ? node.world.scale.x / 100
-          : node.local.scale.x;
-      },
-      rotate: (v) => (local ? v : rotate(node.world.rotation, v)),
-    });
-    instance.advanceTime(seconds);
-    const live = instance.active
-      ? instance.particles.filter((p) => p.alive)
-      : [];
+    const project = (p: Particle) =>
+      local
+        ? add(origin(), rotate(node.world.rotation, p.position))
+        : p.position;
+    const create = (position?: Vector3) =>
+      createParticleSystem(system, {
+        shapeMesh,
+        worldPosition: origin,
+        birth(p) {
+          for (const sub of system.SubModule?.subEmitters ?? [])
+            if (
+              sub.emitter &&
+              sub.type === 0 &&
+              Math.random() < sub.emitProbability
+            )
+              births.get(sub.emitter.$ref)?.push({ ...project(p) });
+        },
+        get position() {
+          return position ?? (local ? vec() : origin());
+        },
+        get stopped() {
+          return node.stopEmitting;
+        },
+        get scale() {
+          return system.scalingMode === 0
+            ? node.world.scale.x / 100
+            : node.local.scale.x;
+        },
+        rotate: (v) => (local ? v : rotate(node.world.rotation, v)),
+      });
+    let live: Particle[] = [];
+    if (queue) {
+      for (const position of queue.splice(0)) children.push(create(position));
+      for (const child of children) {
+        child.advanceTime(seconds);
+        live.push(...child.particles);
+      }
+      children = children.filter((child) => !child.finished);
+    } else {
+      instance ??= create();
+      instance.advanceTime(seconds);
+      if (instance.active) live = instance.particles;
+    }
+    drawTrails?.(time, live, (p) => mul(project(p), 100));
+    if (
+      renderer.m_RenderMode === 5 ||
+      !renderer.m_Enabled ||
+      node.materialVisible === false
+    )
+      live = [];
     // ParticleSystemSortMode: Distance, OldestInFront, YoungestInFront, Depth.
     if (renderer.m_SortMode === 1)
       live.sort(
@@ -248,11 +304,18 @@ export function attachParticleSystem(
             continue;
         } else billboard(matrix, position, p, renderer, node);
         for (let i = 0; i < 4; i++) {
-          const u = i === 1 || i === 2 ? 1 : 0,
-            v = i < 2 ? 1 : 0;
+          const u =
+              (i === 1 || i === 2) !== p.meshRandom < renderer.m_Flip.x ? 1 : 0,
+            v = i < 2 !== (p.meshRandom * 157) % 1 < renderer.m_Flip.y ? 1 : 0;
           const pos = vec(
-            matrix.tx + matrix.a * u + matrix.c * (0.5 - v),
-            -(matrix.ty + matrix.b * u + matrix.d * (0.5 - v)),
+            matrix.tx +
+              matrix.a * (i === 1 || i === 2 ? 1 : 0) +
+              matrix.c * (i < 2 ? -0.5 : 0.5),
+            -(
+              matrix.ty +
+              matrix.b * (i === 1 || i === 2 ? 1 : 0) +
+              matrix.d * (i < 2 ? -0.5 : 0.5)
+            ),
           );
           const uv = system.UVModule;
           const tu = uv ? (u + (p.frame % uv.tilesX)) / uv.tilesX : u;

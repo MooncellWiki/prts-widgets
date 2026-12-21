@@ -1,3 +1,4 @@
+import { meshShape } from "./meshShape";
 import {
   sampleColor,
   mix,
@@ -7,7 +8,18 @@ import {
   type Vector3,
 } from "./particleModules";
 import { curlNoise, noiseOffset } from "./particleNoise";
-import { vec, add, scale, mul, rotate, euler } from "./transform";
+import {
+  vec,
+  add,
+  scale,
+  mul,
+  rotate,
+  euler,
+  normalize,
+  cross,
+} from "./transform";
+
+import type { MeshData } from "./effectAsset";
 
 // PC 2801 globalgamemanagers, TimeManager.Maximum_Particle_Timestep.
 const maxParticleStep = Math.fround(0.0333333);
@@ -15,6 +27,9 @@ const maxParticleStep = Math.fround(0.0333333);
 export interface EmitterSpace {
   position: Vector3;
   scale: number;
+  shapeMesh?: MeshData;
+  worldPosition?: () => Vector3;
+  birth?: (p: Particle) => void;
   readonly stopped?: boolean;
   rotate: (v: Vector3) => Vector3;
 }
@@ -30,6 +45,8 @@ export interface Particle {
   sizeZ: number;
   meshRandom: number;
   frame: number;
+  noiseSize: number;
+  lifetime: number;
   normalizedAge: number;
   custom: number[];
   color: Color;
@@ -62,7 +79,7 @@ function startCone(
 
 // ShapeModule::Start sphere branch (2801 RVA 0xF0F95B).
 function sphere(shape: ParticleSystem["ShapeModule"]) {
-  const z = 2 * Math.random() - 1,
+  const z = shape.type === 2 ? Math.random() : 2 * Math.random() - 1,
     angle = Math.random() * Math.PI * 2,
     r = Math.sqrt(1 - z * z);
   const direction = vec(Math.cos(angle) * r, Math.sin(angle) * r, z);
@@ -81,18 +98,27 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
     direction = vec(0, 0, 1);
   if (shape) {
     const cone =
-      shape.type === 0
-        ? sphere(shape)
-        : shape.type === 5 || shape.type === 15
-          ? {
-              position: vec(
-                Math.random() - 0.5,
-                Math.random() - 0.5,
-                Math.random() - 0.5,
-              ),
-              direction: vec(0, 0, 1),
-            }
-          : startCone(shape, Math.random(), Math.random());
+      shape.type === 6 && space.shapeMesh
+        ? meshShape(space.shapeMesh, shape.placementMode)
+        : shape.type === 0 || shape.type === 2
+          ? sphere(shape)
+          : shape.type === 5 || shape.type === 15 || shape.type === 16
+            ? {
+                position: vec(
+                  Math.random() - 0.5,
+                  Math.random() - 0.5,
+                  Math.random() - 0.5,
+                ),
+                direction: vec(0, 0, 1),
+              }
+            : startCone(shape, Math.random(), Math.random());
+    if (shape.type === 12)
+      cone.position = vec((Math.random() * 2 - 1) * shape.radius.value);
+    if (shape.type === 16) {
+      const axis = Math.floor(Math.random() * 3);
+      for (const [i, k] of (["x", "y", "z"] as const).entries())
+        if (i !== axis) cone.position[k] = Math.random() < 0.5 ? -0.5 : 0.5;
+    }
     if (shape.type === 15) {
       const axis = (["x", "y", "z"] as const)[Math.floor(Math.random() * 3)];
       cone.position[axis] = Math.random() < 0.5 ? -0.5 : 0.5;
@@ -117,6 +143,18 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
       ),
     );
     direction = rotate(q, cone.direction);
+    const randomUnit = () =>
+      normalize(
+        vec(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5),
+      );
+    if (shape.randomPositionAmount)
+      offset = add(offset, mul(randomUnit(), shape.randomPositionAmount));
+    const blend = (target: Vector3, t: number) =>
+      normalize(add(mul(direction, 1 - t), mul(target, t)));
+    if (shape.randomDirectionAmount)
+      direction = blend(randomUnit(), shape.randomDirectionAmount);
+    if (shape.sphericalDirectionAmount)
+      direction = blend(normalize(offset), shape.sphericalDirectionAmount);
   }
   offset = space.rotate(offset);
   direction = space.rotate(direction);
@@ -162,6 +200,8 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
       meshRandom: Math.random(),
       frame: 0,
       normalizedAge: 0,
+      lifetime,
+      noiseSize: 0,
       custom: new Array<number>(8).fill(0),
       color: { ...color },
       alive: true,
@@ -197,6 +237,8 @@ function integrate(
   age: number,
   dt: number,
   scroll: number,
+  origin: Vector3,
+  emitterVelocity: Vector3,
 ) {
   const { baseVelocity, acceleration, particle, lifetime } = state;
   const { position, velocity } = particle;
@@ -204,7 +246,7 @@ function integrate(
   const noise = system.NoiseModule;
   const limit = system.ClampVelocityModule;
   const frequency = noise ? Math.max(noise.frequency, 1e-6) : 1;
-  const drift = noise
+  let drift = noise
     ? curlNoise(
         position,
         noiseOrigin,
@@ -216,12 +258,53 @@ function integrate(
     : { x: 0, y: 0, z: 0 };
   const v = system.VelocityModule;
   const r = state.random;
+  if (noise) {
+    for (let i = 1; i < noise.octaves; i++) {
+      const octave = curlNoise(
+        position,
+        noiseOrigin,
+        scroll,
+        frequency * noise.octaveScale ** i,
+        noise.octaveMultiplier ** i * sample(noise.strength, t, r),
+      );
+      drift = add(drift, octave);
+    }
+    if (noise.quality < 2) drift.z = 0;
+    if (noise.quality === 0) drift.y = 0;
+    const amplitude = Math.hypot(drift.x, drift.y, drift.z);
+    particle.rotation += sample(noise.rotationAmount, t, r) * amplitude * dt;
+    particle.noiseSize = sample(noise.sizeAmount, t, r) * amplitude;
+    drift = mul(drift, sample(noise.positionAmount, t, r));
+  }
   if (noise?.separateAxes) {
     drift.x *= sample(noise.strength, t, r);
     drift.y *= sample(noise.strengthY, t, r);
     drift.z *= sample(noise.strengthZ, t, r);
   }
+  const inherit = system.InheritVelocityModule;
+  if (inherit?.m_Mode === 1)
+    drift = add(drift, mul(emitterVelocity, sample(inherit.m_Curve, t, r)));
   if (v) {
+    const radial = add(
+      add(position, mul(origin, -1)),
+      vec(
+        -sample(v.orbitalOffsetX, t, r),
+        -sample(v.orbitalOffsetY, t, r),
+        -sample(v.orbitalOffsetZ, t, r),
+      ),
+    );
+    const omega = mul(
+      vec(
+        sample(v.orbitalX, t, r),
+        sample(v.orbitalY, t, r),
+        sample(v.orbitalZ, t, r),
+      ),
+      Math.PI * 2,
+    );
+    drift = add(
+      drift,
+      add(cross(omega, radial), mul(normalize(radial), sample(v.radial, t, r))),
+    );
     drift.x += sample(v.x, t, r);
     drift.y += sample(v.y, t, r);
     drift.z += sample(v.z, t, r);
@@ -251,6 +334,12 @@ function integrate(
   baseVelocity.x = velocity.x - drift.x;
   baseVelocity.y = velocity.y - drift.y;
   baseVelocity.z = velocity.z - drift.z;
+  if (v) {
+    const speed = sample(v.speedModifier, t, r);
+    velocity.x *= speed;
+    velocity.y *= speed;
+    velocity.z *= speed;
+  }
   position.x += velocity.x * dt;
   position.y += velocity.y * dt;
   position.z += velocity.z * dt;
@@ -269,6 +358,14 @@ function updateAppearance(system: ParticleSystem, state: State, age: number) {
           : system.SizeModule.curve,
         t,
       );
+  }
+  if (system.NoiseModule) {
+    if (!system.SizeModule) {
+      particle.sizeX = size;
+      particle.sizeY = state.sizeY;
+    }
+    particle.sizeX += particle.noiseSize;
+    particle.sizeY += particle.noiseSize;
   }
   const gradient = system.ColorModule?.gradient;
   if (gradient) {
@@ -322,16 +419,21 @@ export function createParticleSystem(
   let clock = -sample(system.startDelay),
     carry = 0,
     scroll = 0;
-  function step(dt: number) {
+  let previous = space.worldPosition?.() ?? space.position;
+  function step(dt: number, travel: Vector3) {
+    const emitterVelocity = dt > 0 ? mul(travel, 1 / dt) : vec();
     const from = clock;
     clock += dt;
     if (clock < 0) return;
     dt = clock - Math.max(0, from);
     const elapsed = Math.max(0, from);
     const phase = (elapsed % duration) / duration;
-    if (!space.stopped && (elapsed < duration || system.looping)) {
+    if (emission && !space.stopped && (elapsed < duration || system.looping)) {
       carry +=
         Math.max(0, sample(emission.rateOverTime, phase, rateRandom)) * dt;
+      carry +=
+        Math.hypot(travel.x, travel.y, travel.z) *
+        sample(emission.rateOverDistance, phase, rateRandom);
       let count = Math.floor(carry);
       carry -= count;
       // AccumulateBurst (0xAF0B80). Half-open windows also handle loop
@@ -367,7 +469,17 @@ export function createParticleSystem(
         count,
         system.InitialModule.maxNumParticles - states.length,
       );
-      for (let i = 0; i < count; i++) states.push(spawn(system, space, phase));
+      for (let i = 0; i < count; i++) {
+        const state = spawn(system, space, phase),
+          inherit = system.InheritVelocityModule;
+        if (inherit?.m_Mode === 0)
+          state.baseVelocity = add(
+            state.baseVelocity,
+            mul(emitterVelocity, sample(inherit.m_Curve, phase, state.random)),
+          );
+        states.push(state);
+        space.birth?.(state.particle);
+      }
     }
     const noise = system.NoiseModule;
     if (noise)
@@ -377,7 +489,16 @@ export function createParticleSystem(
     let write = 0;
     for (const state of states) {
       if (state.age + dt >= state.lifetime) continue;
-      integrate(system, state, noiseOrigin, state.age, dt, scroll);
+      integrate(
+        system,
+        state,
+        noiseOrigin,
+        state.age,
+        dt,
+        scroll,
+        space.position,
+        emitterVelocity,
+      );
       state.age += dt;
       states[write++] = state;
     }
@@ -386,14 +507,20 @@ export function createParticleSystem(
   function advanceTime(seconds: number) {
     const span = seconds * system.simulationSpeed,
       steps = Math.ceil(span / maxParticleStep);
-    for (let i = 0; i < steps; i++) step(span / steps);
+    const current = space.worldPosition?.() ?? space.position;
+    const travel = mul(add(current, mul(previous, -1)), 1 / (steps || 1));
+    previous = current;
+    for (let i = 0; i < steps; i++) step(span / steps, travel);
     for (const state of states) updateAppearance(system, state, state.age);
   }
-  if (system.prewarm && system.looping)
+  if (system.prewarm && system.looping && system.simulationSpeed > 0)
     advanceTime(duration / system.simulationSpeed);
   return {
     get particles() {
       return states.map((s) => s.particle);
+    },
+    get finished() {
+      return !system.looping && clock >= duration && !states.length;
     },
     get active() {
       return clock >= 0;

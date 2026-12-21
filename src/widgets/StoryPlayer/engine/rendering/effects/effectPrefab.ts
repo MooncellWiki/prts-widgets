@@ -8,6 +8,7 @@ import {
 
 import type { Clip } from "./animation";
 import type { VolumeBlur } from "./backdrop";
+import type { TrailRenderer } from "./trails";
 import type { Pose } from "./transform";
 import type { UVScript } from "./uv";
 
@@ -81,6 +82,10 @@ export interface NodeData {
   active: boolean;
   local: Pose;
   delay: number;
+  systemId?: number;
+  shape?: GeometryData;
+  trail?: { renderer: TrailRenderer; surface: Surface };
+
   scripts: UVScript[];
   controller?: ReturnType<typeof controller>;
   blur?: VolumeBlur;
@@ -91,6 +96,7 @@ export interface NodeData {
     variants?: GeometryData[];
     part: number;
     system?: ParticleSystem;
+    trailSurface?: Surface;
   }[];
 }
 interface Manifest {
@@ -152,6 +158,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   let durationMs = 0,
     fadeType = 0;
   const nodes: NodeData[] = [];
+  const delays = new Map<number, number>();
   const seen = new Set<number>();
   function visit(ref: Ref, parent: number) {
     if (seen.has(ref.$ref)) throw new Error("Cyclic effect hierarchy");
@@ -173,7 +180,10 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
         rotation: t.m_LocalRotation,
         scale: t.m_LocalScale,
       },
-      delay: 0,
+      delay: delays.get(ref.$ref) ?? 0,
+      systemId: go.m_Component.find(
+        ({ component }) => objects[component.$ref].type === "ParticleSystem",
+      )?.component.$ref,
       scripts: [],
       draws: [],
     };
@@ -188,7 +198,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           sharedProfile?: Ref;
           weight?: number;
           _delayTime?: number;
-          _subFXDelayConfigs?: unknown[];
+          _subFXDelayConfigs?: { transform: Ref; delayTime: number }[];
         };
         if (!s.m_Enabled) continue;
         const name = read<{ m_ClassName: string }>(
@@ -225,8 +235,13 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
                 degree: v.blurDegree.value,
               };
           }
-        } else if (name !== "ParticleEffect" || s._subFXDelayConfigs?.length)
-          throw new UnsupportedEffect(name);
+        } else if (name === "ParticleEffect") {
+          for (const d of s._subFXDelayConfigs ?? [])
+            delays.set(
+              read<Transform>(d.transform, "Transform").m_GameObject.$ref,
+              d.delayTime,
+            );
+        } else throw new UnsupportedEffect(name);
       } else if (type === "Animator") {
         const a = data as { m_Enabled: boolean; m_Controller: Ref | null };
         if (a.m_Enabled && a.m_Controller) {
@@ -235,9 +250,14 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
             (r) => read<Clip>(r, "AnimationClip"),
           );
         }
+      } else if (type === "TrailRenderer") {
+        const r = data as TrailRenderer;
+        if (r.m_Enabled && r.m_Materials[0])
+          node.trail = { renderer: r, surface: surface(r.m_Materials[0]) };
       } else if (type === "MeshRenderer" || type === "ParticleSystemRenderer") {
         const renderer = data as Renderer;
-        if (!renderer.m_Enabled) continue;
+        const ps = get<ParticleSystem>("ParticleSystem");
+        if (!renderer.m_Enabled && !ps?.SubModule && !ps?.TrailModule) continue;
         const mesh =
           type === "MeshRenderer"
             ? get<{ m_Mesh: Ref }>("MeshFilter")?.m_Mesh
@@ -254,15 +274,33 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
               });
           });
         } else {
-          const mat = renderer.m_Materials[0];
-          if (!mat || renderer.m_RenderMode === 5) continue;
+          const mat =
+            renderer.m_RenderMode === 5
+              ? renderer.m_Materials[1]
+              : (renderer.m_Materials[0] ?? renderer.m_Materials[1]);
+          if (
+            (!mat || renderer.m_RenderMode === 5) &&
+            !ps?.SubModule &&
+            !ps?.TrailModule
+          )
+            continue;
           const system = get<ParticleSystem>("ParticleSystem");
           if (!system) throw new UnsupportedEffect("Missing ParticleSystem");
           const missing = unsupportedModule(system);
           if (missing) throw new UnsupportedEffect(missing);
-          const binding = surface(mat);
+          const binding: Surface = mat
+            ? surface(mat)
+            : {
+                shader: "AlphaBlend",
+                scripts: [],
+                floats: {},
+                maps: {},
+                colors: {},
+              };
+          if (system.ShapeModule?.type === 6 && system.ShapeModule.m_Mesh)
+            node.shape = read<GeometryData>(system.ShapeModule.m_Mesh, "Mesh");
           if (
-            ![0, 1, 4].includes(renderer.m_RenderMode) ||
+            ![0, 1, 4, 5].includes(renderer.m_RenderMode) ||
             renderer.m_FreeformStretching
           )
             throw new UnsupportedEffect("Particle renderer");
@@ -273,6 +311,10 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           node.draws.push({
             renderer,
             surface: binding,
+            trailSurface:
+              system.TrailModule && renderer.m_Materials[1]
+                ? surface(renderer.m_Materials[1])
+                : undefined,
             variants: mesh
               ? [renderer.m_Mesh1, renderer.m_Mesh2, renderer.m_Mesh3].flatMap(
                   (r) => (r ? [read<GeometryData>(r, "Mesh")] : []),
@@ -301,7 +343,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       visit(read<Transform>(child, "Transform").m_GameObject, index);
   }
   visit({ $ref: root }, -1);
-  if (!nodes.some((n) => n.draws.length || n.blur))
+  if (!nodes.some((n) => n.draws.length || n.blur || n.trail))
     throw new UnsupportedEffect("Effect lifetime or renderer");
   return { nodes, textures, durationMs, fadeType };
 }

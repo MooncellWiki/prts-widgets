@@ -3,6 +3,7 @@ import { attachBlur } from "./backdrop";
 import { bindController } from "./controller";
 import { geometryBatch, paint, white } from "./material";
 import { attachParticleSystem } from "./particleSystemRenderer";
+import { trails } from "./trails";
 import { world, point, euler, vec, type World } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
@@ -27,6 +28,11 @@ export function instantiateEffect(
     scale: vec(1, 1, 1),
   });
   const nodes: EffectNode[] = [];
+  const births = new Map<number, ReturnType<typeof vec>[]>();
+  for (const n of asset.nodes)
+    for (const d of n.draws)
+      for (const sub of d.system?.SubModule?.subEmitters ?? [])
+        if (sub.emitter) births.set(sub.emitter.$ref, []);
   const animations: ((time: number, exiting: boolean) => void)[] = [];
   const draws: ((time: number, dt: number) => void)[] = [];
   for (const n of asset.nodes) {
@@ -42,6 +48,10 @@ export function instantiateEffect(
   }
   asset.nodes.forEach((n, i) => {
     const node = nodes[i];
+    if (n.trail) {
+      const draw = trails(root, asset, node, n.trail.surface, n.trail.renderer);
+      draws.push((time) => draw(time));
+    }
     if (n.blur) draws.push(attachBlur(root, node, n.blur));
     if (n.controller) {
       const targets = new Map<number, EffectNode>([[0, node]]);
@@ -51,7 +61,15 @@ export function instantiateEffect(
           targets.set(propertyId(child.path.slice(prefix.length)), child);
       animations.push(bindController(n.controller, targets));
     }
-    for (const { mesh, variants, part, system, surface, renderer } of n.draws) {
+    for (const {
+      mesh,
+      variants,
+      part,
+      system,
+      surface,
+      renderer,
+      trailSurface,
+    } of n.draws) {
       if (mesh && !system) {
         const data = asset.meshes.get(mesh)!;
         const batch = geometryBatch(
@@ -104,6 +122,10 @@ export function instantiateEffect(
             mesh
               ? [mesh, ...(variants ?? [])].map((m) => asset.meshes.get(m)!)
               : [],
+            births,
+            n.systemId,
+            n.shape ? asset.meshes.get(n.shape) : undefined,
+            trailSurface,
           ),
         );
       }

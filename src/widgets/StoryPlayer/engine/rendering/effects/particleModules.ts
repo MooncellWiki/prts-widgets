@@ -37,6 +37,8 @@ export interface Gradient {
 }
 
 interface Shape {
+  m_Mesh?: { $ref: number };
+  placementMode: number;
   type: number;
   angle: number;
   length: number;
@@ -75,6 +77,9 @@ export interface ParticleSystem {
     orbitalY: Curve;
     orbitalZ: Curve;
     radial: Curve;
+    orbitalOffsetX: Curve;
+    orbitalOffsetY: Curve;
+    orbitalOffsetZ: Curve;
   };
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
   UVModule?: {
@@ -111,7 +116,30 @@ export interface ParticleSystem {
     startSpeed: Curve;
     startColor: ColorCurve;
   };
-  EmissionModule: {
+  TrailModule?: {
+    mode: number;
+    ratio: number;
+    lifetime: Curve;
+    minVertexDistance: number;
+    textureMode: number;
+    ribbonCount: number;
+    dieWithParticles: boolean;
+    sizeAffectsLifetime: boolean;
+    sizeAffectsWidth: boolean;
+    inheritParticleColor: boolean;
+    colorOverLifetime: ColorCurve;
+    colorOverTrail: ColorCurve;
+    widthOverTrail: Curve;
+  };
+  SubModule?: {
+    subEmitters: {
+      emitter: { $ref: number };
+      type: number;
+      emitProbability: number;
+    }[];
+  };
+  InheritVelocityModule?: { m_Mode: number; m_Curve: Curve };
+  EmissionModule?: {
     rateOverTime: Curve;
     rateOverDistance: Curve;
     m_Bursts: {
@@ -143,6 +171,8 @@ export interface ParticleSystem {
   NoiseModule?: {
     quality: number;
     octaves: number;
+    octaveMultiplier: number;
+    octaveScale: number;
     separateAxes: boolean;
     remapEnabled: boolean;
     strength: Curve;
@@ -158,6 +188,9 @@ export interface ParticleSystem {
 }
 
 const modules = new Set<string>([
+  "TrailModule",
+  "SubModule",
+  "InheritVelocityModule",
   "CustomDataModule",
   "VelocityModule",
   "UVModule",
@@ -177,15 +210,11 @@ export function unsupportedModule(system: ParticleSystem) {
     (k) => k.endsWith("Module") && !modules.has(k),
   );
   if (extra) return extra;
-  if (
-    !system.EmissionModule ||
-    system.moveWithTransform > 1 ||
-    system.scalingMode > 1
-  )
+  if (system.moveWithTransform > 1 || system.scalingMode > 1)
     return "ParticleSystem";
   if (
     system.ShapeModule &&
-    ![0, 4, 5, 8, 10, 15].includes(system.ShapeModule.type)
+    ![0, 2, 4, 5, 6, 8, 10, 12, 15, 16].includes(system.ShapeModule.type)
   )
     return "ShapeModule";
 
@@ -208,7 +237,7 @@ export function sample(curve: Curve, t = 0, random?: number): number {
       : max)
   );
 }
-function evaluate(keys: Keyframe[], t: number) {
+export function evaluate(keys: Keyframe[], t: number) {
   if (!keys.length) return 0;
   if (t <= keys[0].time) return keys[0].value;
   for (let i = 1; i < keys.length; i++) {
