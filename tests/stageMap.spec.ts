@@ -1566,6 +1566,92 @@ describe("StageMap", () => {
     expect(s.state.selected).toBe(5);
   });
 
+  it("同包随机分支成员在包槽位内按出生帧排序，展开逐只帧号点击原行不收起且键盘可达", async () => {
+    const lv = levelWith({
+      waves: [
+        {
+          preDelay: 0,
+          postDelay: 0,
+          maxTimeWaitingForNextWave: -1,
+          fragments: [
+            { preDelay: 0, actions: [action({ notCountInTotal: true })] },
+          ],
+        },
+      ],
+      extraRoutes: [route({}), route({}), route({})],
+      branches: {
+        pack_branch: {
+          phases: [
+            {
+              preDelay: 0,
+              actions: [
+                action({
+                  routeIndex: 0,
+                  count: 2,
+                  interval: 1,
+                  preDelay: 1,
+                  randomSpawnGroupKey: "g1",
+                  randomSpawnGroupPackKey: "p1",
+                  weight: 1,
+                }),
+                action({
+                  routeIndex: 1,
+                  preDelay: 1,
+                  randomSpawnGroupPackKey: "p1",
+                }),
+                action({
+                  routeIndex: 2,
+                  preDelay: 1,
+                  randomSpawnGroupPackKey: "p1",
+                }),
+                action({
+                  routeIndex: 0,
+                  preDelay: 1,
+                  randomSpawnGroupKey: "g1",
+                  randomSpawnGroupPackKey: "p2",
+                  weight: 1,
+                }),
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const { host, app } = await mount({ level: lv });
+    // action.notCountInTotal 显示不计数标签且可键盘聚焦
+    const uncounted = host.querySelector(".sm-enemy .sm-tip-anchor");
+    expect(uncounted?.textContent?.trim()).toBe("不计数");
+    expect(uncounted?.getAttribute("tabindex")).toBe("0");
+
+    const toggle = [...host.querySelectorAll("label")]
+      .find((el) => el.textContent.includes("敌人 / 光标预览"))!
+      .querySelector<HTMLInputElement>('[role="switch"]')!;
+    toggle.click();
+    await nextTick();
+
+    // 出生帧表头与未派发占位可键盘聚焦触发提示
+    const th = host.querySelector(".sm-table thead th");
+    expect(th?.getAttribute("tabindex")).toBe("0");
+    const emptyFrame = host.querySelector(".sm-frame .sm-tip-anchor");
+    expect(emptyFrame?.getAttribute("tabindex")).toBe("0");
+
+    // p1 包内 3 项首只帧号单调递增，且多只项展开后重复点击该行不收起
+    const rows = host.querySelectorAll<HTMLElement>(".sm-row");
+    const p1Frames = [1, 2, 3].map((i) =>
+      Number(rows[i].querySelector(".sm-frame")?.textContent?.slice(1)),
+    );
+    expect(p1Frames).toEqual([...p1Frames].sort((a, b) => a - b));
+    const expandBtn = host.querySelector<HTMLButtonElement>(".sm-frames-btn")!;
+    expandBtn.click();
+    await nextTick();
+    const listId = expandBtn.getAttribute("aria-controls")!;
+    expect(host.querySelector(`#${CSS.escape(listId)}`)).not.toBeNull();
+    expandBtn.closest("tr")!.click();
+    await nextTick();
+    expect(host.querySelector(`#${CSS.escape(listId)}`)).not.toBeNull();
+    app.unmount();
+  });
+
   it("关卡文件取不到时优先用 hookedMapPreviewId 截图，图片加载失败时退回空状态", async () => {
     const { host, app } = await mount({
       level: null,

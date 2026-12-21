@@ -13,7 +13,13 @@ import {
 } from "./camera";
 import { deviceLabels, type DeviceKind } from "./devices";
 import { gridLabel, type Board, type GridPos, type Vec2 } from "./level";
-import { inView, wholeMap, type MapArea } from "./mapPhases";
+import {
+  clipPolyline,
+  inArea,
+  inView,
+  wholeMap,
+  type MapArea,
+} from "./mapPhases";
 import {
   markOf,
   terrainOf,
@@ -80,6 +86,11 @@ function heightAt(row: number, col: number) {
   const tile = props.board.tile(row, col);
   return tile && terrainOf(tile) === "high" ? HIGHLAND_HEIGHT : 0;
 }
+function cellHeightAt(row: number, col: number) {
+  return props.area && !inArea(props.area, { row, col })
+    ? 0
+    : heightAt(row, col);
+}
 
 /** 世界坐标里的四边形（逆时针）投影成 polygon 的 points */
 const quad = (pts: [number, number, number][]) =>
@@ -128,7 +139,7 @@ const cells = computed(() => {
       const faces: Face[] = [];
       if (persp.value && h > 0) {
         // 朝镜头的正面：前一行（row − 1）比自己低时露出来
-        const below = heightAt(row - 1, col);
+        const below = cellHeightAt(row - 1, col);
         if (below < h)
           faces.push({
             kind: "front",
@@ -140,22 +151,24 @@ const cells = computed(() => {
             ]),
           });
         // 侧面：镜头在左边看得见左侧面，在右边看得见右侧面
-        if (camX < x0 && heightAt(row, col - 1) < h)
+        const leftH = cellHeightAt(row, col - 1);
+        if (camX < x0 && leftH < h)
           faces.push({
             kind: "side",
             points: quad([
-              [x0, y0, heightAt(row, col - 1)],
-              [x0, y1, heightAt(row, col - 1)],
+              [x0, y0, leftH],
+              [x0, y1, leftH],
               [x0, y1, h],
               [x0, y0, h],
             ]),
           });
-        if (camX > x1 && heightAt(row, col + 1) < h)
+        const rightH = cellHeightAt(row, col + 1);
+        if (camX > x1 && rightH < h)
           faces.push({
             kind: "side",
             points: quad([
-              [x1, y0, heightAt(row, col + 1)],
-              [x1, y1, heightAt(row, col + 1)],
+              [x1, y0, rightH],
+              [x1, y1, rightH],
               [x1, y1, h],
               [x1, y0, h],
             ]),
@@ -265,7 +278,19 @@ const viewBox = computed(() => {
  * 立体时地面的浮起 WALK_LIFT、飞行的悬在 FLY_HEIGHT，shadow 取落在地上的影子
  */
 function routePoint(p: Vec2, fly: boolean, shadow = false) {
-  const ground = heightAt(Math.round(p.y), Math.round(p.x));
+  let col = Math.round(p.x);
+  let row = Math.round(p.y);
+  if (props.area) {
+    col = Math.min(
+      Math.max(col, props.area.left),
+      props.area.left + props.area.width - 1,
+    );
+    row = Math.min(
+      Math.max(row, props.area.bottom),
+      props.area.bottom + props.area.height - 1,
+    );
+  }
+  const ground = heightAt(row, col);
   const z =
     !persp.value || shadow
       ? ground + 0.01
@@ -317,17 +342,35 @@ const remainingSeconds = (frames: number) =>
   frames <= 300 ? Math.ceil(frames / 3) / 10 : Math.ceil(frames / 30);
 
 const markerMarks = computed(() => {
-  const raw = (props.markers ?? [])
-    .filter((m) => !props.area || inView(props.area, m.pos))
-    .map((m) => ({
+  const view = props.area;
+  const raw: {
+    marker: PreviewMarker;
+    scale: number;
+    at: ScreenPoint;
+    headVisible: boolean;
+    tails: string[];
+    waitLabel: string;
+    waitTip: string;
+  }[] = [];
+  for (const m of props.markers ?? []) {
+    const headVisible = !view || inView(view, m.pos);
+    const tailSegments =
+      m.kind === "cursor" && m.trail.length > 1
+        ? view
+          ? clipPolyline(view, m.trail)
+          : [m.trail]
+        : [];
+    if (!headVisible && !tailSegments.length) continue;
+    raw.push({
       marker: m,
       scale: 1,
       at: routePoint(m.pos, m.fly),
-      tail:
-        m.kind === "cursor" && m.trail.length > 1 ? points(m.trail, m.fly) : "",
+      headVisible,
+      tails: tailSegments.map((seg) => points(seg, m.fly)),
       waitLabel: "",
       waitTip: "",
-    }));
+    });
+  }
   const marks: typeof raw = [];
   // 同坐标同时停驻的多只敌人聚合为一个倒计时环，优先展示高亮 / 最先结束停驻的实例。
   const waitGroups: { at: ScreenPoint; entries: typeof raw }[] = [];
@@ -378,16 +421,57 @@ const markerMarks = computed(() => {
   return marks;
 });
 
-/** 先画暗的，再画选中的，选中的压在上面 */
-const visibleRoutes = computed(() => {
+interface RenderLeg {
+  kind: RoutePath["legs"][number]["kind"];
+  unreachable?: boolean;
+  points: Vec2[];
+  arrow: boolean;
+}
+interface RenderRoute extends BoardRoute {
+  legs: RenderLeg[];
+  showStart: boolean;
+}
+
+/** 先在世界坐标裁剪折线（保证横穿视口的直线可见且与 3D 边界严格一致），再按明暗分层。 */
+const visibleRoutes = computed<RenderRoute[]>(() => {
   const view = props.area;
-  if (!view) return props.routes;
-  return props.routes.filter(
-    ({ path }) =>
-      inView(view, path.start) ||
-      inView(view, path.end) ||
-      path.legs.some((leg) => leg.points.some((p) => inView(view, p))),
-  );
+  const out: RenderRoute[] = [];
+  for (const route of props.routes) {
+    const { path } = route;
+    const lastLeg = path.legs.length - 1;
+    if (!view) {
+      out.push({
+        ...route,
+        showStart: true,
+        legs: path.legs.map((leg, j) => ({
+          kind: leg.kind,
+          unreachable: leg.unreachable,
+          points: leg.points,
+          arrow: j === lastLeg,
+        })),
+      });
+      continue;
+    }
+    const showStart = inView(view, path.start);
+    const legs: RenderLeg[] = [];
+    path.legs.forEach((leg, j) => {
+      const clipped = clipPolyline(view, leg.points);
+      const endInView =
+        j === lastLeg &&
+        leg.points.length > 0 &&
+        inView(view, leg.points.at(-1)!);
+      clipped.forEach((seg, k) => {
+        legs.push({
+          kind: leg.kind,
+          unreachable: leg.unreachable,
+          points: seg,
+          arrow: endInView && k === clipped.length - 1,
+        });
+      });
+    });
+    if (showStart || legs.length) out.push({ ...route, showStart, legs });
+  }
+  return out;
 });
 const ordered = computed(() =>
   [...visibleRoutes.value].sort(
@@ -407,6 +491,7 @@ const layers = computed(() => [
 const tokenMarks = computed(() => {
   const cells = new Map<string, BoardToken[]>();
   for (const t of props.tokens) {
+    if (props.area && !inArea(props.area, t.pos)) continue;
     const key = gridLabel(t.pos);
     const list = cells.get(key) ?? [];
     list.push(t);
@@ -599,7 +684,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
     </g>
 
     <g
-      v-memo="[layers, cells, markers !== undefined]"
+      v-memo="[layers, cells, markers !== undefined, Boolean(props.area)]"
       class="sm-routes"
       :clip-path="props.area ? `url(#${id}-view)` : undefined"
       aria-hidden="true"
@@ -618,7 +703,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
             `sm-route--${r.path.motion.toLowerCase()}`,
           ]"
         >
-          <template v-for="(leg, j) in r.path.legs" :key="j">
+          <template v-for="(leg, j) in r.legs" :key="j">
             <polyline
               v-if="
                 persp &&
@@ -635,9 +720,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
                 { 'is-unreachable': leg.unreachable },
               ]"
               :points="points(leg.points, r.path.motion === 'FLY')"
-              :marker-end="
-                j === r.path.legs.length - 1 ? arrow(r.state) : undefined
-              "
+              :marker-end="leg.arrow ? arrow(r.state) : undefined"
             />
             <polyline
               v-if="
@@ -649,6 +732,7 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
             />
           </template>
           <rect
+            v-if="r.showStart"
             class="sm-route__start"
             :x="routePoint(r.path.start, r.path.motion === 'FLY').x - 2.5"
             :y="routePoint(r.path.start, r.path.motion === 'FLY').y - 2.5"
@@ -685,7 +769,15 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
 
     <g v-if="markers !== undefined" class="sm-markers" pointer-events="none">
       <g
-        v-for="{ marker, at, tail, scale, waitLabel, waitTip } in markerMarks"
+        v-for="{
+          marker,
+          at,
+          headVisible,
+          tails,
+          scale,
+          waitLabel,
+          waitTip,
+        } in markerMarks"
         :key="marker.id"
         :class="[
           'sm-marker',
@@ -726,12 +818,13 @@ const arrow = (state: string) => `url(#${id}-arrow-${state})`;
         </template>
         <template v-else>
           <polyline
-            v-if="tail"
+            v-for="(tail, ti) in tails"
+            :key="ti"
             class="sm-marker__tail"
             :points="tail"
             :clip-path="props.area ? `url(#${id}-view)` : undefined"
           />
-          <g :transform="`translate(${at.x} ${at.y})`">
+          <g v-if="headVisible" :transform="`translate(${at.x} ${at.y})`">
             <path d="M0,-5.5 5.5,0 0,5.5 -5.5,0 Z" />
             <circle class="sm-marker__core" r="1.6" />
           </g>

@@ -166,7 +166,7 @@ const bbStrings = (rune: RuneData, key: string) =>
     .map((p) => p.valueStr!);
 
 export function actionFilter(runes: readonly RuneData[]) {
-  // Scheduler.Init 0x9135C0：启用的隐藏组 = enable 的 − disable 的
+  // 2.7.81 Scheduler.Init 0x9135C0：启用的隐藏组 = enable 的 − disable 的
   const enabled = new Set(
     runes
       .filter((r) => r.key === "level_hidden_group_enable")
@@ -174,7 +174,7 @@ export function actionFilter(runes: readonly RuneData[]) {
   );
   for (const r of runes.filter((r) => r.key === "level_hidden_group_disable"))
     for (const k of bbStrings(r, "key")) enabled.delete(k);
-  /** Scheduler.CheckActionEnabled 0x912B50 */
+  /** 2.7.81 Scheduler.CheckActionEnabled 0x912B50（2.8.01 0x9A4580） */
   return (a: ActionData) =>
     a.hiddenGroup === null || enabled.has(a.hiddenGroup);
 }

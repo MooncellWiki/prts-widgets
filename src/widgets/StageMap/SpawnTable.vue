@@ -1,10 +1,18 @@
 <script setup lang="ts">
-import { nextTick, ref, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  shallowRef,
+  useId,
+  useTemplateRef,
+  watch,
+} from "vue";
 
 import { onImageError } from "@/utils/charImage";
 
 import { enemyIcon, enemyLink } from "./enemies";
 import { useStageMap } from "./store";
+import { sameSpawnOrigin, spawnOriginOf, type SpawnOrigin } from "./timeline";
 
 /**
  * 出兵表：一行一个出兵动作（同一种敌人、同一条路线连着出几只），按出现时间排，波次之间插一行分隔；
@@ -17,10 +25,31 @@ const props = withDefaults(defineProps<{ visible?: boolean }>(), {
 });
 const store = useStageMap();
 const { state, groups, timeline, spawnFrames } = store;
-const expanded = ref<number | null>(null);
-watch(spawnFrames, () => {
-  expanded.value = null;
+const tableId = useId();
+const expandedOrigin = shallowRef<SpawnOrigin | null>(null);
+watch(spawnFrames, (frames) => {
+  if (!frames || !expandedOrigin.value) {
+    expandedOrigin.value = null;
+    return;
+  }
+  const index = groups.value.findIndex((g) =>
+    sameSpawnOrigin(g, expandedOrigin.value!),
+  );
+  if (index < 0 || frames.groups[index].length <= 1)
+    expandedOrigin.value = null;
 });
+function isExpanded(i: number) {
+  return (
+    !!spawnFrames.value &&
+    spawnFrames.value.groups[i].length > 1 &&
+    !!expandedOrigin.value &&
+    sameSpawnOrigin(groups.value[i], expandedOrigin.value)
+  );
+}
+function toggleExpanded(i: number) {
+  const origin = spawnOriginOf(groups.value[i]) ?? null;
+  expandedOrigin.value = isExpanded(i) ? null : origin;
+}
 
 const seconds = (t: number) => `${Math.round(t * 10) / 10}s`;
 
@@ -54,39 +83,64 @@ watch(
 const waitNote = (maxWait: number) =>
   maxWait < 0 ? "（上一波全部击倒后）" : `（上一波击倒或 ${maxWait} 秒后）`;
 
-/** 这一行前面要不要插分隔：换波（不止一波时）、进入分支、换一段分支 */
-function sectionOf(i: number) {
-  const g = groups.value[i];
-  const prev = groups.value[i - 1];
+/** 这一行前面要不要插分隔：换波（不止一波或多阶段带分支时）、进入分支、换一段分支 */
+const sections = computed(() => {
+  const list = groups.value;
   const plan = store.phases.value;
-  const phase = plan.areas.length ? `第 ${plan.groupPhase(g) + 1} 阶段 · ` : "";
-  if (g.branch) {
-    if (
-      prev?.branch?.key === g.branch.key &&
-      prev.branch.phase === g.branch.phase
-    )
-      return null;
-    const phases = timeline.value.branchGroups.filter(
-      (b) => b.branch?.key === g.branch!.key,
-    );
-    const many = new Set(phases.map((b) => b.branch!.phase)).size > 1;
-    return {
-      title: `${phase}触发出兵 · ${g.branch.key}${many ? ` 第 ${g.branch.phase + 1} 段` : ""}`,
-      note: spawnFrames.value
-        ? "分支触发时为 F0"
-        : "由装置或关卡事件触发，时间从触发时算",
-    };
+  const frames = spawnFrames.value;
+  const branchPhaseCounts = new Map<string, Set<number>>();
+  const branchMapPhases = new Map<string, Set<number>>();
+  for (const g of list) {
+    if (!g.branch) continue;
+    let phases = branchPhaseCounts.get(g.branch.key);
+    if (!phases) branchPhaseCounts.set(g.branch.key, (phases = new Set()));
+    phases.add(g.branch.phase);
+    if (plan.areas.length) {
+      const k = `${g.branch.key}\0${g.branch.phase}`;
+      let areaSet = branchMapPhases.get(k);
+      if (!areaSet) branchMapPhases.set(k, (areaSet = new Set()));
+      areaSet.add(plan.groupPhase(g));
+    }
   }
-  if (timeline.value.waves.length < 2 || prev?.wave === g.wave) return null;
-  return {
-    title: `${phase}第 ${g.wave + 1} 波`,
-    note: spawnFrames.value
-      ? `F${spawnFrames.value.waves[g.wave]} 开始`
-      : `${seconds(timeline.value.waves[g.wave].start)} 开始${
-          g.wave > 0 ? waitNote(timeline.value.waves[g.wave - 1].maxWait) : ""
-        }`,
-  };
-}
+  const showWaveHeader =
+    timeline.value.waves.length >= 2 ||
+    (plan.areas.length > 0 && timeline.value.branchGroups.length > 0);
+  return list.map((g, i) => {
+    const prev = list[i - 1];
+    if (g.branch) {
+      if (
+        prev?.branch?.key === g.branch.key &&
+        prev.branch.phase === g.branch.phase
+      )
+        return null;
+      const many = (branchPhaseCounts.get(g.branch.key)?.size ?? 0) > 1;
+      const areaSet = branchMapPhases.get(`${g.branch.key}\0${g.branch.phase}`);
+      const phase = !plan.areas.length
+        ? ""
+        : (areaSet?.size ?? 0) > 1
+          ? "跨阶段 · "
+          : `第 ${plan.groupPhase(g) + 1} 阶段 · `;
+      return {
+        title: `${phase}触发出兵 · ${g.branch.key}${many ? ` 第 ${g.branch.phase + 1} 段` : ""}`,
+        note: frames
+          ? "分支触发时为 F0"
+          : "由装置或关卡事件触发，时间从触发时算",
+      };
+    }
+    if (!showWaveHeader || prev?.wave === g.wave) return null;
+    const phase = plan.areas.length
+      ? `第 ${plan.groupPhase(g) + 1} 阶段 · `
+      : "";
+    return {
+      title: `${phase}第 ${g.wave + 1} 波`,
+      note: frames
+        ? `F${frames.waves[g.wave]} 开始`
+        : `${seconds(timeline.value.waves[g.wave].start)} 开始${
+            g.wave > 0 ? waitNote(timeline.value.waves[g.wave - 1].maxWait) : ""
+          }`,
+    };
+  });
+});
 </script>
 
 <template>
@@ -103,8 +157,9 @@ function sectionOf(i: number) {
           <th
             v-if="spawnFrames"
             scope="col"
-            class="num"
-            data-tip="按每秒 30 帧推算。每组显示首只敌人的出生帧，点击数量下方的「逐只帧号」查看全部。"
+            class="num sm-tip-anchor"
+            tabindex="0"
+            data-tip="按每秒 30 帧推算的调度派发帧（含出生动画起始时刻）。每组显示首只敌人的帧号，点击数量下方的「逐只帧号」查看全部。"
           >
             出生帧
           </th>
@@ -116,10 +171,10 @@ function sectionOf(i: number) {
       </thead>
       <tbody>
         <template v-for="(g, i) in groups" :key="i">
-          <tr v-if="sectionOf(i)" class="sm-wave">
+          <tr v-if="sections[i]" class="sm-wave">
             <th scope="rowgroup" colspan="4">
-              {{ sectionOf(i)!.title }}
-              <span class="sm-sub">{{ sectionOf(i)!.note }}</span>
+              {{ sections[i]!.title }}
+              <span class="sm-sub">{{ sections[i]!.note }}</span>
             </th>
           </tr>
           <tr
@@ -134,7 +189,12 @@ function sectionOf(i: number) {
               <template v-if="spawnFrames.groups[i].length"
                 >F{{ spawnFrames.groups[i][0] }}</template
               >
-              <span v-else class="sm-sub" data-tip="本次预览未派发该组敌人"
+              <span
+                v-else
+                class="sm-sub sm-tip-anchor"
+                tabindex="0"
+                aria-label="本次预览未派发该组敌人"
+                data-tip="本次预览未派发该组敌人"
                 >—</span
               >
             </td>
@@ -169,8 +229,9 @@ function sectionOf(i: number) {
                   }}
                 </span>
                 <span
-                  v-if="store.enemyOf(g.key).notCountInTotal"
-                  class="sm-sub"
+                  v-if="store.isNotCounted(g)"
+                  class="sm-sub sm-tip-anchor"
+                  tabindex="0"
                   data-tip="不计入关卡的敌人总数"
                 >
                   不计数
@@ -183,10 +244,12 @@ function sectionOf(i: number) {
                 v-if="spawnFrames && spawnFrames.groups[i].length > 1"
                 type="button"
                 class="sm-frames-btn"
-                :aria-expanded="expanded === i"
-                @click.stop="expanded = expanded === i ? null : i"
+                :aria-expanded="isExpanded(i)"
+                :aria-controls="`${tableId}-frames-${i}`"
+                :aria-label="`${isExpanded(i) ? '收起' : '查看'}第 ${i + 1} 组（${store.enemyOf(g.key).name || g.key}）逐只帧号`"
+                @click.stop="toggleExpanded(i)"
               >
-                {{ expanded === i ? "收起帧号" : "逐只帧号" }}
+                {{ isExpanded(i) ? "收起帧号" : "逐只帧号" }}
               </button>
               <span
                 v-else-if="!spawnFrames && g.count > 1"
@@ -221,9 +284,13 @@ function sectionOf(i: number) {
               </button>
             </td>
           </tr>
-          <tr v-if="spawnFrames && expanded === i" class="sm-frame-list">
+          <tr
+            v-if="isExpanded(i)"
+            :id="`${tableId}-frames-${i}`"
+            class="sm-frame-list"
+          >
             <td colspan="4">
-              {{ spawnFrames.groups[i].map((f) => `F${f}`).join(" · ") }}
+              {{ spawnFrames!.groups[i].map((f) => `F${f}`).join(" · ") }}
             </td>
           </tr>
         </template>
@@ -311,6 +378,17 @@ a.sm-enemy__name {
 
 .sm-frame {
   white-space: nowrap;
+}
+
+.sm-tip-anchor {
+  cursor: help;
+  text-decoration: underline dotted currentColor;
+  text-underline-offset: 2px;
+
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 2px;
+  }
 }
 
 .sm-frames-btn {

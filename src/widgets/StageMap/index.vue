@@ -199,7 +199,19 @@ const { tip, handlers: tipHandlers } = useHoverTip(
           <span class="sm-summary">
             {{ hasRandomSpawns ? "本次敌人" : "敌人" }} <b>{{ enemyCount }}</b>
             <template v-if="store.spawnFrames.value?.last != null">
-              · 最后一只出现于 <b>F{{ store.spawnFrames.value.last }}</b>
+              ·
+              <span
+                class="sm-summary__last"
+                tabindex="0"
+                :data-tip="
+                  store.spawnFrames.value.lastCounted !==
+                  store.spawnFrames.value.last
+                    ? '主波次最后一只敌人的调度派发帧（含不计入总数的敌人）'
+                    : '主波次最后一只敌人的调度派发帧'
+                "
+              >
+                最后一只出现于 <b>F{{ store.spawnFrames.value.last }}</b>
+              </span>
             </template>
             <template
               v-else-if="
@@ -231,7 +243,13 @@ const { tip, handlers: tipHandlers } = useHoverTip(
                 <AkRadioButton :value="-1">全图</AkRadioButton>
               </AkRadioGroup>
               <span v-if="store.area.value">
-                {{ store.replay.enabled.value ? "跟随回放" : "跟随出兵" }}
+                {{
+                  store.isManualPhase.value
+                    ? "手动查看"
+                    : store.replay.enabled.value
+                      ? "跟随回放"
+                      : "跟随出兵"
+                }}
                 · X {{ store.area.value.left }}–{{
                   store.area.value.left + store.area.value.width - 1
                 }}
@@ -462,6 +480,11 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   flex-wrap: wrap;
   gap: var(--ak-space-2) var(--ak-space-3);
   font-size: var(--ak-fs-sm);
+  min-width: 0;
+  :deep(.ak-btn-group) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
   > span {
     color: var(--ak-fg-muted);
     font-size: var(--ak-fs-xs);
@@ -481,6 +504,14 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
   .sm--narrow & {
     margin-left: 0;
+  }
+}
+
+.sm-summary__last {
+  cursor: help;
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 2px;
   }
 }
 

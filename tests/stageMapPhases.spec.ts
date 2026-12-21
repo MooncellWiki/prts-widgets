@@ -2,6 +2,8 @@ import { createApp, effectScope, nextTick } from "vue";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import MapBoard from "@/widgets/StageMap/MapBoard.vue";
+import type { EnemyDatabase } from "@/widgets/StageMap/enemies";
 import StageMap from "@/widgets/StageMap/index.vue";
 import {
   Board,
@@ -11,7 +13,7 @@ import {
   type WaveData,
   type MapData,
 } from "@/widgets/StageMap/level";
-import { mapPhases } from "@/widgets/StageMap/mapPhases";
+import { clipPolyline, mapPhases } from "@/widgets/StageMap/mapPhases";
 import { createStageMap } from "@/widgets/StageMap/store";
 import { buildTimeline } from "@/widgets/StageMap/timeline";
 
@@ -320,19 +322,280 @@ describe("地图阶段与时间轴", () => {
     d.mapData = map(50, [[0, 49]]);
     expect(store(d).phases.value.areas).toEqual([]);
   });
-  it("共用地块的分阶段关卡可在切到右区后回到中部", () => {
+  it("共用地块的分阶段关卡可在切到右区后回到中部，同波先出兵后切镜归属前阶段", () => {
     const d = level();
     d.mapData = map(21, [[0, 20]]);
     d.routes = [route(2, 10), route(20, 10), route(4, 10), route(16, 10)];
     d.waves = [
       wave(spawn(0)),
-      wave(move("move_camera_1"), spawn(1)),
-      wave(move("move_camera_2"), spawn(2), spawn(3)),
+      wave(move("move_camera_1"), spawn(1, { preDelay: 2 })),
+      wave(
+        move("move_camera_2"),
+        spawn(2, { preDelay: 2 }),
+        spawn(3, { preDelay: 2 }),
+      ),
     ];
     const s = store(d);
     expect(s.phases.value.areas.map((a) => a.left)).toEqual([1, 9, 3]);
     s.select(2);
     expect(s.phaseIndex.value).toBe(2);
+
+    // 同一波中先出兵后切镜时，先出兵属于切镜前阶段
+    const midWave = level();
+    midWave.mapData = map(21, [[0, 20]]);
+    midWave.routes = [route(2, 8), route(14, 19)];
+    midWave.waves = [
+      wave(
+        spawn(0, { preDelay: 0 }),
+        move("move_camera_1"),
+        spawn(1, { preDelay: 2 }),
+      ),
+    ];
+    const ms = store(midWave);
+    expect(ms.phases.value.areas.map((a) => [a.left, a.width])).toEqual([
+      [1, 9],
+      [13, 8],
+    ]);
+    expect(ms.phases.value.groupPhase(ms.groups.value[0])).toBe(0);
+    expect(ms.phases.value.groupPhase(ms.groups.value[1])).toBe(1);
+  });
+
+  it("跨阶段分支在回放和全图下均可依次选中与逐组翻看，表头标示跨阶段", async () => {
+    const d = level();
+    d.waves = [wave(spawn(0)), wave(move("move_camera")), wave(spawn(2))];
+    d.extraRoutes = [
+      route(2, 8),
+      route(4, 8),
+      route(37, 46),
+      route(39, 46),
+      route(41, 46),
+    ];
+    d.branches = {
+      mcreep_route: {
+        phases: [
+          {
+            preDelay: 0,
+            actions: [spawn(0), spawn(1), spawn(2), spawn(3)],
+          },
+        ],
+      },
+      after_route: {
+        phases: [{ preDelay: 0, actions: [spawn(4)] }],
+      },
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StageMap, { level: d });
+    try {
+      app.mount(host);
+      await nextTick();
+      expect(host.querySelector(".sm-table")?.textContent).toContain(
+        "跨阶段 · 触发出兵 · mcreep_route",
+      );
+      const s = store(d);
+      s.replay.setEnabled(true);
+      await nextTick();
+      // 逐一选中跨阶段分支的 4 行，均不回弹且切换至各自战场
+      const branchIndices = s.groups.value
+        .map((g, i) => (g.branch?.key === "mcreep_route" ? i : -1))
+        .filter((i) => i >= 0);
+      expect(branchIndices).toHaveLength(4);
+      const seenPhases = new Set<number>();
+      for (const idx of branchIndices) {
+        s.select(idx);
+        await nextTick();
+        expect(s.state.selected).toBe(idx);
+        seenPhases.add(s.phaseIndex.value);
+      }
+      expect([...seenPhases].sort()).toEqual([0, 1]);
+      // 从头逐组翻看应能顺畅跨过 mcreep_route 抵达 after_route
+      s.select(0);
+      await nextTick();
+      for (let step = 1; step < s.groups.value.length; step++) {
+        s.step(1);
+        await nextTick();
+        expect(s.state.selected).toBe(step);
+      }
+      expect(s.current.value?.branch?.key).toBe("after_route");
+      // 全图模式下选跨区分支行同样不被覆盖
+      s.selectPhase(-1);
+      for (const idx of branchIndices) {
+        s.select(idx);
+        await nextTick();
+        expect(s.state.selected).toBe(idx);
+        expect(s.phaseIndex.value).toBe(-1);
+      }
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it("异步敌人数据晚到推迟阶段起点时，保持当前阶段与用户选行不跳回第 1 阶段", async () => {
+    const d = level();
+    let resolveDb!: (db: EnemyDatabase) => void;
+    const enemyDb = new Promise<EnemyDatabase>((r) => {
+      resolveDb = r;
+    });
+    const s = scope.run(() => createStageMap(d, { enemyDb }))!;
+    s.replay.setEnabled(true);
+    await nextTick();
+    s.selectPhase(1);
+    await nextTick();
+    const startBefore = s.replay.frame.value;
+    expect(s.phaseIndex.value).toBe(1);
+    expect(s.state.selected).toBe(2);
+    // 移速降低到 0.3：前两波清场变慢，第 2 阶段起点显著后移
+    resolveDb({
+      enemies: [
+        {
+          Key: "enemy",
+          Value: [
+            {
+              level: 0,
+              enemyData: {
+                name: { m_defined: true, m_value: "慢速敌人" },
+                prefabKey: { m_defined: true, m_value: "enemy" },
+                levelType: { m_defined: true, m_value: "NORMAL" },
+                motion: { m_defined: true, m_value: "WALK" },
+                notCountInTotal: { m_defined: true, m_value: false },
+                attributes: {
+                  moveSpeed: { m_defined: true, m_value: 0.3 },
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    await enemyDb;
+    await nextTick();
+    await nextTick();
+    expect(s.phaseIndex.value).toBe(1);
+    expect(s.state.selected).toBe(2);
+    expect(s.replay.frame.value).toBeGreaterThan(startBefore);
+    expect(s.replay.frame.value).toBe(s.spawnFrames.value?.waves[2]);
+  });
+
+  it("同波跨区出兵无切镜指令时第 2 阶段仍可跳转；全图切回阶段同步选行；抖屏插件不拆分", async () => {
+    const d = level();
+    d.waves = [wave(spawn(0), spawn(2, { preDelay: 10 }))];
+    const s = store(d);
+    s.replay.setEnabled(true);
+    await nextTick();
+    s.selectPhase(1);
+    await nextTick();
+    expect(s.phaseIndex.value).toBe(1);
+    expect(s.replay.frame.value).toBe(s.spawnFrames.value?.groups[1][0]);
+
+    // 静态选第 2 阶段 -> 全图 -> 开回放 -> 点第 1 阶段，选中行同步对齐到第 1 阶段
+    const s2 = store(level());
+    s2.selectPhase(1);
+    s2.selectPhase(-1);
+    s2.replay.setEnabled(true);
+    await nextTick();
+    s2.selectPhase(0);
+    await nextTick();
+    expect(s2.phaseIndex.value).toBe(0);
+    expect(s2.phases.value.groupPhase(s2.current.value!)).toBe(0);
+
+    // 仅抖屏插件不触发多战场拆分
+    const dither = level();
+    dither.runes = [
+      {
+        difficultyMask: "ALL",
+        key: "env_system_new",
+        blackboard: [
+          {
+            key: "camera_plugin_name",
+            value: 0,
+            valueStr: "common_camera_dither_plugin",
+          },
+        ],
+      },
+    ];
+    expect(store(dither).phases.value.areas).toEqual([]);
+  });
+
+  it("横穿视口且起终点都在视口外的直线路线与光标尾迹按世界坐标裁剪显示", async () => {
+    const view = { left: 4, bottom: 0, width: 6, height: 3 };
+    expect(
+      clipPolyline(view, [
+        { x: 0, y: 1 },
+        { x: 15, y: 1 },
+      ]),
+    ).toEqual([
+      [
+        { x: 3.5, y: 1 },
+        { x: 9.5, y: 1 },
+      ],
+    ]);
+
+    const board = new Board(map(16, [[0, 15]]));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(MapBoard, {
+      board,
+      area: view,
+      mode: "flat" as const,
+      tokens: [
+        { pos: pos(1), name: "外侧装置", hidden: false },
+        { pos: pos(6), name: "内侧装置", hidden: false },
+      ],
+      routes: [
+        {
+          state: "active" as const,
+          path: {
+            motion: "FLY" as const,
+            start: { x: 0, y: 1 },
+            end: { x: 15, y: 1 },
+            stops: [],
+            patrol: false,
+            legs: [
+              {
+                kind: "fly" as const,
+                points: [
+                  { x: 0, y: 1 },
+                  { x: 15, y: 1 },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      markers: [
+        {
+          id: "c1",
+          kind: "cursor" as const,
+          pos: { x: 11, y: 1 },
+          fly: true,
+          trail: [
+            { x: 8, y: 1 },
+            { x: 11, y: 1 },
+          ],
+          active: true,
+          label: "路线预告",
+        },
+      ],
+    });
+    try {
+      app.mount(host);
+      await nextTick();
+      // 起终点都在外侧的横穿飞行路线仍画出视口内线段，不画起终点图标/箭头
+      expect(host.querySelectorAll(".sm-route__line")).toHaveLength(1);
+      expect(host.querySelector(".sm-route__start")).toBeNull();
+      expect(
+        host.querySelector(".sm-route__line")?.getAttribute("marker-end"),
+      ).toBeNull();
+      // 光标头已离开视口，但仍在视口内的尾迹保留且不画越界菱形头
+      expect(host.querySelectorAll(".sm-marker__tail")).toHaveLength(1);
+      expect(host.querySelector(".sm-marker__core")).toBeNull();
+      // 独立复用 MapBoard 时也会过滤视口外装置
+      expect(host.querySelectorAll(".sm-token")).toHaveLength(1);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
   });
 });
 

@@ -102,7 +102,7 @@ describe("敌人 / 光标预览", () => {
     slider.value = "45";
     slider.dispatchEvent(new Event("input", { bubbles: true }));
     await nextTick();
-    expect(slider.getAttribute("aria-valuetext")).toBe("1.50 秒");
+    expect(slider.getAttribute("aria-valuetext")).toBe("1.50 秒 · F45");
     expect(board.getAttribute("viewBox")).toBe(viewBox);
 
     toggle.click();

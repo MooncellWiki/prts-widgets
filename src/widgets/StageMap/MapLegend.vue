@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import DeviceGlyph from "./DeviceGlyph.vue";
 import { deviceLabels, type DeviceKind } from "./devices";
-import { wholeMap, type MapArea } from "./mapPhases";
+import { inArea, wholeMap, type MapArea } from "./mapPhases";
 import {
   markOf,
   terrainOf,
@@ -27,9 +27,12 @@ const props = defineProps<{
   tokens?: BoardToken[];
   tileInfoMap?: TileInfoMap | null;
 }>();
+const visibleTokens = computed(() =>
+  (props.tokens ?? []).filter((t) => !props.area || inArea(props.area, t.pos)),
+);
 const kinds = computed(() => [
   ...new Set(
-    (props.tokens ?? []).map((t) => t.kind).filter((k): k is DeviceKind => !!k),
+    visibleTokens.value.map((t) => t.kind).filter((k): k is DeviceKind => !!k),
   ),
 ]);
 
@@ -122,7 +125,7 @@ const items = computed(() => {
       <DeviceGlyph :kind="kind" width="16" height="16" />
       {{ deviceLabels[kind] }}
     </li>
-    <li v-if="tokens?.some((t) => t.hidden)">虚线圆框表示稍后出现</li>
+    <li v-if="visibleTokens.some((t) => t.hidden)">虚线圆框表示稍后出现</li>
   </ul>
 </template>
 

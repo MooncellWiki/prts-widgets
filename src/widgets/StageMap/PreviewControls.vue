@@ -44,7 +44,7 @@ function jump() {
         :value="frame"
         :disabled="!maxFrame"
         aria-label="预览进度"
-        :aria-valuetext="`${seconds(frame)} 秒`"
+        :aria-valuetext="`${seconds(frame)} 秒 · F${frame}`"
         @input="replay.seek(($event.target as HTMLInputElement).valueAsNumber)"
       />
     </div>
@@ -104,7 +104,7 @@ function jump() {
     </div>
     <p class="sm-replay__note">
       实心点表示移动中的敌人，停驻时显示红色空心环和剩余秒数。菱形为路线光标（地面为黄，空中为蓝）。<br />
-      无阻挡路线预估；随机候选非同时出场；分支按触发计时。
+      无阻挡路线预估；随机候选非同时出场；分支按触发计时，主波次不含事件分支阻塞或演出清场。
     </p>
   </section>
 </template>
