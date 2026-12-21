@@ -34,6 +34,7 @@ import {
   type AvgDisplayInput,
   type BackgroundInput,
   type BackgroundTweenInput,
+  type BattleEffectInput,
   type BlockerInput,
   type CameraShakeInput,
   type CgItemInput,
@@ -77,6 +78,7 @@ import { getCachedTexture, type TextureLoad } from "./core/TextureAsset";
 import { TweenRunner, type TweenRunOptions } from "./core/TweenRunner";
 import { AnimTextPanel } from "./panels/AnimTextPanel";
 import { AvgDisplayPanel } from "./panels/AvgDisplayPanel";
+import { BattleEffectView } from "./panels/BattleEffectView";
 import { BlockerView } from "./panels/BlockerView";
 import { CgItemView } from "./panels/CgItemView";
 import { CharacterCutinPanel } from "./panels/CharacterCutinPanel";
@@ -186,6 +188,7 @@ export class PixiStoryRenderer implements StoryRenderer {
   private readonly avgDisplayPanel: AvgDisplayPanel;
   private readonly spellStickerPanel: SpellStickerPanel;
   private readonly sceneEffects: SceneEffectManager;
+  private readonly battleEffects: BattleEffectView;
   private readonly cgItemView: CgItemView;
 
   private cameraShake?: {
@@ -203,6 +206,10 @@ export class PixiStoryRenderer implements StoryRenderer {
   ) {
     this.context = context;
     this.onWarning = onWarning;
+    this.battleEffects = new BattleEffectView(
+      this.layers.battleEffects,
+      onWarning,
+    );
     this.blockerView = new BlockerView(
       this.layers.blocker,
       this.updatePhaseTweenRunner,
@@ -356,9 +363,10 @@ export class PixiStoryRenderer implements StoryRenderer {
     host.append(app.canvas);
 
     this.app = app;
-    this.onFrameUpdate(({ deltaMs }) =>
-      this.interludePanel.advanceTime(deltaMs),
-    );
+    this.onFrameUpdate(({ deltaMs }) => {
+      this.interludePanel.advanceTime(deltaMs);
+      this.battleEffects.advanceTime(deltaMs);
+    });
     // Decision options claim their own press (see ClickClaim): only a click
     // pressed on no interactive canvas object reaches the host's advance.
     this.releaseClickGuard = guardClaimedClicks(
@@ -496,6 +504,7 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.stickerViews.clear();
     this.timerView?.destroy();
     this.timerView = null;
+    this.resetBattleEffects();
     this.cgItemView.destroy();
     this.largeBackgroundView.reset();
     this.imageView.destroy();
@@ -911,6 +920,14 @@ export class PixiStoryRenderer implements StoryRenderer {
       default:
         return null;
     }
+  }
+
+  showBattleEffect(input: BattleEffectInput): void {
+    this.battleEffects.show(input);
+  }
+
+  resetBattleEffects(): void {
+    this.battleEffects.clear();
   }
 
   showCgItem(input: CgItemInput, onComplete?: () => void) {

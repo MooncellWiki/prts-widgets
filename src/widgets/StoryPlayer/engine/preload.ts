@@ -9,12 +9,14 @@ import {
 } from "../assets";
 
 import {
+  battleEffectName,
   cutinPortraitResourceKey,
   nativeBundleKey,
   resolveAssetUrl,
   resolveStoryAssetByKey,
   resolveStoryAudioByKey,
   resolveStoryCharacterAssetByKey,
+  sparkAssetUrl,
   type StoryAssetFamily,
 } from "./asset";
 import { resolveAvgDisplayStyle } from "./avgDisplay";
@@ -302,6 +304,17 @@ function buildContextAssetManifest(
 
   const faceAssets = addCharacterUrls(urls, context, lines, preload);
 
+  for (const line of lines) {
+    if (line.kind !== "command" || line.command !== "effect") continue;
+    const url = sparkAssetUrl(
+      battleEffectName(
+        line.args,
+        context.storyVariables ?? context.audioVariables,
+      ),
+    );
+    if (url) urls.add(url);
+  }
+
   addScriptAudioUrls(urls, context, lines);
   addScriptImageUrls(urls, lines, preload);
 
@@ -415,15 +428,35 @@ export async function preloadContextAssets(
   onProgress?: (progress: number) => void,
 ): Promise<void> {
   const lines = parseContextScript(context);
-  const urls = collectPreloadAssetUrls(context, lines);
+  const allUrls = collectPreloadAssetUrls(context, lines);
+  const effects = allUrls.filter((url) => url.endsWith(".avgfx.tar"));
+  const urls = allUrls.filter((url) => !url.endsWith(".avgfx.tar"));
   const fonts = collectPreloadFonts(lines);
 
   // 进度按条数计：Assets.load 按已完成的资源条数回报，字体每款也算一条，
   // 全部完成才到 1。字体与图片/音频并行下载，loadFont 不会 reject。
+  let effectsLoaded = 0;
   let assetsLoaded = 0;
   let fontsLoaded = 0;
   const reportProgress = () =>
-    onProgress?.((assetsLoaded + fontsLoaded) / (urls.length + fonts.length));
+    onProgress?.(
+      (assetsLoaded + effectsLoaded + fontsLoaded) /
+        (allUrls.length + fonts.length),
+    );
+  // A missing optional effect must not reject the main PIXI batch.
+  const effectsReady = Promise.all(
+    effects.map(async (url) => {
+      try {
+        await import("./rendering/effects/sparkAsset");
+        await Assets.load(url);
+      } catch (error) {
+        console.warn(`[preload] effect failed: ${url}`, error);
+      } finally {
+        effectsLoaded += 1;
+        reportProgress();
+      }
+    }),
+  );
   const fontsReady = Promise.all(
     fonts.map(async (font) => {
       await loadFont(font);
@@ -432,23 +465,23 @@ export async function preloadContextAssets(
     }),
   );
 
-  debugLog(`[preload] ${urls.length} unique asset URL(s) collected`);
-  if (urls.length === 0) {
+  debugLog(`[preload] ${allUrls.length} unique asset URL(s) collected`);
+  if (allUrls.length === 0) {
     console.warn(
       "[preload] no assets resolved — script may have no collectable commands or resolvers returned empty",
     );
-    await fontsReady;
+    await Promise.all([fontsReady, effectsReady]);
     return;
   }
 
   // 打印前若干条 URL 便于核对路径前缀和大小写,过长则只展示首尾各几条。
   const preview =
-    urls.length <= 8
-      ? urls
+    allUrls.length <= 8
+      ? allUrls
       : [
-          ...urls.slice(0, 5),
-          `... (${urls.length - 7} more)`,
-          ...urls.slice(-2),
+          ...allUrls.slice(0, 5),
+          `... (${allUrls.length - 7} more)`,
+          ...allUrls.slice(-2),
         ];
   for (const [index, url] of preview.entries())
     debugLog(`[preload]   [${index}] ${url}`);
@@ -478,6 +511,6 @@ export async function preloadContextAssets(
       );
     },
   });
-  await fontsReady;
-  debugLog(`[preload] done: ${urls.length} asset(s) resolved`);
+  await Promise.all([fontsReady, effectsReady]);
+  debugLog(`[preload] done: ${allUrls.length} asset(s) processed`);
 }

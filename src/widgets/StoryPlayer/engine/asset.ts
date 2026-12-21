@@ -126,3 +126,21 @@ export function resolveStoryAudioByKey(
 
   return audioUrlFromValue(key);
 }
+
+/** AVGBattleEffectPanel.GatherResRefs and _ExecuteEffect (PC 2801). */
+export function battleEffectName(
+  args: StoryCommandArgs,
+  variables?: Readonly<Record<string, unknown>>,
+): string {
+  const value = convertStoryParameter(
+    exactArg(args, "name"),
+    variables,
+    "exact",
+  );
+  return nativeBundleKey(boxedParamString(value));
+}
+
+export function sparkAssetUrl(name: string): string | null {
+  if (!/^avg_daoguang_spark_0[12]_(mid|large)$/.test(name)) return null;
+  return `${TORAPPU_ORIGIN}/assets/avg/effects/battle/${name}.avgfx.tar`;
+}

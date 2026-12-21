@@ -21,6 +21,8 @@ export const sceneCanvasOrder = {
   character: 61,
   charover: 70,
   cutin: 180,
+  // EffectCanvas (2492) on AVGCamera_Scene.
+  effect: 181,
   image: 121,
   largeBackground: 2,
   showItem: 130,
@@ -44,6 +46,7 @@ export class LayerGraph {
   readonly avgDisplayCg = new Container();
   readonly blocker = new Container();
   readonly characters = new Container();
+  readonly battleEffects = new Container();
   readonly cgItems = new Container();
   readonly cutins = new Container();
   readonly curtains = new Container();
@@ -79,6 +82,7 @@ export class LayerGraph {
     this.video.zIndex = sceneCanvasOrder.video;
     this.domVideoMask.position.copyFrom(this.video.position);
     for (const slots of [
+      this.battleEffects,
       this.cgItems,
       this.avgDisplayBackground,
       this.avgDisplayCharacter,
@@ -124,6 +128,7 @@ export class LayerGraph {
     this.sceneCamera.addChild(
       clearColor,
       this.scene,
+      this.battleEffects,
       this.cgItems,
       this.video,
       this.sceneDraw,

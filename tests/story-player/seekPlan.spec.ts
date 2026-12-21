@@ -169,6 +169,8 @@ class DecisionFakeRenderer {
 
   clearSubtitle(): void {}
 
+  showBattleEffect(): void {}
+  resetBattleEffects(): void {}
   resetCgItems(): void {}
 
   destroy(): void {}
