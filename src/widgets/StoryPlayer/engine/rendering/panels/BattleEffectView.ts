@@ -12,7 +12,7 @@ interface EffectInstance {
   ageMs: number;
   exit?: { elapsed: number; duration: number };
   root?: Container;
-  advance?: (seconds: number) => void;
+  advance?: (seconds: number, exiting: boolean) => void;
 }
 
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
@@ -73,11 +73,12 @@ export class BattleEffectView {
             this.remove(instance);
             continue;
           }
-          instance.root.alpha = 1 - exit.elapsed / exit.duration;
+          if (asset.fadeType !== 4)
+            instance.root.alpha = 1 - exit.elapsed / exit.duration;
         } else if (input.fadeMs && asset.fadeType === 2)
           instance.root.alpha = Math.min(1, instance.ageMs / input.fadeMs);
       }
-      instance.advance(seconds);
+      instance.advance(seconds, !!instance.exit);
     }
   }
 

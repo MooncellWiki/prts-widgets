@@ -1,3 +1,4 @@
+import { controller, type Controller } from "./controller";
 import {
   unsupportedModule,
   type ParticleSystem,
@@ -26,6 +27,7 @@ interface Transform {
 }
 export interface Renderer {
   m_Enabled: boolean;
+  m_Mesh?: Ref | null;
   m_Materials: (Ref | null)[];
   m_SortingOrder: number;
   m_RenderMode: number;
@@ -74,7 +76,7 @@ export interface NodeData {
   active: boolean;
   local: Pose;
   delay: number;
-  clip?: Clip;
+  controller?: ReturnType<typeof controller>;
   blur?: VolumeBlur;
   draws: {
     renderer: Renderer;
@@ -95,6 +97,7 @@ const shaders = new Set([
   "Disturb/Disturb(CustomData)",
   "Ram/Disturb(CustomData)",
   "Disturb/Disturb Anchor",
+  "Dissolve/Dissolve(CustomData)",
   "Additive",
   "AlphaBlend",
   "Dissolve/Dissolve Add",
@@ -210,12 +213,10 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       } else if (type === "Animator") {
         const a = data as { m_Enabled: boolean; m_Controller: Ref | null };
         if (a.m_Enabled && a.m_Controller) {
-          const clips = read<{ m_AnimationClips: Ref[] }>(
-            a.m_Controller,
-            "AnimatorController",
-          ).m_AnimationClips;
-          if (clips.length > 1) throw new UnsupportedEffect("Animator states");
-          if (clips.length) node.clip = read<Clip>(clips[0], "AnimationClip");
+          node.controller = controller(
+            read<Controller>(a.m_Controller, "AnimatorController"),
+            (r) => read<Clip>(r, "AnimationClip"),
+          );
         }
       } else if (type === "MeshRenderer" || type === "ParticleSystemRenderer") {
         const renderer = data as Renderer;
@@ -243,9 +244,22 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           const missing = unsupportedModule(system);
           if (missing) throw new UnsupportedEffect(missing);
           const binding = surface(mat);
-          if (renderer.m_RenderMode > 1 || renderer.m_FreeformStretching)
+          if (
+            ![0, 1, 4].includes(renderer.m_RenderMode) ||
+            renderer.m_FreeformStretching
+          )
             throw new UnsupportedEffect("Particle renderer");
-          node.draws.push({ renderer, surface: binding, system, part: 0 });
+          const mesh =
+            renderer.m_RenderMode === 4 && renderer.m_Mesh
+              ? read<GeometryData>(renderer.m_Mesh, "Mesh")
+              : undefined;
+          node.draws.push({
+            renderer,
+            surface: binding,
+            system,
+            mesh,
+            part: 0,
+          });
         }
       } else if (
         ![
