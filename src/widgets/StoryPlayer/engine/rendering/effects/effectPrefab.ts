@@ -1,12 +1,14 @@
 import {
-  uniform,
   unsupportedModule,
   type ParticleSystem,
-  type Vector3,
   type Color,
+  type Vector3,
 } from "./particleModules";
 
-interface Ref {
+import type { Clip } from "./animation";
+import type { Pose } from "./transform";
+
+export interface Ref {
   $ref: number;
 }
 interface GameObject {
@@ -17,39 +19,67 @@ interface GameObject {
 interface Transform {
   m_GameObject: Ref;
   m_LocalPosition: Vector3;
-  m_LocalRotation: Vector3 & { w: number };
+  m_LocalRotation: Pose["rotation"];
   m_LocalScale: Vector3;
   m_Children: Ref[];
 }
-
-interface Script {
-  m_Enabled: boolean;
-  m_Script: Ref;
-  _effectDuration?: number;
-  _delayToPlay?: number;
-  _subFXDelayConfigs?: unknown[];
-}
-interface Renderer {
+export interface Renderer {
   m_Enabled: boolean;
   m_Materials: (Ref | null)[];
+  m_SortingOrder: number;
   m_RenderMode: number;
   m_Flip: Vector3;
-  m_SortMode: number;
   m_RenderAlignment: number;
-  m_UseCustomVertexStreams: boolean;
-  m_FreeformStretching: boolean;
-  m_CameraVelocityScale: number;
-  m_VelocityScale: number;
-  m_LengthScale: number;
   m_Pivot: Vector3;
-  m_SortingOrder: number;
+  m_LengthScale: number;
+  m_VelocityScale: number;
+  m_CameraVelocityScale: number;
+  m_FreeformStretching: boolean;
+  m_SortMode: number;
+  m_UseCustomVertexStreams: boolean;
+}
+export interface Sampler {
+  file: string;
+  m_TextureSettings: { m_WrapU: number; m_WrapV: number; m_FilterMode: number };
+}
+interface TexEnv {
+  m_Texture: Ref | null;
+  m_Scale: Vector3;
+  m_Offset: Vector3;
 }
 interface Material {
   m_Shader: Ref;
   m_SavedProperties: {
-    m_TexEnvs: [string, { m_Texture: Ref }][];
+    m_TexEnvs: [string, TexEnv][];
     m_Colors: [string, Color][];
+    m_Floats: [string, number][];
   };
+}
+export interface Surface {
+  shader: string;
+  maps: Record<string, TexEnv>;
+  colors: Record<string, Color>;
+  floats: Record<string, number>;
+}
+export interface GeometryData {
+  vertexCount: number;
+  attributes: Record<string, { size: number; file: string }>;
+  subMeshes: string[];
+}
+export interface NodeData {
+  name: string;
+  parent: number;
+  active: boolean;
+  local: Pose;
+  delay: number;
+  clip?: Clip;
+  draws: {
+    renderer: Renderer;
+    surface: Surface;
+    mesh?: GeometryData;
+    part: number;
+    system?: ParticleSystem;
+  }[];
 }
 interface Manifest {
   schemaVersion: number;
@@ -57,151 +87,154 @@ interface Manifest {
   root: number;
   objects: { type: string; data: unknown }[];
 }
-
-export interface ParticleEmitter {
-  transform: Transform;
-  system: ParticleSystem;
-  renderer: Renderer;
-  tint: Color;
-  texturePath: string;
-}
-export interface EffectPrefab {
-  durationMs: number;
-  emitters: ParticleEmitter[];
-}
-
 export class UnsupportedEffect extends Error {}
+const shaders = new Set([
+  "Additive",
+  "AlphaBlend",
+  "Dissolve/Dissolve AB",
+  "Dissolve/Dissolve AB UVTween",
+]);
 
-/** Resolve the active GameObject hierarchy, not every object in the archive.
- * Reject unsupported visuals as a unit before creating any Pixi resources. */
-export function readEffectPrefab(
-  manifest: Manifest,
-  url: string,
-): EffectPrefab {
-  const { objects, root, key } = manifest;
+// Bind GameObject components once. Disabled renderers are common on parents
+// of visible children. An animated GameObject may start inactive.
+export function readEffectPrefab(manifest: Manifest, url: string) {
+  const { root, key, objects } = manifest;
   if (
     manifest.schemaVersion !== 1 ||
     !new URL(url).pathname.endsWith(`/${key}.avgfx.tar`)
   )
-    throw new Error(`Unexpected effect manifest for ${url}`);
-
+    throw new Error(`Unexpected manifest for ${url}`);
   function read<T>(ref: Ref, type: string): T {
-    const object = objects[ref.$ref];
-    if (object?.type !== type)
-      throw new Error(`Expected ${type} at ${ref.$ref} in ${key}`);
-    return object.data as T;
+    const entry = objects[ref.$ref];
+    if (entry?.type !== type) throw new Error(`Expected ${type} in ${key}`);
+    return entry.data as T;
   }
-
-  function bindRenderer(renderer: Renderer) {
-    // ParticleSystemRenderMode.Stretch, non-freeform path of RenderJobCommon.
-    if (
-      renderer.m_RenderMode !== 1 ||
-      renderer.m_FreeformStretching ||
-      renderer.m_VelocityScale !== 0 ||
-      renderer.m_CameraVelocityScale !== 0 ||
-      renderer.m_Pivot.x !== 0 ||
-      renderer.m_Pivot.z !== 0 ||
-      renderer.m_SortMode !== 0 ||
-      renderer.m_RenderAlignment !== 0 ||
-      renderer.m_UseCustomVertexStreams ||
-      !uniform(renderer.m_Flip, 0)
-    )
-      throw new UnsupportedEffect(
-        `ParticleSystemRenderer (mode ${renderer.m_RenderMode})`,
-      );
-    const ref = renderer.m_Materials[0];
-    if (!ref) throw new UnsupportedEffect("Missing particle material");
-    const material = read<Material>(ref, "Material");
-    const shader = read<{ m_Name: string }>(material.m_Shader, "Shader");
-    const props = material.m_SavedProperties;
-    const main = props.m_TexEnvs.find(([name]) => name === "_MainTex")?.[1];
-    const tint = props.m_Colors.find(([name]) => name === "_TintColor")?.[1];
-    if (
-      shader.m_Name !== "Torappu/Particles/Additive" ||
-      !main?.m_Texture ||
-      !tint
-    )
-      throw new UnsupportedEffect(`Material (${shader.m_Name})`);
-    const texturePath = read<{ file: string }>(
-      main.m_Texture,
-      "Texture2D",
-    ).file;
-    return { renderer, texturePath, tint };
+  const textures = new Map<number, Sampler>();
+  function surface(ref: Ref): Surface {
+    const { m_Shader, m_SavedProperties: p } = read<Material>(ref, "Material");
+    const shader = read<{ m_Name: string }>(m_Shader, "Shader").m_Name.replace(
+      "Torappu/Particles/",
+      "",
+    );
+    if (!shaders.has(shader)) throw new UnsupportedEffect(shader);
+    const maps = Object.fromEntries(p.m_TexEnvs);
+    for (const { m_Texture: t } of Object.values(maps))
+      if (t) textures.set(t.$ref, read<Sampler>(t, "Texture2D"));
+    return {
+      shader,
+      maps,
+      colors: Object.fromEntries(p.m_Colors),
+      floats: Object.fromEntries(p.m_Floats),
+    };
   }
-
-  const emitters: ParticleEmitter[] = [];
   let durationMs = 0;
-  const visited = new Set<number>();
-  function visit(ref: Ref) {
-    if (visited.has(ref.$ref))
-      throw new Error(`Invalid Transform tree in ${key}`);
-    visited.add(ref.$ref);
+  const nodes: NodeData[] = [];
+  const seen = new Set<number>();
+  function visit(ref: Ref, parent: number) {
+    if (seen.has(ref.$ref)) throw new Error("Cyclic effect hierarchy");
+    seen.add(ref.$ref);
     const go = read<GameObject>(ref, "GameObject");
-    if (!go.m_IsActive) return;
-    let transform: Transform | undefined;
-    let system: ParticleSystem | undefined;
-    let renderer: Renderer | undefined;
-    for (const { component } of go.m_Component) {
-      const { type, data } = objects[component.$ref];
-      if (type === "Transform") transform = data as Transform;
-      else if (type === "ParticleSystem") system = data as ParticleSystem;
-      else if (type === "ParticleSystemRenderer") renderer = data as Renderer;
-      else if (type === "MonoBehaviour") {
-        const script = data as Script;
-        if (!script.m_Enabled) continue;
-        const { m_ClassName } = read<{ m_ClassName: string }>(
-          script.m_Script,
+    const components = go.m_Component.map(
+      ({ component }) => objects[component.$ref],
+    );
+    const get = <T>(type: string) =>
+      components.find((c) => c.type === type)?.data as T | undefined;
+    const t = get<Transform>("Transform");
+    if (!t) throw new UnsupportedEffect("Transform");
+    const node: NodeData = {
+      name: go.m_Name,
+      parent,
+      active: go.m_IsActive,
+      local: {
+        position: t.m_LocalPosition,
+        rotation: t.m_LocalRotation,
+        scale: t.m_LocalScale,
+      },
+      delay: 0,
+      draws: [],
+    };
+    const index = nodes.push(node) - 1;
+    for (const { type, data } of components) {
+      if (type === "MonoBehaviour") {
+        const s = data as {
+          m_Enabled: number;
+          m_Script: Ref;
+          _effectDuration?: number;
+          _delayTime?: number;
+          _subFXDelayConfigs?: unknown[];
+        };
+        if (!s.m_Enabled) continue;
+        const name = read<{ m_ClassName: string }>(
+          s.m_Script,
           "MonoScript",
-        );
-        if (m_ClassName === "AVGEffectItem" && ref.$ref === root)
-          durationMs = (script._effectDuration ?? 0) * 1000;
-        else if (
-          m_ClassName !== "ParticleEffect" ||
-          script._delayToPlay ||
-          script._subFXDelayConfigs?.length
-        )
-          throw new UnsupportedEffect(m_ClassName);
-      } else if ((data as { m_Enabled?: boolean }).m_Enabled !== false)
+        ).m_ClassName;
+        if (name === "AVGEffectItem") {
+          if (parent < 0) durationMs = (s._effectDuration ?? 0) * 1000;
+        } else if (name === "FxDelay") node.delay = s._delayTime ?? 0;
+        else if (name !== "ParticleEffect" || s._subFXDelayConfigs?.length)
+          throw new UnsupportedEffect(name);
+      } else if (type === "Animator") {
+        const a = data as { m_Enabled: boolean; m_Controller: Ref | null };
+        if (a.m_Enabled && a.m_Controller) {
+          const clips = read<{ m_AnimationClips: Ref[] }>(
+            a.m_Controller,
+            "AnimatorController",
+          ).m_AnimationClips;
+          if (clips.length > 1) throw new UnsupportedEffect("Animator states");
+          if (clips.length) node.clip = read<Clip>(clips[0], "AnimationClip");
+        }
+      } else if (type === "MeshRenderer" || type === "ParticleSystemRenderer") {
+        const renderer = data as Renderer;
+        if (!renderer.m_Enabled) continue;
+        const mesh =
+          type === "MeshRenderer"
+            ? get<{ m_Mesh: Ref }>("MeshFilter")?.m_Mesh
+            : null;
+        if (mesh) {
+          const geometry = read<GeometryData>(mesh, "Mesh");
+          renderer.m_Materials.forEach((mat, part) => {
+            if (mat)
+              node.draws.push({
+                renderer,
+                surface: surface(mat),
+                part: Math.min(part, geometry.subMeshes.length - 1),
+                mesh: geometry,
+              });
+          });
+        } else {
+          const mat = renderer.m_Materials[0];
+          if (!mat || renderer.m_RenderMode === 5) continue;
+          const system = get<ParticleSystem>("ParticleSystem");
+          if (!system) throw new UnsupportedEffect("Missing ParticleSystem");
+          const missing = unsupportedModule(system);
+          if (missing) throw new UnsupportedEffect(missing);
+          const binding = surface(mat);
+          if (
+            renderer.m_RenderMode !== 1 ||
+            renderer.m_FreeformStretching ||
+            renderer.m_VelocityScale ||
+            binding.shader !== "Additive"
+          )
+            throw new UnsupportedEffect("Particle renderer");
+          node.draws.push({ renderer, surface: binding, system, part: 0 });
+        }
+      } else if (
+        ![
+          "Transform",
+          "MeshFilter",
+          "ParticleSystem",
+          "MeshCollider",
+          "BoxCollider",
+        ].includes(type)
+      )
         throw new UnsupportedEffect(type);
     }
-    if (!transform) throw new Error(`Missing Transform on ${go.m_Name}`);
-    const {
-      m_LocalPosition: p,
-      m_LocalScale: scale,
-      m_LocalRotation: q,
-      m_Children,
-    } = transform;
-    // Only the leaf emitter has a rotation and positive, uniform local scale.
-    if (!uniform(p, 0))
-      throw new UnsupportedEffect(`Transform.localPosition (${go.m_Name})`);
-    if (
-      scale.x <= 0 ||
-      !uniform(scale, scale.x) ||
-      (m_Children.length && scale.x !== 1)
-    )
-      throw new UnsupportedEffect(`Transform.localScale (${go.m_Name})`);
-    if (m_Children.length && !uniform(q, 0))
-      throw new UnsupportedEffect(
-        `Parent Transform.localRotation (${go.m_Name})`,
-      );
-    if (renderer?.m_Enabled && renderer.m_RenderMode !== 5) {
-      if (!system) throw new Error(`Missing ParticleSystem on ${go.m_Name}`);
-      const binding = bindRenderer(renderer);
-      const missing = unsupportedModule(system);
-      if (missing) throw new UnsupportedEffect(`${missing} (${go.m_Name})`);
-      emitters.push({ transform, system, ...binding });
-    }
-    // A disabled renderer does not disable its child GameObjects.
-    for (const child of m_Children)
-      visit(read<Transform>(child, "Transform").m_GameObject);
+    for (const child of t.m_Children)
+      visit(read<Transform>(child, "Transform").m_GameObject, index);
   }
-  visit({ $ref: root });
-  if (!emitters.length)
-    throw new UnsupportedEffect("No visible particle system");
-  if (!(durationMs > 0))
-    throw new UnsupportedEffect("Missing AVGEffectItem duration");
-  emitters.sort(
-    (a, b) => a.renderer.m_SortingOrder - b.renderer.m_SortingOrder,
-  );
-  return { durationMs, emitters };
+  visit({ $ref: root }, -1);
+  if (!nodes.some((n) => n.draws.length) || durationMs <= 0)
+    throw new UnsupportedEffect("Effect lifetime or renderer");
+  return { nodes, textures, durationMs };
 }
+export type EffectPrefab = ReturnType<typeof readEffectPrefab>;

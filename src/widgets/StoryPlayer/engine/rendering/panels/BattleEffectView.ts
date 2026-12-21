@@ -2,7 +2,7 @@ import { Assets, Container } from "pixi.js";
 
 import { STORY_HEIGHT, STORY_WIDTH, type BattleEffectInput } from "../../types";
 import { canvasOrderForLayer, sceneCanvasOrder } from "../core/LayerGraph";
-import { attachParticleSystem } from "../effects/particleSystemRenderer";
+import { instantiateEffect } from "../effects/effectInstance";
 
 import type { EffectAsset, LoadedEffect } from "../effects/effectAsset";
 
@@ -11,7 +11,7 @@ interface EffectInstance {
   asset: EffectAsset;
   ageMs: number;
   root?: Container;
-  systems?: ((seconds: number) => void)[];
+  advance?: (seconds: number) => void;
 }
 
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
@@ -49,18 +49,16 @@ export class BattleEffectView {
         this.instances.delete(instance);
         continue;
       }
-      if (!instance.systems) {
+      if (!instance.advance) {
         const root = new Container({ eventMode: "none" });
         root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
         root.zIndex = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
         this.layer.addChild(root);
         instance.root = root;
-        instance.systems = asset.emitters.map((emitter) =>
-          attachParticleSystem(input, emitter, root),
-        );
+        instance.advance = instantiateEffect(input, asset, root);
       }
       const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
-      for (const advance of instance.systems) advance(seconds);
+      instance.advance(seconds);
     }
   }
 

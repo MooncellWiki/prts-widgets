@@ -3,8 +3,16 @@ import { Matrix, Sprite, type Container, type Texture } from "pixi.js";
 import { createParticleSystem, type Particle } from "./particleSystem";
 
 import type { BattleEffectInput } from "../../types";
-import type { LoadedEmitter } from "./effectAsset";
-import type { Vector3 } from "./particleModules";
+import type { Renderer } from "./effectPrefab";
+import type { ParticleSystem, Color, Vector3 } from "./particleModules";
+import type { Quaternion } from "./transform";
+interface LoadedEmitter {
+  system: ParticleSystem;
+  renderer: Renderer;
+  texture: Texture;
+  tint: Color;
+  transform: { m_LocalRotation: Quaternion; m_LocalScale: Vector3 };
+}
 
 const radians = Math.PI / 180;
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
