@@ -140,3 +140,5 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 **2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。每个绘制器按存活粒子数复用一份动态几何。
 
 **3 · 循环粒子和背景天气**　[BattleEffectPanel](engine/panels/BattleEffectPanel.ts) 和视图共用 Effect 与 BgEffect 的预载和实例，背景按层延迟替换、清除和重置。连续发射可跨帧累计，预热只作用于循环，增加 Box、重力、旋转、速度、双曲线和 UV 网格。
+
+**4 · 动画驱动的睁闭眼模糊**　从 PostProcessVolume 的 sharedProfile 读取 HGMobileBlur，动画控制 weight。按图层取背板，单次多点采样近似降采样模糊。WebGL 需要 useBackBuffer。

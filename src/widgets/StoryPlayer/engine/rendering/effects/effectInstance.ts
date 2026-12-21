@@ -1,4 +1,5 @@
 import { bindClip, propertyId, type AnimatedNode } from "./animation";
+import { attachBlur } from "./backdrop";
 import { geometryBatch, paint, white } from "./material";
 import { attachParticleSystem } from "./particleSystemRenderer";
 import { world, point, euler, vec, type World } from "./transform";
@@ -39,6 +40,7 @@ export function instantiateEffect(
   }
   asset.nodes.forEach((n, i) => {
     const node = nodes[i];
+    if (n.blur) draws.push(attachBlur(root, node, n.blur));
     if (n.clip) {
       const targets = new Map<number, EffectNode>([[0, node]]);
       const prefix = node.path ? `${node.path}/` : "";

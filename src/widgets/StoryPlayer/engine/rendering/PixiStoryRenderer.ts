@@ -339,6 +339,7 @@ export class PixiStoryRenderer implements StoryRenderer {
     const app = new Application();
     await app.init({
       antialias: true,
+      useBackBuffer: true,
       autoDensity: true,
       backgroundAlpha: 0,
       height: STORY_HEIGHT,
