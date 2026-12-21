@@ -285,6 +285,7 @@ export function attachParticleSystem(
                 : c,
               style,
               renderer.m_UseCustomVertexStreams ? p.custom : undefined,
+              mesh.normals?.[k * 3 + 2],
             );
           }
           continue;
@@ -304,17 +305,20 @@ export function attachParticleSystem(
             continue;
         } else billboard(matrix, position, p, renderer, node);
         for (let i = 0; i < 4; i++) {
-          const u =
-              (i === 1 || i === 2) !== p.meshRandom < renderer.m_Flip.x ? 1 : 0,
-            v = i < 2 !== (p.meshRandom * 157) % 1 < renderer.m_Flip.y ? 1 : 0;
+          const right = i === 1 || i === 2,
+            top = i < 2;
+          const flipX = p.meshRandom < renderer.m_Flip.x,
+            flipY = (p.meshRandom * 157) % 1 < renderer.m_Flip.y;
+          const u = right !== flipX ? 1 : 0,
+            v = top !== flipY ? 1 : 0;
           const pos = vec(
             matrix.tx +
-              matrix.a * (i === 1 || i === 2 ? 1 : 0) +
-              matrix.c * (i < 2 ? -0.5 : 0.5),
+              matrix.a * (right ? 1 : 0) +
+              matrix.c * (top ? -0.5 : 0.5),
             -(
               matrix.ty +
-              matrix.b * (i === 1 || i === 2 ? 1 : 0) +
-              matrix.d * (i < 2 ? -0.5 : 0.5)
+              matrix.b * (right ? 1 : 0) +
+              matrix.d * (top ? -0.5 : 0.5)
             ),
           );
           const uv = system.UVModule;

@@ -9,6 +9,7 @@ import {
 } from "pixi.js";
 
 import { property, type AnimatedNode } from "./animation";
+import { backdrop } from "./backdrop";
 import { uvMatrix } from "./uv";
 
 import type { EffectAsset } from "./effectAsset";
@@ -86,10 +87,16 @@ function rgba(c: Color) {
   return [c.r, c.g, c.b, c.a];
 }
 export function paint(node: AnimatedNode, s: Surface, time: number) {
-  const tint =
-    property(node, "_MainColor") ??
-    property(node, "_TintColor") ??
-    rgba(s.colors._MainColor ?? s.colors._TintColor ?? white);
+  function vector(key: string, defaults: number[]) {
+    const v = property(node, key);
+    return v ? defaults.map((d, i) => v[i] ?? d) : defaults;
+  }
+  const tintKey = s.colors._MainColor
+    ? "_MainColor"
+    : s.colors._TintColor
+      ? "_TintColor"
+      : "_Color";
+  const tint = vector(tintKey, rgba(s.colors[tintKey] ?? white));
   const anchor = !!s.maps._DisturTex;
   const flow =
     anchor || s.shader.includes("UVTween")
@@ -98,12 +105,12 @@ export function paint(node: AnimatedNode, s: Surface, time: number) {
       : undefined;
   function uv(name: string, index: number) {
     const m = s.maps[name];
-    const st = property(node, `${name}_ST`) ?? [
+    const st = vector(`${name}_ST`, [
       m?.m_Scale.x ?? 1,
       m?.m_Scale.y ?? 1,
       m?.m_Offset.x ?? 0,
       m?.m_Offset.y ?? 0,
-    ];
+    ]);
     const map = name.slice(0, -3);
     return uvMatrix(
       node,
@@ -123,6 +130,11 @@ export function paint(node: AnimatedNode, s: Surface, time: number) {
     (double ? s.floats._BorderWidth_01 : s.floats._BorderWidth) ?? 0.01;
   return {
     tint,
+    vertexUV: uv("_VertexDisturbTex", 8),
+    vertexIntensity:
+      property(node, "_VertexDisturbIntensity") ??
+      rgba(s.colors._VertexDisturbIntensity ?? { r: 0, g: 0, b: 0, a: 0 }),
+    intensity: property(node, "_Intensity")?.[0] ?? s.floats._Intensity ?? 0,
     noise: anchor ? uv("_DisturTex", 0) : uv("_DisturbTex", 4),
     second: property(node, "_Amount_02")?.[0] ?? s.floats._Amount_02 ?? 0,
     aux: double
@@ -154,8 +166,16 @@ export function geometryBatch(
 ) {
   const texture = (name: string) =>
     asset.textures.get(s.maps[name]?.m_Texture?.$ref ?? -1) ?? Texture.WHITE;
+  const grab = s.shader.includes("GrabPass");
+  const major = s.shader.includes("VertexColor Major");
+  const legacy = s.shader.startsWith("Legacy") || s.shader === "Standard";
+  const vertexMap = s.maps._VertexDisturbTex?.m_Texture
+    ? vertexPixels(texture("_VertexDisturbTex"))
+    : null;
   const main = override ?? texture("_MainTex"),
-    mask = texture(s.maps._DissolveTex_01 ? "_DissolveTex_01" : "_DissolveTex"),
+    mask = grab
+      ? texture("_MaskTex")
+      : texture(s.maps._DissolveTex_01 ? "_DissolveTex_01" : "_DissolveTex"),
     noise = texture(s.maps._DisturTex ? "_DisturTex" : "_DisturbTex"),
     aux = texture(
       s.maps._DissolveTex_02
@@ -172,6 +192,20 @@ export function geometryBatch(
     ["rgba", "rrrr", "gggg", "bbbb", "aaaa"][n] ?? "rgba";
   function variant(source: string) {
     const f = s.floats;
+    if (grab) {
+      const start = source.indexOf(
+        source === gpu ? " let offset=" : " vec2 offset=",
+      );
+      const stop = source.lastIndexOf("}");
+      // Encode the displacement in premultiplied RG for a layer-local backdrop pass.
+      return (
+        source.slice(0, start) +
+        (source === gpu
+          ? "let weight=textureSample(uMask,uMaskSampler,i.mask.xy).r*i.tint.a;return noiseSample*weight;"
+          : "float weight=texture(uMask,vMask.xy).r*vTint.a;finalColor=noiseSample*weight;") +
+        source.slice(stop)
+      );
+    }
     if (s.maps._DissolveTex_02) {
       const control = source === gpu ? "i.control" : "vControl";
       source = source.replace(
@@ -243,8 +277,19 @@ export function geometryBatch(
   const mesh = new Mesh({ geometry, shader, eventMode: "none" });
   mesh.zIndex = order;
   mesh.blendMode = s.shader.includes("Add") ? "add" : "normal";
+  const filter = grab
+    ? backdrop(
+        "finalColor=sampleScene(vTextureCoord+front.rg*vec2(1.0,-1.0)*uBlend*uInputSize.zw*vec2(1280.0,720.0));",
+        "out=sampleScene(uv+front.rg*vec2f(1.0,-1.0)*blendUniforms.uBlend*gfu.uInputSize.zw*vec2f(1280.0,720.0));",
+      )
+    : undefined;
+  if (filter) {
+    filter.padding = 64;
+    mesh.filters = [filter];
+  }
   parent.addChild(mesh);
   mesh.once("destroyed", () => {
+    filter?.destroy();
     geometry.destroy(true);
     shader.destroy(false);
   });
@@ -258,12 +303,27 @@ export function geometryBatch(
       c: Color,
       style: ReturnType<typeof paint>,
       custom?: number[],
+      normalZ?: number,
     ) {
       const j = i * 2,
         k = i * 4,
         { main, mask, tint } = style;
       positions[j] = p.x;
       positions[j + 1] = -p.y;
+      if (vertexMap) {
+        const { sx, sy, x, y } = style.vertexUV;
+        const a = (u * sx + x) % 1,
+          b = (1 - v * sy - y) % 1;
+        const index =
+          (Math.floor((a < 0 ? a + 1 : a) * vertexMap.width) +
+            Math.floor((b < 0 ? b + 1 : b) * vertexMap.height) *
+              vertexMap.width) *
+          4;
+        positions[j] +=
+          (vertexMap.data[index] / 255) * style.vertexIntensity[0] * 100;
+        positions[j + 1] -=
+          (vertexMap.data[index + 1] / 255) * style.vertexIntensity[1] * 100;
+      }
       uvs[j] = u * main.sx + v * main.xy + main.x;
       uvs[j + 1] = 1 - v * main.sy - u * main.yx - main.y;
       masks[k] = u * mask.sx + v * mask.xy + mask.x;
@@ -290,10 +350,26 @@ export function geometryBatch(
       }
       masks[k + 2] = style.threshold + (custom?.[4] ?? 0);
       masks[k + 3] = style.width;
-      colors[k] = 2 * c.r * tint[0];
-      colors[k + 1] = 2 * c.g * tint[1];
-      colors[k + 2] = 2 * c.b * tint[2];
-      colors[k + 3] = 2 * c.a * tint[3] * style.opacity;
+      const power = s.floats._RimPower;
+      const rim =
+        power !== undefined && normalZ !== undefined
+          ? Math.max(0, 1 - Math.abs(normalZ)) ** power
+          : 1;
+      const brightness = (legacy ? 1 : 2) * rim;
+      colors[k] = brightness * c.r * tint[0];
+      colors[k + 1] = brightness * c.g * tint[1];
+      colors[k + 2] = brightness * c.b * tint[2];
+      colors[k + 3] = (legacy ? 1 : 2) * c.a * tint[3] * style.opacity;
+      if (major) {
+        masks[k + 2] = 1 - c.a - c.a * style.width;
+        colors[k + 3] = tint[3];
+      }
+      if (filter) {
+        filter.resources.blendUniforms.uniforms.uBlend = style.intensity;
+        colors[k + 3] = s.shader.endsWith("Once") ? c.r : c.a;
+        masks[k] = u;
+        masks[k + 1] = 1 - v;
+      }
     },
     upload() {
       for (const name of [
@@ -307,4 +383,19 @@ export function geometryBatch(
         geometry.getBuffer(name).update();
     },
   };
+}
+
+// Only the vertex-disturb variant needs CPU texels for the projected grid.
+const vertexMaps = new WeakMap<Texture, ImageData>();
+function vertexPixels(texture: Texture) {
+  const pixels = vertexMaps.get(texture);
+  if (pixels) return pixels;
+  const { width, height } = texture;
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(texture.source.resource as ImageBitmap, 0, 0);
+  const data = ctx.getImageData(0, 0, width, height);
+  vertexMaps.set(texture, data);
+  return data;
 }

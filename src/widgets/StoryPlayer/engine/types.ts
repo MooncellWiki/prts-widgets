@@ -782,7 +782,7 @@ export interface StoryRenderer {
   clearAvgDisplays: () => Promise<void> | void;
   clearAnimTexts: () => Promise<void> | void;
   setCameraEffect: (
-    effect: "Colorinverse" | "Grayscale",
+    effect: "Colorinverse" | "Grayscale" | "Chaos",
     amount: number,
     durationMs: number,
     block: boolean,

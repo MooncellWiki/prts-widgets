@@ -215,7 +215,7 @@ describe("StoryRuntime", () => {
     },
   );
 
-  it("keeps cameraeffect values case-sensitive and degrades Chaos structurally", async () => {
+  it("keeps cameraeffect values case-sensitive and routes Chaos profiles", async () => {
     const renderer = new FakeRenderer();
     const warnings: RuntimeWarning[] = [];
     const runtime = new StoryRuntime(
@@ -250,13 +250,16 @@ describe("StoryRuntime", () => {
         initialAmount: undefined,
         keep: true,
       },
+      {
+        amount: 1,
+        block: false,
+        durationMs: 400,
+        effect: "Chaos",
+        initialAmount: 0,
+        keep: true,
+      },
     ]);
-    expect(warnings).toEqual([
-      expect.objectContaining({
-        detail: "cameraeffect:Chaos",
-        type: "unsupported_visual",
-      }),
-    ]);
+    expect(warnings).toEqual([]);
   });
 
   it("scales cameraeffect fade time by the current-speed animateRatio", async () => {

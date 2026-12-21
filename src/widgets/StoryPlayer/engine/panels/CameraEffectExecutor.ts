@@ -16,7 +16,6 @@ import type { ParsedCommandLine, StoryRenderer } from "../types";
 interface CameraEffectPlayback {
   animateRatio: () => number;
   calculateFadeMs: (seconds: unknown, fallback: number) => number;
-  warnUnsupportedVisual: (detail: string) => void;
 }
 
 /** Native port: Torappu.AVG.AVGCameraEffect (2791 GetExecutors @ 0x184186080). */
@@ -58,7 +57,7 @@ export class CameraEffectExecutor extends ExecutorComponent {
 
   private executeCameraEffect({ args }: ParsedCommandLine): ExecutorResult {
     // _ExecuteCameraEffect (2791 @ 0x184186EF0) dispatches case-sensitive
-    // Grayscale and Colorinverse. The Web port reports Chaos as unsupported.
+    // Grayscale and Colorinverse. PC 2801 also recognizes Chaos.
     const effect = toString(exactArg(args, "effect"));
     const block = toBoolean(exactArg(args, "block"), false);
     const keep = toBoolean(exactArg(args, "keep"), false);
@@ -69,8 +68,30 @@ export class CameraEffectExecutor extends ExecutorComponent {
       0.4,
     );
     if (effect === "Chaos") {
-      this.playback.warnUnsupportedVisual("cameraeffect:Chaos");
-      return "continue";
+      const profile = (key: string, fallback: number) => {
+        const name = toString(exactArg(args, key));
+        return name === "chaos_hard"
+          ? 2
+          : name === "chaos_normal"
+            ? 1
+            : name === "chaos_none"
+              ? 0
+              : fallback;
+      };
+      return {
+        animation: this.renderer.setCameraEffect(
+          "Chaos",
+          keep ? profile("to", 1) : 0,
+          fadeMs,
+          block,
+          keep,
+          keep || exactArg(args, "from") !== undefined
+            ? profile("from", 0)
+            : undefined,
+          block ? this.finishCommand : undefined,
+        ),
+        block,
+      };
     }
     if (effect === "Colorinverse") {
       this.renderer.setCameraEffect(effect, keep ? 1 : 0, 0, false, true);

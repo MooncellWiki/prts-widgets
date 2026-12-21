@@ -70,8 +70,7 @@ function bind(node: AnimatedNode, b: Binding, pointers?: unknown[]) {
   if (b.typeID === 198) node.particles ??= new Map();
   const key = a & 0xfffffff,
     index = (a >>> 28) & 3;
-  const values = node.properties.get(key) ?? [];
-  node.properties.set(key, values);
+
   return {
     size: 1,
     write: (v: number) => {
@@ -79,7 +78,16 @@ function bind(node: AnimatedNode, b: Binding, pointers?: unknown[]) {
         node.materialVisible = !!pointers?.[Math.round(v)];
       else if (b.typeID === 198) node.particles?.get(a)?.(v);
       else if (b.typeID === 1) node.active = v > 0.5;
-      else values[index] = v;
+      else {
+        // Inactive Animator states must not shadow a material default. Bindings
+        // targeting the same property across states share the live value.
+        let values = node.properties.get(key);
+        if (!values) {
+          values = [];
+          node.properties.set(key, values);
+        }
+        values[index] = v;
+      }
     },
   };
 }

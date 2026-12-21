@@ -6,7 +6,7 @@ import { bindController } from "./controller";
 import { geometryBatch, paint, white } from "./material";
 import { attachParticleSystem } from "./particleSystemRenderer";
 import { trails } from "./trails";
-import { world, point, euler, vec, type World } from "./transform";
+import { world, point, euler, vec, compose, type World } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectAsset } from "./effectAsset";
@@ -25,7 +25,13 @@ export function instantiateEffect(
   root.sortableChildren = true;
   const placement = world({
     position: vec(input.x, input.y),
-    rotation: euler(vec(input.rotationX, input.rotationY, input.rotationZ)),
+    rotation: euler(
+      vec(
+        input.rotationX,
+        asset.rotationY ? 0 : input.rotationY,
+        asset.rotationZ ? 0 : input.rotationZ,
+      ),
+    ),
     scale: vec(1, 1, 1),
   });
   const nodes: EffectNode[] = [];
@@ -38,9 +44,15 @@ export function instantiateEffect(
   const draws: ((time: number, dt: number) => void)[] = [];
   for (const n of asset.nodes) {
     const parent = nodes[n.parent];
+    const local = { ...n.local };
+    const y = nodes.length === asset.rotationY ? input.rotationY : 0,
+      z = nodes.length === asset.rotationZ ? input.rotationZ : 0;
+    if (parent && (y || z))
+      local.rotation = compose(euler(vec(0, y, z)), local.rotation);
+
     nodes.push({
-      local: { ...n.local },
-      active: n.active,
+      local,
+      active: n.parent < 0 || n.active,
       properties: new Map(),
       world: placement,
       visible: false,
@@ -110,6 +122,8 @@ export function instantiateEffect(
                   }
                 : white,
               style,
+              undefined,
+              data.normals?.[j * 3 + 2],
             );
           }
           batch.upload();

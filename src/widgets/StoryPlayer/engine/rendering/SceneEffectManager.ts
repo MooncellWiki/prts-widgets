@@ -15,6 +15,7 @@ import {
   type FocusFrame,
   type FocusImagePair,
 } from "./SceneFocusOut";
+import { chaosFilter } from "./core/ChaosFilter";
 import { buildColorEffectMatrix } from "./core/ColorEffectMatrix";
 import { dotweenDefaultEase } from "./core/DotweenEase";
 import {
@@ -57,6 +58,10 @@ export class SceneEffectManager {
   private readonly grayscaleTweens = new Set<ExecutionHandle>();
   private readonly sceneCamera: Container;
   private focusActive = false;
+  private chaos?: ReturnType<typeof chaosFilter>;
+  private chaosActive = false;
+  private chaosProfile = 0;
+  private chaosTween?: ExecutionHandle;
   private focusFilter?: SceneFocusFilter;
   private grayscaleAmount = 0;
   private inverseAmount = 0;
@@ -72,6 +77,8 @@ export class SceneEffectManager {
     this.sceneCamera.onRender = (renderer) => this.prepareFocus(renderer);
     this.sceneCamera.once("destroyed", () => {
       this.focusFilter?.destroy();
+      this.chaos?.color.destroy();
+      this.chaos?.blur.destroy();
       this.sceneColorFilter?.destroy();
       this.ghosts.clear();
     });
@@ -82,7 +89,7 @@ export class SceneEffectManager {
   }
 
   setCameraEffect(
-    effect: "Colorinverse" | "Grayscale",
+    effect: "Colorinverse" | "Grayscale" | "Chaos",
     amount: number,
     durationMs: number,
     block: boolean,
@@ -90,6 +97,36 @@ export class SceneEffectManager {
     initialAmount?: number,
     onComplete?: () => void,
   ): ExecutionHandle | void {
+    if (effect === "Chaos") {
+      this.chaosTween?.end("reset");
+      const handle = createExecutionHandle(block);
+      this.chaosTween = handle;
+      const pass = (this.chaos ??= chaosFilter());
+      const from = initialAmount ?? this.chaosProfile;
+      this.chaosProfile = amount;
+      void this.tween(
+        durationMs,
+        (t) => {
+          pass.apply(from, amount, t);
+          this.chaosActive = true;
+          this.updateFilters();
+        },
+        () => {
+          if (this.chaosTween !== handle) return;
+          this.chaosTween = undefined;
+          this.chaosActive = keep && amount > 0;
+          this.updateFilters();
+          handle.end();
+          onComplete?.();
+        },
+        {
+          deferZeroDuration: true,
+          ease: dotweenDefaultEase,
+          isAlive: () => this.chaosTween === handle,
+        },
+      );
+      return handle;
+    }
     if (effect === "Colorinverse") {
       this.inverseAmount = amount;
       this.updateSceneColor();
@@ -176,6 +213,10 @@ export class SceneEffectManager {
   reset(): void {
     for (const tween of this.grayscaleTweens) tween.end("reset");
     this.grayscaleTweens.clear();
+    this.chaosTween?.end("reset");
+    this.chaosTween = undefined;
+    this.chaosActive = false;
+    this.chaosProfile = 0;
     this.grayscaleAmount = 0;
     this.inverseAmount = 0;
     this.focus.reset();
@@ -262,6 +303,8 @@ export class SceneEffectManager {
       });
       filters.push(this.sceneColorFilter);
     }
+    if (this.chaosActive && this.chaos)
+      filters.push(this.chaos.color, this.chaos.blur);
     const previous = this.sceneCamera.filters;
     if (
       previous?.length === filters.length &&

@@ -371,8 +371,6 @@ export class StoryRuntime {
       animateRatio: () => this.getCurrentSpeed().animateRatio,
       calculateFadeMs: (seconds, fallback) =>
         this.calculateFadeMs(seconds, fallback),
-      warnUnsupportedVisual: (detail) =>
-        this.warn("unsupported_visual", detail),
     });
     new BattleEffectPanel(
       renderer,
