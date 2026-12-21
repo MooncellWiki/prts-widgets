@@ -102,6 +102,9 @@ export interface ParticleSystem {
     startSizeY: Curve;
     startSizeZ: Curve;
     startRotation: Curve;
+    startRotationX: Curve;
+    startRotationY: Curve;
+    rotation3D: boolean;
     gravityModifier: Curve;
     startLifetime: Curve;
     startSize: Curve;
@@ -180,7 +183,10 @@ export function unsupportedModule(system: ParticleSystem) {
     system.scalingMode > 1
   )
     return "ParticleSystem";
-  if (system.ShapeModule && ![0, 4, 5, 8].includes(system.ShapeModule.type))
+  if (
+    system.ShapeModule &&
+    ![0, 4, 5, 8, 10, 15].includes(system.ShapeModule.type)
+  )
     return "ShapeModule";
 
   if (system.NoiseModule?.remapEnabled) return "NoiseModule";

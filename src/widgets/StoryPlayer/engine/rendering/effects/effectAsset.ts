@@ -44,33 +44,38 @@ async function load(url: string): Promise<LoadedEffect> {
       url,
     );
     for (const node of prefab.nodes)
-      for (const { mesh } of node.draws) {
-        if (!mesh || meshes.has(mesh)) continue;
-        const attr = (name: string, width: number) => {
-          const a = mesh.attributes[name];
-          if (!a) return undefined;
-          const raw = new Float32Array(file(a.file).slice().buffer);
-          if (a.size === width) return raw;
-          const packed = new Float32Array(mesh.vertexCount * width);
-          for (let i = 0; i < mesh.vertexCount; i++)
-            packed.set(
-              raw.subarray(i * a.size, i * a.size + Math.min(a.size, width)),
-              i * width,
-            );
-          return packed;
-        };
-        const positions = attr("Vertices", 3);
-        if (!positions) throw new Error("Missing mesh positions");
-        meshes.set(mesh, {
-          count: mesh.vertexCount,
-          positions,
-          uv: attr("UV0", 2) ?? new Float32Array(mesh.vertexCount * 2),
-          colors: attr("Colors", 4),
-          indices: mesh.subMeshes.map(
-            (path) => new Uint32Array(file(path).slice().buffer),
-          ),
-        });
-      }
+      for (const draw of node.draws)
+        for (const mesh of [draw.mesh, ...(draw.variants ?? [])]) {
+          if (!mesh || meshes.has(mesh)) continue;
+          const attr = (name: string, width: number) => {
+            const a = mesh.attributes[name];
+            if (!a) return undefined;
+            const raw = new Float32Array(file(a.file).slice().buffer);
+            if (a.size === width) return raw;
+            const packed = new Float32Array(mesh.vertexCount * width);
+            for (let i = 0; i < mesh.vertexCount; i++)
+              packed.set(
+                raw.subarray(i * a.size, i * a.size + Math.min(a.size, width)),
+                i * width,
+              );
+            return packed;
+          };
+          const positions = attr("Vertices", 3);
+          if (!positions) throw new Error("Missing mesh positions");
+          // Color32 is exported in float buffers with its byte range intact.
+          const colors = attr("Colors", 4);
+          if (colors?.some((v) => v > 1))
+            for (let i = 0; i < colors.length; i++) colors[i] /= 255;
+          meshes.set(mesh, {
+            count: mesh.vertexCount,
+            positions,
+            uv: attr("UV0", 2) ?? new Float32Array(mesh.vertexCount * 2),
+            colors,
+            indices: mesh.subMeshes.map(
+              (path) => new Uint32Array(file(path).slice().buffer),
+            ),
+          });
+        }
     for (const [id, sampler] of prefab.textures) {
       const bitmap = await createImageBitmap(
         new Blob([file(sampler.file)], { type: "image/png" }),

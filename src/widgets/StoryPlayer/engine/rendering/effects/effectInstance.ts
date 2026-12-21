@@ -1,4 +1,4 @@
-import { propertyId, type AnimatedNode } from "./animation";
+import { particleProperties, propertyId, type AnimatedNode } from "./animation";
 import { attachBlur } from "./backdrop";
 import { bindController } from "./controller";
 import { geometryBatch, paint, white } from "./material";
@@ -12,6 +12,7 @@ import type { Container } from "pixi.js";
 export interface EffectNode extends AnimatedNode {
   world: World;
   visible: boolean;
+  stopEmitting?: boolean;
   path: string;
 }
 export function instantiateEffect(
@@ -50,7 +51,7 @@ export function instantiateEffect(
           targets.set(propertyId(child.path.slice(prefix.length)), child);
       animations.push(bindController(n.controller, targets));
     }
-    for (const { mesh, part, system, surface, renderer } of n.draws) {
+    for (const { mesh, variants, part, system, surface, renderer } of n.draws) {
       if (mesh && !system) {
         const data = asset.meshes.get(mesh)!;
         const batch = geometryBatch(
@@ -90,15 +91,19 @@ export function instantiateEffect(
           batch.upload();
         });
       } else if (system) {
+        const instance = node.particles ? structuredClone(system) : system;
+        if (node.particles) node.particles = particleProperties(instance);
         draws.push(
           attachParticleSystem(
             node,
             asset,
             root,
-            system,
+            instance,
             renderer,
             surface,
-            mesh ? asset.meshes.get(mesh) : undefined,
+            mesh
+              ? [mesh, ...(variants ?? [])].map((m) => asset.meshes.get(m)!)
+              : [],
           ),
         );
       }
@@ -120,6 +125,7 @@ export function instantiateEffect(
       const node = nodes[i],
         n = asset.nodes[i],
         parent = nodes[n.parent];
+      node.stopEmitting = exiting && asset.fadeType === 3;
       node.visible =
         node.active && (parent?.visible ?? true) && time >= n.delay;
       node.world = parent ? world(node.local, parent.world) : placement;

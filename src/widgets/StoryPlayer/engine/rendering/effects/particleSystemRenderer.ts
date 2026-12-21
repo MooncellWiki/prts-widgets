@@ -2,7 +2,7 @@ import { Matrix, type Container } from "pixi.js";
 
 import { geometryBatch, paint } from "./material";
 import { createParticleSystem, type Particle } from "./particleSystem";
-import { vec, mul, rotate, add } from "./transform";
+import { euler, vec, mul, rotate, add } from "./transform";
 
 import type { EffectAsset, MeshData } from "./effectAsset";
 import type { EffectNode } from "./effectInstance";
@@ -66,8 +66,18 @@ function billboard(
 ) {
   const c = Math.cos(particle.rotation),
     s = Math.sin(particle.rotation);
-  const axis = (v: Vector3) =>
-    r.m_RenderAlignment === 2 ? rotate(node.world.rotation, v) : v;
+  const tilt = euler(
+    vec(
+      (particle.rotationX * 180) / Math.PI,
+      (particle.rotationY * 180) / Math.PI,
+    ),
+  );
+  const axis = (v: Vector3) => {
+    const tilted = rotate(tilt, v);
+    return r.m_RenderAlignment === 2
+      ? rotate(node.world.rotation, tilted)
+      : tilted;
+  };
   const right = mul(axis(vec(c, -s)), particle.sizeX * 100);
   const up = mul(axis(vec(s, c)), particle.sizeY * 100);
   const origin = add(
@@ -84,7 +94,7 @@ export function attachParticleSystem(
   system: ParticleSystem,
   renderer: Renderer,
   surface: Surface,
-  mesh?: MeshData,
+  meshes: MeshData[],
 ) {
   const local = system.moveWithTransform === 0;
   const origin = () =>
@@ -94,11 +104,12 @@ export function attachParticleSystem(
     );
   const matrix = new Matrix();
   let instance: ReturnType<typeof createParticleSystem> | undefined;
-  let batch: ReturnType<typeof geometryBatch> | undefined;
-  let capacity = 0;
+  const groups = (meshes.length ? meshes : [undefined]).map((mesh) =>
+    drawGroup(mesh),
+  );
   return (time: number, seconds: number) => {
     if (!node.visible) {
-      if (batch) batch.mesh.visible = false;
+      for (const group of groups) group([], time);
       instance = undefined;
       return;
     }
@@ -106,7 +117,14 @@ export function attachParticleSystem(
       get position() {
         return local ? vec() : origin();
       },
-      scale: node.local.scale.x,
+      get stopped() {
+        return node.stopEmitting;
+      },
+      get scale() {
+        return system.scalingMode === 0
+          ? node.world.scale.x / 100
+          : node.local.scale.x;
+      },
       rotate: (v) => (local ? v : rotate(node.world.rotation, v)),
     });
     instance.advanceTime(seconds);
@@ -126,114 +144,134 @@ export function attachParticleSystem(
       live.sort((a, b) => b.normalizedAge - a.normalizedAge);
     if (renderer.m_SortMode === 4)
       live.sort((a, b) => b.position.z - a.position.z);
-    if (!live.length) {
-      if (batch) batch.mesh.visible = false;
-      return;
-    }
-    if (!batch || capacity < live.length) {
-      batch?.mesh.destroy();
-      capacity = 2 ** Math.ceil(Math.log2(live.length));
-      const unit = mesh?.indices[0] ?? new Uint32Array([0, 1, 2, 0, 2, 3]);
-      const stride = mesh?.count ?? 4;
-      const indices = new Uint32Array(capacity * unit.length);
-      for (let i = 0; i < capacity; i++)
-        for (let k = 0; k < unit.length; k++)
-          indices[i * unit.length + k] = i * stride + unit[k];
-      batch = geometryBatch(
-        root,
-        asset,
-        surface,
-        renderer.m_SortingOrder,
-        capacity * stride,
-        indices,
-      );
-    }
-    batch.mesh.visible = true;
-    const style = paint(node, surface, time);
-    let j = 0;
-    for (const p of live) {
-      const position = local
-        ? add(origin(), rotate(node.world.rotation, p.position))
-        : p.position;
-      const velocity = local
-        ? rotate(node.world.rotation, p.velocity)
-        : p.velocity;
-      if (mesh) {
-        const { positions, colors, uv } = mesh;
-        const cs = Math.cos(p.rotation),
-          sn = Math.sin(p.rotation);
-        for (let k = 0; k < mesh.count; k++) {
-          const x = (positions[3 * k] + renderer.m_Pivot.x) * p.sizeX,
-            y = (positions[3 * k + 1] + renderer.m_Pivot.y) * p.sizeY,
-            z = (positions[3 * k + 2] + renderer.m_Pivot.z) * p.sizeX;
-          const vertex = vec(x * cs + y * sn, y * cs - x * sn, z);
-          const pos = mul(
-            add(
-              position,
-              renderer.m_RenderAlignment === 2
-                ? rotate(node.world.rotation, vertex)
-                : vertex,
-            ),
-            100,
+    groups.forEach((draw, i) =>
+      draw(
+        groups.length === 1
+          ? live
+          : live.filter((p) => Math.floor(p.meshRandom * groups.length) === i),
+        time,
+      ),
+    );
+  };
+  function drawGroup(mesh?: MeshData) {
+    let batch: ReturnType<typeof geometryBatch> | undefined;
+    let capacity = 0;
+    return (live: Particle[], time: number) => {
+      if (!live.length) {
+        if (batch) batch.mesh.visible = false;
+        return;
+      }
+      if (!batch || capacity < live.length) {
+        batch?.mesh.destroy();
+        capacity = 2 ** Math.ceil(Math.log2(live.length));
+        const unit = mesh?.indices[0] ?? new Uint32Array([0, 1, 2, 0, 2, 3]);
+        const stride = mesh?.count ?? 4;
+        const indices = new Uint32Array(capacity * unit.length);
+        for (let i = 0; i < capacity; i++)
+          for (let k = 0; k < unit.length; k++)
+            indices[i * unit.length + k] = i * stride + unit[k];
+        batch = geometryBatch(
+          root,
+          asset,
+          surface,
+          renderer.m_SortingOrder,
+          capacity * stride,
+          indices,
+        );
+      }
+      batch.mesh.visible = true;
+      const style = paint(node, surface, time);
+      let j = 0;
+      for (const p of live) {
+        const position = local
+          ? add(origin(), rotate(node.world.rotation, p.position))
+          : p.position;
+        const velocity = local
+          ? rotate(node.world.rotation, p.velocity)
+          : p.velocity;
+        if (mesh) {
+          const { positions, colors, uv } = mesh;
+          const cs = Math.cos(p.rotation),
+            sn = Math.sin(p.rotation);
+          const tilt = euler(
+            vec((p.rotationX * 180) / Math.PI, (p.rotationY * 180) / Math.PI),
           );
-          const c = p.color;
+          for (let k = 0; k < mesh.count; k++) {
+            const x = (positions[3 * k] + renderer.m_Pivot.x) * p.sizeX,
+              y = (positions[3 * k + 1] + renderer.m_Pivot.y) * p.sizeY,
+              z = (positions[3 * k + 2] + renderer.m_Pivot.z) * p.sizeZ;
+            const vertex = rotate(
+              tilt,
+              vec(x * cs + y * sn, y * cs - x * sn, z),
+            );
+            const pos = mul(
+              add(
+                position,
+                renderer.m_RenderAlignment === 2
+                  ? rotate(node.world.rotation, vertex)
+                  : vertex,
+              ),
+              100,
+            );
+            const c = p.color;
+            batch.vertex(
+              j++,
+              pos,
+              uv[k * 2],
+              uv[k * 2 + 1],
+              colors
+                ? {
+                    r: c.r * colors[k * 4],
+                    g: c.g * colors[k * 4 + 1],
+                    b: c.b * colors[k * 4 + 2],
+                    a: c.a * colors[k * 4 + 3],
+                  }
+                : c,
+              style,
+              renderer.m_UseCustomVertexStreams ? p.custom : undefined,
+            );
+          }
+          continue;
+        }
+        if (renderer.m_RenderMode === 1) {
+          if (
+            !stretchMatrix(
+              matrix,
+              position,
+              velocity,
+              p.sizeX,
+              p.sizeY,
+              renderer,
+              { width: 1, height: 1 },
+            )
+          )
+            continue;
+        } else billboard(matrix, position, p, renderer, node);
+        for (let i = 0; i < 4; i++) {
+          const u = i === 1 || i === 2 ? 1 : 0,
+            v = i < 2 ? 1 : 0;
+          const pos = vec(
+            matrix.tx + matrix.a * u + matrix.c * (0.5 - v),
+            -(matrix.ty + matrix.b * u + matrix.d * (0.5 - v)),
+          );
+          const uv = system.UVModule;
+          const tu = uv ? (u + (p.frame % uv.tilesX)) / uv.tilesX : u;
+          const tv = uv
+            ? 1 - (Math.floor(p.frame / uv.tilesX) + 1 - v) / uv.tilesY
+            : v;
           batch.vertex(
             j++,
             pos,
-            uv[k * 2],
-            uv[k * 2 + 1],
-            colors
-              ? {
-                  r: c.r * colors[k * 4],
-                  g: c.g * colors[k * 4 + 1],
-                  b: c.b * colors[k * 4 + 2],
-                  a: c.a * colors[k * 4 + 3],
-                }
-              : c,
+            tu,
+            tv,
+            p.color,
             style,
             renderer.m_UseCustomVertexStreams ? p.custom : undefined,
           );
         }
-        continue;
       }
-      if (renderer.m_RenderMode === 1) {
-        if (
-          !stretchMatrix(
-            matrix,
-            position,
-            velocity,
-            p.sizeX,
-            p.sizeY,
-            renderer,
-            { width: 1, height: 1 },
-          )
-        )
-          continue;
-      } else billboard(matrix, position, p, renderer, node);
-      for (let i = 0; i < 4; i++) {
-        const u = i === 1 || i === 2 ? 1 : 0,
-          v = i < 2 ? 1 : 0;
-        const pos = vec(
-          matrix.tx + matrix.a * u + matrix.c * (0.5 - v),
-          -(matrix.ty + matrix.b * u + matrix.d * (0.5 - v)),
-        );
-        const uv = system.UVModule;
-        const tu = uv ? (u + (p.frame % uv.tilesX)) / uv.tilesX : u;
-        const tv = uv
-          ? 1 - (Math.floor(p.frame / uv.tilesX) + 1 - v) / uv.tilesY
-          : v;
-        batch.vertex(
-          j++,
-          pos,
-          tu,
-          tv,
-          p.color,
-          style,
-          renderer.m_UseCustomVertexStreams ? p.custom : undefined,
-        );
-      }
-    }
-    batch.mesh.geometry.positions.fill(0, j * 2);
-    batch.upload();
-  };
+      batch.mesh.geometry.positions.fill(0, j * 2);
+      batch.upload();
+    };
+  }
 }

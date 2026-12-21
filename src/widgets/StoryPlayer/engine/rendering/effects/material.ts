@@ -9,6 +9,7 @@ import {
 } from "pixi.js";
 
 import { property, type AnimatedNode } from "./animation";
+import { uvMatrix } from "./uv";
 
 import type { EffectAsset } from "./effectAsset";
 import type { Surface } from "./effectPrefab";
@@ -104,26 +105,36 @@ export function paint(node: AnimatedNode, s: Surface, time: number) {
       m?.m_Offset.y ?? 0,
     ];
     const map = name.slice(0, -3);
-    return {
-      sx: st[0],
-      sy: st[1],
-      x: st[2] + time * (flow?.[index] ?? s.floats[`${map}USpeed`] ?? 0),
-      y: st[3] + time * (flow?.[index + 1] ?? s.floats[`${map}VSpeed`] ?? 0),
-    };
+    return uvMatrix(
+      node,
+      s.scripts,
+      name,
+      time,
+      st[0],
+      st[1],
+      st[2] + time * (flow?.[index] ?? s.floats[`${map}USpeed`] ?? 0),
+      st[3] + time * (flow?.[index + 1] ?? s.floats[`${map}VSpeed`] ?? 0),
+    );
   }
-  const amount = property(node, "_Amount")?.[0] ?? s.floats._Amount ?? 0;
-  const width = s.floats._BorderWidth ?? 0.01;
+  const double = !!s.maps._DissolveTex_02;
+  const key = double ? "_Amount_01" : "_Amount";
+  const amount = property(node, key)?.[0] ?? s.floats[key] ?? 0;
+  const width =
+    (double ? s.floats._BorderWidth_01 : s.floats._BorderWidth) ?? 0.01;
   return {
     tint,
     noise: anchor ? uv("_DisturTex", 0) : uv("_DisturbTex", 4),
-    aux: anchor
-      ? uv("_DisturTex_02", 2)
-      : uv(s.maps._RamTex ? "_RamTex" : "_WeightTex", 6),
+    second: property(node, "_Amount_02")?.[0] ?? s.floats._Amount_02 ?? 0,
+    aux: double
+      ? uv("_DissolveTex_02", 6)
+      : anchor
+        ? uv("_DisturTex_02", 2)
+        : uv(s.maps._RamTex ? "_RamTex" : "_WeightTex", 6),
     intensityU: property(node, "_IntensityU")?.[0] ?? s.floats._IntensityU ?? 0,
     intensityV: property(node, "_IntensityV")?.[0] ?? s.floats._IntensityV ?? 0,
     opacity: property(node, "_Opacity")?.[0] ?? s.floats._Opacity ?? 1,
     main: uv("_MainTex", anchor ? 4 : 0),
-    mask: uv("_DissolveTex", anchor ? 4 : 2),
+    mask: uv(double ? "_DissolveTex_01" : "_DissolveTex", anchor ? 4 : 2),
     threshold:
       (anchor && !s.floats._ToggleUseDissolve) || amount <= 0 ? -width : amount,
     width,
@@ -143,14 +154,16 @@ export function geometryBatch(
   const texture = (name: string) =>
     asset.textures.get(s.maps[name]?.m_Texture?.$ref ?? -1) ?? Texture.WHITE;
   const main = texture("_MainTex"),
-    mask = texture("_DissolveTex"),
+    mask = texture(s.maps._DissolveTex_01 ? "_DissolveTex_01" : "_DissolveTex"),
     noise = texture(s.maps._DisturTex ? "_DisturTex" : "_DisturbTex"),
     aux = texture(
-      s.maps._DisturTex
-        ? "_DisturTex_02"
-        : s.maps._RamTex
-          ? "_RamTex"
-          : "_WeightTex",
+      s.maps._DissolveTex_02
+        ? "_DissolveTex_02"
+        : s.maps._DisturTex
+          ? "_DisturTex_02"
+          : s.maps._RamTex
+            ? "_RamTex"
+            : "_WeightTex",
     );
   // Stream layout in 2801: UV, Custom1.xyzw, Custom2.xy(zw).
   // Ram multiplies the output. Weight modulates displacement instead.
@@ -158,6 +171,13 @@ export function geometryBatch(
     ["rgba", "rrrr", "gggg", "bbbb", "aaaa"][n] ?? "rgba";
   function variant(source: string) {
     const f = s.floats;
+    if (s.maps._DissolveTex_02) {
+      const control = source === gpu ? "i.control" : "vControl";
+      source = source.replace(
+        "*ramp,",
+        `*ramp*clamp((aux.r-${control}.x)/${control}.y,0.,1.),`,
+      );
+    }
     if (s.maps._DisturTex) {
       // Anchor offsets are applied before multiplying by intensity.
       const v = source === gpu ? "vec2f" : "vec2";
@@ -243,24 +263,30 @@ export function geometryBatch(
         { main, mask, tint } = style;
       positions[j] = p.x;
       positions[j + 1] = -p.y;
-      uvs[j] = u * main.sx + main.x;
-      uvs[j + 1] = 1 - v * main.sy - main.y;
-      masks[k] = u * mask.sx + mask.x;
-      masks[k + 1] = 1 - v * mask.sy - mask.y;
+      uvs[j] = u * main.sx + v * main.xy + main.x;
+      uvs[j + 1] = 1 - v * main.sy - u * main.yx - main.y;
+      masks[k] = u * mask.sx + v * mask.xy + mask.x;
+      masks[k + 1] = 1 - v * mask.sy - u * mask.yx - mask.y;
       if (custom) {
         uvs[j] += custom[0];
         uvs[j + 1] -= custom[1];
         masks[k] += custom[2];
         masks[k + 1] -= custom[3];
       }
-      warps[k] = u * style.noise.sx + style.noise.x;
-      warps[k + 1] = 1 - v * style.noise.sy - style.noise.y;
-      warps[k + 2] = u * style.aux.sx + style.aux.x;
-      warps[k + 3] = 1 - v * style.aux.sy - style.aux.y;
+      warps[k] = u * style.noise.sx + v * style.noise.xy + style.noise.x;
+      warps[k + 1] =
+        1 - v * style.noise.sy - u * style.noise.yx - style.noise.y;
+      warps[k + 2] = u * style.aux.sx + v * style.aux.xy + style.aux.x;
+      warps[k + 3] = 1 - v * style.aux.sy - u * style.aux.yx - style.aux.y;
       controls[k] = style.intensityU + (custom?.[5] ?? 0);
       controls[k + 1] = -style.intensityV - (custom?.[5] ?? 0);
       controls[k + 2] = s.floats._DisturbInfluenceMainUV ?? 1;
       controls[k + 3] = s.floats._DisturbInfluenceDissolveUV ?? 0;
+      if (s.maps._DissolveTex_02) {
+        controls[k + 1] = Math.max(0.00001, s.floats._BorderWidth_02 ?? 0.01);
+        controls[k] = style.second <= 0 ? -controls[k + 1] : style.second;
+        controls[k + 2] = controls[k + 3] = 0;
+      }
       masks[k + 2] = style.threshold + (custom?.[4] ?? 0);
       masks[k + 3] = style.width;
       colors[k] = 2 * c.r * tint[0];
