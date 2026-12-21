@@ -1,9 +1,11 @@
+import type { Medal } from "@/widgets/MedalList/types";
+
 export interface Memory {
   elite: string;
   level: string;
   favor: string;
   name: string;
-  medal: Medal;
+  medal?: Medal;
   time: Date;
   isNew: boolean;
   info: MemoryInfo[];
@@ -20,13 +22,6 @@ export interface CharMemory {
   charEID: string;
   rarity: string;
   memories: Memory[];
-}
-
-export interface Medal {
-  medal: string;
-  id: string;
-  desc: string;
-  method: string;
 }
 
 export interface MemoryTime {
