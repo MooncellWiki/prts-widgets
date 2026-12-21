@@ -1,5 +1,6 @@
-import { bindClip, propertyId, type AnimatedNode } from "./animation";
+import { propertyId, type AnimatedNode } from "./animation";
 import { attachBlur } from "./backdrop";
+import { bindController } from "./controller";
 import { geometryBatch, paint, white } from "./material";
 import { attachParticleSystem } from "./particleSystemRenderer";
 import { world, point, euler, vec, type World } from "./transform";
@@ -25,7 +26,7 @@ export function instantiateEffect(
     scale: vec(1, 1, 1),
   });
   const nodes: EffectNode[] = [];
-  const animations: ((time: number) => void)[] = [];
+  const animations: ((time: number, exiting: boolean) => void)[] = [];
   const draws: ((time: number, dt: number) => void)[] = [];
   for (const n of asset.nodes) {
     const parent = nodes[n.parent];
@@ -41,16 +42,16 @@ export function instantiateEffect(
   asset.nodes.forEach((n, i) => {
     const node = nodes[i];
     if (n.blur) draws.push(attachBlur(root, node, n.blur));
-    if (n.clip) {
+    if (n.controller) {
       const targets = new Map<number, EffectNode>([[0, node]]);
       const prefix = node.path ? `${node.path}/` : "";
       for (const child of nodes)
         if (child.path.startsWith(prefix) && child !== node)
           targets.set(propertyId(child.path.slice(prefix.length)), child);
-      animations.push(bindClip(n.clip, targets));
+      animations.push(bindController(n.controller, targets));
     }
     for (const { mesh, part, system, surface, renderer } of n.draws) {
-      if (mesh) {
+      if (mesh && !system) {
         const data = asset.meshes.get(mesh)!;
         const batch = geometryBatch(
           root,
@@ -90,13 +91,21 @@ export function instantiateEffect(
         });
       } else if (system) {
         draws.push(
-          attachParticleSystem(node, asset, root, system, renderer, surface),
+          attachParticleSystem(
+            node,
+            asset,
+            root,
+            system,
+            renderer,
+            surface,
+            mesh ? asset.meshes.get(mesh) : undefined,
+          ),
         );
       }
     }
   });
   let time = 0;
-  return (seconds: number) => {
+  return (seconds: number, exiting = false) => {
     time += seconds;
     const motion = input.move;
     if (motion && time >= motion.delay) {
@@ -106,7 +115,7 @@ export function instantiateEffect(
       placement.position.x = input.x + (motion.x - input.x) * t;
       placement.position.y = input.y + (motion.y - input.y) * t;
     }
-    for (const animate of animations) animate(time);
+    for (const animate of animations) animate(time, exiting);
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i],
         n = asset.nodes[i],

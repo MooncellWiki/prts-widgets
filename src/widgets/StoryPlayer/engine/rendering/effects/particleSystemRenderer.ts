@@ -4,7 +4,7 @@ import { geometryBatch, paint } from "./material";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import { vec, mul, rotate, add } from "./transform";
 
-import type { EffectAsset } from "./effectAsset";
+import type { EffectAsset, MeshData } from "./effectAsset";
 import type { EffectNode } from "./effectInstance";
 import type { Renderer, Surface } from "./effectPrefab";
 import type { ParticleSystem, Vector3 } from "./particleModules";
@@ -84,6 +84,7 @@ export function attachParticleSystem(
   system: ParticleSystem,
   renderer: Renderer,
   surface: Surface,
+  mesh?: MeshData,
 ) {
   const local = system.moveWithTransform === 0;
   const origin = () =>
@@ -132,17 +133,18 @@ export function attachParticleSystem(
     if (!batch || capacity < live.length) {
       batch?.mesh.destroy();
       capacity = 2 ** Math.ceil(Math.log2(live.length));
-      const indices = new Uint32Array(capacity * 6);
-      for (let i = 0; i < capacity; i++) {
-        const j = i * 4;
-        indices.set([j, j + 1, j + 2, j, j + 2, j + 3], i * 6);
-      }
+      const unit = mesh?.indices[0] ?? new Uint32Array([0, 1, 2, 0, 2, 3]);
+      const stride = mesh?.count ?? 4;
+      const indices = new Uint32Array(capacity * unit.length);
+      for (let i = 0; i < capacity; i++)
+        for (let k = 0; k < unit.length; k++)
+          indices[i * unit.length + k] = i * stride + unit[k];
       batch = geometryBatch(
         root,
         asset,
         surface,
         renderer.m_SortingOrder,
-        capacity * 4,
+        capacity * stride,
         indices,
       );
     }
@@ -156,6 +158,44 @@ export function attachParticleSystem(
       const velocity = local
         ? rotate(node.world.rotation, p.velocity)
         : p.velocity;
+      if (mesh) {
+        const { positions, colors, uv } = mesh;
+        const cs = Math.cos(p.rotation),
+          sn = Math.sin(p.rotation);
+        for (let k = 0; k < mesh.count; k++) {
+          const x = (positions[3 * k] + renderer.m_Pivot.x) * p.sizeX,
+            y = (positions[3 * k + 1] + renderer.m_Pivot.y) * p.sizeY,
+            z = (positions[3 * k + 2] + renderer.m_Pivot.z) * p.sizeX;
+          const vertex = vec(x * cs + y * sn, y * cs - x * sn, z);
+          const pos = mul(
+            add(
+              position,
+              renderer.m_RenderAlignment === 2
+                ? rotate(node.world.rotation, vertex)
+                : vertex,
+            ),
+            100,
+          );
+          const c = p.color;
+          batch.vertex(
+            j++,
+            pos,
+            uv[k * 2],
+            uv[k * 2 + 1],
+            colors
+              ? {
+                  r: c.r * colors[k * 4],
+                  g: c.g * colors[k * 4 + 1],
+                  b: c.b * colors[k * 4 + 2],
+                  a: c.a * colors[k * 4 + 3],
+                }
+              : c,
+            style,
+            renderer.m_UseCustomVertexStreams ? p.custom : undefined,
+          );
+        }
+        continue;
+      }
       if (renderer.m_RenderMode === 1) {
         if (
           !stretchMatrix(
