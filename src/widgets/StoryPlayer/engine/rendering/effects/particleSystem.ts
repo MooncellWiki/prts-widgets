@@ -25,6 +25,8 @@ export interface Particle {
   sizeY: number;
   rotation: number;
   frame: number;
+  normalizedAge: number;
+  custom: number[];
   color: Color;
   alive: boolean;
 }
@@ -93,8 +95,8 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
 
   const force = system.ForceModule;
   const acceleration = space.rotate({
-    x: 0,
-    y: 0,
+    x: force ? sample(force.x) : 0,
+    y: force ? sample(force.y) : 0,
     z: force ? sample(force.z) : 0,
   });
   const color = sampleColor(initial.startColor, phase, Math.random());
@@ -124,6 +126,8 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
       sizeY,
       rotation: sample(initial.startRotation),
       frame: 0,
+      normalizedAge: 0,
+      custom: new Array<number>(8).fill(0),
       color: { ...color },
       alive: true,
     },
@@ -221,6 +225,18 @@ function updateAppearance(system: ParticleSystem, state: State, age: number) {
       b: c.b * color.b,
       a: c.a * color.a,
     };
+  }
+  particle.normalizedAge = t;
+  const data = system.CustomDataModule;
+  if (data) {
+    for (const channel of [0, 1] as const)
+      if (data[`mode${channel}`] === 1)
+        for (let i = 0; i < 4; i++)
+          particle.custom[channel * 4 + i] = sample(
+            data[`vector${channel}_${i}`],
+            t,
+            state.random,
+          );
   }
   const uv = system.UVModule;
   if (uv) {

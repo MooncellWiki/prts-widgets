@@ -38,6 +38,7 @@ export interface Renderer {
   m_FreeformStretching: boolean;
   m_SortMode: number;
   m_UseCustomVertexStreams: boolean;
+  m_VertexStreams: number[];
 }
 export interface Sampler {
   file: string;
@@ -91,6 +92,8 @@ interface Manifest {
 }
 export class UnsupportedEffect extends Error {}
 const shaders = new Set([
+  "Disturb/Disturb(CustomData)",
+  "Ram/Disturb(CustomData)",
   "Additive",
   "AlphaBlend",
   "Dissolve/Dissolve Add",
@@ -130,7 +133,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       floats: Object.fromEntries(p.m_Floats),
     };
   }
-  let durationMs = 0;
+  let durationMs = 0,
+    fadeType = 0;
   const nodes: NodeData[] = [];
   const seen = new Set<number>();
   function visit(ref: Ref, parent: number) {
@@ -163,6 +167,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           m_Enabled: number;
           m_Script: Ref;
           _effectDuration?: number;
+          _fadeType?: number;
           sharedProfile?: Ref;
           weight?: number;
           _delayTime?: number;
@@ -174,7 +179,10 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           "MonoScript",
         ).m_ClassName;
         if (name === "AVGEffectItem") {
-          if (parent < 0) durationMs = (s._effectDuration ?? 0) * 1000;
+          if (parent < 0) {
+            durationMs = (s._effectDuration ?? 0) * 1000;
+            fadeType = s._fadeType ?? 0;
+          }
         } else if (name === "FxDelay") node.delay = s._delayTime ?? 0;
         else if (name === "PostProcessLayer") continue;
         else if (name === "PostProcessVolume" && s.sharedProfile) {
@@ -237,8 +245,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           if (
             renderer.m_RenderMode > 1 ||
             renderer.m_FreeformStretching ||
-            (renderer.m_RenderMode === 1 && renderer.m_VelocityScale !== 0) ||
-            renderer.m_UseCustomVertexStreams
+            (renderer.m_RenderMode === 1 && renderer.m_VelocityScale !== 0)
           )
             throw new UnsupportedEffect("Particle renderer");
           node.draws.push({ renderer, surface: binding, system, part: 0 });
@@ -262,6 +269,6 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   visit({ $ref: root }, -1);
   if (!nodes.some((n) => n.draws.length || n.blur))
     throw new UnsupportedEffect("Effect lifetime or renderer");
-  return { nodes, textures, durationMs };
+  return { nodes, textures, durationMs, fadeType };
 }
 export type EffectPrefab = ReturnType<typeof readEffectPrefab>;

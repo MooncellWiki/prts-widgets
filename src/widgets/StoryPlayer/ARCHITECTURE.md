@@ -142,3 +142,5 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 **3 · 循环粒子和背景天气**　[BattleEffectPanel](engine/panels/BattleEffectPanel.ts) 和视图共用 Effect 与 BgEffect 的预载和实例，背景按层延迟替换、清除和重置。连续发射可跨帧累计，预热只作用于循环，增加 Box、重力、旋转、速度、双曲线和 UV 网格。
 
 **4 · 动画驱动的睁闭眼模糊**　从 PostProcessVolume 的 sharedProfile 读取 HGMobileBlur，动画控制 weight。按图层取背板，单次多点采样近似降采样模糊。WebGL 需要 useBackBuffer。
+
+**5 · 自定义顶点数据与画面扭曲**　Custom1.xyzw 进入主贴图和溶解 UV，Custom2.xy 控制阈值和扰动强度。Weight 调节扰动，Ram 与输出相乘。此处采样材质贴图。粒子排序仅影响上传顺序。

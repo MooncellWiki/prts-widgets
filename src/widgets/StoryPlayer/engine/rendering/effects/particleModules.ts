@@ -60,6 +60,11 @@ export interface ColorCurve {
   maxGradient: Gradient;
 }
 export interface ParticleSystem {
+  CustomDataModule?: {
+    mode0: number;
+    mode1: number;
+    [key: `vector${number}_${number}`]: Curve;
+  };
   VelocityModule?: {
     x: Curve;
     y: Curve;
@@ -145,6 +150,7 @@ export interface ParticleSystem {
 }
 
 const modules = new Set<string>([
+  "CustomDataModule",
   "VelocityModule",
   "UVModule",
   "RotationModule",
