@@ -459,10 +459,11 @@ export interface ShowItemLayout {
   frameWidth: number;
 }
 
-export type EffectKind = "battle" | "background";
+export type EffectKind = "battle" | "background" | "image";
 export interface BattleEffectInput {
   move?: { x: number; y: number; delay: number; duration: number };
   kind: EffectKind;
+  imageUrl?: string;
   fadeMs: number;
   url: string;
   x: number;

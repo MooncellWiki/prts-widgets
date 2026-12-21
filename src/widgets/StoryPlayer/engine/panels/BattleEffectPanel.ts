@@ -1,5 +1,5 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
-import { battleEffectName, battleEffectUrl } from "../asset";
+import { battleEffectName, battleEffectUrl, effectImageUrl } from "../asset";
 import {
   convertStoryParameter,
   exactArg,
@@ -34,7 +34,8 @@ export class BattleEffectPanel extends ExecutorComponent {
           return n !== null && Number.isFinite(n) ? n : 0;
         };
         const layer =
-          tryConvertToInt32(param("layer")) ?? (kind === "battle" ? 0 : -1);
+          tryConvertToInt32(param("layer")) ??
+          (kind === "image" ? 1 : kind === "battle" ? 0 : -1);
         const fadeMs =
           kind === "background" && !this.quick()
             ? Math.max(0, number("fadetime") * 1000)
@@ -63,6 +64,9 @@ export class BattleEffectPanel extends ExecutorComponent {
               }
             : {}),
           url,
+          ...(kind === "image"
+            ? { imageUrl: effectImageUrl(args, this.variables) ?? undefined }
+            : {}),
           x: number("x"),
           y: number("y"),
           rotationX: number("rox") + (flip === 2 ? 180 : 0),
@@ -76,6 +80,10 @@ export class BattleEffectPanel extends ExecutorComponent {
         });
         return "continue";
       };
-    return { effect: run("battle"), bgeffect: run("background") };
+    return {
+      imgeffect: run("image"),
+      effect: run("battle"),
+      bgeffect: run("background"),
+    };
   }
 }

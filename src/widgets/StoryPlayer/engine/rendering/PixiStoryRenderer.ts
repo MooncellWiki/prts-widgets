@@ -367,6 +367,7 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.onFrameUpdate(({ deltaMs }) => {
       this.interludePanel.advanceTime(deltaMs);
       this.battleEffects.advanceTime(deltaMs);
+      this.avgDisplayPanel.advanceTime(deltaMs);
     });
     // Decision options claim their own press (see ClickClaim): only a click
     // pressed on no interactive canvas object reaches the host's advance.

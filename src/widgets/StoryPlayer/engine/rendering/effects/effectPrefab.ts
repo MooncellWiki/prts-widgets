@@ -136,6 +136,12 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     if (entry?.type !== type) throw new Error(`Expected ${type} in ${key}`);
     return entry.data as T;
   }
+  const imageTargets = new Set<Renderer>();
+  const transform = (r: Ref) =>
+    read<Transform>(
+      r,
+      objects[r.$ref]?.type === "RectTransform" ? "RectTransform" : "Transform",
+    );
   const textures = new Map<number, Sampler>();
   function surface(ref: Ref): Surface {
     const { m_Shader, m_SavedProperties: p } = read<Material>(ref, "Material");
@@ -169,7 +175,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     );
     const get = <T>(type: string) =>
       components.find((c) => c.type === type)?.data as T | undefined;
-    const t = get<Transform>("Transform");
+    const t = get<Transform>("Transform") ?? get<Transform>("RectTransform");
     if (!t) throw new UnsupportedEffect("Transform");
     const node: NodeData = {
       name: go.m_Name,
@@ -194,6 +200,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           m_Enabled: number;
           m_Script: Ref;
           _effectDuration?: number;
+          _meshRenderers?: (Ref | null)[];
           _fadeType?: number;
           sharedProfile?: Ref;
           weight?: number;
@@ -209,7 +216,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           ["FxUVRotation", "FxUVTweener", "FxUVTweenerAdvance"].includes(name)
         )
           node.scripts.push(data as UVScript);
+        else if (name === "AVGEffect") continue;
         else if (name === "AVGEffectItem") {
+          for (const r of s._meshRenderers ?? [])
+            if (r) imageTargets.add(read<Renderer>(r, "MeshRenderer"));
+
           if (parent < 0) {
             durationMs = (s._effectDuration ?? 0) * 1000;
             fadeType = s._fadeType ?? 0;
@@ -237,10 +248,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           }
         } else if (name === "ParticleEffect") {
           for (const d of s._subFXDelayConfigs ?? [])
-            delays.set(
-              read<Transform>(d.transform, "Transform").m_GameObject.$ref,
-              d.delayTime,
-            );
+            delays.set(transform(d.transform).m_GameObject.$ref, d.delayTime);
         } else throw new UnsupportedEffect(name);
       } else if (type === "Animator") {
         const a = data as { m_Enabled: boolean; m_Controller: Ref | null };
@@ -328,6 +336,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       } else if (
         ![
           "Transform",
+          "RectTransform",
           "MeshFilter",
           "ParticleSystem",
           "MeshCollider",
@@ -340,11 +349,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     }
     for (const draw of node.draws) draw.surface.scripts = node.scripts;
     for (const child of t.m_Children)
-      visit(read<Transform>(child, "Transform").m_GameObject, index);
+      visit(transform(child).m_GameObject, index);
   }
   visit({ $ref: root }, -1);
   if (!nodes.some((n) => n.draws.length || n.blur || n.trail))
     throw new UnsupportedEffect("Effect lifetime or renderer");
-  return { nodes, textures, durationMs, fadeType };
+  return { nodes, textures, durationMs, fadeType, imageTargets };
 }
 export type EffectPrefab = ReturnType<typeof readEffectPrefab>;

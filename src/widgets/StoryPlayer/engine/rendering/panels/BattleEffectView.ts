@@ -99,6 +99,13 @@ export class BattleEffectView {
   }
   // PC 2801 _ClearAllBgEffect (0x184244FF0) keeps delayed spawns.
   clear(kind?: BattleEffectInput["kind"], layer = -1, fade = 0) {
+    if (kind === "image") {
+      const last = [...this.instances]
+        .reverse()
+        .find((e) => e.input.kind === "image");
+      if (last) this.remove(last);
+      return;
+    }
     if (kind === "background") {
       if (layer >= 0) this.clearLayer(layer, fade);
       else for (let i = 0; i < 5; i++) this.clearLayer(i, fade);

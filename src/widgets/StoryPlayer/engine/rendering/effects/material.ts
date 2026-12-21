@@ -150,10 +150,11 @@ export function geometryBatch(
   order: number,
   count: number,
   indices: Uint32Array,
+  override?: Texture,
 ) {
   const texture = (name: string) =>
     asset.textures.get(s.maps[name]?.m_Texture?.$ref ?? -1) ?? Texture.WHITE;
-  const main = texture("_MainTex"),
+  const main = override ?? texture("_MainTex"),
     mask = texture(s.maps._DissolveTex_01 ? "_DissolveTex_01" : "_DissolveTex"),
     noise = texture(s.maps._DisturTex ? "_DisturTex" : "_DisturbTex"),
     aux = texture(
