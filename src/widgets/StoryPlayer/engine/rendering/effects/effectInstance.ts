@@ -90,12 +90,7 @@ export function instantiateEffect(
           batch.upload();
         });
       } else if (system) {
-        const particles = createParticleRenderer(
-          input,
-          system,
-          renderer,
-          n.local,
-        );
+        const particles = createParticleRenderer(node, system, renderer);
         const batch = geometryBatch(
           instanceRoot,
           asset,
@@ -105,9 +100,9 @@ export function instantiateEffect(
           particles.indices,
         );
         draws.push((time, dt) => {
-          particles.advanceTime(dt);
-          batch.mesh.visible = node.visible;
+          particles.advanceTime(Math.min(dt, time - n.delay));
           if (node.visible) particles.draw(batch, paint(node, surface, time));
+          else batch.mesh.visible = false;
         });
       }
     }

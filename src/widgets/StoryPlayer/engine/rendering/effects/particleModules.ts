@@ -38,6 +38,7 @@ export interface Gradient {
 interface Shape {
   type: number;
   angle: number;
+  length: number;
   radius: { value: number };
   radiusThickness: number;
   arc: { value: number; mode: number; spread: number };
@@ -51,6 +52,7 @@ interface Shape {
 }
 
 export interface ParticleSystem {
+  lengthInSec: number;
   looping: boolean;
   prewarm: boolean;
   playOnAwake: boolean;
@@ -61,6 +63,8 @@ export interface ParticleSystem {
   InitialModule: {
     maxNumParticles: number;
     size3D: boolean;
+    startSizeY: Curve;
+    startRotation: Curve;
     gravityModifier: Curve;
     startLifetime: Curve;
     startSize: Curve;
@@ -77,7 +81,7 @@ export interface ParticleSystem {
       probability: number;
     }[];
   };
-  ShapeModule: Shape;
+  ShapeModule?: Shape;
   SizeModule?: { curve: Curve; y: Curve; separateAxes: boolean };
   ColorModule?: { gradient: { minMaxState: number; maxGradient: Gradient } };
   ClampVelocityModule?: {
@@ -137,9 +141,6 @@ function overLifetime(curve: Curve) {
       curve.maxCurve.m_Curve.every((key) => !key.weightedMode))
   );
 }
-export function uniform(v: Vector3, value: number) {
-  return v.x === value && v.y === value && v.z === value;
-}
 
 /** Return the missing Unity behavior, independent of prefab or object name. */
 export function unsupportedModule(system: ParticleSystem): string | undefined {
@@ -152,10 +153,10 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     system.prewarm ||
     !system.playOnAwake ||
     system.simulationSpeed !== 1 ||
-    !constant(system.startDelay, 0)
+    !startValue(system.startDelay)
   )
     return "ParticleSystem timing";
-  if (system.moveWithTransform !== 1 || system.scalingMode !== 1)
+  if (![0, 1].includes(system.moveWithTransform) || system.scalingMode !== 1)
     return "ParticleSystem simulation space or scaling";
   const {
     InitialModule: initial,
@@ -169,11 +170,14 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   } = system;
   if (
     !initial ||
-    initial.size3D ||
     !constant(initial.gravityModifier, 0) ||
-    ![initial.startLifetime, initial.startSize, initial.startSpeed].every(
-      startValue,
-    ) ||
+    ![
+      initial.startLifetime,
+      initial.startSize,
+      initial.startSpeed,
+      initial.startRotation,
+    ].every(startValue) ||
+    (initial.size3D && !startValue(initial.startSizeY)) ||
     ![0, 2].includes(initial.startColor.minMaxState)
   )
     return "InitialModule";
@@ -193,20 +197,17 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   )
     return "EmissionModule (expected one burst at t=0)";
   if (
-    shape?.type !== 4 ||
-    shape.radiusThickness !== 1 ||
-    shape.arc.value !== 360 ||
-    shape.arc.mode !== 0 ||
-    shape.arc.spread !== 0 ||
-    shape.m_Texture ||
-    !uniform(shape.m_Position, 0) ||
-    !uniform(shape.m_Rotation, 0) ||
-    !uniform(shape.m_Scale, 1) ||
-    shape.randomDirectionAmount ||
-    shape.sphericalDirectionAmount ||
-    shape.randomPositionAmount
+    shape &&
+    (![4, 8].includes(shape.type) ||
+      shape.arc.value !== 360 ||
+      shape.arc.mode !== 0 ||
+      shape.arc.spread !== 0 ||
+      shape.m_Texture ||
+      shape.randomDirectionAmount ||
+      shape.sphericalDirectionAmount ||
+      shape.randomPositionAmount)
   )
-    return "ShapeModule (expected a full cone base)";
+    return "ShapeModule";
   if (
     force &&
     (force.inWorldSpace ||
@@ -223,7 +224,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
       noise.separateAxes ||
       noise.remapEnabled ||
       !overLifetime(noise.strength) ||
-      noise.scrollSpeed.minMaxState !== 0 ||
+      !overLifetime(noise.scrollSpeed) ||
       !constant(noise.positionAmount, 1) ||
       !constant(noise.rotationAmount, 0) ||
       !constant(noise.sizeAmount, 0))
@@ -238,7 +239,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     return "ClampVelocityModule";
   if (
     size &&
-    (!size.separateAxes || !overLifetime(size.curve) || !overLifetime(size.y))
+    (!overLifetime(size.curve) || (size.separateAxes && !overLifetime(size.y)))
   )
     return "SizeModule";
   if (

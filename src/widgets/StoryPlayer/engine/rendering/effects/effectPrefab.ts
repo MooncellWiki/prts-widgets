@@ -91,6 +91,7 @@ export class UnsupportedEffect extends Error {}
 const shaders = new Set([
   "Additive",
   "AlphaBlend",
+  "Dissolve/Dissolve Add",
   "Dissolve/Dissolve AB",
   "Dissolve/Dissolve AB UVTween",
 ]);
@@ -219,10 +220,14 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           if (missing) throw new UnsupportedEffect(missing);
           const binding = surface(mat);
           if (
-            renderer.m_RenderMode !== 1 ||
-            renderer.m_FreeformStretching ||
-            renderer.m_VelocityScale ||
-            binding.shader !== "Additive"
+            ![0, 1].includes(renderer.m_RenderMode) ||
+            (renderer.m_RenderMode === 0 &&
+              ![0, 2].includes(renderer.m_RenderAlignment)) ||
+            (renderer.m_RenderMode === 1 &&
+              (renderer.m_FreeformStretching ||
+                renderer.m_VelocityScale ||
+                renderer.m_CameraVelocityScale)) ||
+            renderer.m_UseCustomVertexStreams
           )
             throw new UnsupportedEffect("Particle renderer");
           node.draws.push({ renderer, surface: binding, system, part: 0 });

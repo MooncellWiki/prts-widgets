@@ -1,43 +1,25 @@
-import { createParticleSystem, type Particle } from "./particleSystem";
-import { vec, type Pose, type Quaternion } from "./transform";
+import { setSceneDepth } from "../core/LayerGraph";
 
-import type { BattleEffectInput } from "../../types";
+import { createParticleSystem, type Particle } from "./particleSystem";
+import { add, mul, rotate, vec, type Quaternion } from "./transform";
+
+import type { EffectNode } from "./effectInstance";
 import type { Renderer } from "./effectPrefab";
 import type { geometryBatch, paint } from "./material";
 import type { ParticleSystem, Vector3 } from "./particleModules";
 
 type Batch = ReturnType<typeof geometryBatch>;
 type Style = ReturnType<typeof paint>;
-type StretchRenderer = Pick<Renderer, "m_Pivot" | "m_LengthScale">;
+type ParticleRenderer = Pick<
+  Renderer,
+  "m_Pivot" | "m_LengthScale" | "m_RenderMode" | "m_RenderAlignment"
+>;
 
-const radians = Math.PI / 180;
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
 // half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
 const pixelsPerUnit = 100;
 const cameraZ = -10;
 const planeDistance = 100;
-
-// The bound transform has identity ancestors. Apply the emitter
-// quaternion first, then the command's Unity Euler angles in Z-X-Y order.
-function rotate(input: BattleEffectInput, q: Quaternion, v: Vector3) {
-  const tx = 2 * (q.y * v.z - q.z * v.y);
-  const ty = 2 * (q.z * v.x - q.x * v.z);
-  const tz = 2 * (q.x * v.y - q.y * v.x);
-  const x = v.x + q.w * tx + q.y * tz - q.z * ty;
-  const y = v.y + q.w * ty + q.z * tx - q.x * tz;
-  const z = v.z + q.w * tz + q.x * ty - q.y * tx;
-  const rx = input.rotationX * radians;
-  const ry = input.rotationY * radians;
-  const rz = input.rotationZ * radians;
-  const zx = x * Math.cos(rz) - y * Math.sin(rz);
-  const zy = x * Math.sin(rz) + y * Math.cos(rz);
-  const xz = zy * Math.sin(rx) + z * Math.cos(rx);
-  return {
-    x: zx * Math.cos(ry) + xz * Math.sin(ry),
-    y: zy * Math.cos(rx) - z * Math.sin(rx),
-    z: xz * Math.cos(ry) - zx * Math.sin(ry),
-  };
-}
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
 // Non-freeform stretch with zero velocity scale and
@@ -48,10 +30,12 @@ function stretchQuad(
   batch: Batch,
   first: number,
   particle: Particle,
-  renderer: StretchRenderer,
+  position: Vector3,
+  velocity: Vector3,
+  renderer: ParticleRenderer,
   style: Style,
 ) {
-  const { position, velocity, sizeX, sizeY, color } = particle;
+  const { sizeX, sizeY, color } = particle;
   const { x, y, z } = position;
   const { x: vx, y: vy, z: vz } = velocity;
   const speed = Math.hypot(vx, vy, vz);
@@ -80,24 +64,56 @@ function stretchQuad(
   return true;
 }
 
-// A burst has fixed capacity. All quads share one Torappu/Particles draw,
-// so the fragment shader applies tint and opacity after sampling the texture.
-export function createParticleRenderer(
-  input: BattleEffectInput,
-  system: ParticleSystem,
-  renderer: StretchRenderer,
-  local: Pose,
+// View faces the camera. Local rotates the quad with the emitter, independently
+// of whether the particle's position is simulated in local or world space.
+function billboardQuad(
+  batch: Batch,
+  first: number,
+  particle: Particle,
+  position: Vector3,
+  rotation: Quaternion,
+  renderer: ParticleRenderer,
+  style: Style,
 ) {
-  const instance = createParticleSystem(system, {
-    position: {
-      x: input.x / pixelsPerUnit,
-      y: input.y / pixelsPerUnit,
-      z: cameraZ + planeDistance,
-    },
-    scale: local.scale.x,
-    rotate: (v) => rotate(input, local.rotation, v),
+  const { sizeX, sizeY, color } = particle;
+  const c = Math.cos(particle.rotation),
+    s = Math.sin(particle.rotation);
+  const axis = (v: Vector3) =>
+    renderer.m_RenderAlignment === 2 ? rotate(rotation, v) : v;
+  const right = mul(axis(vec(c, -s)), sizeX * pixelsPerUnit);
+  const up = mul(axis(vec(s, c)), sizeY * pixelsPerUnit);
+  const pivot = renderer.m_Pivot;
+  const bottomLeft = add(
+    mul(position, pixelsPerUnit),
+    add(mul(right, pivot.x - 0.5), mul(up, pivot.y - 0.5)),
+  );
+  const topLeft = add(bottomLeft, up);
+  batch.vertex(first, topLeft, 0, 1, color, style);
+  batch.vertex(first + 1, add(topLeft, right), 1, 1, color, style);
+  batch.vertex(first + 2, add(bottomLeft, right), 1, 0, color, style);
+  batch.vertex(first + 3, bottomLeft, 0, 0, color, style);
+}
+
+// Allocate one fixed batch before the scene attaches its renderers, even for
+// delayed bursts. Only the simulation restarts when the Animator reactivates it.
+export function createParticleRenderer(
+  node: Pick<EffectNode, "local" | "world" | "visible">,
+  system: ParticleSystem,
+  renderer: ParticleRenderer,
+) {
+  const local = system.moveWithTransform === 0;
+  const origin = () =>
+    add(
+      mul(node.world.position, 1 / pixelsPerUnit),
+      vec(0, 0, cameraZ + planeDistance),
+    );
+  const emitter = () => ({
+    position: local ? vec() : origin(),
+    scale: node.local.scale.x,
+    rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
-  const count = instance.particles.length;
+  let instance: ReturnType<typeof createParticleSystem> | undefined;
+  const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;
@@ -106,18 +122,43 @@ export function createParticleRenderer(
   return {
     vertexCount: count * 4,
     indices,
-    advanceTime: instance.advanceTime,
+    advanceTime(seconds: number) {
+      if (!node.visible) {
+        instance = undefined;
+        return;
+      }
+      instance ??= createParticleSystem(system, emitter);
+      instance.advanceTime(seconds);
+    },
     draw(batch: Batch, style: Style) {
+      const { rotation } = node.world;
+      const offset = origin();
       let used = 0;
-      for (const particle of instance.particles) {
-        if (
-          particle.alive &&
-          stretchQuad(batch, used, particle, renderer, style)
-        )
-          used += 4;
+      let minZ = Infinity,
+        maxZ = -Infinity;
+      for (const p of instance?.particles ?? []) {
+        if (!p.alive) continue;
+        const position = local
+          ? add(offset, rotate(rotation, p.position))
+          : p.position;
+        if (renderer.m_RenderMode === 1) {
+          const velocity = local ? rotate(rotation, p.velocity) : p.velocity;
+          if (!stretchQuad(batch, used, p, position, velocity, renderer, style))
+            continue;
+        } else {
+          billboardQuad(batch, used, p, position, rotation, renderer, style);
+        }
+        minZ = Math.min(minZ, position.z);
+        maxZ = Math.max(maxZ, position.z);
+        used += 4;
       }
       batch.mesh.visible = used > 0;
       if (!used) return;
+      // Sort the live centers in the same canvas units as mesh bounds.
+      setSceneDepth(
+        batch.mesh,
+        ((minZ + maxZ) / 2 - cameraZ - planeDistance) * pixelsPerUnit,
+      );
       // Collapse unused triangles so expired particles leave no stale quads.
       batch.mesh.geometry.positions.fill(0, used * 2);
       batch.upload();

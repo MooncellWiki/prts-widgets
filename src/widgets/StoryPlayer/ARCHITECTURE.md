@@ -139,3 +139,5 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 ## PC 2801 特效移植记录
 
 **1 · 网格特效与单状态动画**　[EffectPrefab](engine/rendering/effects/effectPrefab.ts) 保留层级和组件，按实例隔离 Transform 与动画属性。按 Animator 的相对路径和属性 ID 绑定 StreamedClip、ConstantClip，支持单状态、网格、顶点色、AlphaBlend 及溶解材质。用拳击和四款斩击验证，曲线绑定见 [animation.ts](engine/rendering/effects/animation.ts)。
+
+**2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。渲染器按单次爆发数量预分配几何，延迟发射的粒子也在实例创建时加入场景排序。
