@@ -89,10 +89,12 @@ export function paint(node: AnimatedNode, s: Surface, time: number) {
     property(node, "_MainColor") ??
     property(node, "_TintColor") ??
     rgba(s.colors._MainColor ?? s.colors._TintColor ?? white);
-  const flow = s.shader.includes("UVTween")
-    ? (property(node, "_UVTween") ??
-      rgba(s.colors._UVTween ?? { r: 0, g: 0, b: 0, a: 0 }))
-    : undefined;
+  const anchor = !!s.maps._DisturTex;
+  const flow =
+    anchor || s.shader.includes("UVTween")
+      ? (property(node, "_UVTween") ??
+        rgba(s.colors._UVTween ?? { r: 0, g: 0, b: 0, a: 0 }))
+      : undefined;
   function uv(name: string, index: number) {
     const m = s.maps[name];
     const st = property(node, `${name}_ST`) ?? [
@@ -113,14 +115,17 @@ export function paint(node: AnimatedNode, s: Surface, time: number) {
   const width = s.floats._BorderWidth ?? 0.01;
   return {
     tint,
-    noise: uv("_DisturbTex", 4),
-    aux: uv(s.maps._RamTex ? "_RamTex" : "_WeightTex", 6),
+    noise: anchor ? uv("_DisturTex", 0) : uv("_DisturbTex", 4),
+    aux: anchor
+      ? uv("_DisturTex_02", 2)
+      : uv(s.maps._RamTex ? "_RamTex" : "_WeightTex", 6),
     intensityU: property(node, "_IntensityU")?.[0] ?? s.floats._IntensityU ?? 0,
     intensityV: property(node, "_IntensityV")?.[0] ?? s.floats._IntensityV ?? 0,
     opacity: property(node, "_Opacity")?.[0] ?? s.floats._Opacity ?? 1,
-    main: uv("_MainTex", 0),
-    mask: uv("_DissolveTex", 2),
-    threshold: amount <= 0 ? -width : amount,
+    main: uv("_MainTex", anchor ? 4 : 0),
+    mask: uv("_DissolveTex", anchor ? 4 : 2),
+    threshold:
+      (anchor && !s.floats._ToggleUseDissolve) || amount <= 0 ? -width : amount,
     width,
   };
 }
@@ -139,13 +144,34 @@ export function geometryBatch(
     asset.textures.get(s.maps[name]?.m_Texture?.$ref ?? -1) ?? Texture.WHITE;
   const main = texture("_MainTex"),
     mask = texture("_DissolveTex"),
-    noise = texture("_DisturbTex"),
-    aux = texture(s.maps._RamTex ? "_RamTex" : "_WeightTex");
+    noise = texture(s.maps._DisturTex ? "_DisturTex" : "_DisturbTex"),
+    aux = texture(
+      s.maps._DisturTex
+        ? "_DisturTex_02"
+        : s.maps._RamTex
+          ? "_RamTex"
+          : "_WeightTex",
+    );
   // Stream layout in 2801: UV, Custom1.xyzw, Custom2.xy(zw).
   // Ram multiplies the output. Weight modulates displacement instead.
   const channel = (n: number) =>
     ["rgba", "rrrr", "gggg", "bbbb", "aaaa"][n] ?? "rgba";
   function variant(source: string) {
+    const f = s.floats;
+    if (s.maps._DisturTex) {
+      // Anchor offsets are applied before multiplying by intensity.
+      const v = source === gpu ? "vec2f" : "vec2";
+      const pair = (x: number, y: number) =>
+        `${v}(${(x ?? 0).toFixed(6)},${(y ?? 0).toFixed(6)})`;
+      const second = f._ToggleUseDisturb2
+        ? `+(${v}(aux.r)-${pair(f._AnchorU_02, f._AnchorV_02)})*${pair(f._IntensityU_02, -(f._IntensityV_02 ?? 0))}`
+        : "";
+      source = source.replace(
+        "noiseSample.NOISE_CHANNEL*WEIGHT",
+        `(${v}(noiseSample.r)-${pair(f._AnchorU, f._AnchorV)})${second}`,
+      );
+    }
+
     return source
       .replace("NOISE_CHANNEL", "rgba"[s.floats._DisturbTexChannel] ?? "r")
       .replace("MAIN_CHANNEL", channel(s.floats._MainTexChannel))

@@ -144,3 +144,5 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 **4 · 动画驱动的睁闭眼模糊**　从 PostProcessVolume 的 sharedProfile 读取 HGMobileBlur，动画控制 weight。按图层取背板，单次多点采样近似降采样模糊。WebGL 需要 useBackBuffer。
 
 **5 · 自定义顶点数据与画面扭曲**　Custom1.xyzw 进入主贴图和溶解 UV，Custom2.xy 控制阈值和扰动强度。Weight 调节扰动，Ram 与输出相乘。此处采样材质贴图。粒子排序仅影响上传顺序。
+
+**6 · 移动特效和分时爆发**　命令位移在实例时钟上更新。世界空间只改变新粒子出生位置。Burst 在半开区间内累计，支持多段、重复、概率和跨周期。分轴噪声、阻力、速度拉伸及双扰动 Anchor 按序列化参数驱动。

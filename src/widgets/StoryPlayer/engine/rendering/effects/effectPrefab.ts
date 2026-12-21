@@ -94,6 +94,7 @@ export class UnsupportedEffect extends Error {}
 const shaders = new Set([
   "Disturb/Disturb(CustomData)",
   "Ram/Disturb(CustomData)",
+  "Disturb/Disturb Anchor",
   "Additive",
   "AlphaBlend",
   "Dissolve/Dissolve Add",
@@ -242,11 +243,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           const missing = unsupportedModule(system);
           if (missing) throw new UnsupportedEffect(missing);
           const binding = surface(mat);
-          if (
-            renderer.m_RenderMode > 1 ||
-            renderer.m_FreeformStretching ||
-            (renderer.m_RenderMode === 1 && renderer.m_VelocityScale !== 0)
-          )
+          if (renderer.m_RenderMode > 1 || renderer.m_FreeformStretching)
             throw new UnsupportedEffect("Particle renderer");
           node.draws.push({ renderer, surface: binding, system, part: 0 });
         }

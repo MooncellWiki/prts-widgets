@@ -98,6 +98,14 @@ export function instantiateEffect(
   let time = 0;
   return (seconds: number) => {
     time += seconds;
+    const motion = input.move;
+    if (motion && time >= motion.delay) {
+      const t = motion.duration
+        ? Math.min(1, (time - motion.delay) / motion.duration)
+        : 1;
+      placement.position.x = input.x + (motion.x - input.x) * t;
+      placement.position.y = input.y + (motion.y - input.y) * t;
+    }
     for (const animate of animations) animate(time);
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i],
