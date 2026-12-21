@@ -6,6 +6,7 @@ import {
 } from "./particleModules";
 
 import type { Clip } from "./animation";
+import type { VolumeBlur } from "./backdrop";
 import type { Pose } from "./transform";
 
 export interface Ref {
@@ -73,6 +74,7 @@ export interface NodeData {
   local: Pose;
   delay: number;
   clip?: Clip;
+  blur?: VolumeBlur;
   draws: {
     renderer: Renderer;
     surface: Surface;
@@ -161,6 +163,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           m_Enabled: number;
           m_Script: Ref;
           _effectDuration?: number;
+          sharedProfile?: Ref;
+          weight?: number;
           _delayTime?: number;
           _subFXDelayConfigs?: unknown[];
         };
@@ -172,7 +176,27 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
         if (name === "AVGEffectItem") {
           if (parent < 0) durationMs = (s._effectDuration ?? 0) * 1000;
         } else if (name === "FxDelay") node.delay = s._delayTime ?? 0;
-        else if (name !== "ParticleEffect" || s._subFXDelayConfigs?.length)
+        else if (name === "PostProcessLayer") continue;
+        else if (name === "PostProcessVolume" && s.sharedProfile) {
+          for (const setting of read<{ settings: Ref[] }>(
+            s.sharedProfile,
+            "MonoBehaviour",
+          ).settings) {
+            const v = read<{
+              m_Name: string;
+              active: number;
+              enabled: { value: number };
+              blurSpread: { value: number };
+              blurDegree: { value: number };
+            }>(setting, "MonoBehaviour");
+            if (v.m_Name === "HGMobileBlur" && v.active && v.enabled.value)
+              node.blur = {
+                weight: s.weight ?? 1,
+                spread: v.blurSpread.value,
+                degree: v.blurDegree.value,
+              };
+          }
+        } else if (name !== "ParticleEffect" || s._subFXDelayConfigs?.length)
           throw new UnsupportedEffect(name);
       } else if (type === "Animator") {
         const a = data as { m_Enabled: boolean; m_Controller: Ref | null };
@@ -226,6 +250,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           "ParticleSystem",
           "MeshCollider",
           "BoxCollider",
+          "Camera",
+          "FlareLayer",
         ].includes(type)
       )
         throw new UnsupportedEffect(type);
@@ -234,7 +260,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       visit(read<Transform>(child, "Transform").m_GameObject, index);
   }
   visit({ $ref: root }, -1);
-  if (!nodes.some((n) => n.draws.length))
+  if (!nodes.some((n) => n.draws.length || n.blur))
     throw new UnsupportedEffect("Effect lifetime or renderer");
   return { nodes, textures, durationMs };
 }
