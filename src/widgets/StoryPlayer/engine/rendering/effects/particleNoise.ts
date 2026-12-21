@@ -1,4 +1,4 @@
-import type { Vector3 } from "./sparkAsset";
+import type { Vector3 } from "./particleModules";
 
 // PC 2801, UnityPlayer RVA 0xEF0780 and 0xEEFA80. Improved Perlin noise
 // uses the standard permutation and this engine's 16 gradient directions.
@@ -93,7 +93,7 @@ export function noiseOffset(seed: number): Vector3 {
 
 // NoiseModule::CalculateNoiseJob (0xEECBF0), High quality, one octave.
 // This is an additive velocity in simulation space, evaluated before clamping.
-export function sparkNoise(
+export function curlNoise(
   position: Vector3,
   offset: Vector3,
   scroll: number,

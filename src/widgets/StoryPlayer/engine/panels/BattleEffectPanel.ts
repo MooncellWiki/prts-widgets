@@ -1,5 +1,5 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
-import { battleEffectName, sparkAssetUrl } from "../asset";
+import { battleEffectName, battleEffectUrl } from "../asset";
 import {
   convertStoryParameter,
   exactArg,
@@ -27,7 +27,7 @@ export class BattleEffectPanel extends ExecutorComponent {
           this.renderer.resetBattleEffects();
           return "continue";
         }
-        const url = sparkAssetUrl(name);
+        const url = battleEffectUrl(name);
         if (!url) {
           this.warnUnsupported(name);
           return "continue";

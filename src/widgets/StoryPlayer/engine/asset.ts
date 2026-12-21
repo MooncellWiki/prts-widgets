@@ -140,7 +140,7 @@ export function battleEffectName(
   return nativeBundleKey(boxedParamString(value));
 }
 
-export function sparkAssetUrl(name: string): string | null {
-  if (!/^avg_daoguang_spark_0[12]_(mid|large)$/.test(name)) return null;
+export function battleEffectUrl(name: string): string | null {
+  if (!/^[a-z0-9_-]+$/.test(name)) return null;
   return `${TORAPPU_ORIGIN}/assets/avg/effects/battle/${name}.avgfx.tar`;
 }

@@ -16,7 +16,7 @@ import {
   resolveStoryAssetByKey,
   resolveStoryAudioByKey,
   resolveStoryCharacterAssetByKey,
-  sparkAssetUrl,
+  battleEffectUrl,
   type StoryAssetFamily,
 } from "./asset";
 import { resolveAvgDisplayStyle } from "./avgDisplay";
@@ -306,7 +306,7 @@ function buildContextAssetManifest(
 
   for (const line of lines) {
     if (line.kind !== "command" || line.command !== "effect") continue;
-    const url = sparkAssetUrl(
+    const url = battleEffectUrl(
       battleEffectName(
         line.args,
         context.storyVariables ?? context.audioVariables,
@@ -447,7 +447,7 @@ export async function preloadContextAssets(
   const effectsReady = Promise.all(
     effects.map(async (url) => {
       try {
-        await import("./rendering/effects/sparkAsset");
+        await import("./rendering/effects/effectAsset");
         await Assets.load(url);
       } catch (error) {
         console.warn(`[preload] effect failed: ${url}`, error);
