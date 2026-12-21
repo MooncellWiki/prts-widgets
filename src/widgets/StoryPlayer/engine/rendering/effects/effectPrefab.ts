@@ -9,6 +9,7 @@ import {
 import type { Clip } from "./animation";
 import type { VolumeBlur } from "./backdrop";
 import type { Pose } from "./transform";
+import type { UVScript } from "./uv";
 
 export interface Ref {
   $ref: number;
@@ -28,6 +29,9 @@ interface Transform {
 export interface Renderer {
   m_Enabled: boolean;
   m_Mesh?: Ref | null;
+  m_Mesh1?: Ref | null;
+  m_Mesh2?: Ref | null;
+  m_Mesh3?: Ref | null;
   m_Materials: (Ref | null)[];
   m_SortingOrder: number;
   m_RenderMode: number;
@@ -61,6 +65,7 @@ interface Material {
 }
 export interface Surface {
   shader: string;
+  scripts: UVScript[];
   maps: Record<string, TexEnv>;
   colors: Record<string, Color>;
   floats: Record<string, number>;
@@ -76,12 +81,14 @@ export interface NodeData {
   active: boolean;
   local: Pose;
   delay: number;
+  scripts: UVScript[];
   controller?: ReturnType<typeof controller>;
   blur?: VolumeBlur;
   draws: {
     renderer: Renderer;
     surface: Surface;
     mesh?: GeometryData;
+    variants?: GeometryData[];
     part: number;
     system?: ParticleSystem;
   }[];
@@ -98,6 +105,10 @@ const shaders = new Set([
   "Ram/Disturb(CustomData)",
   "Disturb/Disturb Anchor",
   "Dissolve/Dissolve(CustomData)",
+  "Dissolve/Dissolve AB Double",
+  "Dissolve/Dissolve Add Double",
+  "Dissolve/Dissolve Add UVTween",
+  "Disturb/Disturb Origin",
   "Additive",
   "AlphaBlend",
   "Dissolve/Dissolve Add",
@@ -132,6 +143,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       if (t) textures.set(t.$ref, read<Sampler>(t, "Texture2D"));
     return {
       shader,
+      scripts: [],
       maps,
       colors: Object.fromEntries(p.m_Colors),
       floats: Object.fromEntries(p.m_Floats),
@@ -162,6 +174,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
         scale: t.m_LocalScale,
       },
       delay: 0,
+      scripts: [],
       draws: [],
     };
     const index = nodes.push(node) - 1;
@@ -182,7 +195,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           s.m_Script,
           "MonoScript",
         ).m_ClassName;
-        if (name === "AVGEffectItem") {
+        if (
+          ["FxUVRotation", "FxUVTweener", "FxUVTweenerAdvance"].includes(name)
+        )
+          node.scripts.push(data as UVScript);
+        else if (name === "AVGEffectItem") {
           if (parent < 0) {
             durationMs = (s._effectDuration ?? 0) * 1000;
             fadeType = s._fadeType ?? 0;
@@ -256,6 +273,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           node.draws.push({
             renderer,
             surface: binding,
+            variants: mesh
+              ? [renderer.m_Mesh1, renderer.m_Mesh2, renderer.m_Mesh3].flatMap(
+                  (r) => (r ? [read<GeometryData>(r, "Mesh")] : []),
+                )
+              : [],
             system,
             mesh,
             part: 0,
@@ -274,6 +296,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       )
         throw new UnsupportedEffect(type);
     }
+    for (const draw of node.draws) draw.surface.scripts = node.scripts;
     for (const child of t.m_Children)
       visit(read<Transform>(child, "Transform").m_GameObject, index);
   }

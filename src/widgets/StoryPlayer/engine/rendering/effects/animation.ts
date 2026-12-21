@@ -41,6 +41,7 @@ export interface AnimatedNode {
   local: Pose;
   active: boolean;
   properties: Map<number, number[]>;
+  particles?: Map<number, (value: number) => void>;
 }
 export function property(node: AnimatedNode, name: string) {
   return node.properties.get(propertyId(name) & 0xfffffff);
@@ -62,6 +63,7 @@ function bind(node: AnimatedNode, b: Binding) {
       },
     };
   }
+  if (b.typeID === 198) node.particles ??= new Map();
   const key = a & 0xfffffff,
     index = (a >>> 28) & 3;
   const values = node.properties.get(key) ?? [];
@@ -69,7 +71,8 @@ function bind(node: AnimatedNode, b: Binding) {
   return {
     size: 1,
     write: (v: number) => {
-      if (b.typeID === 1) node.active = v > 0.5;
+      if (b.typeID === 198) node.particles?.get(a)?.(v);
+      else if (b.typeID === 1) node.active = v > 0.5;
       else values[index] = v;
     },
   };
@@ -131,4 +134,28 @@ export function bindClip(clip: Clip, targets: Map<number, AnimatedNode>) {
         write(values[i], values[i + 1], values[i + 2], values[i + 3]);
       }
   };
+}
+
+// ParticleSystem bindings (custom type 27) use the full path CRC.
+// Resolve only scalar paths in the serialized module tree at bind time.
+export function particleProperties(system: object) {
+  const writers = new Map<number, (v: number) => void>();
+  function visit(o: object, prefix: string) {
+    for (const [key, v] of Object.entries(o)) {
+      const path = prefix + key;
+      if (typeof v === "number" || typeof v === "boolean")
+        writers.set(propertyId(path), (x) =>
+          Reflect.set(o, key, typeof v === "boolean" ? x > 0.5 : x),
+        );
+      else if (
+        v &&
+        typeof v === "object" &&
+        !Array.isArray(v) &&
+        !key.endsWith("Gradient")
+      )
+        visit(v, `${path}.`);
+    }
+  }
+  visit(system, "");
+  return writers;
 }

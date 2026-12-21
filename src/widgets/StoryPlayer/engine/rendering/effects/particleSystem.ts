@@ -15,6 +15,7 @@ const maxParticleStep = Math.fround(0.0333333);
 export interface EmitterSpace {
   position: Vector3;
   scale: number;
+  readonly stopped?: boolean;
   rotate: (v: Vector3) => Vector3;
 }
 
@@ -24,6 +25,10 @@ export interface Particle {
   sizeX: number;
   sizeY: number;
   rotation: number;
+  rotationX: number;
+  rotationY: number;
+  sizeZ: number;
+  meshRandom: number;
   frame: number;
   normalizedAge: number;
   custom: number[];
@@ -78,7 +83,7 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
     const cone =
       shape.type === 0
         ? sphere(shape)
-        : shape.type === 5
+        : shape.type === 5 || shape.type === 15
           ? {
               position: vec(
                 Math.random() - 0.5,
@@ -88,6 +93,19 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
               direction: vec(0, 0, 1),
             }
           : startCone(shape, Math.random(), Math.random());
+    if (shape.type === 15) {
+      const axis = (["x", "y", "z"] as const)[Math.floor(Math.random() * 3)];
+      cone.position[axis] = Math.random() < 0.5 ? -0.5 : 0.5;
+    }
+    if (shape.type === 10) {
+      const a = (Math.random() * shape.arc.value * Math.PI) / 180;
+      cone.direction = vec(Math.cos(a), Math.sin(a));
+      cone.position = mul(
+        cone.direction,
+        shape.radius.value *
+          Math.sqrt(mix((1 - shape.radiusThickness) ** 2, 1, Math.random())),
+      );
+    }
     // PC ShapeModule::Start 0xF0FC13 selects ConeVolume for type 8.
     const depth = shape.type === 8 ? shape.length * Math.random() : 0;
     const q = euler(shape.m_Rotation);
@@ -138,6 +156,10 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
       sizeX: size,
       sizeY,
       rotation: sample(initial.startRotation),
+      rotationX: initial.rotation3D ? sample(initial.startRotationX) : 0,
+      rotationY: initial.rotation3D ? sample(initial.startRotationY) : 0,
+      sizeZ: initial.size3D ? space.scale * sample(initial.startSizeZ) : size,
+      meshRandom: Math.random(),
       frame: 0,
       normalizedAge: 0,
       custom: new Array<number>(8).fill(0),
@@ -206,6 +228,10 @@ function integrate(
   }
   baseVelocity.y -=
     9.81 * sample(system.InitialModule.gravityModifier, t, r) * dt;
+  if (system.RotationModule?.separateAxes) {
+    particle.rotationX += sample(system.RotationModule.x, t, r) * dt;
+    particle.rotationY += sample(system.RotationModule.y, t, r) * dt;
+  }
   if (system.RotationModule)
     particle.rotation += sample(system.RotationModule.curve, t, r) * dt;
   velocity.x = baseVelocity.x + acceleration.x * dt + drift.x;
@@ -303,7 +329,7 @@ export function createParticleSystem(
     dt = clock - Math.max(0, from);
     const elapsed = Math.max(0, from);
     const phase = (elapsed % duration) / duration;
-    if (elapsed < duration || system.looping) {
+    if (!space.stopped && (elapsed < duration || system.looping)) {
       carry +=
         Math.max(0, sample(emission.rateOverTime, phase, rateRandom)) * dt;
       let count = Math.floor(carry);
