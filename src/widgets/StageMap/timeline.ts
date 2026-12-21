@@ -114,7 +114,7 @@ export interface TimelineOptions {
    */
   enemyLifetime?: (event: PreviewDispatch) => number;
   /** 按实际派发顺序消耗出生随机数，包括不阻塞波次的实例。 */
-  onSpawn?: (event: PreviewDispatch) => void;
+  onSpawn?: (event: PreviewDispatch, origin: SpawnOrigin) => void;
   /** 未提供时汇总所有候选。传入后，主波次的两套时钟只使用本局保留的动作。 */
   selections?: ReadonlyMap<string, number>;
   /** 传入后（含空数组），分支回放按段各自解析随机组，保留各组最近一次点选及其关联包。 */
@@ -122,6 +122,9 @@ export interface TimelineOptions {
   tokens?: readonly PredefinedInst[];
   trapInfo?: TrapInfoMap | null;
   onDevice?: (event: DeviceEvent) => void;
+  /** 只记录主波次的逻辑帧，分支从自己的 F0 起算。 */
+  onWaveStart?: (frame: number) => void;
+  onOpera?: (key: string, frame: number) => void;
 }
 
 const DIFFICULTY_BITS: Record<RuneData["difficultyMask"], number> = {
@@ -161,6 +164,20 @@ const bbStrings = (rune: RuneData, key: string) =>
   (rune.blackboard ?? [])
     .filter((p) => p.key === key && p.valueStr)
     .map((p) => p.valueStr!);
+
+export function actionFilter(runes: readonly RuneData[]) {
+  // 2.7.81 Scheduler.Init 0x9135C0：启用的隐藏组 = enable 的 − disable 的
+  const enabled = new Set(
+    runes
+      .filter((r) => r.key === "level_hidden_group_enable")
+      .flatMap((r) => bbStrings(r, "key")),
+  );
+  for (const r of runes.filter((r) => r.key === "level_hidden_group_disable"))
+    for (const k of bbStrings(r, "key")) enabled.delete(k);
+  /** 2.7.81 Scheduler.CheckActionEnabled 0x912B50（2.8.01 0x9A4580） */
+  return (a: ActionData) =>
+    a.hiddenGroup === null || enabled.has(a.hiddenGroup);
+}
 
 export interface SpawnOrigin {
   readonly fragment: FragmentData;
@@ -353,9 +370,7 @@ function buildDispatches(
   waves: PreparedWave[],
   phases: PreparedPhase[],
   predefineIndex: ReadonlyMap<string, number>,
-  enemyLifetime: TimelineOptions["enemyLifetime"],
-  onSpawn: TimelineOptions["onSpawn"],
-  onDevice: TimelineOptions["onDevice"],
+  { enemyLifetime, onSpawn, onDevice, onWaveStart, onOpera }: TimelineOptions,
 ) {
   const dispatches: PreviewDispatch[] = [];
   function dispatchFragment(
@@ -381,6 +396,7 @@ function buildDispatches(
           (type === "ACTIVATE_PREDEFINED" || type === "TRIGGER_PREDEFINED"))
       )
         continue;
+      if (!branch && type === "PLAY_OPERA") onOpera?.(action.key, frame);
       if (
         action.key &&
         (type === "ACTIVATE_PREDEFINED" || type === "WITHDRAW_PREDEFINED")
@@ -409,7 +425,7 @@ function buildDispatches(
         };
         if (chance !== null) origins.set(event, source.origin);
         dispatches.push(event);
-        if (type === "SPAWN") onSpawn?.(event);
+        if (type === "SPAWN") onSpawn?.(event, source.origin);
         if (
           enemyLifetime &&
           type === "SPAWN" &&
@@ -437,6 +453,7 @@ function buildDispatches(
   for (const wave of waves) {
     const start = frame + Math.max(1, delayFrames(wave.preDelay));
     frame = start;
+    onWaveStart?.(start);
     let waveClear = start;
     for (const fragment of wave.fragments) {
       const done = dispatchFragment(fragment, start, frame, null);
@@ -465,27 +482,17 @@ export function buildTimeline(
   {
     notCounted = () => false,
     bornDelay = () => 0,
-    enemyLifetime,
-    onSpawn,
     selections,
     branchSelections,
     tokens = level.predefines?.tokenInsts ?? [],
     trapInfo,
-    onDevice,
+    ...hooks
   }: TimelineOptions = {},
 ): Timeline {
   const runes = (level.runes ?? []).filter((r) => runeApplies(r, difficulty));
   const byKey = (key: string) => runes.filter((r) => r.key === key);
 
-  // Scheduler.Init 0x9135C0：启用的隐藏组 = enable 的 − disable 的
-  const enabled = new Set(
-    byKey("level_hidden_group_enable").flatMap((r) => bbStrings(r, "key")),
-  );
-  for (const r of byKey("level_hidden_group_disable"))
-    for (const k of bbStrings(r, "key")) enabled.delete(k);
-  /** Scheduler.CheckActionEnabled 0x912B50 */
-  const isEnabled = (a: ActionData) =>
-    a.hiddenGroup === null || enabled.has(a.hiddenGroup);
+  const isEnabled = actionFilter(runes);
 
   // LEnemyKeyReplace.PreprocessLevelData 0xCFB030：只改波次里的 SPAWN / DISPLAY_ENEMY_INFO，分支不改
   const replace = new Map<string, string>();
@@ -670,9 +677,7 @@ export function buildTimeline(
         main,
         phases,
         predefineIndex,
-        enemyLifetime,
-        onSpawn,
-        onDevice,
+        hooks,
       ));
     },
   };

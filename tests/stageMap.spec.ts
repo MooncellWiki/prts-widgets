@@ -1440,6 +1440,218 @@ describe("StageMap", () => {
     app.unmount();
   });
 
+  it("预览表按敌人派发帧显示出生帧，展开同组逐只帧号，关掉后还原静态时间", async () => {
+    const level = levelWith({
+      mapData: mapData(["S.E"]),
+      routes: [route({ endPosition: { row: 0, col: 2 } })],
+      waves: [
+        {
+          preDelay: 0,
+          postDelay: 0,
+          maxTimeWaitingForNextWave: -1,
+          fragments: [
+            {
+              preDelay: 0,
+              actions: [
+                action({
+                  autoPreviewRoute: true,
+                  count: 3,
+                  preDelay: 1,
+                  interval: 1,
+                }),
+                action({ managedByScheduler: false, preDelay: 7 }),
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const { host, app } = await mount({ level });
+    const toggle = [...host.querySelectorAll("label")]
+      .find((el) => el.textContent.includes("敌人 / 光标预览"))!
+      .querySelector<HTMLInputElement>('[role="switch"]')!;
+    const cells = () =>
+      [...host.querySelectorAll(".sm-row td:first-child")].map((el) =>
+        el.textContent.trim(),
+      );
+    const heading = () =>
+      host.querySelector(".sm-table thead th")?.textContent.trim();
+    expect(heading()).toBe("时间");
+    expect(cells()).toEqual(["3s", "9s"]);
+    toggle.click();
+    await nextTick();
+    // F1、F11 是光标。第一个敌人 F33 出现，其余还要计入前一个动作的执行帧。
+    expect(heading()).toBe("出生帧");
+    expect(cells()).toEqual(["F33", "—"]);
+    expect(host.querySelector(".sm-step__now")?.textContent).toContain("F33");
+    expect(host.querySelector(".sm-summary")?.textContent).toContain("F95");
+    const expand = host.querySelector<HTMLButtonElement>(".sm-frames-btn")!;
+    expand.click();
+    await nextTick();
+    expect(expand.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".sm-frame-list")?.textContent.trim()).toBe(
+      "F33 · F64 · F95",
+    );
+    const slider = host.querySelector<HTMLInputElement>(".sm-replay__slider")!;
+    for (const f of [32, 33]) {
+      slider.value = String(f);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextTick();
+      expect(host.querySelector(".sm-replay__clock")?.textContent).toContain(
+        `F${f}`,
+      );
+      expect(host.querySelectorAll(".sm-marker--enemy")).toHaveLength(
+        f === 33 ? 1 : 0,
+      );
+    }
+    toggle.click();
+    await nextTick();
+    expect(cells()).toEqual(["3s", "9s"]);
+    expect(heading()).toBe("时间");
+    expect(host.querySelector(".sm-frame-list")).toBeNull();
+    expect(host.querySelector(".sm-interval")?.textContent).toContain("1s");
+    app.unmount();
+  });
+
+  it("同一敌人同路同时出兵也逐行匹配，分支 F0 和随机候选不混入主波次", async () => {
+    const same = action({});
+    const candidate = { randomSpawnGroupKey: "pick", weight: 1 };
+    const s = createStageMap(
+      levelWith({
+        waves: [
+          {
+            preDelay: 0,
+            postDelay: 0,
+            maxTimeWaitingForNextWave: -1,
+            fragments: [{ preDelay: 0, actions: [same, same, same] }],
+          },
+        ],
+        extraRoutes: [route({})],
+        branches: {
+          trigger: {
+            phases: [
+              {
+                preDelay: 0,
+                actions: [
+                  action(candidate),
+                  action({ ...candidate, preDelay: 2 }),
+                ],
+              },
+              { preDelay: 0, actions: [action({})] },
+            ],
+          },
+        },
+      }),
+      {},
+    );
+    expect(s.spawnFrames.value).toBeNull();
+    s.select(0);
+    const first = s.current.value;
+    s.replay.setEnabled(true);
+    // 等偏移动作会被调度队列交换。预览按帧排序，显式选中的同路动作跟随原始条目。
+    expect(s.spawnFrames.value?.groups).toEqual([[1], [2], [3], [0], [], [0]]);
+    expect(s.state.selected).toBe(2);
+    expect(s.current.value).toBe(first);
+    s.step(1);
+    s.step(1);
+    await nextTick();
+    expect(s.spawnFrames.value?.groups).toEqual([[1], [2], [3], [], [60], [0]]);
+    expect(s.state.selected).toBe(4);
+    expect(s.spawnFrames.value?.last).toBe(3);
+    // 互斥候选换选后仍能翻到下一段，不会反复选中另一项。
+    s.step(1);
+    expect(s.current.value?.branch?.phase).toBe(1);
+    s.replay.setEnabled(false);
+    expect(s.spawnFrames.value).toBeNull();
+    expect(s.state.selected).toBe(5);
+  });
+
+  it("同包随机分支成员在包槽位内按出生帧排序，展开逐只帧号点击原行不收起且键盘可达", async () => {
+    const lv = levelWith({
+      waves: [
+        {
+          preDelay: 0,
+          postDelay: 0,
+          maxTimeWaitingForNextWave: -1,
+          fragments: [
+            { preDelay: 0, actions: [action({ notCountInTotal: true })] },
+          ],
+        },
+      ],
+      extraRoutes: [route({}), route({}), route({})],
+      branches: {
+        pack_branch: {
+          phases: [
+            {
+              preDelay: 0,
+              actions: [
+                action({
+                  routeIndex: 0,
+                  count: 2,
+                  interval: 1,
+                  preDelay: 1,
+                  randomSpawnGroupKey: "g1",
+                  randomSpawnGroupPackKey: "p1",
+                  weight: 1,
+                }),
+                action({
+                  routeIndex: 1,
+                  preDelay: 1,
+                  randomSpawnGroupPackKey: "p1",
+                }),
+                action({
+                  routeIndex: 2,
+                  preDelay: 1,
+                  randomSpawnGroupPackKey: "p1",
+                }),
+                action({
+                  routeIndex: 0,
+                  preDelay: 1,
+                  randomSpawnGroupKey: "g1",
+                  randomSpawnGroupPackKey: "p2",
+                  weight: 1,
+                }),
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const { host, app } = await mount({ level: lv });
+    // action.notCountInTotal 显示不计数标签且可键盘聚焦
+    const uncounted = host.querySelector(".sm-enemy .sm-tip-anchor");
+    expect(uncounted?.textContent?.trim()).toBe("不计数");
+    expect(uncounted?.getAttribute("tabindex")).toBe("0");
+
+    const toggle = [...host.querySelectorAll("label")]
+      .find((el) => el.textContent.includes("敌人 / 光标预览"))!
+      .querySelector<HTMLInputElement>('[role="switch"]')!;
+    toggle.click();
+    await nextTick();
+
+    // 出生帧表头与未派发占位可键盘聚焦触发提示
+    const th = host.querySelector(".sm-table thead th");
+    expect(th?.getAttribute("tabindex")).toBe("0");
+    const emptyFrame = host.querySelector(".sm-frame .sm-tip-anchor");
+    expect(emptyFrame?.getAttribute("tabindex")).toBe("0");
+
+    // p1 包内 3 项首只帧号单调递增，且多只项展开后重复点击该行不收起
+    const rows = host.querySelectorAll<HTMLElement>(".sm-row");
+    const p1Frames = [1, 2, 3].map((i) =>
+      Number(rows[i].querySelector(".sm-frame")?.textContent?.slice(1)),
+    );
+    expect(p1Frames).toEqual([...p1Frames].sort((a, b) => a - b));
+    const expandBtn = host.querySelector<HTMLButtonElement>(".sm-frames-btn")!;
+    expandBtn.click();
+    await nextTick();
+    const listId = expandBtn.getAttribute("aria-controls")!;
+    expect(host.querySelector(`#${CSS.escape(listId)}`)).not.toBeNull();
+    expandBtn.closest("tr")!.click();
+    await nextTick();
+    expect(host.querySelector(`#${CSS.escape(listId)}`)).not.toBeNull();
+    app.unmount();
+  });
+
   it("关卡文件取不到时优先用 hookedMapPreviewId 截图，图片加载失败时退回空状态", async () => {
     const { host, app } = await mount({
       level: null,
@@ -1604,10 +1816,13 @@ describe("StageMap", () => {
 
     // 重排后行号自动挪到第 3 组，选中项仍是「戴面具的孩童」，不会被顶成「浮空信件」
     const rows = host.querySelectorAll<HTMLElement>(".sm-row");
-    expect(rows[1].textContent).toContain("74s");
+    // 逻辑帧包括波次启动和更早的派发。三只孩童各占一帧。
+    expect(rows[1].querySelector(".sm-frame")?.textContent).toBe("F2222");
     expect(rows[1].textContent).toContain("浮空信件");
     expect(rows[1].classList.contains("is-selected")).toBe(false);
-    expect(rows[2].textContent).toContain("75s");
+    expect(rows[2].querySelector(".sm-frame")?.textContent).toBe("F2253");
+    expect(host.querySelector(".sm-step__now")?.textContent).toContain("F2253");
+    expect(host.querySelector(".sm-summary")?.textContent).toContain("F2255");
     expect(rows[2].textContent).toContain("戴面具的孩童");
     expect(rows[2].classList.contains("is-selected")).toBe(true);
     expect(host.querySelector(".sm-step__now")?.textContent).toContain("3 / 3");
@@ -1618,6 +1833,8 @@ describe("StageMap", () => {
     expect(activeRoute()).toBe(routeBefore);
     toggle.click();
     await nextTick();
+    expect(rows[1].textContent).toContain("74s");
+    expect(rows[2].textContent).toContain("75s");
     const staticRoute = activeRoute();
     expect(staticRoute).not.toBeNull();
     rows[1].click();

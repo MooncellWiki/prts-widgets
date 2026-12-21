@@ -131,6 +131,14 @@ const preview = computed(() =>
 );
 
 const seconds = (t: number) => `${Math.round(t * 10) / 10} 秒`;
+const selectedTime = computed(() => {
+  const g = store?.current.value;
+  if (!store || !g) return "";
+  const frames = store.spawnFrames.value;
+  const first = frames?.groups[store.state.selected]?.[0];
+  if (frames && first == null) return "本次无出生帧";
+  return (g.branch ? "触发后 " : "") + (frames ? `F${first}` : seconds(g.time));
+});
 
 /** 逐组翻看那一条聚焦时，方向键前后翻 */
 function onKey(e: KeyboardEvent) {
@@ -190,15 +198,74 @@ const { tip, handlers: tipHandlers } = useHoverTip(
           </AkSwitch>
           <span class="sm-summary">
             {{ hasRandomSpawns ? "本次敌人" : "敌人" }} <b>{{ enemyCount }}</b>
-            <template v-if="store.timeline.value.groups.length">
-              · 最后一只出现于
-              <b>{{ seconds(store.timeline.value.duration) }}</b></template
+            <template v-if="store.spawnFrames.value?.last != null">
+              ·
+              <span
+                class="sm-summary__last"
+                tabindex="0"
+                :data-tip="
+                  store.spawnFrames.value.lastCounted !==
+                  store.spawnFrames.value.last
+                    ? '主波次最后一只敌人的调度派发帧（含不计入总数的敌人）'
+                    : '主波次最后一只敌人的调度派发帧'
+                "
+              >
+                最后一只出现于 <b>F{{ store.spawnFrames.value.last }}</b>
+              </span>
+            </template>
+            <template
+              v-else-if="
+                !store.spawnFrames.value && store.timeline.value.groups.length
+              "
             >
+              · 最后一只出现于
+              <b>{{ seconds(store.timeline.value.duration) }}</b>
+            </template>
           </span>
         </div>
 
         <div class="sm-main">
           <div class="sm-map">
+            <div v-if="store.phases.value.areas.length" class="sm-phases">
+              <b>地图阶段</b>
+              <AkRadioGroup
+                :model-value="store.phaseIndex.value"
+                label="地图阶段"
+                size="sm"
+                @update:model-value="store.selectPhase(Number($event))"
+              >
+                <AkRadioButton
+                  v-for="(_, i) in store.phases.value.areas"
+                  :key="i"
+                  :value="i"
+                  >第 {{ i + 1 }} 阶段</AkRadioButton
+                >
+                <AkRadioButton :value="-1">全图</AkRadioButton>
+              </AkRadioGroup>
+              <span v-if="store.area.value">
+                {{
+                  store.isManualPhase.value
+                    ? "手动查看"
+                    : store.replay.enabled.value
+                      ? "跟随回放"
+                      : "跟随出兵"
+                }}
+                · X {{ store.area.value.left }}–{{
+                  store.area.value.left + store.area.value.width - 1
+                }}
+                · Y {{ store.area.value.bottom }}–{{
+                  store.area.value.bottom + store.area.value.height - 1
+                }}
+              </span>
+              <span v-else>显示全部区域</span>
+              <AkButton
+                v-if="store.branchStart.value >= 0"
+                size="sm"
+                @click="store.select(store.branchStart.value)"
+              >
+                预览本阶段分支
+              </AkButton>
+            </div>
             <!-- 立体时是作战画面：两套主题里都按暗色画（同游戏「作战为黑」） -->
             <AkScope
               class="sm-board-wrap"
@@ -206,6 +273,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
             >
               <MapBoard
                 :board="store.board"
+                :area="store.area.value"
                 :routes="store.boardRoutes.value"
                 :tokens="store.tokens.value"
                 :tile-info-map="store.tileInfoMap.value"
@@ -218,6 +286,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
               />
               <MapLegend
                 :board="store.board"
+                :area="store.area.value"
                 :tokens="store.tokens.value"
                 :tile-info-map="store.tileInfoMap.value"
               />
@@ -276,12 +345,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
                     {{ store.state.selected + 1 }} /
                     {{ store.groups.value.length }}
                   </b>
-                  {{
-                    store.current.value.branch
-                      ? `触发后 ${seconds(store.current.value.time)}`
-                      : seconds(store.current.value.time)
-                  }}
-                  ·
+                  {{ selectedTime }} ·
                   {{
                     store.enemyOf(store.current.value.key).name ||
                     store.current.value.key
@@ -410,6 +474,24 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   gap: var(--ak-space-2) var(--ak-space-4);
 }
 
+.sm-phases {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ak-space-2) var(--ak-space-3);
+  font-size: var(--ak-fs-sm);
+  min-width: 0;
+  :deep(.ak-btn-group) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  > span {
+    color: var(--ak-fg-muted);
+    font-size: var(--ak-fs-xs);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
 .sm-summary {
   margin-left: auto;
   font-size: var(--ak-fs-xs);
@@ -422,6 +504,14 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
   .sm--narrow & {
     margin-left: 0;
+  }
+}
+
+.sm-summary__last {
+  cursor: help;
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 2px;
   }
 }
 

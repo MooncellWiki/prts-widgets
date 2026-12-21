@@ -179,6 +179,8 @@ export interface LevelOptions {
 }
 
 export interface LevelData {
+  cameraPlugin?: string | null;
+  operaConfig?: string | null;
   randomSeed?: number;
   options: LevelOptions;
   mapData: MapData;
