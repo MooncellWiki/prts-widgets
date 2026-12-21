@@ -13,6 +13,7 @@ export interface MeshData {
   positions: Float32Array;
   uv: Float32Array;
   colors?: Float32Array;
+  normals?: Float32Array;
   indices: Uint32Array[];
 }
 export interface EffectAsset extends Omit<EffectPrefab, "textures"> {
@@ -71,6 +72,7 @@ async function load(url: string): Promise<LoadedEffect> {
             positions,
             uv: attr("UV0", 2) ?? new Float32Array(mesh.vertexCount * 2),
             colors,
+            normals: attr("Normals", 3),
             indices: mesh.subMeshes.map(
               (path) => new Uint32Array(file(path).slice().buffer),
             ),

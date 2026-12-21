@@ -115,6 +115,14 @@ const shaders = new Set([
   "Dissolve/Dissolve Add Double",
   "Dissolve/Dissolve Add UVTween",
   "Disturb/Disturb Origin",
+  "Disturb/Disturb GrabPass",
+  "Disturb/Disturb GrabPassOnce",
+  "Dissolve/Dissolve Add (VertexColor Major)",
+  "Dissolve/Dissolve AB (VertexColor Major)",
+  "Legacy Shaders/Particles/Alpha Blended Premultiply",
+  "Standard",
+  "Ram/VertexDisturb(CustomData)",
+  "Rim/Rim Texture (Add)",
   "Additive",
   "AlphaBlend",
   "Dissolve/Dissolve Add",
@@ -145,10 +153,10 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   const textures = new Map<number, Sampler>();
   function surface(ref: Ref): Surface {
     const { m_Shader, m_SavedProperties: p } = read<Material>(ref, "Material");
-    const shader = read<{ m_Name: string }>(m_Shader, "Shader").m_Name.replace(
-      "Torappu/Particles/",
-      "",
-    );
+    // L2D and UI reuse the particle family with a different namespace.
+    const shader = read<{ m_Name: string }>(m_Shader, "Shader")
+      .m_Name.replace(/^Torappu\/(?:Particles(?:-L2D)?|UI)\//, "")
+      .replace("Disturb Anchor (AlphaBlend)", "Disturb Anchor");
     if (!shaders.has(shader)) throw new UnsupportedEffect(shader);
     const maps = Object.fromEntries(p.m_TexEnvs);
     for (const { m_Texture: t } of Object.values(maps))
@@ -164,6 +172,9 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   let durationMs = 0,
     fadeType = 0;
   const nodes: NodeData[] = [];
+  // ParticleEffect optionally routes an axis to a nested Transform.
+  const overrides: { y?: number; z?: number } = {};
+  const indices = new Map<number, number>();
   const delays = new Map<number, number>();
   const seen = new Set<number>();
   function visit(ref: Ref, parent: number) {
@@ -194,6 +205,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       draws: [],
     };
     const index = nodes.push(node) - 1;
+    indices.set(ref.$ref, index);
     for (const { type, data } of components) {
       if (type === "MonoBehaviour") {
         const s = data as {
@@ -205,6 +217,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           sharedProfile?: Ref;
           weight?: number;
           _delayTime?: number;
+          _rotationY?: Ref;
+          _rotationZ?: Ref;
           _subFXDelayConfigs?: { transform: Ref; delayTime: number }[];
         };
         if (!s.m_Enabled) continue;
@@ -247,6 +261,10 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
               };
           }
         } else if (name === "ParticleEffect") {
+          if (s._rotationY)
+            overrides.y = transform(s._rotationY).m_GameObject.$ref;
+          if (s._rotationZ)
+            overrides.z = transform(s._rotationZ).m_GameObject.$ref;
           for (const d of s._subFXDelayConfigs ?? [])
             delays.set(transform(d.transform).m_GameObject.$ref, d.delayTime);
         } else throw new UnsupportedEffect(name);
@@ -354,6 +372,14 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   visit({ $ref: root }, -1);
   if (!nodes.some((n) => n.draws.length || n.blur || n.trail))
     throw new UnsupportedEffect("Effect lifetime or renderer");
-  return { nodes, textures, durationMs, fadeType, imageTargets };
+  return {
+    nodes,
+    textures,
+    durationMs,
+    fadeType,
+    imageTargets,
+    rotationY: indices.get(overrides.y ?? -1),
+    rotationZ: indices.get(overrides.z ?? -1),
+  };
 }
 export type EffectPrefab = ReturnType<typeof readEffectPrefab>;

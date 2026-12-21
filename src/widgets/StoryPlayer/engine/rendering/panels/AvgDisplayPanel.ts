@@ -259,7 +259,7 @@ export class AvgDisplayPanel {
             y: 0,
             rotationX: input.rotationX,
             rotationY: input.rotationY,
-            rotationZ: input.rotationZ,
+            rotationZ: 0, // playFeatures rotates the holder once.
             layer: input.layer,
             delayMs: 0,
             durationMs: 0,
