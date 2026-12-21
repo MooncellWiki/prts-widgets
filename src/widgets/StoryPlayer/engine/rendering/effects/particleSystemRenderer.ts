@@ -107,6 +107,19 @@ export function attachParticleSystem(
     const live = instance.active
       ? instance.particles.filter((p) => p.alive)
       : [];
+    // ParticleSystemSortMode: Distance, OldestInFront, YoungestInFront, Depth.
+    if (renderer.m_SortMode === 1)
+      live.sort(
+        (a, b) =>
+          Math.hypot(b.position.x, b.position.y, b.position.z - cameraZ) -
+          Math.hypot(a.position.x, a.position.y, a.position.z - cameraZ),
+      );
+    if (renderer.m_SortMode === 2)
+      live.sort((a, b) => a.normalizedAge - b.normalizedAge);
+    if (renderer.m_SortMode === 3)
+      live.sort((a, b) => b.normalizedAge - a.normalizedAge);
+    if (renderer.m_SortMode === 4)
+      live.sort((a, b) => b.position.z - a.position.z);
     if (!live.length) {
       if (batch) batch.mesh.visible = false;
       return;
@@ -164,7 +177,15 @@ export function attachParticleSystem(
         const tv = uv
           ? 1 - (Math.floor(p.frame / uv.tilesX) + 1 - v) / uv.tilesY
           : v;
-        batch.vertex(j++, pos, tu, tv, p.color, style);
+        batch.vertex(
+          j++,
+          pos,
+          tu,
+          tv,
+          p.color,
+          style,
+          renderer.m_UseCustomVertexStreams ? p.custom : undefined,
+        );
       }
     }
     batch.mesh.geometry.positions.fill(0, j * 2);

@@ -74,7 +74,7 @@ export class BattleEffectView {
             continue;
           }
           instance.root.alpha = 1 - exit.elapsed / exit.duration;
-        } else if (input.fadeMs)
+        } else if (input.fadeMs && asset.fadeType === 2)
           instance.root.alpha = Math.min(1, instance.ageMs / input.fadeMs);
       }
       instance.advance(seconds);
