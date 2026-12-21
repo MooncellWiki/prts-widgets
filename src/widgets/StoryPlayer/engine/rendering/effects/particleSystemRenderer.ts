@@ -13,7 +13,7 @@ const cameraZ = -10;
 const planeDistance = 100;
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
-// Non-freeform stretch with zero velocity scale and
+// Non-freeform stretch with a speed term and
 // a Y-only pivot. The U=0 edge starts at 2 * pivotY * sizeY along the
 // 3D velocity. U=1 subtracts lengthScale * sizeY from that edge.
 // The width axis uses the camera ray, so its projection can be skewed.
@@ -37,7 +37,10 @@ function stretchMatrix(
   if (speed <= 1e-15 || sideLength <= 1e-15) return false;
   const along = (pixelsPerUnit * sizeY) / speed;
   const pivot = 2 * renderer.m_Pivot.y * along;
-  const length = (-renderer.m_LengthScale * along) / texture.width;
+  const length =
+    (-renderer.m_LengthScale * along -
+      renderer.m_VelocityScale * pixelsPerUnit) /
+    texture.width;
   const width =
     (Math.sign(renderer.m_LengthScale) * pixelsPerUnit * sizeX) /
     (texture.height * sideLength);
@@ -99,7 +102,9 @@ export function attachParticleSystem(
       return;
     }
     instance ??= createParticleSystem(system, {
-      position: local ? vec() : origin(),
+      get position() {
+        return local ? vec() : origin();
+      },
       scale: node.local.scale.x,
       rotate: (v) => (local ? v : rotate(node.world.rotation, v)),
     });

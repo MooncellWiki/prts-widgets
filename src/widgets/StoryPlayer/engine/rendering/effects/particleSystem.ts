@@ -55,6 +55,17 @@ function startCone(
   };
 }
 
+// ShapeModule::Start sphere branch (2801 RVA 0xF0F95B).
+function sphere(shape: ParticleSystem["ShapeModule"]) {
+  const z = 2 * Math.random() - 1,
+    angle = Math.random() * Math.PI * 2,
+    r = Math.sqrt(1 - z * z);
+  const direction = vec(Math.cos(angle) * r, Math.sin(angle) * r, z);
+  const radius =
+    shape.radius.value *
+    Math.cbrt(mix((1 - shape.radiusThickness) ** 3, 1, Math.random()));
+  return { direction, position: mul(direction, radius) };
+}
 function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
   const initial = system.InitialModule;
   const lifetime = Math.max(0.00001, sample(initial.startLifetime, phase));
@@ -65,16 +76,18 @@ function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
     direction = vec(0, 0, 1);
   if (shape) {
     const cone =
-      shape.type === 5
-        ? {
-            position: vec(
-              Math.random() - 0.5,
-              Math.random() - 0.5,
-              Math.random() - 0.5,
-            ),
-            direction: vec(0, 0, 1),
-          }
-        : startCone(shape, Math.random(), Math.random());
+      shape.type === 0
+        ? sphere(shape)
+        : shape.type === 5
+          ? {
+              position: vec(
+                Math.random() - 0.5,
+                Math.random() - 0.5,
+                Math.random() - 0.5,
+              ),
+              direction: vec(0, 0, 1),
+            }
+          : startCone(shape, Math.random(), Math.random());
     // PC ShapeModule::Start 0xF0FC13 selects ConeVolume for type 8.
     const depth = shape.type === 8 ? shape.length * Math.random() : 0;
     const q = euler(shape.m_Rotation);
@@ -175,11 +188,17 @@ function integrate(
         noiseOrigin,
         scroll,
         frequency,
-        sample(noise.strength, t) / (noise.damping ? frequency : 1),
+        (noise.separateAxes ? 1 : sample(noise.strength, t, state.random)) /
+          (noise.damping ? frequency : 1),
       )
     : { x: 0, y: 0, z: 0 };
   const v = system.VelocityModule;
   const r = state.random;
+  if (noise?.separateAxes) {
+    drift.x *= sample(noise.strength, t, r);
+    drift.y *= sample(noise.strengthY, t, r);
+    drift.z *= sample(noise.strengthZ, t, r);
+  }
   if (v) {
     drift.x += sample(v.x, t, r);
     drift.y += sample(v.y, t, r);
@@ -192,8 +211,17 @@ function integrate(
   velocity.x = baseVelocity.x + acceleration.x * dt + drift.x;
   velocity.y = baseVelocity.y + acceleration.y * dt + drift.y;
   velocity.z = baseVelocity.z + acceleration.z * dt + drift.z;
-  if (limit)
-    limitVelocity(velocity, sample(limit.magnitude, t), limit.dampen, dt);
+  if (limit) {
+    limitVelocity(velocity, sample(limit.magnitude, t, r), limit.dampen, dt);
+    let drag = sample(limit.drag, t, r);
+    if (limit.multiplyDragByParticleSize) drag *= particle.sizeX;
+    if (limit.multiplyDragByParticleVelocity)
+      drag *= Math.hypot(velocity.x, velocity.y, velocity.z);
+    const factor = Math.max(0, 1 - drag * dt);
+    velocity.x *= factor;
+    velocity.y *= factor;
+    velocity.z *= factor;
+  }
   baseVelocity.x = velocity.x - drift.x;
   baseVelocity.y = velocity.y - drift.y;
   baseVelocity.z = velocity.z - drift.z;
@@ -280,11 +308,34 @@ export function createParticleSystem(
         Math.max(0, sample(emission.rateOverTime, phase, rateRandom)) * dt;
       let count = Math.floor(carry);
       carry -= count;
-      for (const burst of emission.m_Bursts) {
-        const cycle = system.looping ? Math.floor(clock / duration) : 0;
-        const at = cycle * duration + burst.time;
-        if (at >= elapsed && at < clock)
-          count += Math.round(sample(burst.countCurve, phase));
+      // AccumulateBurst (0xAF0B80). Half-open windows also handle loop
+      // boundaries and multiple repeats inside one simulation step.
+      const lastCycle = system.looping ? Math.floor(clock / duration) : 0;
+      for (
+        let cycle = Math.floor(elapsed / duration);
+        cycle <= lastCycle;
+        cycle++
+      ) {
+        for (const burst of emission.m_Bursts) {
+          const start = duration * cycle + burst.time;
+          const interval =
+            burst.repeatInterval > 0 ? burst.repeatInterval : duration;
+          const first = Math.max(0, Math.ceil((elapsed - start) / interval));
+          const stop = Math.min(
+            burst.cycleCount || Infinity,
+            Math.ceil(
+              (Math.min(clock, (cycle + 1) * duration) - start) / interval,
+            ),
+          );
+          for (let i = first; i < stop; i++)
+            if (burst.probability >= 1 || Math.random() < burst.probability)
+              count += Math.round(
+                sample(
+                  burst.countCurve,
+                  (burst.time + i * interval) / duration,
+                ),
+              );
+        }
       }
       count = Math.min(
         count,

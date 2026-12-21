@@ -49,7 +49,19 @@ export class BattleEffectPanel extends ExecutorComponent {
           return "continue";
         }
         const flip = tryConvertToInt32(param("flip"));
+        const x = tryConvertToSingle(param("xto") ?? -1) ?? -1,
+          y = tryConvertToSingle(param("yto") ?? -1) ?? -1;
         this.renderer.showBattleEffect({
+          ...(x !== -1 && y !== -1
+            ? {
+                move: {
+                  x,
+                  y,
+                  delay: Math.max(0, number("movedelay")),
+                  duration: this.quick() ? 0 : Math.max(0, number("movetime")),
+                },
+              }
+            : {}),
           url,
           x: number("x"),
           y: number("y"),

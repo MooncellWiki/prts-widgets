@@ -115,6 +115,7 @@ export interface ParticleSystem {
       time: number;
       countCurve: Curve;
       cycleCount: number;
+      repeatInterval: number;
       probability: number;
     }[];
   };
@@ -126,6 +127,8 @@ export interface ParticleSystem {
     dampen: number;
     separateAxis: boolean;
     drag: Curve;
+    multiplyDragByParticleSize: boolean;
+    multiplyDragByParticleVelocity: boolean;
   };
   ForceModule?: {
     x: Curve;
@@ -140,6 +143,8 @@ export interface ParticleSystem {
     separateAxes: boolean;
     remapEnabled: boolean;
     strength: Curve;
+    strengthY: Curve;
+    strengthZ: Curve;
     frequency: number;
     damping: boolean;
     scrollSpeed: Curve;
@@ -175,11 +180,10 @@ export function unsupportedModule(system: ParticleSystem) {
     system.scalingMode > 1
   )
     return "ParticleSystem";
-  if (system.ShapeModule && ![4, 5, 8].includes(system.ShapeModule.type))
+  if (system.ShapeModule && ![0, 4, 5, 8].includes(system.ShapeModule.type))
     return "ShapeModule";
-  if (system.EmissionModule.m_Bursts.length > 1) return "Multiple bursts";
-  if (system.NoiseModule?.separateAxes || system.NoiseModule?.remapEnabled)
-    return "NoiseModule";
+
+  if (system.NoiseModule?.remapEnabled) return "NoiseModule";
 }
 export function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
