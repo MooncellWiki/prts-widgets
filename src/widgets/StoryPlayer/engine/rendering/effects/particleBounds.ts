@@ -62,6 +62,13 @@ export function proceduralBoundsCenter(system: ParticleSystem) {
   if (
     system.moveWithTransform !== 0 ||
     system.stopAction ||
+    system.VelocityModule ||
+    shape?.type === 5 ||
+    (shape && shape.arc.value !== 360) ||
+    initial.gravityModifier.scalar !== 0 ||
+    [initial.startSpeed, initial.startLifetime].some(
+      (curve) => curve.minMaxState === 1 || curve.minMaxState === 2,
+    ) ||
     system.NoiseModule ||
     system.ClampVelocityModule ||
     initial.gravityModifier.minMaxState !== 0 ||

@@ -2,6 +2,11 @@ import { STORY_WIDTH } from "../../types";
 import { setSceneDepth } from "../core/LayerGraph";
 
 import { proceduralBoundsCenter } from "./particleBounds";
+import {
+  particleCapacity,
+  type ParticleSystem,
+  type Vector3,
+} from "./particleModules";
 import { sortParticles } from "./particleSort";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
@@ -18,7 +23,6 @@ import {
 import type { EffectNode } from "./effectInstance";
 import type { Renderer } from "./effectPrefab";
 import type { geometryBatch, paint } from "./material";
-import type { ParticleSystem, Vector3 } from "./particleModules";
 
 type Batch = ReturnType<typeof geometryBatch>;
 type Style = ReturnType<typeof paint>;
@@ -41,6 +45,7 @@ interface QuadBatch {
   style: Style;
   sizeScale: Vector3;
   firstUV: (particle: Particle) => FlipUV;
+  uv: ParticleSystem["UVModule"];
 }
 
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
@@ -121,7 +126,7 @@ function quadUVs({ x, y }: Vector3 = vec()) {
 }
 
 function writeQuad(
-  { batch, style, firstUV }: QuadBatch,
+  { batch, style, firstUV, uv }: QuadBatch,
   first: number,
   particle: Particle,
   a: Vector3,
@@ -130,11 +135,19 @@ function writeQuad(
   d: Vector3,
 ) {
   const { u, v } = firstUV(particle);
-  const { color } = particle;
-  batch.vertex(first, a, u, v, color, style);
-  batch.vertex(first + 1, b, 1 - u, v, color, style);
-  batch.vertex(first + 2, c, 1 - u, 1 - v, color, style);
-  batch.vertex(first + 3, d, u, 1 - v, color, style);
+  const { color, frame } = particle;
+  const columns = uv?.tilesX ?? 1;
+  const rows = uv?.tilesY ?? 1;
+  const x = frame % columns;
+  const y = rows - 1 - Math.floor(frame / columns);
+  const u0 = (x + u) / columns,
+    u1 = (x + 1 - u) / columns;
+  const v0 = (y + v) / rows,
+    v1 = (y + 1 - v) / rows;
+  batch.vertex(first, a, u0, v0, color, style);
+  batch.vertex(first + 1, b, u1, v0, color, style);
+  batch.vertex(first + 2, c, u1, v1, color, style);
+  batch.vertex(first + 3, d, u0, v1, color, style);
 }
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
@@ -275,11 +288,12 @@ export function createParticleRenderer(
       mul(node.world.position, 1 / pixelsPerUnit),
       vec(0, 0, cameraZ + planeDistance),
     );
-  // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
-  // Apply the emitter's own scale at birth for world shapes and at draw
-  // time for local particles. Neither inherits the parent's scale.
+  // UpdateLocalToWorldMatrixAndScales (0xAD9400). Only Hierarchy inherits
+  // parent scale. Local simulation defers the transform until draw time.
+  const emitterScale = () =>
+    system.scalingMode === 0 ? node.world.scale : node.local.scale;
   const toWorldVector = (v: Vector3) =>
-    rotate(node.world.rotation, scale(v, node.local.scale));
+    rotate(node.world.rotation, scale(v, emitterScale()));
   const emitter = () => ({
     position: local ? vec() : origin(),
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
@@ -287,7 +301,7 @@ export function createParticleRenderer(
   });
   let instance: ReturnType<typeof createParticleSystem> | undefined;
   const firstUV = quadUVs(renderer.m_Flip);
-  const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
+  const count = particleCapacity(system);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;
@@ -308,7 +322,7 @@ export function createParticleRenderer(
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
-      const s = node.local.scale;
+      const s = emitterScale();
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
@@ -318,6 +332,7 @@ export function createParticleRenderer(
         renderer,
         style,
         firstUV,
+        uv: system.UVModule,
         sizeScale: vec(s.x, s.z, s.y),
       };
       const min = vec(Infinity, Infinity, Infinity);

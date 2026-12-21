@@ -872,26 +872,29 @@ describe("StoryRuntime", () => {
     ]);
   });
 
-  it("warns and skips unsupported command", async () => {
-    const warnings: RuntimeWarning[] = [];
+  it("spawns and clears background effects without waiting", async () => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
     const runtime = new StoryRuntime(
-      createContext(['[bgeffect(name="$eb_blackmask")]', '[name="A"]ok']),
-      new FakeRenderer(),
+      createContext([
+        '[BgEffect(name="avg_rain_02",layer=5)]',
+        "[BgEffect(layer=5)]",
+        '[name="A"]ok',
+      ]),
+      renderer,
       new FakeAudio(),
-      {
-        onWarning: (warning) => warnings.push(warning),
-      },
     );
-
     await runtime.start();
-
     expect(runtime.getState()).toBe("waiting_input");
-    expect(warnings).toEqual([
+    expect(show).toHaveBeenCalledWith(
       expect.objectContaining({
-        detail: "bgeffect",
-        type: "unsupported_command",
+        kind: "background",
+        layer: 5,
+        url: expect.stringContaining("/background/avg_rain_02.avgfx.tar"),
       }),
-    ]);
+    );
+    expect(clear).toHaveBeenCalledWith("background", 5, 0);
   });
 
   it("blocks on video command until playback completes", async () => {

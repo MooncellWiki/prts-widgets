@@ -252,8 +252,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       visit(read<Transform>(child, "Transform").m_GameObject, index);
   }
   visit({ $ref: root }, -1);
-  if (!nodes.some((n) => n.draws.length) || durationMs <= 0)
-    throw new UnsupportedEffect("Effect lifetime or renderer");
+  if (!nodes.some((n) => n.draws.length))
+    throw new UnsupportedEffect("Effect renderer");
   // GameObjectUtil.ShrinkSortingOrders (0x186A79D60) assigns consecutive
   // ranks to distinct sorting orders within each prefab.
   const ranks = new Map(

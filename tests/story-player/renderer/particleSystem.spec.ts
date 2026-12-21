@@ -1493,24 +1493,33 @@ it.each([1, -1])(
 // intermediate alpha key. Start Color32 = (128, 51, 204, 127).
 it("merges RGB and alpha keys before multiplying by the initial color", () => {
   const s = burstSettings();
-  s.InitialModule.startColor.maxColor = {
-    r: 0.5,
-    g: 0.2,
-    b: 0.8,
-    a: 127 / 255,
+  s.InitialModule.startColor = {
+    minMaxState: 0,
+    minColor: { r: 1, g: 1, b: 1, a: 1 },
+    maxColor: {
+      r: 0.5,
+      g: 0.2,
+      b: 0.8,
+      a: 127 / 255,
+    },
   };
-  s.ColorModule!.gradient.maxGradient = {
-    m_Mode: 0,
-    m_NumColorKeys: 2,
-    m_NumAlphaKeys: 3,
-    key0: { r: 0, g: 1, b: 0.5, a: 0 },
-    key1: { r: 1, g: 0, b: 1, a: 1 },
-    key2: { r: 0, g: 0, b: 0, a: 0 },
-    ctime0: 0,
-    ctime1: 65535,
-    atime0: 0,
-    atime1: 16384,
-    atime2: 65535,
+  s.ColorModule = {
+    gradient: {
+      minMaxState: 1,
+      maxGradient: {
+        m_Mode: 0,
+        m_NumColorKeys: 2,
+        m_NumAlphaKeys: 3,
+        key0: { r: 0, g: 1, b: 0.5, a: 0 },
+        key1: { r: 1, g: 0, b: 1, a: 1 },
+        key2: { r: 0, g: 0, b: 0, a: 0 },
+        ctime0: 0,
+        ctime1: 65535,
+        atime0: 0,
+        atime1: 16384,
+        atime2: 65535,
+      },
+    },
   };
   const system = burst(s);
   system.advanceTime(0.01);
@@ -1627,6 +1636,8 @@ function delayedEmitter({
   const advance = instantiateEffect(
     {
       url,
+      kind: "battle",
+      fadeMs: 0,
       x: 0,
       y: 0,
       rotationX: 0,
@@ -1866,3 +1877,63 @@ it.each([billboard, stretch])(
     expect(Math.abs(p[1] - p[7])).toBeCloseTo(10, 3);
   },
 );
+
+it("carries fractional emission across a loop and reuses expired slots", () => {
+  const s = localBurst();
+  s.lengthInSec = 0.03125;
+  s.looping = true;
+  s.InitialModule.startLifetime = constant(0.02);
+  s.EmissionModule.rateOverTime = constant(16);
+  s.EmissionModule.m_Bursts = [];
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.03125);
+  expect(system.particles).toHaveLength(0);
+  system.advanceTime(0.03125);
+  const first = system.particles[0];
+  expect(first.alive).toBe(true);
+  system.advanceTime(0.03125);
+  expect(first.alive).toBe(false);
+  system.advanceTime(0.03125);
+  expect(system.particles).toHaveLength(1);
+  expect(system.particles[0]).not.toBe(first);
+  expect(system.particles[0].alive).toBe(true);
+});
+
+it("prewarms continuous emission with a zero-count burst and preserves live particles at wrap", () => {
+  const s = localBurst();
+  s.looping = s.prewarm = true;
+  s.lengthInSec = 1;
+  s.InitialModule.startLifetime = constant(2);
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.rateOverTime = constant(2);
+  s.EmissionModule.m_Bursts[0].countCurve = constant(0);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  expect(system.particles).toHaveLength(2);
+  const first = system.particles[0];
+  const age = first.agePercent;
+  system.advanceTime(0.5);
+  expect(system.particles).toHaveLength(3);
+  expect(system.particles[0]).toBe(first);
+  expect(first.agePercent).toBeGreaterThan(age);
+});
+
+it("flips the UVs inside the selected weather tile", () => {
+  const s = localBurst();
+  s.UVModule = {
+    tilesX: 2,
+    tilesY: 2,
+    cycles: 1,
+    startFrame: constant(0.25),
+    frameOverTime: constant(0),
+    animationType: 0,
+    rowMode: 1,
+    rowIndex: 0,
+  };
+  const draw = drawParticle(emitter(), s, { ...billboard, m_Flip: vec(1) });
+  draw.advance(0.016);
+  expect(Array.from(draw.batch.mesh.geometry.uvs)).toEqual([
+    1, 1, 0.5, 1, 0.5, 0.5, 1, 0.5,
+  ]);
+});

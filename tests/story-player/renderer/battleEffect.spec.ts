@@ -10,6 +10,8 @@ import { BattleEffectView } from "@/widgets/StoryPlayer/engine/rendering/panels/
 const url = "https://example.org/battle/test.avgfx.tar";
 const input = {
   url,
+  kind: "battle" as const,
+  fadeMs: 0,
   x: 0,
   y: 0,
   rotationX: 0,
@@ -244,5 +246,29 @@ it("interleaves renderers across instances and detaches only the expired instanc
   view.clear();
   expect(order()).toEqual([]);
   expect(layers.battleEffects.children).toHaveLength(0);
+  layers.world.destroy({ children: true });
+});
+
+it("replaces a background layer on delayed activation and keeps the other effects", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const weather = { ...input, kind: "background" as const, layer: 5 };
+  view.show(input);
+  view.show(weather);
+  view.show({ ...weather, layer: 2 });
+  view.show({ ...weather, delayMs: 100 });
+  view.advanceTime(50);
+  const [battle, first, other] = layers.battleEffects.children;
+  expect(first.destroyed).toBe(false);
+  view.advanceTime(50);
+  expect(first.destroyed).toBe(true);
+  expect(layers.battleEffects.children).toHaveLength(3);
+  view.clear("background", 5);
+  expect(layers.battleEffects.children).toEqual([battle, other]);
+  view.clear("battle");
+  expect(layers.battleEffects.children).toEqual([other]);
+  view.clear();
   layers.world.destroy({ children: true });
 });

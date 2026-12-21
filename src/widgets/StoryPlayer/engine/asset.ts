@@ -5,7 +5,7 @@ import {
   toString,
 } from "./commandParams";
 
-import type { StoryCommandArgs } from "./types";
+import type { EffectKind, StoryCommandArgs } from "./types";
 
 const TORAPPU_ORIGIN = "https://torappu.prts.wiki";
 
@@ -140,7 +140,7 @@ export function battleEffectName(
   return nativeBundleKey(boxedParamString(value));
 }
 
-export function battleEffectUrl(name: string): string | null {
+export function battleEffectUrl(name: string, kind: EffectKind): string | null {
   if (!/^[a-z0-9_-]+$/.test(name)) return null;
-  return `${TORAPPU_ORIGIN}/assets/avg/effects/battle/${name}.avgfx.tar`;
+  return `${TORAPPU_ORIGIN}/assets/avg/effects/${kind}/${name}.avgfx.tar`;
 }
