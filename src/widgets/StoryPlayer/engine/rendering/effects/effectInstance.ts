@@ -1,3 +1,5 @@
+import { Assets, type Texture, type Container } from "pixi.js";
+
 import { particleProperties, propertyId, type AnimatedNode } from "./animation";
 import { attachBlur } from "./backdrop";
 import { bindController } from "./controller";
@@ -8,7 +10,6 @@ import { world, point, euler, vec, type World } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectAsset } from "./effectAsset";
-import type { Container } from "pixi.js";
 
 export interface EffectNode extends AnimatedNode {
   world: World;
@@ -79,6 +80,11 @@ export function instantiateEffect(
           renderer.m_SortingOrder,
           data.count,
           data.indices[part],
+          input.imageUrl &&
+            asset.imageTargets.has(renderer) &&
+            Assets.cache.has(input.imageUrl)
+            ? Assets.get<Texture>(input.imageUrl)
+            : undefined,
         );
         const { positions: p, uv, colors: c } = data;
         draws.push((time) => {

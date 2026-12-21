@@ -147,3 +147,15 @@ export function battleEffectUrl(
   if (!/^[a-z0-9_-]+$/.test(name)) return null;
   return `${TORAPPU_ORIGIN}/assets/avg/effects/${kind}/${name}.avgfx.tar`;
 }
+
+export function effectImageUrl(
+  args: StoryCommandArgs,
+  variables?: Readonly<Record<string, unknown>>,
+) {
+  const image = convertStoryParameter(
+    exactArg(args, "image"),
+    variables,
+    "exact",
+  );
+  return resolveStoryAssetByKey(boxedParamString(image), "image");
+}

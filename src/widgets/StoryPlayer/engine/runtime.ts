@@ -323,6 +323,7 @@ export class StoryRuntime {
       typeWriterDelayMs: () => this.getCurrentSpeed().typeWriterDelayMs,
     });
     this.displayableExecutor = new DisplayableExecutor(renderer, {
+      variables: storyVariables,
       setDisplayedLine,
       calculateFadeMs: (seconds, fallback) =>
         this.calculateFadeMs(seconds, fallback),

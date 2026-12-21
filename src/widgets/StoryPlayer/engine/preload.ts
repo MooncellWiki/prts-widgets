@@ -9,6 +9,7 @@ import {
 } from "../assets";
 
 import {
+  effectImageUrl,
   battleEffectName,
   cutinPortraitResourceKey,
   nativeBundleKey,
@@ -305,18 +306,25 @@ function buildContextAssetManifest(
   const faceAssets = addCharacterUrls(urls, context, lines, preload);
 
   for (const line of lines) {
-    if (
-      line.kind !== "command" ||
-      !["effect", "bgeffect"].includes(line.command)
-    )
-      continue;
+    if (line.kind !== "command") continue;
+    const command =
+      line.command === "avgdisplay"
+        ? resolveAvgDisplayStyle(String(line.args.style ?? ""))
+        : line.command;
+    if (!["effect", "bgeffect", "imgeffect"].includes(command)) continue;
+    const variables = context.storyVariables ?? context.audioVariables;
     const url = battleEffectUrl(
-      battleEffectName(
-        line.args,
-        context.storyVariables ?? context.audioVariables,
-      ),
-      line.command === "effect" ? "battle" : "background",
+      battleEffectName(line.args, variables),
+      command === "effect"
+        ? "battle"
+        : command === "imgeffect"
+          ? "image"
+          : "background",
     );
+    if (url && command === "imgeffect") {
+      const image = effectImageUrl(line.args, variables);
+      if (image) urls.add(image);
+    }
     if (url) urls.add(url);
   }
 
