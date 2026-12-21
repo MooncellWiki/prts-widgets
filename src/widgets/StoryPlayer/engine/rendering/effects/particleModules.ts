@@ -21,7 +21,8 @@ interface Keyframe {
 }
 
 export interface Curve {
-  minMaxState: 0 | 1 | 3;
+  minMaxState: 0 | 1 | 2 | 3;
+  minCurve: { m_Curve: Keyframe[] };
   scalar: number;
   minScalar: number;
   maxCurve: { m_Curve: Keyframe[] };
@@ -51,7 +52,37 @@ interface Shape {
   randomPositionAmount: number;
 }
 
+export interface ColorCurve {
+  minMaxState: number;
+  minColor: Color;
+  maxColor: Color;
+  minGradient: Gradient;
+  maxGradient: Gradient;
+}
 export interface ParticleSystem {
+  VelocityModule?: {
+    x: Curve;
+    y: Curve;
+    z: Curve;
+    inWorldSpace: boolean;
+    speedModifier: Curve;
+    orbitalX: Curve;
+    orbitalY: Curve;
+    orbitalZ: Curve;
+    radial: Curve;
+  };
+  RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
+  UVModule?: {
+    tilesX: number;
+    tilesY: number;
+    cycles: number;
+    frameOverTime: Curve;
+    startFrame: Curve;
+    animationType: number;
+    rowMode: number;
+    rowIndex: number;
+  };
+
   lengthInSec: number;
   looping: boolean;
   prewarm: boolean;
@@ -70,7 +101,7 @@ export interface ParticleSystem {
     startLifetime: Curve;
     startSize: Curve;
     startSpeed: Curve;
-    startColor: { minMaxState: 0 | 2; minColor: Color; maxColor: Color };
+    startColor: ColorCurve;
   };
   EmissionModule: {
     rateOverTime: Curve;
@@ -84,7 +115,7 @@ export interface ParticleSystem {
   };
   ShapeModule: Shape;
   SizeModule?: { curve: Curve; y: Curve; separateAxes: boolean };
-  ColorModule?: { gradient: { minMaxState: number; maxGradient: Gradient } };
+  ColorModule?: { gradient: ColorCurve };
   ClampVelocityModule?: {
     magnitude: Curve;
     dampen: number;
@@ -114,6 +145,9 @@ export interface ParticleSystem {
 }
 
 const modules = new Set<string>([
+  "VelocityModule",
+  "UVModule",
+  "RotationModule",
   "InitialModule",
   "EmissionModule",
   "ShapeModule",
@@ -124,142 +158,57 @@ const modules = new Set<string>([
   "ColorModule",
 ]);
 
-function constant(curve: Curve, value: number) {
-  return (
-    curve.scalar === value &&
-    (curve.minMaxState === 0 ||
-      (curve.minMaxState === 3 && curve.minScalar === value))
-  );
-}
-function startValue(curve: Curve) {
-  return curve.minMaxState === 0 || curve.minMaxState === 3;
-}
-function overLifetime(curve: Curve) {
-  return (
-    curve.minMaxState === 0 ||
-    (curve.minMaxState === 1 &&
-      curve.maxCurve.m_Curve.length > 0 &&
-      curve.maxCurve.m_Curve.every((key) => !key.weightedMode))
-  );
-}
-export function uniform(v: Vector3, value: number) {
-  return v.x === value && v.y === value && v.z === value;
-}
-
-/** Return the missing Unity behavior, independent of prefab or object name. */
-export function unsupportedModule(system: ParticleSystem): string | undefined {
+export function unsupportedModule(system: ParticleSystem) {
   const extra = Object.keys(system).find(
     (k) => k.endsWith("Module") && !modules.has(k),
   );
   if (extra) return extra;
   if (
-    system.looping ||
-    system.prewarm ||
-    !system.playOnAwake ||
-    system.simulationSpeed !== 1
+    !system.EmissionModule ||
+    system.moveWithTransform > 1 ||
+    system.scalingMode > 1
   )
-    return "ParticleSystem timing";
-  if (system.moveWithTransform > 1 || system.scalingMode !== 1)
-    return "ParticleSystem simulation space or scaling";
-  const {
-    InitialModule: initial,
-    ShapeModule: shape,
-    EmissionModule: emission,
-    ForceModule: force,
-    NoiseModule: noise,
-    ClampVelocityModule: limit,
-    ColorModule: color,
-    SizeModule: size,
-  } = system;
-  if (
-    !initial ||
-    !constant(initial.gravityModifier, 0) ||
-    ![initial.startLifetime, initial.startSize, initial.startSpeed].every(
-      startValue,
-    ) ||
-    ![0, 2].includes(initial.startColor.minMaxState)
-  )
-    return "InitialModule";
-  const burst = emission?.m_Bursts[0];
-  if (
-    !burst ||
-    emission.m_Bursts.length !== 1 ||
-    burst.time !== 0 ||
-    burst.cycleCount !== 1 ||
-    burst.probability !== 1 ||
-    !constant(emission.rateOverTime, 0) ||
-    !constant(emission.rateOverDistance, 0) ||
-    burst.countCurve.minMaxState !== 0 ||
-    !Number.isInteger(burst.countCurve.scalar) ||
-    burst.countCurve.scalar < 1 ||
-    burst.countCurve.scalar > initial.maxNumParticles
-  )
-    return "EmissionModule (expected one burst at t=0)";
-  if (shape && ![4, 8].includes(shape.type)) return "ShapeModule";
-  if (
-    force &&
-    (force.inWorldSpace ||
-      force.randomizePerFrame ||
-      !constant(force.x, 0) ||
-      !constant(force.y, 0) ||
-      !startValue(force.z))
-  )
-    return "ForceModule";
-  if (
-    noise &&
-    (noise.quality !== 2 ||
-      noise.octaves !== 1 ||
-      noise.separateAxes ||
-      noise.remapEnabled ||
-      !overLifetime(noise.strength) ||
-      !overLifetime(noise.scrollSpeed) ||
-      !constant(noise.positionAmount, 1) ||
-      !constant(noise.rotationAmount, 0) ||
-      !constant(noise.sizeAmount, 0))
-  )
+    return "ParticleSystem";
+  if (system.ShapeModule && ![4, 5, 8].includes(system.ShapeModule.type))
+    return "ShapeModule";
+  if (system.EmissionModule.m_Bursts.length > 1) return "Multiple bursts";
+  if (system.NoiseModule?.separateAxes || system.NoiseModule?.remapEnabled)
     return "NoiseModule";
-  if (
-    limit &&
-    (limit.separateAxis ||
-      !constant(limit.drag, 0) ||
-      !overLifetime(limit.magnitude))
-  )
-    return "ClampVelocityModule";
-  if (size && (!overLifetime(size.curve) || !overLifetime(size.y)))
-    return "SizeModule";
-  if (
-    color &&
-    (color.gradient.minMaxState !== 1 ||
-      color.gradient.maxGradient.m_Mode !== 0)
-  )
-    return "ColorModule";
 }
-
 export function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
 /** Constant, random between two constants, or Hermite curve over lifetime. */
-export function sample(curve: Curve, t = 0): number {
+export function sample(curve: Curve, t = 0, random?: number): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
-    return mix(curve.minScalar, curve.scalar, Math.random());
-  const keys = curve.maxCurve.m_Curve;
+    return mix(curve.minScalar, curve.scalar, random ?? Math.random());
+  const max = evaluate(curve.maxCurve.m_Curve, t);
+  return (
+    curve.scalar *
+    (curve.minMaxState === 2
+      ? mix(evaluate(curve.minCurve.m_Curve, t), max, random ?? Math.random())
+      : max)
+  );
+}
+function evaluate(keys: Keyframe[], t: number) {
+  if (!keys.length) return 0;
+  if (t <= keys[0].time) return keys[0].value;
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];
     if (t > b.time) continue;
     if (!Number.isFinite(a.outSlope) || !Number.isFinite(b.inSlope))
-      return curve.scalar * a.value;
+      return a.value;
     const span = b.time - a.time;
     const u = (t - a.time) / span;
     return (
-      curve.scalar *
-      (mix(a.value, b.value, u * u * (3 - 2 * u)) +
-        span * u * (1 - u) * ((1 - u) * a.outSlope - u * b.inSlope))
+      mix(a.value, b.value, u * u * (3 - 2 * u)) +
+      span * u * (1 - u) * ((1 - u) * a.outSlope - u * b.inSlope)
     );
   }
-  return curve.scalar * keys[keys.length - 1].value;
+  return keys[keys.length - 1].value;
 }
 
 export function channel(
@@ -282,4 +231,26 @@ export function channel(
     );
   }
   return gradient[`key${count - 1}`][name];
+}
+
+export function sampleColor(g: ColorCurve, t: number, r: number): Color {
+  function get(k: keyof Color) {
+    switch (g.minMaxState) {
+      case 1:
+        return channel(g.maxGradient, k, t);
+      case 2:
+        return mix(g.minColor[k], g.maxColor[k], r);
+      case 3:
+        return mix(
+          channel(g.minGradient, k, t),
+          channel(g.maxGradient, k, t),
+          r,
+        );
+      case 4:
+        return channel(g.maxGradient, k, r);
+      default:
+        return g.maxColor[k];
+    }
+  }
+  return { r: get("r"), g: get("g"), b: get("b"), a: get("a") };
 }

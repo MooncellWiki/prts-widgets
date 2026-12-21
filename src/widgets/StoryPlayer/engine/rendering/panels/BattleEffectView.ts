@@ -10,6 +10,7 @@ interface EffectInstance {
   input: BattleEffectInput;
   asset: EffectAsset;
   ageMs: number;
+  exit?: { elapsed: number; duration: number };
   root?: Container;
   advance?: (seconds: number) => void;
 }
@@ -44,12 +45,18 @@ export class BattleEffectView {
       const { input, asset } = instance;
       instance.ageMs += deltaMs;
       if (instance.ageMs < 0) continue;
-      if (instance.ageMs >= (input.durationMs || asset.durationMs)) {
+      if (
+        input.kind === "battle" &&
+        asset.durationMs > 0 &&
+        instance.ageMs >= (input.durationMs || asset.durationMs)
+      ) {
         instance.root?.destroy({ children: true });
         this.instances.delete(instance);
         continue;
       }
       if (!instance.advance) {
+        // _ExcuteBgEffect: replacement happens when the delay expires.
+        if (input.kind === "background") this.clearLayer(input.layer, 0);
         const root = new Container({ eventMode: "none" });
         root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
         root.zIndex = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
@@ -58,13 +65,44 @@ export class BattleEffectView {
         instance.advance = instantiateEffect(input, asset, root);
       }
       const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
+      if (instance.root) {
+        const exit = instance.exit;
+        if (exit) {
+          exit.elapsed += deltaMs;
+          if (exit.elapsed >= exit.duration) {
+            this.remove(instance);
+            continue;
+          }
+          instance.root.alpha = 1 - exit.elapsed / exit.duration;
+        } else if (input.fadeMs)
+          instance.root.alpha = Math.min(1, instance.ageMs / input.fadeMs);
+      }
       instance.advance(seconds);
     }
   }
 
-  clear(): void {
+  private remove(instance: EffectInstance) {
+    instance.root?.destroy({ children: true });
+    this.instances.delete(instance);
+  }
+  private clearLayer(layer: number, fade: number) {
     for (const instance of this.instances)
-      instance.root?.destroy({ children: true });
-    this.instances.clear();
+      if (
+        instance.root &&
+        instance.input.kind === "background" &&
+        instance.input.layer === layer
+      ) {
+        if (fade > 0) instance.exit = { elapsed: 0, duration: fade };
+        else this.remove(instance);
+      }
+  }
+  // PC 2801 _ClearAllBgEffect (0x184244FF0) keeps delayed spawns.
+  clear(kind?: BattleEffectInput["kind"], layer = -1, fade = 0) {
+    if (kind === "background") {
+      if (layer >= 0) this.clearLayer(layer, fade);
+      else for (let i = 0; i < 5; i++) this.clearLayer(i, fade);
+    } else
+      for (const instance of this.instances)
+        if (!kind || instance.input.kind === kind) this.remove(instance);
   }
 }

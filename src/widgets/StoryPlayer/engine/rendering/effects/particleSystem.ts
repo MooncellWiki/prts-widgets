@@ -1,5 +1,5 @@
 import {
-  channel,
+  sampleColor,
   mix,
   sample,
   type Color,
@@ -24,6 +24,7 @@ export interface Particle {
   sizeX: number;
   sizeY: number;
   rotation: number;
+  frame: number;
   color: Color;
   alive: boolean;
 }
@@ -36,7 +37,7 @@ function startCone(
   arcSample: number,
   radiusSample: number,
 ) {
-  const azimuth = arcSample * Math.PI * 2;
+  const azimuth = (arcSample * shape.arc.value * Math.PI) / 180;
   const r = Math.sqrt(
     mix(1, Math.max(0.01, 1 - shape.radiusThickness), radiusSample),
   );
@@ -52,25 +53,26 @@ function startCone(
   };
 }
 
-function initialColor(
-  color: ParticleSystem["InitialModule"]["startColor"],
-): Color {
-  const factor = color.minMaxState === 2 ? Math.random() : 1;
-  const start = (key: keyof Color) =>
-    mix(color.minColor[key], color.maxColor[key], factor);
-  return { r: start("r"), g: start("g"), b: start("b"), a: start("a") };
-}
-
-function spawn(system: ParticleSystem, space: EmitterSpace) {
+function spawn(system: ParticleSystem, space: EmitterSpace, phase: number) {
   const initial = system.InitialModule;
-  const lifetime = sample(initial.startLifetime);
-  const size = space.scale * sample(initial.startSize);
-  const speed = sample(initial.startSpeed);
+  const lifetime = Math.max(0.00001, sample(initial.startLifetime, phase));
+  const size = space.scale * sample(initial.startSize, phase);
+  const speed = sample(initial.startSpeed, phase);
   const shape = system.ShapeModule;
   let offset = vec(),
     direction = vec(0, 0, 1);
   if (shape) {
-    const cone = startCone(shape, Math.random(), Math.random());
+    const cone =
+      shape.type === 5
+        ? {
+            position: vec(
+              Math.random() - 0.5,
+              Math.random() - 0.5,
+              Math.random() - 0.5,
+            ),
+            direction: vec(0, 0, 1),
+          }
+        : startCone(shape, Math.random(), Math.random());
     // PC ShapeModule::Start 0xF0FC13 selects ConeVolume for type 8.
     const depth = shape.type === 8 ? shape.length * Math.random() : 0;
     const q = euler(shape.m_Rotation);
@@ -95,7 +97,7 @@ function spawn(system: ParticleSystem, space: EmitterSpace) {
     y: 0,
     z: force ? sample(force.z) : 0,
   });
-  const color = initialColor(initial.startColor);
+  const color = sampleColor(initial.startColor, phase, Math.random());
   const baseVelocity = {
     x: direction.x * speed,
     y: direction.y * speed,
@@ -107,6 +109,8 @@ function spawn(system: ParticleSystem, space: EmitterSpace) {
     z: space.position.z + space.scale * offset.z,
   };
   return {
+    age: 0,
+    random: Math.random(),
     lifetime,
     size,
     sizeY,
@@ -119,6 +123,7 @@ function spawn(system: ParticleSystem, space: EmitterSpace) {
       sizeX: size,
       sizeY,
       rotation: sample(initial.startRotation),
+      frame: 0,
       color: { ...color },
       alive: true,
     },
@@ -169,6 +174,17 @@ function integrate(
         sample(noise.strength, t) / (noise.damping ? frequency : 1),
       )
     : { x: 0, y: 0, z: 0 };
+  const v = system.VelocityModule;
+  const r = state.random;
+  if (v) {
+    drift.x += sample(v.x, t, r);
+    drift.y += sample(v.y, t, r);
+    drift.z += sample(v.z, t, r);
+  }
+  baseVelocity.y -=
+    9.81 * sample(system.InitialModule.gravityModifier, t, r) * dt;
+  if (system.RotationModule)
+    particle.rotation += sample(system.RotationModule.curve, t, r) * dt;
   velocity.x = baseVelocity.x + acceleration.x * dt + drift.x;
   velocity.y = baseVelocity.y + acceleration.y * dt + drift.y;
   velocity.z = baseVelocity.z + acceleration.z * dt + drift.z;
@@ -196,60 +212,99 @@ function updateAppearance(system: ParticleSystem, state: State, age: number) {
         t,
       );
   }
-  const gradient = system.ColorModule?.gradient.maxGradient;
+  const gradient = system.ColorModule?.gradient;
   if (gradient) {
-    particle.color.r = color.r * channel(gradient, "r", t);
-    particle.color.g = color.g * channel(gradient, "g", t);
-    particle.color.b = color.b * channel(gradient, "b", t);
-    particle.color.a = color.a * channel(gradient, "a", t);
+    const c = sampleColor(gradient, t, state.random);
+    particle.color = {
+      r: c.r * color.r,
+      g: c.g * color.g,
+      b: c.b * color.b,
+      a: c.a * color.a,
+    };
+  }
+  const uv = system.UVModule;
+  if (uv) {
+    const frame =
+      sample(uv.startFrame, 0, state.random) +
+      uv.cycles * sample(uv.frameOverTime, t, state.random);
+    const cols = uv.tilesX,
+      rows = uv.tilesY;
+    const row =
+      uv.rowMode === 1 ? Math.floor(state.random * rows) : uv.rowIndex;
+    particle.frame =
+      uv.animationType === 1
+        ? row * cols + Math.floor((frame % 1) * cols)
+        : Math.floor((frame % 1) * rows * cols);
   }
 }
 
-/** One world-space system instance. The supported EmissionModule starts
- * all particles in a single burst, so they share the system's clock. */
+// EmissionModule::EmitOverTime (2801 RVA 0xAF19F0). Fractional emission
+// survives frame boundaries. Existing particles also survive a loop wrap.
 export function createParticleSystem(
   system: ParticleSystem,
   space: EmitterSpace,
 ) {
-  const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
+  const states: State[] = [];
   const noiseOrigin = noiseOffset(Math.floor(Math.random() * 0x100000000));
-  const states = Array.from({ length: count }, () => spawn(system, space));
-  let age = -sample(system.startDelay);
-  let scroll = 0;
+  const emission = system.EmissionModule;
+  const duration = Math.max(0.001, system.lengthInSec);
+  const rateRandom = Math.random();
+  let clock = -sample(system.startDelay),
+    carry = 0,
+    scroll = 0;
+  function step(dt: number) {
+    const from = clock;
+    clock += dt;
+    if (clock < 0) return;
+    dt = clock - Math.max(0, from);
+    const elapsed = Math.max(0, from);
+    const phase = (elapsed % duration) / duration;
+    if (elapsed < duration || system.looping) {
+      carry +=
+        Math.max(0, sample(emission.rateOverTime, phase, rateRandom)) * dt;
+      let count = Math.floor(carry);
+      carry -= count;
+      for (const burst of emission.m_Bursts) {
+        const cycle = system.looping ? Math.floor(clock / duration) : 0;
+        const at = cycle * duration + burst.time;
+        if (at >= elapsed && at < clock)
+          count += Math.round(sample(burst.countCurve, phase));
+      }
+      count = Math.min(
+        count,
+        system.InitialModule.maxNumParticles - states.length,
+      );
+      for (let i = 0; i < count; i++) states.push(spawn(system, space, phase));
+    }
+    const noise = system.NoiseModule;
+    if (noise)
+      scroll = Math.fround(
+        scroll + dt * sample(noise.scrollSpeed, phase, rateRandom),
+      );
+    let write = 0;
+    for (const state of states) {
+      if (state.age + dt >= state.lifetime) continue;
+      integrate(system, state, noiseOrigin, state.age, dt, scroll);
+      state.age += dt;
+      states[write++] = state;
+    }
+    states.length = write;
+  }
+  function advanceTime(seconds: number) {
+    const span = seconds * system.simulationSpeed,
+      steps = Math.ceil(span / maxParticleStep);
+    for (let i = 0; i < steps; i++) step(span / steps);
+    for (const state of states) updateAppearance(system, state, state.age);
+  }
+  if (system.prewarm && system.looping)
+    advanceTime(duration / system.simulationSpeed);
   return {
-    particles: states.map((state) => state.particle),
+    get particles() {
+      return states.map((s) => s.particle);
+    },
     get active() {
-      return age >= 0;
+      return clock >= 0;
     },
-    advanceTime(seconds: number) {
-      // Update1b (0xAD772F) divides long frames into equal simulation steps.
-      if (age < 0) {
-        age += seconds;
-        if (age < 0) return;
-        seconds = age;
-        age = 0;
-      }
-      const steps = Math.ceil(seconds / maxParticleStep);
-      const dt = steps ? seconds / steps : 0;
-      const end = age + seconds;
-      for (let i = 0; i < steps; i++) {
-        const t = age + i * dt;
-        const noise = system.NoiseModule;
-        if (noise)
-          scroll = Math.fround(
-            scroll +
-              dt *
-                sample(noise.scrollSpeed, Math.min(1, t / system.lengthInSec)),
-          );
-        for (const state of states)
-          if (end < state.lifetime)
-            integrate(system, state, noiseOrigin, t, dt, scroll);
-      }
-      for (const state of states) {
-        state.particle.alive = end < state.lifetime;
-        if (state.particle.alive) updateAppearance(system, state, end);
-      }
-      age = end;
-    },
+    advanceTime,
   };
 }

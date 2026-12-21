@@ -140,7 +140,10 @@ export function battleEffectName(
   return nativeBundleKey(boxedParamString(value));
 }
 
-export function battleEffectUrl(name: string): string | null {
+export function battleEffectUrl(
+  name: string,
+  kind: import("./types").EffectKind,
+): string | null {
   if (!/^[a-z0-9_-]+$/.test(name)) return null;
-  return `${TORAPPU_ORIGIN}/assets/avg/effects/battle/${name}.avgfx.tar`;
+  return `${TORAPPU_ORIGIN}/assets/avg/effects/${kind}/${name}.avgfx.tar`;
 }

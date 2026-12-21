@@ -459,7 +459,10 @@ export interface ShowItemLayout {
   frameWidth: number;
 }
 
+export type EffectKind = "battle" | "background";
 export interface BattleEffectInput {
+  kind: EffectKind;
+  fadeMs: number;
   url: string;
   x: number;
   y: number;
@@ -760,7 +763,11 @@ export interface PlaybackFrame {
 
 export interface StoryRenderer {
   showBattleEffect: (input: BattleEffectInput) => void;
-  resetBattleEffects: () => void;
+  resetBattleEffects: (
+    kind?: EffectKind,
+    layer?: number,
+    fadeMs?: number,
+  ) => void;
   clearCgItems: (
     key?: string,
     fadeMs?: number,

@@ -159,7 +159,12 @@ export function attachParticleSystem(
           matrix.tx + matrix.a * u + matrix.c * (0.5 - v),
           -(matrix.ty + matrix.b * u + matrix.d * (0.5 - v)),
         );
-        batch.vertex(j++, pos, u, v, p.color, style);
+        const uv = system.UVModule;
+        const tu = uv ? (u + (p.frame % uv.tilesX)) / uv.tilesX : u;
+        const tv = uv
+          ? 1 - (Math.floor(p.frame / uv.tilesX) + 1 - v) / uv.tilesY
+          : v;
+        batch.vertex(j++, pos, tu, tv, p.color, style);
       }
     }
     batch.mesh.geometry.positions.fill(0, j * 2);

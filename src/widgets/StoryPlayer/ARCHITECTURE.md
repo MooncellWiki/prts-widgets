@@ -100,7 +100,7 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 | `delay`                                                                          | `CommonExecutors._ExecuteDelayCommand`                                                                                                                                                                                | `StoryRuntime` 直接注册，返回 `WaitForDelay`。首次轮询才建立真实时间截止点。 [运行时](engine/runtime.ts)                                                                                             | —                                                                                                                                                                                                                                                                                                             |
 | `gotostage`                                                                      | `AVGGotoStagePanel._ExecuteGotoStage`                                                                                                                                                                                 | `StoryRuntime.executeBuiltinCommand()` 直接放行。关卡 UI 跳转由 Native 游戏宿主提供。 [运行时](engine/runtime.ts)                                                                                    | —                                                                                                                                                                                                                                                                                                             |
 | `effect` | `AVGBattleEffectPanel._ExecuteEffect` (2801) | [BattleEffectPanel](engine/panels/BattleEffectPanel.ts) 解析战斗特效、延迟和清场。按预制体的组件判断能否播放。 | [BattleEffectView](engine/rendering/panels/BattleEffectView.ts) |
-| `bgeffect`、`imgeffect` | `AVGBattleEffectPanel._ExcuteBgEffect` / `_ExcuteImageEffect` | `bgeffect` 发出 `unsupported_command` 后放行，`imgeffect` 走未注册命令路径。 [运行时](engine/runtime.ts) | — |
+| `bgeffect`、`imgeffect` | `AVGBattleEffectPanel._ExcuteBgEffect` / `_ExcuteImageEffect` | `bgeffect` 由 BattleEffectPanel 处理，`imgeffect` 走未注册命令路径。 [运行时](engine/runtime.ts) | — |
 
 `header` 和 `skiptothis` 保留在解析后的命令流中，由元数据解析和跳段预处理读取，执行时直接放行。`label`、`warp`、`skipnode`、`theater` 的方法见上面的核心对照表。 [解析器](engine/parser.ts) · [运行时](engine/runtime.ts)
 
@@ -138,3 +138,5 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 **1 · 网格特效与单状态动画**　[EffectPrefab](engine/rendering/effects/effectPrefab.ts) 保留层级和组件，按实例隔离 Transform 与动画属性。按 Animator 的相对路径和属性 ID 绑定 StreamedClip、ConstantClip，支持单状态、网格、顶点色、AlphaBlend 及溶解材质。用拳击和四款斩击验证，曲线绑定见 [animation.ts](engine/rendering/effects/animation.ts)。
 
 **2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。每个绘制器按存活粒子数复用一份动态几何。
+
+**3 · 循环粒子和背景天气**　[BattleEffectPanel](engine/panels/BattleEffectPanel.ts) 和视图共用 Effect 与 BgEffect 的预载和实例，背景按层延迟替换、清除和重置。连续发射可跨帧累计，预热只作用于循环，增加 Box、重力、旋转、速度、双曲线和 UV 网格。

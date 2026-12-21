@@ -213,7 +213,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           if (
             renderer.m_RenderMode > 1 ||
             renderer.m_FreeformStretching ||
-            renderer.m_VelocityScale ||
+            (renderer.m_RenderMode === 1 && renderer.m_VelocityScale !== 0) ||
             renderer.m_UseCustomVertexStreams
           )
             throw new UnsupportedEffect("Particle renderer");
@@ -234,7 +234,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       visit(read<Transform>(child, "Transform").m_GameObject, index);
   }
   visit({ $ref: root }, -1);
-  if (!nodes.some((n) => n.draws.length) || durationMs <= 0)
+  if (!nodes.some((n) => n.draws.length))
     throw new UnsupportedEffect("Effect lifetime or renderer");
   return { nodes, textures, durationMs };
 }

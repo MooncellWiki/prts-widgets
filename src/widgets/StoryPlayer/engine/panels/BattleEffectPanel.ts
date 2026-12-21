@@ -3,6 +3,7 @@ import { battleEffectName, battleEffectUrl } from "../asset";
 import {
   convertStoryParameter,
   exactArg,
+  toBoolean,
   tryConvertToInt32,
   tryConvertToSingle,
 } from "../commandParams";
@@ -14,24 +15,17 @@ export class BattleEffectPanel extends ExecutorComponent {
   constructor(
     private readonly renderer: StoryRenderer,
     private readonly variables: Readonly<Record<string, unknown>> | undefined,
+    private readonly quick: () => boolean,
     private readonly warnUnsupported: (name: string) => void,
   ) {
     super();
   }
 
   protected getExecutors(): PanelExecutors {
-    return {
-      effect: ({ args }) => {
+    const run =
+      (kind: import("../types").EffectKind): PanelExecutors[string] =>
+      ({ args }) => {
         const name = battleEffectName(args, this.variables);
-        if (!name) {
-          this.renderer.resetBattleEffects();
-          return "continue";
-        }
-        const url = battleEffectUrl(name);
-        if (!url) {
-          this.warnUnsupported(name);
-          return "continue";
-        }
         const param = (key: string) =>
           convertStoryParameter(exactArg(args, key), this.variables, "exact");
         const number = (key: string) => {
@@ -39,6 +33,21 @@ export class BattleEffectPanel extends ExecutorComponent {
           const n = value === undefined ? null : tryConvertToSingle(value);
           return n !== null && Number.isFinite(n) ? n : 0;
         };
+        const layer =
+          tryConvertToInt32(param("layer")) ?? (kind === "battle" ? 0 : -1);
+        const fadeMs =
+          kind === "background" && !this.quick()
+            ? Math.max(0, number("fadetime") * 1000)
+            : 0;
+        if (!name) {
+          this.renderer.resetBattleEffects(kind, layer, fadeMs);
+          return "continue";
+        }
+        const url = battleEffectUrl(name, kind);
+        if (!url) {
+          this.warnUnsupported(name);
+          return "continue";
+        }
         const flip = tryConvertToInt32(param("flip"));
         this.renderer.showBattleEffect({
           url,
@@ -47,12 +56,14 @@ export class BattleEffectPanel extends ExecutorComponent {
           rotationX: number("rox") + (flip === 2 ? 180 : 0),
           rotationY: number("roy") + (flip === 1 ? 180 : 0),
           rotationZ: number("roz"),
-          layer: tryConvertToInt32(param("layer")) ?? 0,
+          layer,
+          kind,
+          fadeMs: toBoolean(param("fade")) ? fadeMs : 0,
           delayMs: Math.max(0, number("delay") * 1000),
           durationMs: number("duration") * 1000,
         });
         return "continue";
-      },
-    };
+      };
+    return { effect: run("battle"), bgeffect: run("background") };
   }
 }
