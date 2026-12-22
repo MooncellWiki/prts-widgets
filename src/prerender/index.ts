@@ -10,6 +10,7 @@ import EnemiesListV2 from "@/widgets/EnemiesListV2/index.vue";
 import EquipList from "@/widgets/EquipList/index.vue";
 import GachaSimulatorV2 from "@/widgets/GachaSimulatorV2/index.vue";
 import HrCalculator from "@/widgets/HrCalculator/index.vue";
+import ItemDemand from "@/widgets/ItemDemand/index.vue";
 import MedalList from "@/widgets/MedalList/MedalList.vue";
 import MemoryList from "@/widgets/MemoryList/index.vue";
 
@@ -26,6 +27,7 @@ export const shells: Record<string, ShellEntry> = {
   EnemiesListV2: { component: EnemiesListV2 },
   EquipList: { component: EquipList },
   HrCalculator: { component: HrCalculator },
+  ItemDemand: { component: ItemDemand, props: { item: "" } },
   MedalList: { component: MedalList },
   MemoryList: { component: MemoryList },
   // 卡池数据没到时，组件自己用常驻池的初始状态画出模拟器（见 GachaSimulatorV2/data.ts 的 EMPTY_POOLS）
