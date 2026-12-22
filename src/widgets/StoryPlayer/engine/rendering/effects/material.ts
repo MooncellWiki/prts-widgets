@@ -34,20 +34,32 @@ void main(){
  vUV=aUV; vMask=aMask;
  vTint=aTint*vec4(1.,1.,1.,uWorldColorAlpha.a*uColor.a);
 }`;
-const fragment = `
+
+// PC 2801 Dissolve AB UVTween applies frc to both interpolated UVs
+// (pixel program SHDR word 62). Flip Unity's V only after wrapping.
+// GfxDeviceD3D11Base::CreateBlendState (0x762010) uses SrcAlpha for RGB.
+// Reproduce UNorm source clamping before premultiplying for Pixi.
+function programs(uvTween: boolean) {
+  const coord = uvTween ? "fract(uv)" : "uv";
+  const fragment = `
 in vec2 vUV;
 in vec4 vTint;
 in vec4 vMask;
 uniform sampler2D uMain;
 uniform sampler2D uMask;
+vec2 texCoord(vec2 uv){
+ vec2 p=${coord};
+ return vec2(p.x,1.-p.y);
+}
 void main(){
- vec4 tex=texture(uMain,vUV);
- vec4 mask=texture(uMask,vMask.xy);
+ vec4 tex=texture(uMain,texCoord(vUV));
+ vec4 mask=texture(uMask,texCoord(vMask.xy));
  float ramp=clamp((mask.r-vMask.z)/max(vMask.w,0.00001),0.,1.);
  float alpha=clamp(tex.a*vTint.a*ramp,0.,1.);
- finalColor=vec4(tex.rgb/max(tex.a,0.00001)*vTint.rgb*alpha,alpha);
+ vec3 rgb=clamp(tex.rgb/max(tex.a,0.00001)*vTint.rgb,0.,1.);
+ finalColor=vec4(rgb*alpha,alpha);
 }`;
-const gpu = `
+  const gpu = `
 struct GlobalUniforms {uProjectionMatrix:mat3x3f,uWorldTransformMatrix:mat3x3f,uWorldColorAlpha:vec4f,uResolution:vec2f};
 struct LocalUniforms {uTransformMatrix:mat3x3f,uColor:vec4f,uRound:f32};
 @group(0) @binding(0) var<uniform> globalUniforms: GlobalUniforms;
@@ -61,13 +73,30 @@ struct Out { @builtin(position) position:vec4f, @location(0) uv:vec2f, @location
  let p=globalUniforms.uProjectionMatrix*globalUniforms.uWorldTransformMatrix*localUniforms.uTransformMatrix*vec3f(aPosition,1.);
  return Out(vec4f(p.xy,0.,1.),aUV,aTint*vec4f(1.,1.,1.,globalUniforms.uWorldColorAlpha.a*localUniforms.uColor.a),aMask);
 }
+fn texCoord(uv:vec2f)->vec2f {
+ let p=${coord};
+ return vec2f(p.x,1.-p.y);
+}
 @fragment fn mainFrag(i:Out)->@location(0) vec4f {
- let tex=textureSample(uMain,uMainSampler,i.uv);
- let m=textureSample(uMask,uMaskSampler,i.mask.xy);
+ let tex=textureSample(uMain,uMainSampler,texCoord(i.uv));
+ let m=textureSample(uMask,uMaskSampler,texCoord(i.mask.xy));
  let ramp=clamp((m.r-i.mask.z)/max(i.mask.w,0.00001),0.,1.);
  let a=clamp(tex.a*i.tint.a*ramp,0.,1.);
- return vec4f(tex.rgb/max(tex.a,0.00001)*i.tint.rgb*a,a);
+ let rgb=clamp(tex.rgb/max(tex.a,0.00001)*i.tint.rgb,vec3f(0.),vec3f(1.));
+ return vec4f(rgb*a,a);
 }`;
+  return {
+    gl: { vertex, fragment },
+    gpu: {
+      vertex: { source: gpu, entryPoint: "mainVert" },
+      fragment: { source: gpu, entryPoint: "mainFrag" },
+    },
+  };
+}
+
+const standardPrograms = programs(false);
+const uvTweenPrograms = programs(true);
+const uvTweenShader = "Dissolve/Dissolve AB UVTween";
 
 export const white = { r: 1, g: 1, b: 1, a: 1 };
 function rgba(c: Color) {
@@ -76,10 +105,11 @@ function rgba(c: Color) {
 export function paint(node: AnimatedNode, s: Surface, time: number) {
   const tint =
     property(node, "_TintColor") ?? rgba(s.colors._TintColor ?? white);
-  const flow = s.shader.includes("UVTween")
-    ? (property(node, "_UVTween") ??
-      rgba(s.colors._UVTween ?? { r: 0, g: 0, b: 0, a: 0 }))
-    : undefined;
+  const flow =
+    s.shader === uvTweenShader
+      ? (property(node, "_UVTween") ??
+        rgba(s.colors._UVTween ?? { r: 0, g: 0, b: 0, a: 0 }))
+      : undefined;
   function uv(name: string, index: number) {
     const m = s.maps[name];
     const st = property(node, `${name}_ST`) ?? [
@@ -110,7 +140,7 @@ export function paint(node: AnimatedNode, s: Surface, time: number) {
 // buffers and uniforms. Shared textures and shader programs outlive it.
 export function geometryBatch(
   parent: Container,
-  asset: EffectAsset,
+  asset: Pick<EffectAsset, "textures" | "masks">,
   s: Surface,
   order: number,
   count: number,
@@ -122,11 +152,7 @@ export function geometryBatch(
     asset.masks.get(s.maps._DissolveTex?.m_Texture?.$ref ?? -1) ??
     Texture.WHITE;
   const shader = Shader.from({
-    gl: { vertex, fragment },
-    gpu: {
-      vertex: { source: gpu, entryPoint: "mainVert" },
-      fragment: { source: gpu, entryPoint: "mainFrag" },
-    },
+    ...(s.shader === uvTweenShader ? uvTweenPrograms : standardPrograms),
     resources: {
       uMain: main.source,
       uMainSampler: main.source.style,
@@ -176,9 +202,9 @@ export function geometryBatch(
       positions[j] = p.x;
       positions[j + 1] = -p.y;
       uvs[j] = u * main.sx + main.x;
-      uvs[j + 1] = 1 - v * main.sy - main.y;
+      uvs[j + 1] = v * main.sy + main.y;
       masks[k] = u * mask.sx + mask.x;
-      masks[k + 1] = 1 - v * mask.sy - mask.y;
+      masks[k + 1] = v * mask.sy + mask.y;
       masks[k + 2] = style.threshold;
       masks[k + 3] = style.width;
       colors[k] = 2 * c.r * tint[0];
