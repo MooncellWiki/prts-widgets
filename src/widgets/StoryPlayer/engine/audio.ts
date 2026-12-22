@@ -29,6 +29,7 @@ function sourceDelayMs(delayMs: number): number {
 
 interface Playback {
   kind: "music" | "sound";
+  cancelDelay?: () => void;
   fade?: { volumeAt: (time: number) => number; cancel: () => void };
   volume: number;
   instance: IMediaInstance | null;
@@ -207,11 +208,11 @@ export class HtmlStoryAudio implements StoryAudio {
     // AudioManager.Update (0x1819C4650) still owns recycling. An identical
     // playmusic in this command batch hits the old channel's same-track branch.
     this.setVolume(music, 0);
-    this.stopPlayback(music);
     music.cancelRecycle = this.onNextAudioUpdate(() => {
       music.cancelRecycle?.();
       if (this.musicAudio === music) this.musicAudio = null;
     });
+    this.stopPlayback(music);
   }
 
   async playSound(input: PlaySoundInput): Promise<void> {
@@ -224,7 +225,7 @@ export class HtmlStoryAudio implements StoryAudio {
     const channel = this.soundChannelName(input.channel);
     const previous = this.soundChannels.get(channel);
     this.avgSoundChannels.add(channel);
-    // 丢弃的一次性音效仍要顶掉同通道的旧声音，跳转结束时的循环音效才和正常播放一致。
+    // 丢弃的一次性音效仍要顶掉同通道的旧声音，跳转结束时哪些循环音效仍在播才和正常播放一致。
     if (!url || (this.dropOneShots && !input.loop)) {
       this.soundChannels.delete(channel);
       this.stopPlayback(previous ?? null);
@@ -251,9 +252,7 @@ export class HtmlStoryAudio implements StoryAudio {
       return;
     }
 
-    const remainingMs = startTime - nowMs();
-    if (remainingMs > 0)
-      await new Promise<void>((resolve) => setTimeout(resolve, remainingMs));
+    await this.waitForStart(sound, startTime);
     // AudioChannel.Update (2791 @ 0x184252F30) or its fallback releases the
     // channel. A source can start between the deadline and that update.
     if (!ownsChannel()) return;
@@ -417,9 +416,8 @@ export class HtmlStoryAudio implements StoryAudio {
       return;
     }
 
-    const remainingMs = startTime - nowMs();
-    if (remainingMs > 0) {
-      await new Promise<void>((resolve) => setTimeout(resolve, remainingMs));
+    if (startTime > nowMs()) {
+      await this.waitForStart(music, startTime);
       if (!this.ownsMusic(music)) return;
     }
 
@@ -576,9 +574,24 @@ export class HtmlStoryAudio implements StoryAudio {
     if (instance) this.setVolume(playback, this.currentVolume(playback));
   }
 
+  private waitForStart(playback: Playback, startTime: number): Promise<void> {
+    const remainingMs = startTime - nowMs();
+    if (remainingMs <= 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        if (playback.cancelDelay === done) playback.cancelDelay = undefined;
+        resolve();
+      };
+      const timer = setTimeout(done, remainingMs);
+      playback.cancelDelay = done;
+    });
+  }
+
   private stopPlayback(playback: Playback | null): void {
     if (!playback) return;
 
+    playback.cancelDelay?.();
     playback.fade?.cancel();
     playback.instance?.stop();
     playback.instance = null;

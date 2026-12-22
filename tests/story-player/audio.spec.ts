@@ -91,6 +91,12 @@ describe("HtmlStoryAudio", () => {
 describe("dropping one-shots", () => {
   beforeEach(() => {
     loads.length = 0;
+    preloaded.clear();
+  });
+
+  afterEach(() => {
+    preloaded.clear();
+    vi.useRealTimers();
   });
 
   it("stops one-shots that are playing or still loading and leaves loops alone", async () => {
@@ -111,6 +117,53 @@ describe("dropping one-shots", () => {
     const late = settleLoad();
     await flush();
     expect(late.playCalls).toBe(0);
+  });
+
+  it("stops a one-shot whose play() promise resolves after setDropOneShots(true)", async () => {
+    const audio = new HtmlStoryAudio(context);
+    const clip = preloadSound("pending-play");
+    void audio.playSound({
+      channel: "c",
+      delayMs: 0,
+      key: "pending-play",
+      loop: false,
+      volume: 1,
+    });
+    await flush();
+    expect(clip.playCalls).toBe(1);
+
+    audio.setDropOneShots(true);
+    const instance = clip.settlePlay();
+    await flush();
+    expect(instance.stopped).toBe(1);
+
+    audio.setDropOneShots(false);
+    expect(instance.stopped).toBe(1);
+  });
+
+  it("cancels a delayed one-shot timer and never revives it after dropping ends", async () => {
+    vi.useFakeTimers({
+      toFake: ["clearTimeout", "performance", "setTimeout"],
+    });
+    const audio = new HtmlStoryAudio(context);
+    const clip = preloadSound("delayed");
+    const pending = audio.playSound({
+      channel: "c",
+      delayMs: 5_000,
+      key: "delayed",
+      loop: false,
+      volume: 1,
+    });
+    await flush();
+    expect(vi.getTimerCount()).toBe(1);
+
+    audio.setDropOneShots(true);
+    await pending;
+    expect(vi.getTimerCount()).toBe(0);
+
+    audio.setDropOneShots(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(clip.playCalls).toBe(0);
   });
 });
 

@@ -60,11 +60,6 @@ const splitTheme = {
 const PATH_PARAM = "path";
 const LINE_PARAM = "line";
 const EXAMPLE_PATH = EXAMPLE_STORY_PATH;
-/** 等待播放器创建完成（context/字体预载是异步的）的引导轮询间隔；
- *  就绪后即挂 onDisplayedLineChange 订阅并武装跳转，停表，不再常驻轮询 */
-const PLAYER_WAIT_INTERVAL_MS = 150;
-/** 引导轮询的上限：context 拉取失败时播放器永远不会出现，别让表空转 */
-const PLAYER_WAIT_TIMEOUT_MS = 30_000;
 
 function readQueryParams(): { path: string; line: string } {
   const params = new URLSearchParams(window.location.search);
@@ -152,7 +147,6 @@ const currentLine = ref<number | null>(null);
 let pendingSeek: { choices: Map<number, number>; target: number } | null = null;
 /** 引擎侧进行中跳转的取消句柄；null = 未武装/已终态 */
 let cancelLineSeek: (() => void) | null = null;
-let playerWaitTimer: ReturnType<typeof setInterval> | null = null;
 let disposeLineListener: (() => void) | null = null;
 
 async function loadScript(rawPath: string): Promise<void> {
@@ -166,6 +160,7 @@ async function loadScript(rawPath: string): Promise<void> {
   resetSeek();
   loading.value = true;
   loadError.value = null;
+  let shouldAutoSeek = false;
   try {
     const text = await fetchStoryScript(url);
     scriptText.value = text;
@@ -180,7 +175,7 @@ async function loadScript(rawPath: string): Promise<void> {
     );
     if (autoSeekPending) {
       autoSeekPending = false;
-      onSeek();
+      shouldAutoSeek = true;
     }
   } catch (error) {
     scriptText.value = null;
@@ -191,6 +186,7 @@ async function loadScript(rawPath: string): Promise<void> {
   } finally {
     loading.value = false;
   }
+  if (shouldAutoSeek) onSeek();
 }
 
 /** 计算到达目标行的选择方案；失败时返回错误消息 */
@@ -239,9 +235,11 @@ function onLineEnter(): void {
 }
 
 function onSeek(target?: number): void {
+  if (loading.value) return;
   if (target !== undefined) lineValue.value = target;
   const line = lineValue.value;
   if (line === null || !Number.isSafeInteger(line) || line < 1) {
+    resetSeek();
     seek.value = {
       choices: new Map(),
       degraded: false,
@@ -254,6 +252,7 @@ function onSeek(target?: number): void {
 
   const plan = planForLine(line);
   if ("error" in plan) {
+    resetSeek();
     seek.value = {
       choices: new Map(),
       degraded: false,
@@ -264,8 +263,8 @@ function onSeek(target?: number): void {
     return;
   }
 
-  // 跳转总是从头播放：方案的选择路径以脚本起点为前提。重建完成
-  // （getPlayer 可用）后由 watchPlayerLine 武装引擎侧的 seekToLine
+  // 跳转总是从头播放：方案的选择路径以脚本起点为前提。重建完成、
+  // StoryPlayer 在 auto-start 调 start() 前触发 ready 时再武装 seekToLine。
   resetSeek();
   pendingSeek = { choices: plan.choices, target: line };
   exposeSeekPlan(line, plan.choices, plan.degraded);
@@ -353,41 +352,37 @@ function seekMessage(update: LineSeekUpdate): string {
 }
 
 /**
- * scriptEpoch 变化 = 旧 player 已随 key 销毁、新的异步创建中（context/
- * 字体预载）。引导轮询到 getPlayer() 可用后挂 onDisplayedLineChange 订阅
- * （当前行高亮由此推送驱动），并武装挂起的跳转，随即停表，不再常驻轮询。
+ * StoryPlayer 预载并挂载完成、即将由 auto-start 调 start() 之前同步触发：
+ * 此时挂载当前行订阅并武装挂起的跳转，确保首条音频命令也落在静音窗口内。
  */
-function watchPlayerLine(): void {
+function onPlayerReady(player: StoryPlayerFacade): void {
   disposeLineListener?.();
-  disposeLineListener = null;
-  stopPlayerWait();
-  let waited = 0;
-  playerWaitTimer = setInterval(() => {
-    const player = playerComponent.value?.getPlayer();
-    if (!player) {
-      // 创建/预载中，下一轮再试；久等不来（context 拉取失败）就停表报错，
-      // 否则这块表会一直空转，挂起的跳转也永远等不到终态
-      waited += PLAYER_WAIT_INTERVAL_MS;
-      if (waited < PLAYER_WAIT_TIMEOUT_MS) return;
-      stopPlayerWait();
-      if (pendingSeek)
-        resetSeek("播放器未能就绪（资源加载失败？），跳转已取消");
-      return;
-    }
-    stopPlayerWait();
-    disposeLineListener = player.onDisplayedLineChange((lineIndex) => {
-      if (currentLine.value === lineIndex) return;
-      currentLine.value = lineIndex;
-      scrollCurrentLineIntoView();
-    });
+  disposeLineListener = player.onDisplayedLineChange((lineIndex) => {
+    if (currentLine.value === lineIndex) return;
+    currentLine.value = lineIndex;
+    scrollCurrentLineIntoView();
+  });
+  if (pendingSeek) {
     armPendingSeek(player);
-  }, PLAYER_WAIT_INTERVAL_MS);
+  } else if (cancelLineSeek !== null || isSeekActive(seek.value)) {
+    // 播放器被内部路径（例如全文跳转）重建后，旧调试跳转的 runtime 已销毁；
+    // 仅清理调试壳自身残留状态，避免对新播放器误调 setAutoPlayMode("default")。
+    cancelLineSeek = null;
+    seek.value = null;
+  }
 }
 
-function stopPlayerWait(): void {
-  if (!playerWaitTimer) return;
-  clearInterval(playerWaitTimer);
-  playerWaitTimer = null;
+function onPlayerLoadError(message: string): void {
+  if (!pendingSeek && seek.value?.phase !== "arming") return;
+  const previous = seek.value;
+  resetSeek();
+  seek.value = {
+    choices: previous?.choices ?? new Map(),
+    degraded: previous?.degraded ?? false,
+    message: `播放器未能就绪（${message}），跳转已取消`,
+    phase: "error",
+    target: previous?.target ?? -1,
+  };
 }
 
 /** 只滚右侧面板，不带动整页滚动 */
@@ -407,7 +402,10 @@ function scrollCurrentLineIntoView(): void {
     container.scrollTop = bottom - (container.clientHeight * 2) / 3;
 }
 
-watch(scriptEpoch, watchPlayerLine);
+watch(scriptEpoch, () => {
+  disposeLineListener?.();
+  disposeLineListener = null;
+});
 
 onMounted(() => {
   if (pathValue.value.trim()) loadScript(pathValue.value);
@@ -417,7 +415,6 @@ onBeforeUnmount(() => {
   cancelLineSeek?.();
   cancelLineSeek = null;
   pendingSeek = null;
-  stopPlayerWait();
   disposeLineListener?.();
   disposeLineListener = null;
 });
@@ -515,7 +512,7 @@ function scriptLineClasses(lineNumber: number): string[] {
         :disabled="loading"
         @keydown.enter="onLineEnter"
       />
-      <AkButton :disabled="!scriptText" @click="onSeek()">
+      <AkButton :disabled="loading || !scriptText" @click="onSeek()">
         跳转到该行
       </AkButton>
       <AkButton
@@ -562,6 +559,8 @@ function scriptLineClasses(lineNumber: number): string[] {
             :script="scriptText"
             :lock-canvas-resolution="lockCanvasResolution"
             auto-start
+            @ready="onPlayerReady"
+            @load-error="onPlayerLoadError"
           />
           <AkMessage v-else title="独立调试页">
             输入剧情路径开始播放。输入行号可自动选择分支，跳到指定行后切回手动播放。
@@ -591,7 +590,9 @@ function scriptLineClasses(lineNumber: number): string[] {
                 :key="lineNumber"
                 :class="scriptLineClasses(lineNumber)"
                 :data-line="lineNumber"
-                @click="isSeekableLine(lineNumber) && onSeek(lineNumber)"
+                @click="
+                  !loading && isSeekableLine(lineNumber) && onSeek(lineNumber)
+                "
               >
                 <span class="spd-line-no">{{ lineNumber }}</span>
                 <span

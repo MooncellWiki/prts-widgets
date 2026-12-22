@@ -56,8 +56,6 @@ export function createStoryPlayer(context: Context): StoryPlayer {
     );
     renderer.setCanvasResolutionLocked(canvasResolutionLocked);
     audio = new HtmlStoryAudio(context, renderer);
-    // 跳转中途 destroy() 不会推送收尾，新 runtime 从未跳转的状态开始
-    lineSeekActive = false;
     applyVolumes();
     runtime = new StoryRuntime(context, renderer, audio, {
       onLineSeekActiveChange: (active) => {
@@ -89,6 +87,8 @@ export function createStoryPlayer(context: Context): StoryPlayer {
     runtime = null;
     renderer = null;
     mounted = false;
+    // 跳转中途 destroy() 不会推送收尾，立即归零避免残留到下一次挂载或收尾淡出
+    lineSeekActive = false;
   };
 
   return {

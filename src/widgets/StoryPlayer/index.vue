@@ -62,6 +62,13 @@ const props = defineProps<{
   lockCanvasResolution?: boolean;
 }>();
 
+const emit = defineEmits<{
+  /** 预载失败时触发，通知外壳结束等待。 */
+  loadError: [message: string];
+  /** 播放器已预载并挂载完成，在 autoStart 启动播放之前同步触发。 */
+  ready: [player: StoryPlayer];
+}>();
+
 const hostRef = ref<HTMLElement | null>(null);
 const fullscreenRootRef = ref<HTMLElement | null>(null);
 const controlsRef = ref<HTMLElement | null>(null);
@@ -221,7 +228,8 @@ function openLogAll(): void {
   if (viewMode.value === "lobby") viewMode.value = "text";
   // 阅读时暂停自动推进，方便对照当前显示的句子。
   if (activeLogSeek) cancelLogSeek();
-  if (autoPlayMode.value !== "default") {
+  const currentMode = player?.getAutoPlayState().mode ?? autoPlayMode.value;
+  if (currentMode !== "default") {
     player?.setAutoPlayMode("default");
     syncState();
   }
@@ -532,6 +540,7 @@ async function initAndPreload(): Promise<StoryPlayer | null> {
     preloadProgress.value = 1;
     preloadReady.value = true;
     host.focus();
+    emit("ready", player);
     return player;
   } catch (error) {
     destroyPlayer();
@@ -539,6 +548,7 @@ async function initAndPreload(): Promise<StoryPlayer | null> {
     const detail = error instanceof Error ? error.message : String(error);
     console.error("[story-player] preload failed:", detail, error);
     preloadError.value = detail || "资源加载失败";
+    emit("loadError", preloadError.value);
     return null;
   } finally {
     isPreloading.value = false;
