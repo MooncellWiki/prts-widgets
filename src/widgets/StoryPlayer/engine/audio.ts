@@ -41,6 +41,7 @@ interface MusicPlayback extends Playback {
 }
 
 interface SoundPlayback extends Playback {
+  loop: boolean;
   stopFade?: Promise<void>;
 }
 
@@ -58,6 +59,7 @@ export class HtmlStoryAudio implements StoryAudio {
     sound: 1,
   };
   private musicAudio: MusicPlayback | null = null;
+  private dropOneShots = false;
   private readonly soundCache = new Map<string, Sound>();
   private readonly soundChannels = new Map<string, SoundPlayback>();
   /**
@@ -114,6 +116,21 @@ export class HtmlStoryAudio implements StoryAudio {
     if (this.musicAudio) this.applyVolume(this.musicAudio);
     for (const music of this.retiring) this.applyVolume(music);
     for (const sound of this.soundChannels.values()) this.applyVolume(sound);
+  }
+
+  /**
+   * Web 适配：行号跳转期间不播一次性音效。只静音的话，快进攒下的音效会在恢复
+   * 音量时一起露出尾音。原生 Reader / Pure 模式同样丢弃非循环的 playsound
+   * （_ExecutePlaySoundCommand，2801 @ 0x1842888A0）。
+   */
+  setDropOneShots(drop: boolean): void {
+    this.dropOneShots = drop;
+    if (!drop) return;
+    for (const [channel, sound] of this.soundChannels) {
+      if (sound.loop) continue;
+      this.soundChannels.delete(channel);
+      this.stopPlayback(sound);
+    }
   }
 
   async playMusic(input: PlayMusicInput): Promise<void> {
@@ -207,7 +224,8 @@ export class HtmlStoryAudio implements StoryAudio {
     const channel = this.soundChannelName(input.channel);
     const previous = this.soundChannels.get(channel);
     this.avgSoundChannels.add(channel);
-    if (!url) {
+    // 丢弃的一次性音效仍要顶掉同通道的旧声音，跳转结束时的循环音效才和正常播放一致。
+    if (!url || (this.dropOneShots && !input.loop)) {
       this.soundChannels.delete(channel);
       this.stopPlayback(previous ?? null);
       return;
@@ -216,6 +234,7 @@ export class HtmlStoryAudio implements StoryAudio {
     // The waiting replacement can receive a volume tween or a scheduled stop.
     const sound: SoundPlayback = {
       kind: "sound",
+      loop: input.loop,
       instance: null,
       volume: input.volume,
     };

@@ -1063,6 +1063,8 @@ export interface StoryPlayer {
 export interface RuntimeOptions {
   animateRatio?: number;
   firstRead?: boolean;
+  /** 行号跳转开始（true）与收尾（false）时触发，到达、错过、中止和取消都算收尾 */
+  onLineSeekActiveChange?: (active: boolean) => void;
   onWarning?: (warning: RuntimeWarning) => void;
   typingIntervalMs?: number;
 }

@@ -88,6 +88,32 @@ describe("HtmlStoryAudio", () => {
   });
 });
 
+describe("dropping one-shots", () => {
+  beforeEach(() => {
+    loads.length = 0;
+  });
+
+  it("stops one-shots that are playing or still loading and leaves loops alone", async () => {
+    const audio = new HtmlStoryAudio(context);
+    const play = (key: string, loop: boolean) =>
+      audio.playSound({ channel: key, delayMs: 0, key, loop, volume: 1 });
+
+    void play("loop", true);
+    const { instance: loop } = await settlePlayback();
+    void play("shot", false);
+    const { instance: shot } = await settlePlayback();
+    void play("pending", false);
+    await flush();
+
+    audio.setDropOneShots(true);
+    expect(loop.stopped).toBe(0);
+    expect(shot.stopped).toBe(1);
+    const late = settleLoad();
+    await flush();
+    expect(late.playCalls).toBe(0);
+  });
+});
+
 describe("playmusic scheduling", () => {
   beforeEach(() => {
     loads.length = 0;

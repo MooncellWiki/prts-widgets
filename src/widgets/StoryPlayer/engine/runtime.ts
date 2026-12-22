@@ -277,6 +277,7 @@ export class StoryRuntime {
       storyVariables,
     );
     this.onWarning = options.onWarning;
+    this.onLineSeekActiveChange = options.onLineSeekActiveChange;
     this.audioExecutors = new AudioExecutors(audio, context, (type, detail) =>
       this.warn(type, detail),
     );
@@ -439,6 +440,7 @@ export class StoryRuntime {
   }
 
   readonly onWarning?: (warning: RuntimeWarning) => void;
+  private readonly onLineSeekActiveChange?: (active: boolean) => void;
 
   getState(): PlayerState {
     return this.state;
@@ -558,6 +560,7 @@ export class StoryRuntime {
       target,
     };
     this.decisionPolicy = (decision) => choices.get(decision.decisionId) ?? 0;
+    this.onLineSeekActiveChange?.(true);
     this.enterQuickSeekMode();
     this.lineSeek.onUpdate({ phase: "seeking", target });
     return () => this.closeLineSeek();
@@ -569,6 +572,7 @@ export class StoryRuntime {
     if (!seek) return;
     this.lineSeek = null;
     this.decisionPolicy = seek.previousPolicy;
+    this.onLineSeekActiveChange?.(false);
     if (update) seek.onUpdate(update);
   }
 
