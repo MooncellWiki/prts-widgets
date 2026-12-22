@@ -1,13 +1,18 @@
 import { Container } from "pixi.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 
-import { LayerGraph } from "@/widgets/StoryPlayer/engine/rendering/core/LayerGraph";
+import {
+  LayerGraph,
+  setSceneDepth,
+} from "@/widgets/StoryPlayer/engine/rendering/core/LayerGraph";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
 import {
+  sample,
   unsupportedModule,
   type Curve,
   type ParticleSystem,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleModules";
+import * as noise from "@/widgets/StoryPlayer/engine/rendering/effects/particleNoise";
 import { createParticleSystem } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystem";
 import { createParticleRenderer } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystemRenderer";
 import {
@@ -130,16 +135,39 @@ function drawBurst(particles: ReturnType<typeof createParticleRenderer>) {
   };
 }
 
+const stretch = {
+  m_Pivot: vec(),
+  m_LengthScale: 1,
+  m_RenderMode: 1,
+  m_RenderAlignment: 0,
+};
+
+function drawBesideMesh(particles: ReturnType<typeof createParticleRenderer>) {
+  const { root, batch, advance } = drawBurst(particles);
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  layers.battleEffects.addChild(root);
+  const other = root.addChild(new Container({ zIndex: batch.mesh.zIndex }));
+  layers.sceneDraw.attach(other, batch.mesh);
+  onTestFinished(() => layers.world.destroy({ children: true }));
+  return {
+    batch,
+    advance,
+    order(meshZ = 0) {
+      setSceneDepth(other, meshZ);
+      layers.sceneDraw.sortRenderLayerChildren();
+      return layers.sceneDraw.renderLayerChildren
+        .filter((draw) => draw.parent === root)
+        .map((draw) => (draw === other ? "mesh" : "particles"));
+    },
+  };
+}
+
 it("projects a stretched quad and preserves alpha above one through the vertex buffer", () => {
   const particles = createParticleRenderer(
     emitter(vec(), vec(0, 90)),
     burstSettings(),
-    {
-      m_Pivot: vec(),
-      m_LengthScale: -2,
-      m_RenderMode: 1,
-      m_RenderAlignment: 0,
-    },
+    { ...stretch, m_LengthScale: -2 },
   );
   const { root, batch, advance } = drawBurst(particles);
   advance(0.06);
@@ -157,14 +185,15 @@ it("projects a stretched quad and preserves alpha above one through the vertex b
 
 it("applies the burst birth fraction on the first positive step only", () => {
   const system = burst();
-  system.advanceTime(0); // The delay expired exactly at the frame boundary.
+  system.advanceTime(0);
+  expect(system.particles).toHaveLength(0);
   system.advanceTime(1 / 60);
   const particle = system.particles[0];
   expect(particle.position.z).toBeCloseTo(1e-6 / 60, 12);
   expect(particle.color.a).toBeCloseTo(1e-6 / 60 / 0.04, 10);
 
   system.advanceTime(1 / 60);
-  expect(particle.position.z).toBeCloseTo((1 + 1e-6) / 60, 12);
+  expect(particle.position.z).toBeCloseTo(Math.fround(1 / 60) * (1 + 1e-6), 12);
 });
 
 it("ages the burst for the full second substep of a 50 ms frame", () => {
@@ -172,32 +201,110 @@ it("ages the burst for the full second substep of a 50 ms frame", () => {
   system.advanceTime(0.05);
   const particle = system.particles[0];
   expect(particle.alive).toBe(true);
-  expect(particle.position.z).toBeCloseTo(0.025 * (1 + 1e-6), 12);
-  expect(particle.color.a).toBeCloseTo((0.025 * (1 + 1e-6)) / 0.04, 10);
+  const age = Math.fround(0.025) * (1 + 1e-6);
+  expect(particle.position.z).toBeCloseTo(age, 12);
+  expect(particle.color.a).toBeCloseTo(age / 0.04, 10);
 
   system.advanceTime(0.016);
   expect(particle.alive).toBe(false);
 });
 
-it("starts a delayed burst at the frame boundary without consuming its first positive step", () => {
+it("waits for a positive interval after the serialized start delay expires", () => {
   const settings = burstSettings();
-  settings.startDelay = constant(0.03);
+  settings.startDelay = constant(Math.fround(0.03));
   const system = burst(settings);
   system.advanceTime(0.03);
-  expect(system.particles[0].position.z).toBe(0);
+  expect(system.particles).toHaveLength(0);
   system.advanceTime(0.01);
   expect(system.particles[0].position.z).toBeCloseTo(1e-8, 12);
 });
 
-it("substeps only the part of a frame that follows the burst delay", () => {
+// Update1Incremental, PC 2801. At unit speed Z measures particle age in seconds.
+it.each([
+  { delay: 30, frames: [60], age: 0.00000003 },
+  { delay: 30, frames: [62], age: 0.031 },
+  { delay: 30, frames: [10, 70], age: 0.04666667 },
+  { delay: 90, frames: [125], age: 0.03125 },
+])(
+  "consumes a $delay ms delay within full-frame substeps for $frames ms",
+  ({ delay, frames, age }) => {
+    const settings = burstSettings();
+    settings.startDelay = constant(delay / 1000);
+    settings.InitialModule.startLifetime = constant(1);
+    const system = burst(settings);
+    for (const ms of frames) system.advanceTime(ms / 1000);
+    expect(system.particles[0].position.z).toBeCloseTo(age, 8);
+  },
+);
+
+it("expires a 40 ms particle during the two full steps after its delayed birth", () => {
   const settings = burstSettings();
   settings.startDelay = constant(0.03);
   const system = burst(settings);
   system.advanceTime(0.01);
   expect(system.particles).toHaveLength(0);
   system.advanceTime(0.07);
-  expect(system.particles[0].position.z).toBeCloseTo(0.025 * (1 + 1e-6), 12);
+  expect(system.particles[0].alive).toBe(false);
 });
+
+// scrollSpeed from the 2801 straight slash emitters (m_PreInfinity = 2).
+const scrollCurve: Curve = {
+  ...constant(1),
+  minMaxState: 1,
+  maxCurve: {
+    m_Curve: [
+      {
+        time: 0.394050598,
+        value: 0.010154724,
+        inSlope: 0,
+        outSlope: 0,
+        weightedMode: 0,
+      },
+      { time: 1, value: 0.258885175, inSlope: 0, outSlope: 0, weightedMode: 0 },
+    ],
+  },
+};
+
+it("holds the first scroll key before its time and interpolates inside the curve", () => {
+  expect(sample(scrollCurve, 0)).toBeCloseTo(0.010154724, 8);
+  expect(sample(scrollCurve, 0.35)).toBeCloseTo(0.010154724, 8);
+  expect(sample(scrollCurve, 0.5)).toBeCloseTo(0.0303081, 7);
+});
+
+it.each([
+  { speed: constant(2), duration: 1, scroll: 0.032 },
+  { speed: scrollCurve, duration: 1, scroll: 0.0001624756 },
+  { speed: scrollCurve, duration: 0.036, scroll: 0.00048493 },
+])(
+  "skips noise scroll at birth and samples the end of the next step ($scroll)",
+  ({ speed, duration, scroll }) => {
+    const settings = burstSettings();
+    settings.startDelay = constant(0.03);
+    settings.lengthInSec = duration;
+    settings.NoiseModule = {
+      quality: 2,
+      octaves: 1,
+      separateAxes: false,
+      remapEnabled: false,
+      strength: constant(1),
+      frequency: 1,
+      damping: false,
+      scrollSpeed: speed,
+      positionAmount: constant(1),
+      rotationAmount: constant(0),
+      sizeAmount: constant(0),
+    };
+    const curl = vi.spyOn(noise, "curlNoise");
+    onTestFinished(() => curl.mockRestore());
+    const system = burst(settings);
+    system.advanceTime(0.016);
+    system.advanceTime(0.016);
+    system.advanceTime(0.016);
+    expect(curl).toHaveBeenCalledTimes(2);
+    expect(curl.mock.calls[0][2]).toBe(0);
+    expect(curl.mock.calls[1][2]).toBeCloseTo(scroll, 8);
+  },
+);
 
 it("samples cone volume depth before applying the shape transform", () => {
   const settings = burstSettings();
@@ -213,13 +320,83 @@ it("samples cone volume depth before applying the shape transform", () => {
   const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
   onTestFinished(() => random.mockRestore());
   const system = burst(settings);
-  system.advanceTime(0);
+  system.advanceTime(0.016);
   const { position, velocity } = system.particles[0];
   expect(position.x).toBeCloseTo(7);
   expect(position.y).toBeCloseTo(2);
   expect(position.z).toBeCloseTo(3);
   expect(velocity.x).toBeCloseTo(1);
   expect(velocity.z).toBeCloseTo(0);
+});
+
+it("normalizes the cone direction after collapsing a shape axis", () => {
+  const settings = burstSettings();
+  Object.assign(settings.ShapeModule!, {
+    type: 8,
+    angle: 30,
+    m_Scale: vec(0, 1, 1),
+  });
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  onTestFinished(() => random.mockRestore());
+  const system = burst(settings);
+  system.advanceTime(0.016);
+  expect(system.particles[0].velocity).toEqual(vec(0, 0, 1));
+});
+
+it("scales the entire local trajectory and quad with the current emitter, excluding parent scale", () => {
+  const settings = burstSettings();
+  settings.moveWithTransform = 0;
+  settings.ShapeModule!.m_Position = vec(0, 0, 1);
+  settings.InitialModule.startSpeed = constant(10);
+  settings.InitialModule.startSize = constant(0.3);
+  const node = emitter(vec(), vec(0, 90));
+  const parent = world({ ...emitter().local, scale: vec(7, 7, 7) });
+  // avg_daoguang_zhixian_01_small/lizi
+  node.local.scale = vec(0.4008517, 0.4008517, 0.4008517);
+  node.world = world(node.local, parent);
+  const { root, batch, advance } = drawBurst(
+    createParticleRenderer(node, settings, stretch),
+  );
+  const { positions } = batch.mesh.geometry;
+  advance(0.016);
+  const start = positions[0];
+  expect(start).toBeCloseTo(40.08517, 4);
+  advance(0.016);
+  expect(positions[0] - start).toBeCloseTo(6.41363, 4);
+
+  node.local.scale = vec(2, 3, 4);
+  node.world = world(node.local, parent);
+  advance(0);
+  expect(Array.from(positions, Math.round)).toEqual([
+    464, 60, 404, 60, 404, -60, 464, -60,
+  ]);
+  root.destroy({ children: true });
+});
+
+it("transforms local velocity before projecting the stretch direction", () => {
+  const settings = burstSettings();
+  settings.moveWithTransform = 0;
+  settings.ShapeModule!.m_Rotation = vec(0, (Math.asin(0.6) * 180) / Math.PI);
+  Object.assign(settings.InitialModule, {
+    startSpeed: constant(10),
+    size3D: true,
+    startSize: constant(0.3),
+    startSizeY: constant(0.4),
+  });
+  const node = emitter();
+  node.local.scale = vec(2, 3, 4);
+  node.world = world(node.local);
+  const { root, batch, advance } = drawBurst(
+    createParticleRenderer(node, settings, stretch),
+  );
+  advance(0.016);
+  advance(0.016);
+  // PC 2801 stretch vertices with local velocity (6, 0, 8).
+  const { positions } = batch.mesh.geometry;
+  expect(positions[0]).toBeCloseTo(19.2, 4);
+  expect(positions[1]).toBeCloseTo(60, 4);
+  expect(positions[2]).toBeCloseTo(-8.88987, 4);
+  root.destroy({ children: true });
 });
 
 it("projects a local blade from its pivot and follows the animated rotation without re-emitting", () => {
@@ -249,6 +426,12 @@ it("projects a local blade from its pivot and follows the animated rotation with
     -20, -40, -20, -240, 80, -240, 80, -40,
   ]);
   expect(geometry.getBuffer("aTint").data[3]).toBeCloseTo(0.5);
+  // Local billboard rotation precedes the quad job's projected X/Z scales.
+  node.local.scale = vec(2, 3, 4);
+  advance(0);
+  expect(Array.from(geometry.positions, Math.round)).toEqual([
+    -70, -40, -70, -840, 130, -840, 130, -40,
+  ]);
   expect(root.children).toHaveLength(1);
   root.destroy({ children: true });
 });
@@ -277,6 +460,55 @@ it("captures the world position at emission and keeps a View billboard facing th
   root.destroy({ children: true });
 });
 
+it.each([0, 1])(
+  "sorts Stretch by the initial size and tail in simulation space %i",
+  (space) => {
+    const settings = burstSettings();
+    settings.moveWithTransform = space;
+    settings.InitialModule.startSize = constant(0.3);
+    settings.SizeModule = {
+      separateAxes: true,
+      curve: constant(0.1),
+      y: constant(2),
+    };
+    const node = emitter(
+      vec(0, 0, 5),
+      vec(0, (Math.asin(0.6) * 180) / Math.PI),
+    );
+    const { advance, order } = drawBesideMesh(
+      createParticleRenderer(node, settings, stretch),
+    );
+    advance(0.016);
+    // Center at +5 px, tail at 5 - 0.8 * 30 = -19 px. Bounds center is -7 px.
+    expect(order()).toEqual(["mesh", "particles"]);
+    expect(order(-7.01)).toEqual(["particles", "mesh"]);
+    expect(order(-6.99)).toEqual(["mesh", "particles"]);
+  },
+);
+
+it("rotates the local bounds center after combining all live particles", () => {
+  const settings = burstSettings();
+  settings.moveWithTransform = 0;
+  settings.InitialModule.maxNumParticles = 3;
+  settings.EmissionModule.m_Bursts[0].countCurve = constant(3);
+  settings.InitialModule.startSpeed = constant(0);
+  settings.ShapeModule!.radius.value = 1;
+  settings.ShapeModule!.radiusThickness = 0;
+  // One system seed, then azimuth and radius for (+X, +Y, -X).
+  const random = vi.spyOn(Math, "random");
+  for (const value of [0, 0, 0, 0.25, 0, 0.5, 0])
+    random.mockReturnValueOnce(value);
+  onTestFinished(() => random.mockRestore());
+  const node = emitter(vec(0, 0, -10), vec(45, 45));
+  const { advance, order } = drawBesideMesh(
+    createParticleRenderer(node, settings, { ...stretch, m_RenderMode: 0 }),
+  );
+  advance(0.016);
+  // Local center (0, 0.5, 0) projects to +15 px. World Z extrema average to -10 px.
+  expect(order(14.99)).toEqual(["particles", "mesh"]);
+  expect(order(15.01)).toEqual(["mesh", "particles"]);
+});
+
 it("keeps a delayed particle batch in the layer and reorders it as it crosses another draw at the same order", () => {
   const settings = burstSettings();
   settings.moveWithTransform = 0;
@@ -289,18 +521,7 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
     m_Pivot: vec(),
     m_LengthScale: 1,
   });
-  const { root, batch, advance } = drawBurst(particles);
-  const layers = new LayerGraph();
-  layers.attach(new Container());
-  layers.battleEffects.addChild(root);
-  const other = root.addChild(new Container({ zIndex: batch.mesh.zIndex }));
-  layers.sceneDraw.attach(other, batch.mesh);
-  function order() {
-    layers.sceneDraw.sortRenderLayerChildren();
-    return layers.sceneDraw.renderLayerChildren
-      .filter((draw) => draw.parent === root)
-      .map((draw) => (draw === other ? "mesh" : "particles"));
-  }
+  const { batch, advance, order } = drawBesideMesh(particles);
   advance(0.005);
   expect(batch.mesh.visible).toBe(false);
   advance(0.01);
@@ -316,5 +537,4 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
   advance(0.01);
   expect(batch.mesh.visible).toBe(true);
   expect(order()).toEqual(["mesh", "particles"]);
-  layers.world.destroy({ children: true });
 });

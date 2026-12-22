@@ -1,7 +1,15 @@
 import { setSceneDepth } from "../core/LayerGraph";
 
 import { createParticleSystem, type Particle } from "./particleSystem";
-import { add, mul, rotate, vec, type Quaternion } from "./transform";
+import {
+  add,
+  mul,
+  normalize,
+  rotate,
+  scale,
+  vec,
+  type Quaternion,
+} from "./transform";
 
 import type { EffectNode } from "./effectInstance";
 import type { Renderer } from "./effectPrefab";
@@ -14,6 +22,12 @@ type ParticleRenderer = Pick<
   Renderer,
   "m_Pivot" | "m_LengthScale" | "m_RenderMode" | "m_RenderAlignment"
 >;
+interface QuadBatch {
+  batch: Batch;
+  renderer: ParticleRenderer;
+  style: Style;
+  sizeScale: Vector3;
+}
 
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
 // half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
@@ -24,16 +38,14 @@ const planeDistance = 100;
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
 // Non-freeform stretch with zero velocity scale and
 // a Y-only pivot. The U=0 edge starts at 2 * pivotY * sizeY along the
-// 3D velocity. U=1 subtracts lengthScale * sizeY from that edge.
+// 3D velocity. U=1 subtracts lengthScale * sizeY * scaleX from that edge.
 // The width axis uses the camera ray, so its projection can be skewed.
 function stretchQuad(
-  batch: Batch,
+  { batch, renderer, style, sizeScale }: QuadBatch,
   first: number,
   particle: Particle,
   position: Vector3,
   velocity: Vector3,
-  renderer: ParticleRenderer,
-  style: Style,
 ) {
   const { sizeX, sizeY, color } = particle;
   const { x, y, z } = position;
@@ -47,12 +59,12 @@ function stretchQuad(
   if (speed <= 1e-15 || sideLength <= 1e-15) return false;
   const along = (pixelsPerUnit * sizeY) / speed;
   const pivot = 2 * renderer.m_Pivot.y * along;
-  const length = -renderer.m_LengthScale * along;
+  const length = -renderer.m_LengthScale * along * sizeScale.x;
   const halfWidth =
     (Math.sign(renderer.m_LengthScale) * pixelsPerUnit * sizeX) /
     (2 * sideLength);
-  const sx = halfWidth * sideX;
-  const sy = halfWidth * sideY;
+  const sx = halfWidth * sideX * sizeScale.x;
+  const sy = halfWidth * sideY * sizeScale.y;
   const x0 = pixelsPerUnit * x + pivot * vx;
   const y0 = pixelsPerUnit * y + pivot * vy;
   const x1 = x0 + length * vx;
@@ -67,19 +79,20 @@ function stretchQuad(
 // View faces the camera. Local rotates the quad with the emitter, independently
 // of whether the particle's position is simulated in local or world space.
 function billboardQuad(
-  batch: Batch,
+  { batch, renderer, style, sizeScale }: QuadBatch,
   first: number,
   particle: Particle,
   position: Vector3,
   rotation: Quaternion,
-  renderer: ParticleRenderer,
-  style: Style,
 ) {
   const { sizeX, sizeY, color } = particle;
   const c = Math.cos(particle.rotation),
     s = Math.sin(particle.rotation);
   const axis = (v: Vector3) =>
-    renderer.m_RenderAlignment === 2 ? rotate(rotation, v) : v;
+    scale(
+      renderer.m_RenderAlignment === 2 ? rotate(rotation, v) : v,
+      sizeScale,
+    );
   const right = mul(axis(vec(c, -s)), sizeX * pixelsPerUnit);
   const up = mul(axis(vec(s, c)), sizeY * pixelsPerUnit);
   const pivot = renderer.m_Pivot;
@@ -109,7 +122,7 @@ export function createParticleRenderer(
     );
   const emitter = () => ({
     position: local ? vec() : origin(),
-    scale: node.local.scale.x,
+    scale: local ? 1 : node.local.scale.x,
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
   let instance: ReturnType<typeof createParticleSystem> | undefined;
@@ -133,31 +146,49 @@ export function createParticleRenderer(
     draw(batch: Batch, style: Style) {
       const { rotation } = node.world;
       const offset = origin();
+      // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
+      // Use the current emitter scale without inheriting its parent's scale.
+      const s = node.local.scale;
+      const toWorldVector = (v: Vector3) => rotate(rotation, scale(v, s));
+      const toWorld = (v: Vector3) =>
+        local ? add(offset, toWorldVector(v)) : v;
+      // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
+      // apply the X/Z scales to the projected horizontal/vertical axes.
+      const quads = { batch, renderer, style, sizeScale: vec(s.x, s.z, s.y) };
+      const min = vec(Infinity, Infinity, Infinity);
+      const max = vec(-Infinity, -Infinity, -Infinity);
+      function include(v: Vector3) {
+        min.x = Math.min(min.x, v.x);
+        min.y = Math.min(min.y, v.y);
+        min.z = Math.min(min.z, v.z);
+        max.x = Math.max(max.x, v.x);
+        max.y = Math.max(max.y, v.y);
+        max.z = Math.max(max.z, v.z);
+      }
       let used = 0;
-      let minZ = Infinity,
-        maxZ = -Infinity;
       for (const p of instance?.particles ?? []) {
         if (!p.alive) continue;
-        const position = local
-          ? add(offset, rotate(rotation, p.position))
-          : p.position;
+        // UpdateBounds (0xAD7C30) includes each live center and stretch tail
+        // in simulation space, using the initial X size even with SizeModule.
+        include(p.position);
+        const position = toWorld(p.position);
         if (renderer.m_RenderMode === 1) {
-          const velocity = local ? rotate(rotation, p.velocity) : p.velocity;
-          if (!stretchQuad(batch, used, p, position, velocity, renderer, style))
-            continue;
+          const length = renderer.m_LengthScale * p.startSizeX;
+          include(add(p.position, mul(normalize(p.velocity), -length)));
+          const velocity = local ? toWorldVector(p.velocity) : p.velocity;
+          if (!stretchQuad(quads, used, p, position, velocity)) continue;
         } else {
-          billboardQuad(batch, used, p, position, rotation, renderer, style);
+          billboardQuad(quads, used, p, position, rotation);
         }
-        minZ = Math.min(minZ, position.z);
-        maxZ = Math.max(maxZ, position.z);
         used += 4;
       }
       batch.mesh.visible = used > 0;
       if (!used) return;
-      // Sort the live centers in the same canvas units as mesh bounds.
+      // CalculateWorldBounds (0xAC8410) transforms the completed AABB.
+      const center = toWorld(mul(add(min, max), 0.5));
       setSceneDepth(
         batch.mesh,
-        ((minZ + maxZ) / 2 - cameraZ - planeDistance) * pixelsPerUnit,
+        (center.z - cameraZ - planeDistance) * pixelsPerUnit,
       );
       // Collapse unused triangles so expired particles leave no stale quads.
       batch.mesh.geometry.positions.fill(0, used * 2);

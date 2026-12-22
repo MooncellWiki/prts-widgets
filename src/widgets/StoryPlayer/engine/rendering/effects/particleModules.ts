@@ -260,6 +260,8 @@ export function sample(curve: Curve, t = 0): number {
   if (curve.minMaxState === 3)
     return mix(curve.minScalar, curve.scalar, Math.random());
   const keys = curve.maxCurve.m_Curve;
+  // AnimationCurveTpl<float>::Evaluate (2801 RVA 0x48BE80), clamp before the first key.
+  if (t <= keys[0].time) return curve.scalar * keys[0].value;
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];

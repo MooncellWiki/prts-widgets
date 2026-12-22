@@ -12,6 +12,7 @@ import {
   add,
   scale,
   mul,
+  normalize,
   rotate,
   euler,
   type Quaternion,
@@ -29,6 +30,8 @@ export interface EmitterSpace {
 export interface Particle {
   position: Vector3;
   velocity: Vector3;
+  startSizeX: number;
+  startSizeY: number;
   sizeX: number;
   sizeY: number;
   rotation: number;
@@ -76,7 +79,7 @@ function spawn(
 ) {
   const initial = system.InitialModule;
   const lifetime = sample(initial.startLifetime);
-  const size = space.scale * sample(initial.startSize);
+  const sizeX = sample(initial.startSize);
   const speed = sample(initial.startSpeed);
   const shape = system.ShapeModule;
   let offset = vec(),
@@ -92,13 +95,14 @@ function spawn(
         scale(add(cone.position, mul(cone.direction, depth)), shape.m_Scale),
       ),
     );
-    direction = rotate(shapeRotation, cone.direction);
+    // EmitterStoreData (0xF0D6B0) normalizes the transformed direction.
+    direction = normalize(
+      rotate(shapeRotation, scale(cone.direction, shape.m_Scale)),
+    );
   }
   offset = space.rotate(offset);
   direction = space.rotate(direction);
-  const sizeY = initial.size3D
-    ? space.scale * sample(initial.startSizeY)
-    : size;
+  const sizeY = initial.size3D ? sample(initial.startSizeY) : sizeX;
 
   const force = system.ForceModule;
   const acceleration = space.rotate({
@@ -107,27 +111,19 @@ function spawn(
     z: force ? sample(force.z) : 0,
   });
   const color = initialColor(initial.startColor);
-  const baseVelocity = {
-    x: direction.x * speed,
-    y: direction.y * speed,
-    z: direction.z * speed,
-  };
-  const position = {
-    x: space.position.x + space.scale * offset.x,
-    y: space.position.y + space.scale * offset.y,
-    z: space.position.z + space.scale * offset.z,
-  };
+  const baseVelocity = mul(direction, speed);
+  const position = add(space.position, mul(offset, space.scale));
   return {
     lifetime,
-    size,
-    sizeY,
     acceleration,
     color,
     baseVelocity,
     particle: {
       position,
       velocity: { ...baseVelocity },
-      sizeX: size,
+      startSizeX: sizeX,
+      startSizeY: sizeY,
+      sizeX,
       sizeY,
       rotation: sample(initial.startRotation),
       color: { ...color },
@@ -194,13 +190,14 @@ function integrate(
 }
 
 function updateAppearance(system: ParticleSystem, state: State, age: number) {
-  const { size, color, particle, lifetime } = state;
+  const { color, particle, lifetime } = state;
   const t = age / lifetime;
   if (system.SizeModule) {
     const { curve, separateAxes, y } = system.SizeModule;
     const factor = sample(curve, t);
-    particle.sizeX = size * factor;
-    particle.sizeY = state.sizeY * (separateAxes ? sample(y, t) : factor);
+    particle.sizeX = particle.startSizeX * factor;
+    particle.sizeY =
+      particle.startSizeY * (separateAxes ? sample(y, t) : factor);
   }
   const gradient = system.ColorModule?.gradient.maxGradient;
   if (gradient) {
@@ -220,43 +217,50 @@ export function createParticleSystem(
   const noiseOrigin = noiseOffset(Math.floor(Math.random() * 0x100000000));
   const states: State[] = [];
   const particles: Particle[] = [];
-  let delay = sample(system.startDelay);
+  let delay = Math.fround(sample(system.startDelay));
   let systemTime = 0;
   let age = 0;
   let scroll = 0;
+  function emit() {
+    // Capture the animated emitter at birth, after any start delay.
+    const space = emitter();
+    const shapeRotation =
+      system.ShapeModule && euler(system.ShapeModule.m_Rotation);
+    for (let i = 0; i < count; i++) {
+      const state = spawn(system, space, shapeRotation);
+      states.push(state);
+      particles.push(state.particle);
+    }
+  }
   return {
     particles,
     advanceTime(seconds: number) {
-      if (!states.length) {
-        delay -= seconds;
-        if (delay > 0) return;
-        seconds = -delay;
-        // Capture the animated emitter at birth, after any start delay.
-        const space = emitter();
-        const shapeRotation =
-          system.ShapeModule && euler(system.ShapeModule.m_Rotation);
-        for (let i = 0; i < count; i++) {
-          const state = spawn(system, space, shapeRotation);
-          states.push(state);
-          particles.push(state.particle);
-        }
-      }
-      // Update1b (0xAD772F) divides long frames into equal simulation steps.
-      const steps = Math.ceil(seconds / maxParticleStep);
-      const step = steps ? seconds / steps : 0;
+      // Update1b (0xAD772F) splits the whole frame. Update1Incremental
+      // (0xAD6F40) consumes the float32 delay within each step.
+      let remaining = Math.fround(seconds);
+      if (remaining <= 0) return;
+      const steps = Math.ceil(remaining / maxParticleStep);
+      const step = Math.fround(remaining / steps);
       for (let i = 0; i < steps; i++) {
+        const elapsed = Math.min(step, remaining);
+        remaining = Math.fround(remaining - elapsed);
+        const active = Math.fround(elapsed - delay);
+        delay = Math.max(0, -active);
+        if (active <= 0) continue;
+
+        const birth = !states.length;
+        if (birth) emit();
+        systemTime = Math.fround(systemTime + active);
         // UnityPlayer 2801 (0xAD557B–0xAD55FA) clamps a burst particle's
         // birth fraction to 1e-6. The system still takes the full step.
-        const dt = systemTime === 0 ? step * 1e-6 : step;
+        const dt = birth ? active * 1e-6 : active;
+        // StartModules (0xAD5320) disables scrolling on birth. NoiseModule::Update
+        // (0xEF15F0) then integrates at the end of each regular step.
         const speed = system.NoiseModule?.scrollSpeed;
-        if (speed) {
+        if (!birth && speed) {
           const t = Math.min(1, systemTime / system.lengthInSec);
-          scroll =
-            speed.minMaxState === 0
-              ? Math.fround((systemTime + step) * speed.scalar)
-              : Math.fround(scroll + step * sample(speed, t));
+          scroll = Math.fround(scroll + dt * sample(speed, t));
         }
-        systemTime += step;
         const end = age + dt;
         for (const state of states) {
           if (!state.particle.alive) continue;
