@@ -82,7 +82,6 @@ export class LayerGraph {
     this.video.zIndex = sceneCanvasOrder.video;
     this.domVideoMask.position.copyFrom(this.video.position);
     for (const slots of [
-      this.battleEffects,
       this.cgItems,
       this.avgDisplayBackground,
       this.avgDisplayCharacter,

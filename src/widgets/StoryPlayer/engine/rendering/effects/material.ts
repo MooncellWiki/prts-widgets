@@ -14,9 +14,8 @@ import type { EffectAsset } from "./effectAsset";
 import type { Surface } from "./effectPrefab";
 import type { Color, Vector3 } from "./particleModules";
 
-// Torappu/Particles (2801 GLES). Vertex colors carry straight tint and
-// opacity. Pixi samples premultiplied textures. Dissolve uses the red
-// channel of the secondary UV and a narrow ramp around _Amount.
+// Torappu/Particles (2801). Only the main texture is premultiplied.
+// Dissolve AB reads the red channel independently of the mask's alpha.
 const vertex = `
 in vec2 aPosition;
 in vec2 aUV;
@@ -44,7 +43,7 @@ uniform sampler2D uMask;
 void main(){
  vec4 tex=texture(uMain,vUV);
  vec4 mask=texture(uMask,vMask.xy);
- float ramp=clamp((mask.r/max(mask.a,0.00001)-vMask.z)/max(vMask.w,0.00001),0.,1.);
+ float ramp=clamp((mask.r-vMask.z)/max(vMask.w,0.00001),0.,1.);
  float alpha=clamp(tex.a*vTint.a*ramp,0.,1.);
  finalColor=vec4(tex.rgb/max(tex.a,0.00001)*vTint.rgb*alpha,alpha);
 }`;
@@ -65,7 +64,7 @@ struct Out { @builtin(position) position:vec4f, @location(0) uv:vec2f, @location
 @fragment fn mainFrag(i:Out)->@location(0) vec4f {
  let tex=textureSample(uMain,uMainSampler,i.uv);
  let m=textureSample(uMask,uMaskSampler,i.mask.xy);
- let ramp=clamp((m.r/max(m.a,0.00001)-i.mask.z)/max(i.mask.w,0.00001),0.,1.);
+ let ramp=clamp((m.r-i.mask.z)/max(i.mask.w,0.00001),0.,1.);
  let a=clamp(tex.a*i.tint.a*ramp,0.,1.);
  return vec4f(tex.rgb/max(tex.a,0.00001)*i.tint.rgb*a,a);
 }`;
@@ -117,10 +116,11 @@ export function geometryBatch(
   count: number,
   indices: Uint32Array,
 ) {
-  const texture = (name: string) =>
-    asset.textures.get(s.maps[name]?.m_Texture?.$ref ?? -1) ?? Texture.WHITE;
-  const main = texture("_MainTex"),
-    mask = texture("_DissolveTex");
+  const main =
+    asset.textures.get(s.maps._MainTex?.m_Texture?.$ref ?? -1) ?? Texture.WHITE;
+  const mask =
+    asset.masks.get(s.maps._DissolveTex?.m_Texture?.$ref ?? -1) ??
+    Texture.WHITE;
   const shader = Shader.from({
     gl: { vertex, fragment },
     gpu: {

@@ -6,6 +6,7 @@ import {
   UnsupportedEffect,
   type EffectPrefab,
   type GeometryData,
+  type Sampler,
 } from "./effectPrefab";
 
 export interface MeshData {
@@ -15,8 +16,9 @@ export interface MeshData {
   colors?: Float32Array;
   indices: Uint32Array[];
 }
-export interface EffectAsset extends Omit<EffectPrefab, "textures"> {
+export interface EffectAsset extends Omit<EffectPrefab, "textures" | "masks"> {
   textures: Map<number, Texture>;
+  masks: Map<number, Texture>;
   meshes: Map<GeometryData, MeshData>;
   destroy: () => void;
 }
@@ -32,12 +34,35 @@ async function load(url: string): Promise<LoadedEffect> {
     return data;
   }
   const textures = new Map<number, Texture>();
+  const masks = new Map<number, Texture>();
   const meshes = new Map<GeometryData, MeshData>();
   const destroy = () => {
-    for (const texture of textures.values()) texture.destroy(true);
-    textures.clear();
+    for (const group of [textures, masks]) {
+      for (const texture of group.values()) texture.destroy(true);
+      group.clear();
+    }
     meshes.clear();
   };
+  async function loadTexture(sampler: Sampler, mask: boolean) {
+    // AVG_daoguang_02 stores dissolve values even in fully transparent
+    // pixels. Keep those channels intact through both decode and GPU upload.
+    const bitmap = await createImageBitmap(
+      new Blob([file(sampler.file)], { type: "image/png" }),
+      mask ? { premultiplyAlpha: "none", colorSpaceConversion: "none" } : {},
+    );
+    const texture = Texture.from(bitmap, true);
+    if (mask) texture.source.alphaMode = "no-premultiply-alpha";
+    const settings = sampler.m_TextureSettings;
+    const wrap = (n: number) =>
+      n === 0 ? "repeat" : n === 1 ? "clamp-to-edge" : "mirror-repeat";
+    texture.source.style.addressModeU = wrap(settings.m_WrapU);
+    texture.source.style.addressModeV = wrap(settings.m_WrapV);
+    texture.source.style.scaleMode = settings.m_FilterMode
+      ? "linear"
+      : "nearest";
+    texture.source.once("destroy", () => bitmap.close());
+    return texture;
+  }
   try {
     const prefab = readEffectPrefab(
       JSON.parse(new TextDecoder().decode(file("manifest.json"))),
@@ -61,33 +86,25 @@ async function load(url: string): Promise<LoadedEffect> {
         };
         const positions = attr("Vertices", 3);
         if (!positions) throw new Error("Missing mesh positions");
+        // Color32 is exported in float buffers with its byte range intact.
+        const colors = attr("Colors", 4);
+        if (colors?.some((v) => v > 1))
+          for (let i = 0; i < colors.length; i++) colors[i] /= 255;
         meshes.set(mesh, {
           count: mesh.vertexCount,
           positions,
           uv: attr("UV0", 2) ?? new Float32Array(mesh.vertexCount * 2),
-          colors: attr("Colors", 4),
+          colors,
           indices: mesh.subMeshes.map(
             (path) => new Uint32Array(file(path).slice().buffer),
           ),
         });
       }
-    for (const [id, sampler] of prefab.textures) {
-      const bitmap = await createImageBitmap(
-        new Blob([file(sampler.file)], { type: "image/png" }),
-      );
-      const texture = Texture.from(bitmap, true);
-      const settings = sampler.m_TextureSettings;
-      const wrap = (n: number) =>
-        n === 0 ? "repeat" : n === 1 ? "clamp-to-edge" : "mirror-repeat";
-      texture.source.style.addressModeU = wrap(settings.m_WrapU);
-      texture.source.style.addressModeV = wrap(settings.m_WrapV);
-      texture.source.style.scaleMode = settings.m_FilterMode
-        ? "linear"
-        : "nearest";
-      texture.source.once("destroy", () => bitmap.close());
-      textures.set(id, texture);
-    }
-    return { ...prefab, textures, meshes, destroy };
+    for (const [id, sampler] of prefab.textures)
+      textures.set(id, await loadTexture(sampler, false));
+    for (const [id, sampler] of prefab.masks)
+      masks.set(id, await loadTexture(sampler, true));
+    return { ...prefab, textures, masks, meshes, destroy };
   } catch (error) {
     destroy();
     if (error instanceof UnsupportedEffect)

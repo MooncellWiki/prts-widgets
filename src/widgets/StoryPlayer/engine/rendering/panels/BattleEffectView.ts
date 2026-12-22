@@ -1,7 +1,11 @@
 import { Assets, Container } from "pixi.js";
 
 import { STORY_HEIGHT, STORY_WIDTH, type BattleEffectInput } from "../../types";
-import { canvasOrderForLayer, sceneCanvasOrder } from "../core/LayerGraph";
+import {
+  canvasOrderForLayer,
+  sceneCanvasOrder,
+  type LayerGraph,
+} from "../core/LayerGraph";
 import { instantiateEffect } from "../effects/effectInstance";
 
 import type { EffectAsset, LoadedEffect } from "../effects/effectAsset";
@@ -19,7 +23,7 @@ export class BattleEffectView {
   private readonly instances = new Set<EffectInstance>();
 
   constructor(
-    private readonly layer: Container,
+    private readonly layers: LayerGraph,
     private readonly warn?: (message: string) => void,
   ) {}
 
@@ -52,10 +56,17 @@ export class BattleEffectView {
       if (!instance.advance) {
         const root = new Container({ eventMode: "none" });
         root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
-        root.zIndex = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
-        this.layer.addChild(root);
-        instance.root = root;
         instance.advance = instantiateEffect(input, asset, root);
+        instance.root = root;
+        this.layers.battleEffects.addChild(root);
+        // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).
+        // Keep transforms and lifetime on the instance, but sort renderers
+        // from overlapping instances together on the scene camera.
+        const base = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
+        for (const draw of root.children) {
+          draw.zIndex += base;
+          this.layers.sceneDraw.attach(draw);
+        }
       }
       const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
       instance.advance(seconds);

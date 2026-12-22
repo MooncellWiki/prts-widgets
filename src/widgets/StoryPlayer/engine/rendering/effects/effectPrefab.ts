@@ -110,6 +110,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     return entry.data as T;
   }
   const textures = new Map<number, Sampler>();
+  const masks = new Map<number, Sampler>();
+  const sortingOrders = new Set<number>();
   function surface(ref: Ref): Surface {
     const { m_Shader, m_SavedProperties: p } = read<Material>(ref, "Material");
     const shader = read<{ m_Name: string }>(m_Shader, "Shader").m_Name.replace(
@@ -118,8 +120,12 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     );
     if (!shaders.has(shader)) throw new UnsupportedEffect(shader);
     const maps = Object.fromEntries(p.m_TexEnvs);
-    for (const { m_Texture: t } of Object.values(maps))
-      if (t) textures.set(t.$ref, read<Sampler>(t, "Texture2D"));
+    for (const [name, { m_Texture: t }] of Object.entries(maps)) {
+      if (!t) continue;
+      // A Texture2D can be used for both color and unassociated mask data.
+      const samplers = name === "_DissolveTex" ? masks : textures;
+      samplers.set(t.$ref, read<Sampler>(t, "Texture2D"));
+    }
     return {
       shader,
       maps,
@@ -185,6 +191,9 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
         }
       } else if (type === "MeshRenderer" || type === "ParticleSystemRenderer") {
         const renderer = data as Renderer;
+        // 2801 _GenEffect (0x184246B00) collects all child renderers,
+        // including disabled renderers and inactive GameObjects.
+        sortingOrders.add(renderer.m_SortingOrder);
         if (!renderer.m_Enabled) continue;
         const mesh =
           type === "MeshRenderer"
@@ -235,6 +244,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   visit({ $ref: root }, -1);
   if (!nodes.some((n) => n.draws.length) || durationMs <= 0)
     throw new UnsupportedEffect("Effect lifetime or renderer");
-  return { nodes, textures, durationMs };
+  // GameObjectUtil.ShrinkSortingOrders (0x186A79D60) assigns consecutive
+  // ranks to distinct sorting orders within each prefab.
+  const ranks = new Map(
+    [...sortingOrders].sort((a, b) => a - b).map((order, i) => [order, i]),
+  );
+  return { nodes, textures, masks, ranks, durationMs };
 }
 export type EffectPrefab = ReturnType<typeof readEffectPrefab>;

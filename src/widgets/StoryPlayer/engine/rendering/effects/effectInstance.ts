@@ -1,3 +1,5 @@
+import { Container } from "pixi.js";
+
 import { bindClip, propertyId, type AnimatedNode } from "./animation";
 import { geometryBatch, paint, white } from "./material";
 import { attachParticleSystem } from "./particleSystemRenderer";
@@ -5,7 +7,6 @@ import { world, point, euler, vec, type World } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectAsset } from "./effectAsset";
-import type { Container } from "pixi.js";
 
 export interface EffectNode extends AnimatedNode {
   world: World;
@@ -15,9 +16,8 @@ export interface EffectNode extends AnimatedNode {
 export function instantiateEffect(
   input: BattleEffectInput,
   asset: EffectAsset,
-  root: Container,
+  instanceRoot: Container,
 ) {
-  root.sortableChildren = true;
   const placement = world({
     position: vec(input.x, input.y),
     rotation: euler(vec(input.rotationX, input.rotationY, input.rotationZ)),
@@ -48,13 +48,21 @@ export function instantiateEffect(
       animations.push(bindClip(n.clip, targets));
     }
     for (const { mesh, part, system, surface, renderer } of n.draws) {
+      const rank = asset.ranks.get(renderer.m_SortingOrder)!;
+      // Give a particle renderer one sorting slot for all its sprites.
+      // A mesh already has a single drawable at the instance root.
+      const root = system
+        ? instanceRoot.addChild(
+            new Container({ eventMode: "none", zIndex: rank }),
+          )
+        : instanceRoot;
       if (mesh) {
         const data = asset.meshes.get(mesh)!;
         const batch = geometryBatch(
           root,
           asset,
           surface,
-          renderer.m_SortingOrder,
+          rank,
           data.count,
           data.indices[part],
         );
