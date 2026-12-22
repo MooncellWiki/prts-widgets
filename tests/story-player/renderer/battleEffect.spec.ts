@@ -1,0 +1,248 @@
+import { packTar } from "modern-tar";
+import { Assets, Container, type Mesh } from "pixi.js";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+
+import { LayerGraph } from "@/widgets/StoryPlayer/engine/rendering/core/LayerGraph";
+import type { EffectAsset } from "@/widgets/StoryPlayer/engine/rendering/effects/effectAsset";
+import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
+import { BattleEffectView } from "@/widgets/StoryPlayer/engine/rendering/panels/BattleEffectView";
+
+const url = "https://example.org/battle/test.avgfx.tar";
+const input = {
+  url,
+  x: 0,
+  y: 0,
+  rotationX: 0,
+  rotationY: 0,
+  rotationZ: 0,
+  layer: 1,
+  delayMs: 0,
+  durationMs: 0,
+};
+const ref = ($ref: number) => ({ $ref });
+const zero = { x: 0, y: 0, z: 0 };
+
+// Like the 2801 slashes, a disabled particle renderer precedes the mesh
+// renderers in sorting order. Use nonconsecutive orders to test compression.
+async function loadEffect(colors = [255, 128, 0, 255]) {
+  const objects: { type: string; data: unknown }[] = [];
+  function add(type: string, data: unknown) {
+    return ref(objects.push({ type, data }) - 1);
+  }
+  const texture = add("Texture2D", {
+    file: "texture.png",
+    m_TextureSettings: { m_WrapU: 1, m_WrapV: 1, m_FilterMode: 1 },
+  });
+  const material = add("Material", {
+    m_Shader: add("Shader", {
+      m_Name: "Torappu/Particles/Dissolve/Dissolve AB",
+    }),
+    m_SavedProperties: {
+      m_TexEnvs: ["_MainTex", "_DissolveTex"].map((name) => [
+        name,
+        { m_Texture: texture, m_Scale: { x: 1, y: 1 }, m_Offset: zero },
+      ]),
+      m_Colors: [],
+      m_Floats: [],
+    },
+  });
+  const mesh = add("Mesh", {
+    vertexCount: 3,
+    attributes: {
+      Vertices: { file: "positions", size: 3 },
+      Colors: { file: "colors", size: 4 },
+    },
+    subMeshes: ["indices"],
+  });
+  function node(
+    name: string,
+    components: { $ref: number }[],
+    children: { $ref: number }[] = [],
+  ) {
+    const m_Component = components.map((component) => ({ component }));
+    const go = add("GameObject", {
+      m_Name: name,
+      m_IsActive: true,
+      m_Component,
+    });
+    const transform = add("Transform", {
+      m_GameObject: go,
+      m_LocalPosition: zero,
+      m_LocalScale: { x: 1, y: 1, z: 1 },
+      m_LocalRotation: { ...zero, w: 1 },
+      m_Children: children,
+    });
+    m_Component.push({ component: transform });
+    return { go, transform };
+  }
+  const children = [8, 2, 2].map(
+    (order) =>
+      node(String(order), [
+        add("MeshFilter", { m_Mesh: mesh }),
+        add("MeshRenderer", {
+          m_Enabled: true,
+          m_SortingOrder: order,
+          m_Materials: [material],
+        }),
+      ]).transform,
+  );
+  const root = node(
+    "root",
+    [
+      add("MonoBehaviour", {
+        m_Enabled: true,
+        _effectDuration: 1,
+        m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
+      }),
+      add("ParticleSystemRenderer", { m_Enabled: false, m_SortingOrder: -4 }),
+    ],
+    children,
+  );
+  const manifest = {
+    schemaVersion: 1,
+    key: "battle/test",
+    root: root.go.$ref,
+    objects,
+  };
+  const files = {
+    "manifest.json": new TextEncoder().encode(JSON.stringify(manifest)),
+    "texture.png": new Uint8Array([1]),
+    // Bounds center x=1, vertex mean x=0. A rotation around Y changes
+    // camera depth even when the two renderers have identical pivots.
+    positions: new Uint8Array(
+      new Float32Array([-2, 0, 0, 4, 0, 0, -2, 1, 0]).buffer,
+    ),
+    colors: new Uint8Array(
+      new Float32Array([...colors, ...colors, ...colors]).buffer,
+    ),
+    indices: new Uint8Array(new Uint32Array([0, 1, 2]).buffer),
+  };
+  const tar = await packTar(
+    Object.entries(files).map(([name, body]) => ({
+      header: { name, size: body.byteLength },
+      body,
+    })),
+  );
+  vi.stubGlobal("fetch", async () => new Response(tar));
+  class Bitmap {
+    width = 1;
+    height = 1;
+    close = vi.fn();
+  }
+  vi.stubGlobal("ImageBitmap", Bitmap);
+  vi.stubGlobal(
+    "createImageBitmap",
+    vi.fn(async () => new Bitmap()),
+  );
+  return Assets.load<EffectAsset>(url);
+}
+
+beforeAll(async () => {
+  // Register the avg-effect loader just as the StoryPlayer entry does.
+  await import("@/widgets/StoryPlayer/engine/rendering/effects/effectAsset");
+  await Assets.init({ skipDetections: true });
+});
+afterEach(async () => {
+  if (Assets.cache.has(url)) await Assets.unload(url);
+  vi.unstubAllGlobals();
+});
+
+it("normalizes all channels of Color32 once when loading the mesh", async () => {
+  const asset = await loadEffect();
+  const [mesh] = asset.meshes.values();
+  expect(mesh.colors?.slice(0, 4)).toEqual(
+    new Float32Array([1, 128 / 255, 0, 1]),
+  );
+});
+
+it("preserves colors already in the unit range", async () => {
+  const asset = await loadEffect([0.5, 1, 0, 0.25]);
+  const [mesh] = asset.meshes.values();
+  expect(mesh.colors?.slice(0, 4)).toEqual(new Float32Array([0.5, 1, 0, 0.25]));
+});
+
+it("keeps the mask's RGB independent of alpha even when the main texture uses the same file", async () => {
+  const asset = await loadEffect();
+  const [main] = asset.textures.values();
+  const [mask] = asset.masks.values();
+  expect(createImageBitmap).toHaveBeenCalledWith(
+    expect.any(Blob),
+    expect.objectContaining({ premultiplyAlpha: "none" }),
+  );
+  expect(main.source.alphaMode).toBe("premultiply-alpha-on-upload");
+  expect(mask.source.alphaMode).toBe("no-premultiply-alpha");
+  expect(mask.source.style.addressModeU).toBe("clamp-to-edge");
+  const root = new Container();
+  instantiateEffect(input, asset, root);
+  const mesh = root.children[0] as Mesh;
+  expect(mesh.shader?.resources.uMain).toBe(main.source);
+  expect(mesh.shader?.resources.uMask).toBe(mask.source);
+  root.destroy({ children: true });
+  const bitmap = mask.source.resource;
+  await Assets.unload(url);
+  expect(bitmap.close).toHaveBeenCalledExactlyOnceWith();
+});
+
+it("draws equal-order transparent meshes far to near by transformed bounds center", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  view.show({ ...input, rotationY: 90 });
+  view.show({ ...input, rotationY: -90 });
+  view.advanceTime(100);
+  const [near, far] = layers.battleEffects.children;
+  layers.sceneDraw.sortRenderLayerChildren();
+  expect(
+    layers.sceneDraw.renderLayerChildren
+      .filter((draw) => draw.parent === near || draw.parent === far)
+      .map((draw) => [draw.parent === far ? "far" : "near", draw.zIndex]),
+  ).toEqual([
+    ["far", 182],
+    ["far", 182],
+    ["near", 182],
+    ["near", 182],
+    ["far", 183],
+    ["near", 183],
+  ]);
+  view.clear();
+  layers.world.destroy({ children: true });
+});
+
+it("interleaves renderers across instances and detaches only the expired instance", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const initialDraws = new Set(layers.sceneDraw.renderLayerChildren);
+  const view = new BattleEffectView(layers);
+  view.show(input);
+  view.show({ ...input, delayMs: 100 });
+  view.advanceTime(50);
+  expect(layers.battleEffects.children).toHaveLength(1);
+  view.advanceTime(100);
+  const [first] = layers.battleEffects.children;
+  function order() {
+    layers.sceneDraw.sortRenderLayerChildren();
+    return layers.sceneDraw.renderLayerChildren
+      .filter((draw) => !initialDraws.has(draw))
+      .map((draw) => [draw.parent === first ? "A" : "B", draw.zIndex]);
+  }
+  expect(order()).toEqual([
+    ["A", 182],
+    ["A", 182],
+    ["B", 182],
+    ["B", 182],
+    ["A", 183],
+    ["B", 183],
+  ]);
+  view.advanceTime(850);
+  expect(order()).toEqual([
+    ["B", 182],
+    ["B", 182],
+    ["B", 183],
+  ]);
+  view.clear();
+  expect(order()).toEqual([]);
+  expect(layers.battleEffects.children).toHaveLength(0);
+  layers.world.destroy({ children: true });
+});

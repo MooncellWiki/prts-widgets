@@ -206,10 +206,7 @@ export class PixiStoryRenderer implements StoryRenderer {
   ) {
     this.context = context;
     this.onWarning = onWarning;
-    this.battleEffects = new BattleEffectView(
-      this.layers.battleEffects,
-      onWarning,
-    );
+    this.battleEffects = new BattleEffectView(this.layers, onWarning);
     this.blockerView = new BlockerView(
       this.layers.blocker,
       this.updatePhaseTweenRunner,
