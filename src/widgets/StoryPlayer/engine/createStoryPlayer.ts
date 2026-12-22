@@ -23,6 +23,8 @@ import type {
 // engine owns its own bootstrap.
 sound.disableAutoPause = true;
 
+const SILENT: StoryVolumes = { music: 0, sound: 0, video: 0 };
+
 type DisplayedLineListener = Handler<StoryPlayerEvents["displayedLineChange"]>;
 
 export function createStoryPlayer(context: Context): StoryPlayer {
@@ -32,14 +34,17 @@ export function createStoryPlayer(context: Context): StoryPlayer {
   let mounted = false;
   let canvasResolutionLocked = false;
   let volumes: StoryVolumes = { music: 1, sound: 1, video: 1 };
+  let lineSeekActive = false;
   // destroy() 后 mount() 会重建 runtime。事件总线挂在闭包上，每个 runtime 只往它转发
   // 一次，监听器的生死就与 runtime 无关：旧 runtime 被丢弃时它那份订阅跟着一起没了，
   // 不需要逐个注销再重挂。
   const events = mitt<StoryPlayerEvents>();
 
+  // 行号跳转期间全部静音，用户音量照常保存在 volumes，收尾时按最新值恢复
   const applyVolumes = () => {
-    audio?.setVolumes(volumes);
-    renderer?.setVideoVolume(volumes.video);
+    const output = lineSeekActive ? SILENT : volumes;
+    audio?.setVolumes(output);
+    renderer?.setVideoVolume(output.video);
   };
 
   const ensureRuntime = () => {
@@ -53,6 +58,11 @@ export function createStoryPlayer(context: Context): StoryPlayer {
     audio = new HtmlStoryAudio(context, renderer);
     applyVolumes();
     runtime = new StoryRuntime(context, renderer, audio, {
+      onLineSeekActiveChange: (active) => {
+        lineSeekActive = active;
+        audio?.setDropOneShots(active);
+        applyVolumes();
+      },
       onWarning: (warning) =>
         console.warn(
           "[runtime]",
@@ -77,6 +87,8 @@ export function createStoryPlayer(context: Context): StoryPlayer {
     runtime = null;
     renderer = null;
     mounted = false;
+    // 跳转中途 destroy() 不会推送收尾，立即归零避免残留到下一次挂载或收尾淡出
+    lineSeekActive = false;
   };
 
   return {

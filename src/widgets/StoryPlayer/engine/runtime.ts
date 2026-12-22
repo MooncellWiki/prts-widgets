@@ -157,6 +157,7 @@ interface PendingAutoClick {
 }
 
 export class StoryRuntime {
+  private readonly audio: StoryAudio;
   private readonly audioExecutors: AudioExecutors;
   private readonly defaultSpeed: AutoSpeed;
   private autoPlayMode: AutoPlayMode = "default";
@@ -183,12 +184,14 @@ export class StoryRuntime {
     // 行号跳转的到达判断挂在赋值点：这里逐行必发，不会像采样轮询那样
     // 漏过 quick 最高档下的短行
     if (this.lineSeek && value === this.lineSeek.target) {
-      const { onUpdate, target } = this.lineSeek;
-      this.closeLineSeek();
+      const seek = this.detachLineSeek();
       // 落在 [theater] 段内时点击全被吞掉，切手动就卡死：交还 theater 自己的
       // button_auto，等它的 exit 再按缓存恢复
       this.applyAutoPlayMode(this.isTheaterMode() ? "button_auto" : "default");
-      onUpdate({ phase: "reached", target });
+      if (seek) {
+        this.notifyLineSeekActiveChange(false);
+        seek.onUpdate({ phase: "reached", target: seek.target });
+      }
     }
   }
   private readonly decisionPredicator = new DecisionCommandPredicator();
@@ -276,7 +279,9 @@ export class StoryRuntime {
       },
       storyVariables,
     );
+    this.audio = audio;
     this.onWarning = options.onWarning;
+    this.onLineSeekActiveChange = options.onLineSeekActiveChange;
     this.audioExecutors = new AudioExecutors(audio, context, (type, detail) =>
       this.warn(type, detail),
     );
@@ -439,6 +444,7 @@ export class StoryRuntime {
   }
 
   readonly onWarning?: (warning: RuntimeWarning) => void;
+  private readonly onLineSeekActiveChange?: (active: boolean) => void;
 
   getState(): PlayerState {
     return this.state;
@@ -537,10 +543,10 @@ export class StoryRuntime {
       return () => {};
     }
 
-    this.closeLineSeek();
-    this.lineSeek = {
+    const previous = this.lineSeek;
+    const seek = {
       choices,
-      onUpdate: (update) => {
+      onUpdate: (update: LineSeekUpdate) => {
         try {
           onUpdate(update);
         } catch (error) {
@@ -554,22 +560,47 @@ export class StoryRuntime {
           });
         }
       },
-      previousPolicy: this.decisionPolicy,
+      previousPolicy: previous ? previous.previousPolicy : this.decisionPolicy,
       target,
     };
+    this.lineSeek = seek;
     this.decisionPolicy = (decision) => choices.get(decision.decisionId) ?? 0;
+    if (!previous) this.notifyLineSeekActiveChange(true);
     this.enterQuickSeekMode();
-    this.lineSeek.onUpdate({ phase: "seeking", target });
-    return () => this.closeLineSeek();
+    seek.onUpdate({ phase: "seeking", target });
+    return () => {
+      if (this.lineSeek === seek) this.closeLineSeek();
+    };
+  }
+
+  /** 摘除进行中的跳转并恢复外部策略；不触发外部回调 */
+  private detachLineSeek() {
+    const seek = this.lineSeek;
+    if (!seek) return null;
+    this.lineSeek = null;
+    this.decisionPolicy = seek.previousPolicy;
+    return seek;
   }
 
   /** 收尾进行中的行号跳转；带 update 时推送终态（onUpdate 已带异常护栏） */
   private closeLineSeek(update?: LineSeekUpdate): void {
-    const seek = this.lineSeek;
+    const seek = this.detachLineSeek();
     if (!seek) return;
-    this.lineSeek = null;
-    this.decisionPolicy = seek.previousPolicy;
+    this.notifyLineSeekActiveChange(false);
     if (update) seek.onUpdate(update);
+  }
+
+  private notifyLineSeekActiveChange(active: boolean): void {
+    try {
+      this.onLineSeekActiveChange?.(active);
+    } catch (error) {
+      this.onWarning?.({
+        cursor: this.cursor,
+        detail:
+          error instanceof Error ? error.message : "line seek listener error",
+        type: "error",
+      });
+    }
   }
 
   /** 跳转的推进档位：quick_play 最高档 */
@@ -602,14 +633,21 @@ export class StoryRuntime {
       return;
     const mode = this.isTheaterMode() ? "button_auto" : requested;
 
-    // 模式以本次调用为准，不再改
-    if (mode !== this.autoPlayMode && mode !== "quick_play" && this.lineSeek)
-      this.closeLineSeek({
-        phase: "aborted",
-        target: this.lineSeek.target,
-      });
+    // 模式以本次调用为准，先完成状态迁移再通知外部回调，避免回调重入
+    // seekToLine() 后被外层 applyAutoPlayMode 覆盖回手动模式。
+    const aborted =
+      mode !== this.autoPlayMode && mode !== "quick_play" && this.lineSeek
+        ? this.detachLineSeek()
+        : null;
 
     this.applyAutoPlayMode(mode);
+    if (aborted) {
+      this.notifyLineSeekActiveChange(false);
+      aborted.onUpdate({
+        phase: "aborted",
+        target: aborted.target,
+      });
+    }
   }
 
   /** 写入模式并广播速度变化。自动点击在 Update 后读取模式。 */
@@ -1318,6 +1356,7 @@ export class StoryRuntime {
   private failPlayback(error: unknown): void {
     this.state = "error";
     this.stopPlaybackInput();
+    this.audio.destroy();
     this.finishLineSeekMissed("error");
     const detail =
       error instanceof Error ? error.message : "unknown runtime error";
@@ -1483,8 +1522,17 @@ export class StoryRuntime {
     )
       return false;
     // Web line seeks end as missed here before the native mode reset.
-    this.finishLineSeekMissed("finished");
+    // 先切回手动再通知外部回调，防止回调同步重入 seekToLine() 后被覆盖。
+    const missed = this.detachLineSeek();
     this.applyAutoPlayMode("default");
+    if (missed) {
+      this.notifyLineSeekActiveChange(false);
+      missed.onUpdate({
+        phase: "missed",
+        reason: "finished",
+        target: missed.target,
+      });
+    }
     return true;
   }
 

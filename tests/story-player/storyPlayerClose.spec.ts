@@ -231,3 +231,40 @@ describe("StoryPlayer skip button audio", () => {
     }
   });
 });
+
+describe("StoryPlayer ready hook before autoStart", () => {
+  it("emits ready synchronously before autoStart begins playback so a seek drops line-1 audio", async () => {
+    const bgmClip = preloadSound("bgm");
+    const hitClip = preloadSound("hit");
+    const script = [
+      '[playsound(key="hit")]',
+      '[playmusic(key="bgm",volume=0.8)]',
+      '[name="A"]target',
+      '[name="A"]after',
+    ].join("\n");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const updates: Array<{ phase: string; target: number }> = [];
+    const app = createApp(StoryPlayerWidget, {
+      autoStart: true,
+      onReady: (readyPlayer: ReturnType<typeof createStoryPlayer>) => {
+        expect(readyPlayer.getState()).toBe("idle");
+        readyPlayer.seekToLine(3, new Map(), (update) => updates.push(update));
+      },
+      script,
+    });
+    app.mount(host);
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      const { instance: music } = await settlePlayback(bgmClip);
+      expect(hitClip.playCalls).toBe(0);
+      expect(updates.at(-1)).toEqual({ phase: "reached", target: 3 });
+      expect(music.volume).toBeCloseTo(0.8);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+});
