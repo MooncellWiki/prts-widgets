@@ -31,6 +31,7 @@ import {
   parseImageTween,
 } from "./imageParams";
 import { AudioExecutors } from "./panels/AudioExecutors";
+import { BattleEffectPanel } from "./panels/BattleEffectPanel";
 import { BlockerPanel } from "./panels/BlockerPanel";
 import { CameraEffectExecutor } from "./panels/CameraEffectExecutor";
 import { CgItemPanel } from "./panels/CgItemPanel";
@@ -130,10 +131,7 @@ const builtinCommandNames = [
   "background",
   "backgroundtween",
   "bgeffect",
-  "effect",
 ] as const;
-
-const unsupportedAd8Commands = new Set(["bgeffect", "effect"]);
 
 type FrameWaitPoll = Omit<WaitForFrame, "isComplete"> & {
   isComplete: (nowMs: number, readRealtimeMs: () => number) => boolean;
@@ -376,6 +374,9 @@ export class StoryRuntime {
       warnUnsupportedVisual: (detail) =>
         this.warn("unsupported_visual", detail),
     });
+    new BattleEffectPanel(renderer, storyVariables, (name) =>
+      this.warn("unsupported_visual", `effect: ${name}`),
+    ).register(this.commandRegistry);
     new CgItemPanel(renderer, {
       animateRatio: () => this.getCurrentSpeed().animateRatio,
       resolveImageKey: normalizeImageKey,
@@ -1131,6 +1132,9 @@ export class StoryRuntime {
     // AVGCgItemPanel.OnReset (2791 @ 0x1841890F0) disposes the slots at
     // story end. ShouldResetOnSkip keeps them alive across segment skips.
     this.renderer.resetCgItems();
+    // AVGBattleEffectPanel.OnReset (2801 @ 0x184244DA0). Segment skips
+    // preserve the active instances and delayed bursts.
+    this.renderer.resetBattleEffects();
     this.largeBackgroundPanel.reset();
     this.imagePanel.reset();
     this.renderer.resetCharacters();
@@ -1383,7 +1387,7 @@ export class StoryRuntime {
       }
 
       default:
-        if (unsupportedAd8Commands.has(line.command)) {
+        if (line.command === "bgeffect") {
           this.warn("unsupported_command", line.command);
           return "continue";
         }

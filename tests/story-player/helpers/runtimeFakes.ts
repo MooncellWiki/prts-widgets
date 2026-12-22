@@ -204,6 +204,8 @@ export class FakeRenderer implements StoryRenderer {
     this.clearCgItemCalls.push({ block, ease, fadeMs, key });
   }
 
+  showBattleEffect(): void {}
+  resetBattleEffects(): void {}
   resetCgItems(): void {
     this.cgItemResets += 1;
   }

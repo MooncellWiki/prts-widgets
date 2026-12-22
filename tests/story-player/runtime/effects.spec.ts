@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { StoryRuntime } from "@/widgets/StoryPlayer/engine/runtime";
 import type { RuntimeWarning } from "@/widgets/StoryPlayer/engine/types";
@@ -10,6 +10,53 @@ import {
 } from "../helpers/runtimeFakes";
 
 describe("StoryRuntime", () => {
+  it.each(["[Effect(layer=2)]", '[Effect(name="")]', "[Effect(name=null)]"])(
+    "warns and preserves pending battle effects for %s",
+    async (command) => {
+      const renderer = new FakeRenderer();
+      const show = vi.spyOn(renderer, "showBattleEffect");
+      const reset = vi.spyOn(renderer, "resetBattleEffects");
+      const onWarning = vi.fn();
+      const runtime = new StoryRuntime(
+        createContext([
+          '[Effect(name="spark",delay=0.2)]',
+          command,
+          '[name="A"]next',
+        ]),
+        renderer,
+        new FakeAudio(),
+        { onWarning },
+      );
+
+      await runtime.start();
+
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(reset).not.toHaveBeenCalled();
+      expect(onWarning).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "unsupported_visual" }),
+      );
+      expect(runtime.getState()).toBe("waiting_input");
+    },
+  );
+
+  it("clears pending battle effects on a parameterless Effect", async () => {
+    const renderer = new FakeRenderer();
+    const reset = vi.spyOn(renderer, "resetBattleEffects");
+    const runtime = new StoryRuntime(
+      createContext([
+        '[Effect(name="spark",delay=0.2)]',
+        "[Effect]",
+        '[name="A"]next',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+
+    await runtime.start();
+
+    expect(reset).toHaveBeenCalledTimes(1);
+  });
+
   it("maps camerashake to native defaults and parameters", async () => {
     const renderer = new FakeRenderer();
     const runtime = new StoryRuntime(

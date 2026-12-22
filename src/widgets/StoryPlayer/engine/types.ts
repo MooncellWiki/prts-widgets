@@ -459,6 +459,18 @@ export interface ShowItemLayout {
   frameWidth: number;
 }
 
+export interface BattleEffectInput {
+  url: string;
+  x: number;
+  y: number;
+  rotationX: number;
+  rotationY: number;
+  rotationZ: number;
+  layer: number;
+  delayMs: number;
+  durationMs: number;
+}
+
 export interface CgItemInput {
   /** undefined selects the built-in blocker template. */
   assetKey?: string;
@@ -747,6 +759,8 @@ export interface PlaybackFrame {
 }
 
 export interface StoryRenderer {
+  showBattleEffect: (input: BattleEffectInput) => void;
+  resetBattleEffects: () => void;
   clearCgItems: (
     key?: string,
     fadeMs?: number,
