@@ -43,11 +43,16 @@ function burstSettings(): ParticleSystem {
     simulationSpeed: 1,
     startDelay: constant(0),
     moveWithTransform: 1,
+    emitterVelocityMode: 0,
     scalingMode: 1,
     InitialModule: {
       maxNumParticles: 1,
+      customEmitterVelocity: origin,
       size3D: false,
       startSizeY: constant(1),
+      rotation3D: false,
+      startRotationX: constant(0),
+      startRotationY: constant(0),
       startRotation: constant(0),
       gravityModifier: constant(0),
       startLifetime: constant(0.04),
@@ -137,6 +142,7 @@ function drawBurst(particles: ReturnType<typeof createParticleRenderer>) {
 
 const stretch = {
   m_Pivot: vec(),
+  m_Flip: vec(),
   m_LengthScale: 1,
   m_RenderMode: 1,
   m_RenderAlignment: 0,
@@ -446,10 +452,9 @@ it("projects a local blade from its pivot and follows the animated rotation with
   expect(unsupportedModule(settings)).toBeUndefined();
   const node = emitter(vec(10, 20));
   const particles = createParticleRenderer(node, settings, {
-    m_RenderMode: 0,
+    ...billboard,
     m_RenderAlignment: 2,
     m_Pivot: vec(0.5, 0),
-    m_LengthScale: 1,
   });
   const { root, batch, advance } = drawBurst(particles);
   advance(0.01);
@@ -538,12 +543,7 @@ it("captures the world position at emission and keeps a View billboard facing th
   const settings = burstSettings();
   settings.startDelay = constant(0.02);
   const node = emitter();
-  const particles = createParticleRenderer(node, settings, {
-    m_RenderMode: 0,
-    m_RenderAlignment: 0,
-    m_Pivot: vec(),
-    m_LengthScale: 1,
-  });
+  const particles = createParticleRenderer(node, settings, billboard);
   const { root, batch, advance } = drawBurst(particles);
   advance(0.01);
   expect(batch.mesh.visible).toBe(false);
@@ -633,12 +633,7 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
   settings.startDelay = constant(0.01);
   settings.InitialModule.startSpeed = constant(0);
   const node = emitter(vec(0, 0, 10));
-  const particles = createParticleRenderer(node, settings, {
-    m_RenderMode: 0,
-    m_RenderAlignment: 0,
-    m_Pivot: vec(),
-    m_LengthScale: 1,
-  });
+  const particles = createParticleRenderer(node, settings, billboard);
   const { batch, advance, order } = drawBesideMesh(particles);
   advance(0.005);
   expect(batch.mesh.visible).toBe(false);
@@ -655,4 +650,256 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
   advance(0.01);
   expect(batch.mesh.visible).toBe(true);
   expect(order()).toEqual(["mesh", "particles"]);
+});
+
+function localBurst() {
+  const s = burstSettings();
+  delete s.ShapeModule;
+  delete s.ColorModule;
+  s.moveWithTransform = 0;
+  s.InitialModule.startLifetime = constant(1);
+  s.InitialModule.startSpeed = constant(0);
+  s.InitialModule.size3D = true;
+  s.InitialModule.startSize = constant(2);
+  return s;
+}
+
+function drawParticle(
+  node: ReturnType<typeof emitter>,
+  s: ParticleSystem,
+  renderer: Parameters<typeof createParticleRenderer>[2],
+) {
+  const draw = drawBurst(createParticleRenderer(node, s, renderer));
+  onTestFinished(() => draw.root.destroy({ children: true }));
+  return draw;
+}
+
+// Update1b -> Update1Incremental -> StartModules, 0xAD7530 -> 0xAD6F40 -> 0xAD5320.
+it.each([
+  { ms: 30, space: 1, mode: 0, x: 90, y: 0 },
+  { ms: 60, space: 1, mode: 0, x: 75, y: 0 },
+  { ms: 90, space: 1, mode: 0, x: 70, y: 0 },
+  { ms: 120, space: 1, mode: 0, x: 67.5, y: 0 },
+  { ms: 90, space: 1, mode: 2, x: 80, y: -4 },
+  { ms: 90, space: 0, mode: 0, x: 90, y: 0 },
+])(
+  "places a delayed burst on a moving emitter ($ms ms, space $space, mode $mode)",
+  ({ ms, space, mode, x, y }) => {
+    const s = localBurst();
+    s.moveWithTransform = space;
+    s.emitterVelocityMode = mode;
+    s.InitialModule.customEmitterVelocity = vec(5, 2, 1);
+    s.startDelay = constant(0.03);
+    const node = emitter();
+    const draw = drawParticle(node, s, billboard);
+    draw.advance(0.01);
+    expect(draw.batch.mesh.visible).toBe(false);
+    node.world = emitter(vec(90)).world;
+    draw.advance(ms / 1000);
+    const p = draw.batch.mesh.geometry.positions;
+    expect((p[0] + p[4]) / 2).toBeCloseTo(x, 3);
+    expect(-(p[1] + p[5]) / 2).toBeCloseTo(y, 3);
+  },
+);
+
+it("drops emitter motion history on reactivation during a delay", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.startDelay = constant(0.01);
+  const node = emitter();
+  const draw = drawParticle(node, s, billboard);
+  draw.advance(0.005);
+  node.visible = false;
+  draw.advance(0.016);
+  node.world = emitter(vec(90)).world;
+  node.visible = true;
+  draw.advance(0.09);
+  const p = draw.batch.mesh.geometry.positions;
+  expect((p[0] + p[4]) / 2).toBeCloseTo(90, 3);
+});
+
+it("clamps a shared size curve after Hermite interpolation", () => {
+  // SizeModule::Update, 0xB07BC0. Both keys are positive.
+  const s = localBurst();
+  const curve: Curve = {
+    ...constant(1),
+    minMaxState: 1,
+    maxCurve: {
+      m_Curve: [
+        { time: 0, value: 1, inSlope: 0, outSlope: -8, weightedMode: 0 },
+        { time: 1, value: 1, inSlope: 8, outSlope: 0, weightedMode: 0 },
+      ],
+    },
+  };
+  s.SizeModule = { curve, separateAxes: false, y: constant(1) };
+  const system = burst(s);
+  system.advanceTime(0.016);
+  for (let i = 0; i < 20; i++) system.advanceTime(0.025);
+  const p = system.particles[0];
+  expect(p.alive).toBe(true);
+  expect([p.sizeX, p.sizeY]).toEqual([0, 0]);
+});
+
+it("clamps each size factor independently without changing signed curves", () => {
+  const s = localBurst();
+  s.SizeModule = { separateAxes: true, curve: constant(1.5), y: constant(-1) };
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const p = system.particles[0];
+  expect([p.sizeX, p.sizeY]).toEqual([3, 0]);
+  expect(sample(s.SizeModule.y)).toBe(-1);
+});
+
+it.each([
+  {
+    sy: 2,
+    min: 0.25,
+    pivot: 0,
+    length: 1,
+    scale: vec(1, 1, 1),
+    width: 160,
+    center: 0,
+  },
+  {
+    sy: 13,
+    min: 0,
+    pivot: 0,
+    length: 1,
+    scale: vec(1, 1, 1),
+    width: 49.23077,
+    center: 0,
+  },
+  {
+    sy: 2,
+    min: 0,
+    pivot: 0.5,
+    length: 1,
+    scale: vec(1, 1, 1),
+    width: 100,
+    center: -50,
+  },
+  {
+    sy: 2,
+    min: 0.5,
+    pivot: 0.5,
+    length: -1,
+    scale: vec(2, 4, 3),
+    width: 480,
+    center: 80,
+  },
+])(
+  "limits stretch width to $width px with center Y=$center",
+  ({ sy, min, pivot, length, scale, width, center }) => {
+    // PrepareForRender -> 0xE9C7A0 -> 0xEB8A00, 1280 px across at 100 px/unit.
+    const s = localBurst();
+    s.InitialModule.startSize = constant(1);
+    s.InitialModule.startSizeY = constant(sy);
+    s.InitialModule.startSpeed = constant(1);
+    const node = emitter(vec(), vec(0, 90));
+    node.local.scale = scale;
+    node.world = world(node.local);
+    const draw = drawParticle(node, s, {
+      ...stretch,
+      m_Pivot: vec(pivot),
+      m_LengthScale: length,
+      m_MinParticleSize: min,
+      m_MaxParticleSize: 0.5,
+    });
+    draw.advance(0.016);
+    const p = draw.batch.mesh.geometry.positions;
+    expect(p[0] - p[2]).toBeCloseTo(100 * sy * length * scale.x, 3);
+    expect(Math.abs(p[1] - p[7])).toBeCloseTo(width, 3);
+    // Pixi screen Y points down, Unity world Y points up.
+    expect(-(p[1] + p[7]) / 2).toBeCloseTo(center, 3);
+  },
+);
+
+it("projects the initial particle Y rotation of a local billboard", () => {
+  // RenderJobCommon -> 0xEA4C10 -> 0xEB7310.
+  const s = localBurst();
+  s.InitialModule.rotation3D = true;
+  s.InitialModule.startRotationY = constant(Math.PI / 3);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const draw = drawParticle(emitter(), s, {
+    ...billboard,
+    m_RenderAlignment: 2,
+    m_Pivot: vec(0.5),
+  });
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect(p[2] - p[0]).toBeCloseTo(100, 3);
+});
+
+it.each([
+  { alignment: 0, first: 162.12667, right: 360.13274 },
+  { alignment: 2, first: 200.61324, right: 302.96798 },
+])(
+  "applies three-axis particle rotation before alignment $alignment and scaling",
+  ({ alignment, first, right }) => {
+    const s = localBurst();
+    s.InitialModule.rotation3D = true;
+    s.InitialModule.startRotationX = constant(0.37);
+    s.InitialModule.startRotationY = constant(-0.61);
+    s.InitialModule.startRotation = constant(1.11);
+    const node = emitter(vec(), vec(0, 60));
+    node.local.scale = vec(2, 4, 3);
+    node.world = world(node.local);
+    const draw = drawParticle(node, s, {
+      ...billboard,
+      m_RenderAlignment: alignment,
+      m_Pivot: vec(0.4, -0.1, 0.6),
+      m_MaxParticleSize: 1.8 / 6.4,
+    });
+    draw.advance(0.016);
+    const p = draw.batch.mesh.geometry.positions;
+    expect(p[0]).toBeCloseTo(first, 3);
+    expect(p[1]).toBeCloseTo(-198.76395, 3);
+    expect(p[2]).toBeCloseTo(right, 3);
+    expect(p[3]).toBeCloseTo(252.18163, 3);
+  },
+);
+
+it("checks X and Y start curves only for three-axis rotation", () => {
+  const s = localBurst();
+  s.InitialModule.startRotationX = scrollCurve;
+  expect(unsupportedModule(s)).toBeUndefined();
+  s.InitialModule.rotation3D = true;
+  expect(unsupportedModule(s)).toBe("InitialModule");
+});
+
+it("mirrors local billboard U coordinates when flip X is certain", () => {
+  // 0xEA8E10 -> 0xED1170 -> 0xED1490.
+  const renderer = { ...billboard, m_RenderAlignment: 2, m_Flip: vec(1) };
+  const draw = drawParticle(emitter(), localBurst(), renderer);
+  draw.advance(0.016);
+  expect(Array.from(draw.batch.mesh.geometry.uvs)).toEqual([
+    1, 1, 0, 1, 0, 0, 1, 0,
+  ]);
+});
+
+it("keeps a surviving stretch particle's UV flips when it changes slots", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 2;
+  s.EmissionModule.m_Bursts[0].countCurve = constant(2);
+  s.InitialModule.startSpeed = constant(1);
+  s.InitialModule.startLifetime = {
+    ...constant(1),
+    minMaxState: 3,
+    minScalar: 0.01,
+  };
+  const draw = drawParticle(emitter(vec(), vec(0, 90)), s, {
+    ...stretch,
+    m_Flip: vec(0.5, 0.5),
+  });
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.9);
+  onTestFinished(() => random.mockRestore());
+  // Noise seed, two lifetimes, then a U/V pair for each particle.
+  for (const r of [0, 0, 0.9, 0.1, 0.9, 0.9, 0.1])
+    random.mockReturnValueOnce(r);
+  draw.advance(0.016);
+  const { uvs } = draw.batch.mesh.geometry;
+  expect(Array.from(uvs.slice(0, 2))).toEqual([1, 1]);
+  expect(Array.from(uvs.slice(8, 10))).toEqual([0, 0]);
+  draw.advance(0.016);
+  expect(Array.from(uvs.slice(0, 2))).toEqual([0, 0]);
 });

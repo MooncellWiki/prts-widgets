@@ -4,6 +4,7 @@ import { setSceneDepth } from "../core/LayerGraph";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
+  eulerRadians,
   mul,
   normalize,
   rotate,
@@ -19,9 +20,11 @@ import type { ParticleSystem, Vector3 } from "./particleModules";
 
 type Batch = ReturnType<typeof geometryBatch>;
 type Style = ReturnType<typeof paint>;
+type FlipUV = { u: number; v: number };
 type ParticleRenderer = Pick<
   Renderer,
   | "m_Pivot"
+  | "m_Flip"
   | "m_LengthScale"
   | "m_RenderMode"
   | "m_RenderAlignment"
@@ -34,6 +37,7 @@ interface QuadBatch {
   renderer: ParticleRenderer;
   style: Style;
   sizeScale: Vector3;
+  firstUV: (particle: Particle) => FlipUV;
 }
 
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
@@ -42,19 +46,55 @@ const pixelsPerUnit = 100;
 const cameraZ = -10;
 const planeDistance = 100;
 
+// Both quad jobs use the same per-particle UV flips (0xED1170 -> 0xED1490).
+// Surviving particles can change buffer slots, so retain the choice by identity.
+function quadUVs({ x, y }: Vector3 = vec()) {
+  if ((x === 0 || x === 1) && (y === 0 || y === 1)) {
+    const uv = { u: x, v: 1 - y };
+    return () => uv;
+  }
+  const flips = new WeakMap<Particle, FlipUV>();
+  return (particle: Particle) => {
+    let uv = flips.get(particle);
+    if (!uv) {
+      uv = { u: Math.random() < x ? 1 : 0, v: Math.random() < y ? 0 : 1 };
+      flips.set(particle, uv);
+    }
+    return uv;
+  };
+}
+
+function writeQuad(
+  { batch, style, firstUV }: QuadBatch,
+  first: number,
+  particle: Particle,
+  a: Vector3,
+  b: Vector3,
+  c: Vector3,
+  d: Vector3,
+) {
+  const { u, v } = firstUV(particle);
+  const { color } = particle;
+  batch.vertex(first, a, u, v, color, style);
+  batch.vertex(first + 1, b, 1 - u, v, color, style);
+  batch.vertex(first + 2, c, 1 - u, 1 - v, color, style);
+  batch.vertex(first + 3, d, u, 1 - v, color, style);
+}
+
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
-// Non-freeform stretch with zero velocity scale and
-// a Y-only pivot. The U=0 edge starts at 2 * pivotY * sizeY along the
+// Non-freeform stretch with zero velocity scale. Before UV flips,
+// the U=0 edge starts at 2 * pivotY * sizeY along the
 // 3D velocity. U=1 subtracts lengthScale * sizeY * scaleX from that edge.
 // The width axis uses the camera ray, so its projection can be skewed.
 function stretchQuad(
-  { batch, renderer, style, sizeScale }: QuadBatch,
+  quads: QuadBatch,
   first: number,
   particle: Particle,
   position: Vector3,
   velocity: Vector3,
 ) {
-  const { sizeX, sizeY, color } = particle;
+  const { renderer, sizeScale } = quads;
+  const { sizeX, sizeY } = particle;
   const { x, y, z } = position;
   const { x: vx, y: vy, z: vz } = velocity;
   const speed = Math.hypot(vx, vy, vz);
@@ -67,19 +107,27 @@ function stretchQuad(
   const along = (pixelsPerUnit * sizeY) / speed;
   const pivot = 2 * renderer.m_Pivot.y * along;
   const length = -renderer.m_LengthScale * along * sizeScale.x;
+  // Only the width is limited. Both pivots precede the emitter's axis scales.
+  const limit = billboardScale(renderer, Math.max(sizeX, sizeY), sizeScale.x);
   const halfWidth =
-    (Math.sign(renderer.m_LengthScale) * pixelsPerUnit * sizeX) /
+    (Math.sign(renderer.m_LengthScale) * pixelsPerUnit * sizeX * limit) /
     (2 * sideLength);
-  const sx = halfWidth * sideX * sizeScale.x;
-  const sy = halfWidth * sideY * sizeScale.y;
-  const x0 = pixelsPerUnit * x + pivot * vx;
-  const y0 = pixelsPerUnit * y + pivot * vy;
+  const crossPivot = -2 * renderer.m_Pivot.x * halfWidth;
+  const x0 = pixelsPerUnit * x + pivot * vx + crossPivot * sideX;
+  const y0 = pixelsPerUnit * y + pivot * vy + crossPivot * sideY;
   const x1 = x0 + length * vx;
   const y1 = y0 + length * vy;
-  batch.vertex(first, vec(x0 - sx, y0 - sy), 0, 1, color, style);
-  batch.vertex(first + 1, vec(x1 - sx, y1 - sy), 1, 1, color, style);
-  batch.vertex(first + 2, vec(x1 + sx, y1 + sy), 1, 0, color, style);
-  batch.vertex(first + 3, vec(x0 + sx, y0 + sy), 0, 0, color, style);
+  const sx = halfWidth * sideX * sizeScale.x;
+  const sy = halfWidth * sideY * sizeScale.y;
+  writeQuad(
+    quads,
+    first,
+    particle,
+    vec(x0 - sx, y0 - sy),
+    vec(x1 - sx, y1 - sy),
+    vec(x1 + sx, y1 + sy),
+    vec(x0 + sx, y0 + sy),
+  );
   return true;
 }
 
@@ -100,20 +148,27 @@ function billboardScale(
 // View faces the camera. Local rotates the quad with the emitter, independently
 // of whether the particle's position is simulated in local or world space.
 function billboardQuad(
-  { batch, renderer, style, sizeScale }: QuadBatch,
+  quads: QuadBatch,
   first: number,
   particle: Particle,
   position: Vector3,
   rotation: Quaternion,
 ) {
-  const { sizeX, sizeY, color } = particle;
-  const c = Math.cos(particle.rotation),
-    s = Math.sin(particle.rotation);
+  const { renderer, sizeScale } = quads;
+  const { sizeX, sizeY, rotationX, rotationY, rotation: z } = particle;
   const local = renderer.m_RenderAlignment === 2;
-  const axis = (v: Vector3) =>
-    scale(local ? rotate(rotation, v) : v, sizeScale);
-  const right = mul(axis(vec(c, -s)), sizeX * pixelsPerUnit);
-  const up = mul(axis(vec(s, c)), sizeY * pixelsPerUnit);
+  // RenderJobCommon -> 0xEA4C10 -> 0xEB7310. Apply negative Z, X, Y
+  // angles before the Local emitter rotation and the projected axis scales.
+  const spin =
+    rotationX || rotationY || z
+      ? eulerRadians(vec(-rotationX, -rotationY, -z))
+      : undefined;
+  const axis = (v: Vector3) => {
+    const oriented = spin ? rotate(spin, v) : v;
+    return scale(local ? rotate(rotation, oriented) : oriented, sizeScale);
+  };
+  const right = mul(axis(vec(1)), sizeX * pixelsPerUnit);
+  const up = mul(axis(vec(0, 1)), sizeY * pixelsPerUnit);
   // 0xEA8E10 offsets the center using the original dimensions, including
   // sizeX along the normal. Only the edges scale with the screen limits.
   const pivot = renderer.m_Pivot;
@@ -122,7 +177,7 @@ function billboardQuad(
     add(mul(right, pivot.x), mul(up, pivot.y)),
   );
   if (pivot.z) {
-    const normal = axis(vec(0, 0, local ? 1 : -1));
+    const normal = axis(vec(0, 0, 1));
     center = add(center, mul(normal, pivot.z * sizeX * pixelsPerUnit));
   }
   const half =
@@ -131,10 +186,15 @@ function billboardQuad(
   const rightEdge = add(center, mul(right, half));
   const top = mul(up, half);
   const bottom = mul(up, -half);
-  batch.vertex(first, add(leftEdge, top), 0, 1, color, style);
-  batch.vertex(first + 1, add(rightEdge, top), 1, 1, color, style);
-  batch.vertex(first + 2, add(rightEdge, bottom), 1, 0, color, style);
-  batch.vertex(first + 3, add(leftEdge, bottom), 0, 0, color, style);
+  writeQuad(
+    quads,
+    first,
+    particle,
+    add(leftEdge, top),
+    add(rightEdge, top),
+    add(rightEdge, bottom),
+    add(leftEdge, bottom),
+  );
 }
 
 // Allocate one fixed batch before the scene attaches its renderers, even for
@@ -161,6 +221,7 @@ export function createParticleRenderer(
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
   let instance: ReturnType<typeof createParticleSystem> | undefined;
+  const firstUV = quadUVs(renderer.m_Flip);
   const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
@@ -186,7 +247,13 @@ export function createParticleRenderer(
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
       // apply the X/Z scales to the projected horizontal/vertical axes.
-      const quads = { batch, renderer, style, sizeScale: vec(s.x, s.z, s.y) };
+      const quads = {
+        batch,
+        renderer,
+        style,
+        firstUV,
+        sizeScale: vec(s.x, s.z, s.y),
+      };
       const min = vec(Infinity, Infinity, Infinity);
       const max = vec(-Infinity, -Infinity, -Infinity);
       function include(v: Vector3) {

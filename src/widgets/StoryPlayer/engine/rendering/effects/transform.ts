@@ -37,13 +37,15 @@ export function compose(a: Quaternion, b: Quaternion): Quaternion {
   return { ...v, w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
 }
 // Unity Quaternion.Euler applies Z, X, Y in that order.
-export function euler({ x, y, z }: Vector3): Quaternion {
-  const h = Math.PI / 360;
+export function euler(degrees: Vector3): Quaternion {
+  return eulerRadians(mul(degrees, Math.PI / 180));
+}
+export function eulerRadians({ x, y, z }: Vector3): Quaternion {
   return compose(
-    { ...vec(0, Math.sin(y * h)), w: Math.cos(y * h) },
+    { ...vec(0, Math.sin(y / 2)), w: Math.cos(y / 2) },
     compose(
-      { ...vec(Math.sin(x * h)), w: Math.cos(x * h) },
-      { ...vec(0, 0, Math.sin(z * h)), w: Math.cos(z * h) },
+      { ...vec(Math.sin(x / 2)), w: Math.cos(x / 2) },
+      { ...vec(0, 0, Math.sin(z / 2)), w: Math.cos(z / 2) },
     ),
   );
 }

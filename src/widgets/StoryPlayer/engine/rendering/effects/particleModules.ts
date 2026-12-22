@@ -59,11 +59,16 @@ export interface ParticleSystem {
   simulationSpeed: number;
   startDelay: Curve;
   moveWithTransform: number;
+  emitterVelocityMode: number;
   scalingMode: number;
   InitialModule: {
     maxNumParticles: number;
+    customEmitterVelocity: Vector3;
     size3D: boolean;
     startSizeY: Curve;
+    rotation3D: boolean;
+    startRotationX: Curve;
+    startRotationY: Curve;
     startRotation: Curve;
     gravityModifier: Curve;
     startLifetime: Curve;
@@ -130,8 +135,8 @@ function constant(curve: Curve, value: number) {
       (curve.minMaxState === 3 && curve.minScalar === value))
   );
 }
-function startValue(curve: Curve) {
-  return curve.minMaxState === 0 || curve.minMaxState === 3;
+function startValue(curve: Curve | undefined) {
+  return curve?.minMaxState === 0 || curve?.minMaxState === 3;
 }
 function overLifetime(curve: Curve) {
   return (
@@ -178,6 +183,8 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
       initial.startRotation,
     ].every(startValue) ||
     (initial.size3D && !startValue(initial.startSizeY)) ||
+    (initial.rotation3D &&
+      ![initial.startRotationX, initial.startRotationY].every(startValue)) ||
     ![0, 2].includes(initial.startColor.minMaxState)
   )
     return "InitialModule";
