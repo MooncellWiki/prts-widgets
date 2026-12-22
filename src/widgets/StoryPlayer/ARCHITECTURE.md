@@ -143,4 +143,6 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 **2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。渲染器按单次爆发数量预分配几何，延迟发射的粒子也在实例创建时加入场景排序。
 
 - `Update1Incremental`（0xAD6F40）在每个子步扣除剩余延迟，本步还有时间才发射。出生步按剩余时长的百万分之一推进粒龄，系统时钟走完剩余时长。`NoiseModule::Update`（0xEF15F0）从下一步开始，按步末系统时间采样并累加滚动量。刀光的滚动曲线在首键前保持首值。
-- `scalingMode=Local` 时，局部粒子的初始偏移、运动和噪声采样都在未缩放的本地空间进行。绘制时用当前节点自身缩放、世界旋转和世界位置变换粒子。`UpdateBounds`（0xAD7C30）在模拟空间合并存活粒子中心和 Stretch 尾端，尾端沿速度反向偏移 `lengthScale × startSizeX`。`CalculateWorldBounds`（0xAC8410）将包围盒中心变换到世界空间，供同层排序使用。[回归测试](../../../tests/story-player/renderer/particleSystem.spec.ts)
+- `scalingMode=Local` 时，局部粒子的初始偏移、运动和噪声采样都在未缩放的本地空间进行，绘制时应用当前节点自身缩放、世界旋转和世界位置。世界空间的 Shape 粒子在出生时就对形状偏移和归一化后的方向应用节点自身缩放和世界旋转。无 Shape 时初速只随节点旋转。
+- Billboard 几何任务（0xEA8E10）用原始宽高计算锚点，Z 轴锚点沿法线按原始宽度偏移。`PrepareForRender`（0xABB770）按正交相机宽度和节点 X 缩放换算最小、最大尺寸。四边形以较长边为准，围绕锚点偏移后的中心等比缩放。
+- `UpdateBounds`（0xAD7C30）在模拟空间合并存活粒子中心和 Stretch 尾端，尾端沿速度反向偏移 `lengthScale × startSizeX`。`CalculateWorldBounds`（0xAC8410）将包围盒中心变换到世界空间。正交相机下，Web 将 `m_SortingFudge` 加到中心相对画布的 Z，再换算为像素，仅用于同层排序。[回归测试](../../../tests/story-player/renderer/particleSystem.spec.ts)

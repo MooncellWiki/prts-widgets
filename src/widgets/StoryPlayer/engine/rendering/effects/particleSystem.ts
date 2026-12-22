@@ -23,7 +23,7 @@ const maxParticleStep = Math.fround(0.0333333);
 
 export interface EmitterSpace {
   position: Vector3;
-  scale: number;
+  transformVector: (v: Vector3) => Vector3;
   rotate: (v: Vector3) => Vector3;
 }
 
@@ -83,7 +83,7 @@ function spawn(
   const speed = sample(initial.startSpeed);
   const shape = system.ShapeModule;
   let offset = vec(),
-    direction = vec(0, 0, 1);
+    direction: Vector3;
   if (shape && shapeRotation) {
     const cone = startCone(shape, Math.random(), Math.random());
     // PC ShapeModule::Start 0xF0FC13 selects ConeVolume for type 8.
@@ -95,13 +95,14 @@ function spawn(
         scale(add(cone.position, mul(cone.direction, depth)), shape.m_Scale),
       ),
     );
-    // EmitterStoreData (0xF0D6B0) normalizes the transformed direction.
-    direction = normalize(
+    // EmitterStoreData (0xF0D6B0) normalizes in shape space. StartParticles
+    // (0xAD5A00) supplies the full emitter basis for world-space shapes.
+    const shapeDirection = normalize(
       rotate(shapeRotation, scale(cone.direction, shape.m_Scale)),
     );
-  }
-  offset = space.rotate(offset);
-  direction = space.rotate(direction);
+    offset = space.transformVector(offset);
+    direction = space.transformVector(shapeDirection);
+  } else direction = space.rotate(vec(0, 0, 1));
   const sizeY = initial.size3D ? sample(initial.startSizeY) : sizeX;
 
   const force = system.ForceModule;
@@ -112,7 +113,7 @@ function spawn(
   });
   const color = initialColor(initial.startColor);
   const baseVelocity = mul(direction, speed);
-  const position = add(space.position, mul(offset, space.scale));
+  const position = add(space.position, offset);
   return {
     lifetime,
     acceleration,

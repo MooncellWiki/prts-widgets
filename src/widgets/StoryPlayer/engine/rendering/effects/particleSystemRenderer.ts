@@ -1,3 +1,4 @@
+import { STORY_WIDTH } from "../../types";
 import { setSceneDepth } from "../core/LayerGraph";
 
 import { createParticleSystem, type Particle } from "./particleSystem";
@@ -20,7 +21,13 @@ type Batch = ReturnType<typeof geometryBatch>;
 type Style = ReturnType<typeof paint>;
 type ParticleRenderer = Pick<
   Renderer,
-  "m_Pivot" | "m_LengthScale" | "m_RenderMode" | "m_RenderAlignment"
+  | "m_Pivot"
+  | "m_LengthScale"
+  | "m_RenderMode"
+  | "m_RenderAlignment"
+  | "m_SortingFudge"
+  | "m_MinParticleSize"
+  | "m_MaxParticleSize"
 >;
 interface QuadBatch {
   batch: Batch;
@@ -76,6 +83,20 @@ function stretchQuad(
   return true;
 }
 
+// PrepareForRender (0xABB770) converts the orthographic camera width
+// (0x2F0E10) to particle units. The billboard job limits the larger axis.
+function billboardScale(
+  { m_MinParticleSize = 0, m_MaxParticleSize = -1 }: ParticleRenderer,
+  size: number,
+  scaleX: number,
+) {
+  if (size <= 0) return 1;
+  const width = STORY_WIDTH / (pixelsPerUnit * Math.max(scaleX, 1e-5));
+  const min = m_MinParticleSize * width;
+  const max = m_MaxParticleSize < 0 ? Infinity : m_MaxParticleSize * width;
+  return Math.min(max, Math.max(min, size)) / size;
+}
+
 // View faces the camera. Local rotates the quad with the emitter, independently
 // of whether the particle's position is simulated in local or world space.
 function billboardQuad(
@@ -88,23 +109,32 @@ function billboardQuad(
   const { sizeX, sizeY, color } = particle;
   const c = Math.cos(particle.rotation),
     s = Math.sin(particle.rotation);
+  const local = renderer.m_RenderAlignment === 2;
   const axis = (v: Vector3) =>
-    scale(
-      renderer.m_RenderAlignment === 2 ? rotate(rotation, v) : v,
-      sizeScale,
-    );
+    scale(local ? rotate(rotation, v) : v, sizeScale);
   const right = mul(axis(vec(c, -s)), sizeX * pixelsPerUnit);
   const up = mul(axis(vec(s, c)), sizeY * pixelsPerUnit);
+  // 0xEA8E10 offsets the center using the original dimensions, including
+  // sizeX along the normal. Only the edges scale with the screen limits.
   const pivot = renderer.m_Pivot;
-  const bottomLeft = add(
+  let center = add(
     mul(position, pixelsPerUnit),
-    add(mul(right, pivot.x - 0.5), mul(up, pivot.y - 0.5)),
+    add(mul(right, pivot.x), mul(up, pivot.y)),
   );
-  const topLeft = add(bottomLeft, up);
-  batch.vertex(first, topLeft, 0, 1, color, style);
-  batch.vertex(first + 1, add(topLeft, right), 1, 1, color, style);
-  batch.vertex(first + 2, add(bottomLeft, right), 1, 0, color, style);
-  batch.vertex(first + 3, bottomLeft, 0, 0, color, style);
+  if (pivot.z) {
+    const normal = axis(vec(0, 0, local ? 1 : -1));
+    center = add(center, mul(normal, pivot.z * sizeX * pixelsPerUnit));
+  }
+  const half =
+    billboardScale(renderer, Math.max(sizeX, sizeY), sizeScale.x) / 2;
+  const leftEdge = add(center, mul(right, -half));
+  const rightEdge = add(center, mul(right, half));
+  const top = mul(up, half);
+  const bottom = mul(up, -half);
+  batch.vertex(first, add(leftEdge, top), 0, 1, color, style);
+  batch.vertex(first + 1, add(rightEdge, top), 1, 1, color, style);
+  batch.vertex(first + 2, add(rightEdge, bottom), 1, 0, color, style);
+  batch.vertex(first + 3, add(leftEdge, bottom), 0, 0, color, style);
 }
 
 // Allocate one fixed batch before the scene attaches its renderers, even for
@@ -120,9 +150,14 @@ export function createParticleRenderer(
       mul(node.world.position, 1 / pixelsPerUnit),
       vec(0, 0, cameraZ + planeDistance),
     );
+  // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
+  // Apply the emitter's own scale at birth for world shapes and at draw
+  // time for local particles. Neither inherits the parent's scale.
+  const toWorldVector = (v: Vector3) =>
+    rotate(node.world.rotation, scale(v, node.local.scale));
   const emitter = () => ({
     position: local ? vec() : origin(),
-    scale: local ? 1 : node.local.scale.x,
+    transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
   let instance: ReturnType<typeof createParticleSystem> | undefined;
@@ -146,10 +181,7 @@ export function createParticleRenderer(
     draw(batch: Batch, style: Style) {
       const { rotation } = node.world;
       const offset = origin();
-      // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
-      // Use the current emitter scale without inheriting its parent's scale.
       const s = node.local.scale;
-      const toWorldVector = (v: Vector3) => rotate(rotation, scale(v, s));
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
@@ -186,10 +218,11 @@ export function createParticleRenderer(
       if (!used) return;
       // CalculateWorldBounds (0xAC8410) transforms the completed AABB.
       const center = toWorld(mul(add(min, max), 0.5));
-      setSceneDepth(
-        batch.mesh,
-        (center.z - cameraZ - planeDistance) * pixelsPerUnit,
-      );
+      // AddAsRenderNode (0xAB69B0) passes sortingFudge to the orthographic
+      // sorter (0x3293C0). Web depth increases away from the camera.
+      const depth =
+        center.z - cameraZ - planeDistance + (renderer.m_SortingFudge ?? 0);
+      setSceneDepth(batch.mesh, depth * pixelsPerUnit);
       // Collapse unused triangles so expired particles leave no stale quads.
       batch.mesh.geometry.positions.fill(0, used * 2);
       batch.upload();

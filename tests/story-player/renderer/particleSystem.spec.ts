@@ -97,7 +97,7 @@ function burstSettings(): ParticleSystem {
 function burst(settings = burstSettings()) {
   return createParticleSystem(settings, () => ({
     position: vec(),
-    scale: 1,
+    transformVector: (v) => v,
     rotate: (v) => v,
   }));
 }
@@ -141,6 +141,7 @@ const stretch = {
   m_RenderMode: 1,
   m_RenderAlignment: 0,
 };
+const billboard = { ...stretch, m_RenderMode: 0 };
 
 function drawBesideMesh(particles: ReturnType<typeof createParticleRenderer>) {
   const { root, batch, advance } = drawBurst(particles);
@@ -399,6 +400,42 @@ it("transforms local velocity before projecting the stretch direction", () => {
   root.destroy({ children: true });
 });
 
+it.each([
+  {
+    name: "ConeVolume",
+    shape: {
+      ...burstSettings().ShapeModule!,
+      type: 8,
+      radius: { value: 0.5 },
+      length: 7,
+      m_Position: vec(0, 1, 0),
+      m_Scale: vec(0, 1, 1),
+    },
+    x: 6.4,
+    y: 300,
+  },
+  { name: "no Shape", shape: undefined, x: 1.6, y: 0 },
+])("captures world-space scale at emission with $name", ({ shape, x, y }) => {
+  const settings = { ...burstSettings(), ShapeModule: shape };
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  onTestFinished(() => random.mockRestore());
+  const node = emitter(vec(), vec(0, 90));
+  node.local.scale = vec(2, 3, 4);
+  node.world = world(node.local);
+  const { root, batch, advance } = drawBurst(
+    createParticleRenderer(node, settings, billboard),
+  );
+  advance(0.016);
+  node.local.scale = vec(1, 1, 1);
+  node.world = world(node.local);
+  advance(0.016);
+  // A world burst retains its initial position and velocity after rescaling.
+  const p = batch.mesh.geometry.positions;
+  expect((p[0] + p[4]) / 2).toBeCloseTo(x, 4);
+  expect((p[1] + p[5]) / 2).toBeCloseTo(-y, 4);
+  root.destroy({ children: true });
+});
+
 it("projects a local blade from its pivot and follows the animated rotation without re-emitting", () => {
   const settings = burstSettings();
   delete settings.ShapeModule;
@@ -435,6 +472,67 @@ it("projects a local blade from its pivot and follows the animated rotation with
   expect(root.children).toHaveLength(1);
   root.destroy({ children: true });
 });
+
+it("projects a Local billboard's Z pivot along its rotated normal using the original width", () => {
+  const settings = burstSettings();
+  settings.moveWithTransform = 0;
+  settings.InitialModule.startSpeed = constant(0);
+  settings.InitialModule.size3D = true;
+  settings.InitialModule.startSize = constant(2);
+  const { root, batch, advance } = drawBurst(
+    createParticleRenderer(emitter(vec(), vec(0, -60)), settings, {
+      ...billboard,
+      m_RenderAlignment: 2,
+      m_Pivot: vec(0.5, 0, 1),
+    }),
+  );
+  advance(0.016);
+  const { positions } = batch.mesh.geometry;
+  expect(positions[0]).toBeCloseTo(-173.20508, 4);
+  expect(positions[1]).toBeCloseTo(-50);
+  expect(positions[2]).toBeCloseTo(-73.20508, 4);
+  root.destroy({ children: true });
+});
+
+it.each([
+  {
+    size: vec(13, 1),
+    scale: vec(1, 1, 1),
+    left: 330,
+    right: 970,
+    top: -24.61538,
+  },
+  { size: vec(0.5, 1), scale: vec(2, 3, 4), left: -30, right: 130, top: -320 },
+  { size: vec(5, 1), scale: vec(1, 1, 1), left: 0, right: 500, top: -50 },
+  { size: vec(), scale: vec(1, 1, 1), left: 0, right: 0, top: 0 },
+])(
+  "limits billboard size around its original center for $size",
+  ({ size, scale, left, right, top }) => {
+    const settings = burstSettings();
+    settings.InitialModule.startSpeed = constant(0);
+    settings.InitialModule.size3D = true;
+    settings.InitialModule.startSize = constant(size.x);
+    settings.InitialModule.startSizeY = constant(size.y);
+    const node = emitter();
+    node.local.scale = scale;
+    node.world = world(node.local);
+    const { root, batch, advance } = drawBurst(
+      createParticleRenderer(node, settings, {
+        ...billboard,
+        m_Pivot: vec(0.5, 0),
+        m_MinParticleSize: 0.25,
+        m_MaxParticleSize: 0.5,
+      }),
+    );
+    advance(0.016);
+    const { positions } = batch.mesh.geometry;
+    expect(positions[0]).toBeCloseTo(left, 4);
+    expect(positions[1]).toBeCloseTo(top, 4);
+    expect(positions[2]).toBeCloseTo(right, 4);
+    expect(positions[5]).toBeCloseTo(-top, 4);
+    root.destroy({ children: true });
+  },
+);
 
 it("captures the world position at emission and keeps a View billboard facing the camera", () => {
   const settings = burstSettings();
@@ -483,6 +581,26 @@ it.each([0, 1])(
     expect(order()).toEqual(["mesh", "particles"]);
     expect(order(-7.01)).toEqual(["particles", "mesh"]);
     expect(order(-6.99)).toEqual(["mesh", "particles"]);
+  },
+);
+
+it.each([
+  { fudge: 0, depth: 30 },
+  { fudge: -100, depth: -9970 },
+])(
+  "applies sortingFudge $fudge in world units to same-order draws",
+  ({ fudge, depth }) => {
+    // main_14-11_end: spark_add_02 and the blade's d3 share a sorting order.
+    const node = emitter(vec(0, 0, 30), vec(0, 90));
+    const { advance, order } = drawBesideMesh(
+      createParticleRenderer(node, burstSettings(), {
+        ...stretch,
+        m_SortingFudge: fudge,
+      }),
+    );
+    advance(0.016);
+    expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
+    expect(order(depth + 0.01)).toEqual(["mesh", "particles"]);
   },
 );
 

@@ -27,10 +27,13 @@ export interface Renderer {
   m_Enabled: boolean;
   m_Materials: (Ref | null)[];
   m_SortingOrder: number;
+  m_SortingFudge?: number;
   m_RenderMode: number;
   m_Flip: Vector3;
   m_RenderAlignment: number;
   m_Pivot: Vector3;
+  m_MinParticleSize?: number;
+  m_MaxParticleSize?: number;
   m_LengthScale: number;
   m_VelocityScale: number;
   m_CameraVelocityScale: number;
