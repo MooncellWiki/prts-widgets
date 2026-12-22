@@ -34,6 +34,16 @@ export function canvasOrderForLayer(base: number, layer: number): number {
   return base + 10 * (layer - 1);
 }
 
+// AVGCamera_Scene is orthographic and looks along +Z. Keep depth separate
+// from the integer canvas order, including for overlapping effect instances.
+const sceneDepth = new WeakMap<Container, number>();
+export function setSceneDepth(draw: Container, z: number) {
+  if (sceneDepth.get(draw) === z) return;
+  sceneDepth.set(draw, z);
+  // Pixi caches the layer's draw instructions until the sort order changes.
+  draw.depthOfChildModified();
+}
+
 /**
  * Unity's SceneCanvas and CgItemCanvas share AVGCamera_Scene. A Pixi
  * RenderLayer reproduces their nested canvases' overrideSorting while
@@ -112,9 +122,12 @@ export class LayerGraph {
       [this.cutins, sceneCanvasOrder.cutin],
     ] as const;
     // At an equal sortingOrder Unity draws SceneCanvas before CgItemCanvas.
+    // PC 2801 ForwardShaderRenderLoop::RenderObjectSorter (RVA 0x33ABC0)
+    // compares transparent renderer distance before batching.
     this.sceneDraw.sortFunction = (a, b) =>
       a.zIndex - b.zIndex ||
-      Number(a.parent === this.cgItems) - Number(b.parent === this.cgItems);
+      Number(a.parent === this.cgItems) - Number(b.parent === this.cgItems) ||
+      (sceneDepth.get(b) ?? 0) - (sceneDepth.get(a) ?? 0);
     for (const [root, order] of fixedCanvases) {
       root.zIndex = order;
       this.sceneDraw.attach(root);

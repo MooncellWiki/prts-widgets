@@ -16,7 +16,7 @@ async function testMaterial() {
   const app = new Application();
   await app.init({
     width: 4,
-    height: 4,
+    height: 5,
     background: 0x202020,
     autoStart: false,
     preference: backend,
@@ -24,21 +24,27 @@ async function testMaterial() {
   if (app.renderer.name !== backend)
     throw new Error(`Requested ${backend}, got ${app.renderer.name}`);
 
-  // The top row is black. The bottom row has one bright red texel
+  // The top left texel is half-transparent white. The bottom row has a red texel
   // (with a dim green channel) and one blue texel.
   const texture = Texture.from({
     width: 2,
     height: 2,
     format: "rgba8unorm",
     resource: new Uint8Array([
-      0, 0, 0, 255, 0, 0, 0, 255, 255, 64, 0, 255, 0, 0, 255, 255,
+      128, 128, 128, 128, 0, 0, 0, 255, 255, 64, 0, 255, 0, 0, 255, 255,
     ]),
   });
   texture.source.style.scaleMode = "nearest";
   const textures = new Map([[0, texture]]);
   const map = { m_Texture: { $ref: 0 }, m_Scale: vec(1, 1), m_Offset: vec() };
   const uv = { sx: 1, sy: 1, x: 0, y: 0 };
-  function row(y: number, shader: string, v: number, masked = false) {
+  function row(
+    y: number,
+    shader: string,
+    v: number,
+    masked = false,
+    alpha = 0.125,
+  ) {
     const maps: Surface["maps"] = { _MainTex: map };
     if (masked) maps._DissolveTex = map;
     const batch = geometryBatch(
@@ -53,7 +59,7 @@ async function testMaterial() {
     const style = {
       main: uv,
       mask: { ...uv, x: 0.5 },
-      tint: [1, 1, 1, 0.125],
+      tint: [1, 1, 1, alpha],
       threshold: 0.5,
       width: 0.25,
     };
@@ -67,6 +73,7 @@ async function testMaterial() {
   row(1, "Additive", 0.25);
   row(2, "Dissolve/Dissolve AB UVTween", 1);
   row(3, "Dissolve/Dissolve AB UVTween", 1, true);
+  row(4, "Additive", 0.75, false, 0.75);
   app.render();
   const ctx = document.createElement("canvas").getContext("2d")!;
   ctx.drawImage(app.canvas, 0, 0);
@@ -85,6 +92,8 @@ async function testMaterial() {
   pixel(3, 2, 88, 56, 24);
   pixel(2, 3, 24, 24, 88);
   pixel(3, 3, 32, 32, 32);
+  // Particle opacity may exceed 1 before sampling: 32 + 128 * 1.5.
+  pixel(0, 4, 224, 224, 224);
   app.destroy(true, { children: true });
   texture.destroy(true);
   if (failures.length) throw new Error(failures.join("\n"));

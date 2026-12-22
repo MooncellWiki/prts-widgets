@@ -107,7 +107,11 @@ async function loadEffect(colors = [255, 128, 0, 255]) {
   const files = {
     "manifest.json": new TextEncoder().encode(JSON.stringify(manifest)),
     "texture.png": new Uint8Array([1]),
-    positions: new Uint8Array(new Float32Array(9).buffer),
+    // Bounds center x=1, vertex mean x=0. A rotation around Y changes
+    // camera depth even when the two renderers have identical pivots.
+    positions: new Uint8Array(
+      new Float32Array([-2, 0, 0, 4, 0, 0, -2, 1, 0]).buffer,
+    ),
     colors: new Uint8Array(
       new Float32Array([...colors, ...colors, ...colors]).buffer,
     ),
@@ -177,6 +181,32 @@ it("keeps the mask's RGB independent of alpha even when the main texture uses th
   const bitmap = mask.source.resource;
   await Assets.unload(url);
   expect(bitmap.close).toHaveBeenCalledExactlyOnceWith();
+});
+
+it("draws equal-order transparent meshes far to near by transformed bounds center", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  view.show({ ...input, rotationY: 90 });
+  view.show({ ...input, rotationY: -90 });
+  view.advanceTime(100);
+  const [near, far] = layers.battleEffects.children;
+  layers.sceneDraw.sortRenderLayerChildren();
+  expect(
+    layers.sceneDraw.renderLayerChildren
+      .filter((draw) => draw.parent === near || draw.parent === far)
+      .map((draw) => [draw.parent === far ? "far" : "near", draw.zIndex]),
+  ).toEqual([
+    ["far", 182],
+    ["far", 182],
+    ["near", 182],
+    ["near", 182],
+    ["far", 183],
+    ["near", 183],
+  ]);
+  view.clear();
+  layers.world.destroy({ children: true });
 });
 
 it("interleaves renderers across instances and detaches only the expired instance", async () => {

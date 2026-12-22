@@ -1,12 +1,13 @@
-import { Container } from "pixi.js";
+import { setSceneDepth } from "../core/LayerGraph";
 
 import { bindClip, propertyId, type AnimatedNode } from "./animation";
 import { geometryBatch, paint, white } from "./material";
-import { attachParticleSystem } from "./particleSystemRenderer";
+import { createParticleRenderer } from "./particleSystemRenderer";
 import { world, point, euler, vec, type World } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectAsset } from "./effectAsset";
+import type { Container } from "pixi.js";
 
 export interface EffectNode extends AnimatedNode {
   world: World;
@@ -49,17 +50,10 @@ export function instantiateEffect(
     }
     for (const { mesh, part, system, surface, renderer } of n.draws) {
       const rank = asset.ranks.get(renderer.m_SortingOrder)!;
-      // Give a particle renderer one sorting slot for all its sprites.
-      // A mesh already has a single drawable at the instance root.
-      const root = system
-        ? instanceRoot.addChild(
-            new Container({ eventMode: "none", zIndex: rank }),
-          )
-        : instanceRoot;
       if (mesh) {
         const data = asset.meshes.get(mesh)!;
         const batch = geometryBatch(
-          root,
+          instanceRoot,
           asset,
           surface,
           rank,
@@ -70,6 +64,7 @@ export function instantiateEffect(
         draws.push((time) => {
           batch.mesh.visible = node.visible;
           if (!node.visible) return;
+          setSceneDepth(batch.mesh, point(node.world, data.boundsCenter).z);
           const style = paint(node, surface, time);
           for (let j = 0; j < data.count; j++) {
             const v = point(
@@ -95,24 +90,25 @@ export function instantiateEffect(
           batch.upload();
         });
       } else if (system) {
-        const texture = asset.textures.get(
-          surface.maps._MainTex.m_Texture!.$ref,
-        )!;
-        const advance = attachParticleSystem(
+        const particles = createParticleRenderer(
           input,
-          {
-            system,
-            renderer,
-            texture,
-            tint: surface.colors._TintColor,
-            transform: {
-              m_LocalScale: n.local.scale,
-              m_LocalRotation: n.local.rotation,
-            },
-          },
-          root,
+          system,
+          renderer,
+          n.local,
         );
-        draws.push((_, dt) => advance(dt));
+        const batch = geometryBatch(
+          instanceRoot,
+          asset,
+          surface,
+          rank,
+          particles.vertexCount,
+          particles.indices,
+        );
+        draws.push((time, dt) => {
+          particles.advanceTime(dt);
+          batch.mesh.visible = node.visible;
+          if (node.visible) particles.draw(batch, paint(node, surface, time));
+        });
       }
     }
   });

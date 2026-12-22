@@ -8,9 +8,13 @@ import {
   type GeometryData,
   type Sampler,
 } from "./effectPrefab";
+import { vec } from "./transform";
+
+import type { Vector3 } from "./particleModules";
 
 export interface MeshData {
   count: number;
+  boundsCenter: Vector3;
   positions: Float32Array;
   uv: Float32Array;
   colors?: Float32Array;
@@ -23,6 +27,22 @@ export interface EffectAsset extends Omit<EffectPrefab, "textures" | "masks"> {
   destroy: () => void;
 }
 export type LoadedEffect = EffectAsset | { unsupported: string };
+
+// Torappu v1 omits Mesh.m_LocalAABB. Reconstruct its center once per mesh,
+// before any instance transform or orthographic projection.
+function boundsCenter(positions: Float32Array) {
+  function middle(axis: number) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = axis; i < positions.length; i += 3) {
+      min = Math.min(min, positions[i]);
+      max = Math.max(max, positions[i]);
+    }
+    return min <= max ? (min + max) / 2 : 0;
+  }
+  return vec(middle(0), middle(1), middle(2));
+}
+
 async function load(url: string): Promise<LoadedEffect> {
   const response = await fetch(url);
   if (!response.ok || !response.body)
@@ -92,6 +112,7 @@ async function load(url: string): Promise<LoadedEffect> {
           for (let i = 0; i < colors.length; i++) colors[i] /= 255;
         meshes.set(mesh, {
           count: mesh.vertexCount,
+          boundsCenter: boundsCenter(positions),
           positions,
           uv: attr("UV0", 2) ?? new Float32Array(mesh.vertexCount * 2),
           colors,

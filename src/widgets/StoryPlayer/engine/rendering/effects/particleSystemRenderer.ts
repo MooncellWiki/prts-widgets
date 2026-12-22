@@ -1,18 +1,14 @@
-import { Matrix, Sprite, type Container, type Texture } from "pixi.js";
-
 import { createParticleSystem, type Particle } from "./particleSystem";
+import { vec, type Pose, type Quaternion } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { Renderer } from "./effectPrefab";
-import type { ParticleSystem, Color, Vector3 } from "./particleModules";
-import type { Quaternion } from "./transform";
-interface LoadedEmitter {
-  system: ParticleSystem;
-  renderer: Renderer;
-  texture: Texture;
-  tint: Color;
-  transform: { m_LocalRotation: Quaternion; m_LocalScale: Vector3 };
-}
+import type { geometryBatch, paint } from "./material";
+import type { ParticleSystem, Vector3 } from "./particleModules";
+
+type Batch = ReturnType<typeof geometryBatch>;
+type Style = ReturnType<typeof paint>;
+type StretchRenderer = Pick<Renderer, "m_Pivot" | "m_LengthScale">;
 
 const radians = Math.PI / 180;
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
@@ -23,8 +19,7 @@ const planeDistance = 100;
 
 // The bound transform has identity ancestors. Apply the emitter
 // quaternion first, then the command's Unity Euler angles in Z-X-Y order.
-function rotate(input: BattleEffectInput, emitter: LoadedEmitter, v: Vector3) {
-  const q = emitter.transform.m_LocalRotation;
+function rotate(input: BattleEffectInput, q: Quaternion, v: Vector3) {
   const tx = 2 * (q.y * v.z - q.z * v.y);
   const ty = 2 * (q.z * v.x - q.x * v.z);
   const tz = 2 * (q.x * v.y - q.y * v.x);
@@ -49,15 +44,14 @@ function rotate(input: BattleEffectInput, emitter: LoadedEmitter, v: Vector3) {
 // a Y-only pivot. The U=0 edge starts at 2 * pivotY * sizeY along the
 // 3D velocity. U=1 subtracts lengthScale * sizeY from that edge.
 // The width axis uses the camera ray, so its projection can be skewed.
-function stretchMatrix(
-  matrix: Matrix,
-  position: Vector3,
-  velocity: Vector3,
-  sizeX: number,
-  sizeY: number,
-  renderer: LoadedEmitter["renderer"],
-  texture: Texture,
+function stretchQuad(
+  batch: Batch,
+  first: number,
+  particle: Particle,
+  renderer: StretchRenderer,
+  style: Style,
 ) {
+  const { position, velocity, sizeX, sizeY, color } = particle;
   const { x, y, z } = position;
   const { x: vx, y: vy, z: vz } = velocity;
   const speed = Math.hypot(vx, vy, vz);
@@ -69,79 +63,64 @@ function stretchMatrix(
   if (speed <= 1e-15 || sideLength <= 1e-15) return false;
   const along = (pixelsPerUnit * sizeY) / speed;
   const pivot = 2 * renderer.m_Pivot.y * along;
-  const length = (-renderer.m_LengthScale * along) / texture.width;
-  const width =
+  const length = -renderer.m_LengthScale * along;
+  const halfWidth =
     (Math.sign(renderer.m_LengthScale) * pixelsPerUnit * sizeX) /
-    (texture.height * sideLength);
-  matrix.set(
-    length * vx,
-    -length * vy,
-    width * sideX,
-    -width * sideY,
-    pixelsPerUnit * x + pivot * vx,
-    -(pixelsPerUnit * y + pivot * vy),
-  );
+    (2 * sideLength);
+  const sx = halfWidth * sideX;
+  const sy = halfWidth * sideY;
+  const x0 = pixelsPerUnit * x + pivot * vx;
+  const y0 = pixelsPerUnit * y + pivot * vy;
+  const x1 = x0 + length * vx;
+  const y1 = y0 + length * vy;
+  batch.vertex(first, vec(x0 - sx, y0 - sy), 0, 1, color, style);
+  batch.vertex(first + 1, vec(x1 - sx, y1 - sy), 1, 1, color, style);
+  batch.vertex(first + 2, vec(x1 + sx, y1 + sy), 1, 0, color, style);
+  batch.vertex(first + 3, vec(x0 + sx, y0 + sy), 0, 0, color, style);
   return true;
 }
 
-// Torappu/Particles/Additive. Pixi sprites multiply the texture by the
-// particle color and twice the material tint before additive blending.
-function draw(
-  sprite: Sprite,
-  matrix: Matrix,
-  particle: Particle,
-  emitter: LoadedEmitter,
-) {
-  const { renderer, tint } = emitter;
-  const { position, velocity, sizeX, sizeY, color } = particle;
-  sprite.visible =
-    particle.alive &&
-    stretchMatrix(
-      matrix,
-      position,
-      velocity,
-      sizeX,
-      sizeY,
-      renderer,
-      sprite.texture,
-    );
-  if (!sprite.visible) return;
-  sprite.setFromMatrix(matrix);
-  sprite.tint = [
-    Math.min(1, color.r * 2 * tint.r),
-    Math.min(1, color.g * 2 * tint.g),
-    Math.min(1, color.b * 2 * tint.b),
-  ];
-  sprite.alpha = Math.min(1, color.a * 2 * tint.a);
-}
-
-export function attachParticleSystem(
+// A burst has fixed capacity. All quads share one Torappu/Particles draw,
+// so the fragment shader applies tint and opacity after sampling the texture.
+export function createParticleRenderer(
   input: BattleEffectInput,
-  emitter: LoadedEmitter,
-  parent: Container,
+  system: ParticleSystem,
+  renderer: StretchRenderer,
+  local: Pose,
 ) {
-  const instance = createParticleSystem(emitter.system, {
+  const instance = createParticleSystem(system, {
     position: {
       x: input.x / pixelsPerUnit,
       y: input.y / pixelsPerUnit,
       z: cameraZ + planeDistance,
     },
-    scale: emitter.transform.m_LocalScale.x,
-    rotate: (v) => rotate(input, emitter, v),
+    scale: local.scale.x,
+    rotate: (v) => rotate(input, local.rotation, v),
   });
-  const sprites = instance.particles.map(() => {
-    const sprite = new Sprite({
-      texture: emitter.texture,
-      blendMode: "add",
-      eventMode: "none",
-    });
-    sprite.anchor.set(0, 0.5);
-    return parent.addChild(sprite);
-  });
-  const matrix = new Matrix();
-  return (seconds: number) => {
-    instance.advanceTime(seconds);
-    for (let i = 0; i < sprites.length; i++)
-      draw(sprites[i], matrix, instance.particles[i], emitter);
+  const count = instance.particles.length;
+  const indices = new Uint32Array(count * 6);
+  for (let i = 0; i < count; i++) {
+    const v = 4 * i;
+    indices.set([v, v + 1, v + 2, v, v + 2, v + 3], 6 * i);
+  }
+  return {
+    vertexCount: count * 4,
+    indices,
+    advanceTime: instance.advanceTime,
+    draw(batch: Batch, style: Style) {
+      let used = 0;
+      for (const particle of instance.particles) {
+        if (
+          particle.alive &&
+          stretchQuad(batch, used, particle, renderer, style)
+        )
+          used += 4;
+      }
+      batch.mesh.visible = used > 0;
+      if (!used) return;
+      // Collapse unused triangles so expired particles leave no stale quads.
+      batch.mesh.geometry.positions.fill(0, used * 2);
+      batch.upload();
+    },
   };
 }
