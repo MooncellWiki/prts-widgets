@@ -54,6 +54,7 @@ function burstSettings(): ParticleSystem {
       startRotationX: constant(0),
       startRotationY: constant(0),
       startRotation: constant(0),
+      randomizeRotationDirection: 0,
       gravityModifier: constant(0),
       startLifetime: constant(0.04),
       startSize: constant(1),
@@ -78,6 +79,7 @@ function burstSettings(): ParticleSystem {
       m_Rotation: origin,
       m_Scale: { x: 1, y: 1, z: 1 },
       m_Texture: null,
+      alignToDirection: false,
       randomDirectionAmount: 0,
       sphericalDirectionAmount: 0,
       randomPositionAmount: 0,
@@ -146,6 +148,7 @@ const stretch = {
   m_LengthScale: 1,
   m_RenderMode: 1,
   m_RenderAlignment: 0,
+  m_SortMode: 0,
 };
 const billboard = { ...stretch, m_RenderMode: 0 };
 
@@ -210,7 +213,8 @@ it("ages the burst for the full second substep of a 50 ms frame", () => {
   expect(particle.alive).toBe(true);
   const age = Math.fround(0.025) * (1 + 1e-6);
   expect(particle.position.z).toBeCloseTo(age, 12);
-  expect(particle.color.a).toBeCloseTo(age / 0.04, 10);
+  // 2801 SimulateParticles stores 62.50006103515625% after these two steps.
+  expect(particle.color.a).toBeCloseTo(0.6250006103515625, 10);
 
   system.advanceTime(0.016);
   expect(particle.alive).toBe(false);
@@ -902,4 +906,290 @@ it("keeps a surviving stretch particle's UV flips when it changes slots", () => 
   expect(Array.from(uvs.slice(8, 10))).toEqual([0, 0]);
   draw.advance(0.016);
   expect(Array.from(uvs.slice(0, 2))).toEqual([0, 0]);
+});
+
+// PC 2801, Update1b -> StartModules -> UpdateModulesPreSimulationIncremental.
+// The first noise sample sees the frame-end origin. Emitter motion is applied
+// after the modules have updated the particle's velocity.
+it("samples birth noise before rewinding the moving emitter", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.startDelay = constant(0.03);
+  s.NoiseModule = {
+    quality: 2,
+    octaves: 1,
+    separateAxes: false,
+    remapEnabled: false,
+    strength: constant(1),
+    frequency: 0.5,
+    damping: true,
+    scrollSpeed: constant(0),
+    positionAmount: constant(1),
+    rotationAmount: constant(0),
+    sizeAmount: constant(0),
+  };
+  s.ClampVelocityModule = {
+    magnitude: constant(0.1),
+    dampen: 1,
+    separateAxis: false,
+    drag: constant(0),
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const node = emitter();
+  const draw = drawParticle(node, s, billboard);
+  const random = vi.spyOn(Math, "random").mockReturnValue(195 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  draw.advance(0.01);
+  node.world = emitter(vec(90)).world;
+  draw.advance(0.09);
+  const p = draw.batch.mesh.geometry.positions;
+  expect((p[0] + p[4]) / 2).toBeCloseTo(69.56974, 3);
+  expect(-(p[1] + p[5]) / 2).toBeCloseTo(-0.36062, 3);
+});
+
+// ForceModule::Update (0xAF2C90) transforms local forces each step.
+it.each([1, 4])(
+  "updates a world particle's local force with emitter Z scale %i",
+  (z) => {
+    const s = localBurst();
+    s.moveWithTransform = 1;
+    s.ForceModule = {
+      inWorldSpace: false,
+      randomizePerFrame: false,
+      x: constant(0),
+      y: constant(0),
+      z: constant(100),
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const node = emitter();
+    const draw = drawParticle(node, s, billboard);
+    draw.advance(0.016);
+    node.local.rotation = euler(vec(0, 90));
+    node.local.scale = vec(1, 1, z);
+    node.world = world(node.local);
+    draw.advance(0.02);
+    const p = draw.batch.mesh.geometry.positions;
+    expect((p[0] + p[4]) / 2).toBeCloseTo(4 * z, 3);
+    draw.advance(0.02);
+    expect((p[0] + p[4]) / 2).toBeCloseTo(12 * z, 3);
+  },
+);
+
+// InitialModule::Start (0xB11010) uses one sign for the entire rotation.
+it("reverses all three start angles when reversal is certain", () => {
+  const s = localBurst();
+  s.InitialModule = {
+    ...s.InitialModule,
+    randomizeRotationDirection: 1,
+    rotation3D: true,
+    startRotationX: constant(0.37),
+    startRotationY: constant(-0.61),
+    startRotation: constant(Math.PI / 4),
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const p = system.particles[0];
+  expect(p.rotationX).toBeCloseTo(-0.37, 6);
+  expect(p.rotationY).toBeCloseTo(0.61, 6);
+  expect(p.rotation).toBeCloseTo(-Math.PI / 4, 6);
+});
+
+it("samples one reversal per particle and keeps its sign across frames", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 2;
+  s.EmissionModule.m_Bursts[0].countCurve = constant(2);
+  s.InitialModule.randomizeRotationDirection = 0.5;
+  s.InitialModule.startRotation = constant(1);
+  s.InitialModule.rotation3D = true;
+  s.InitialModule.startRotationX = constant(0.5);
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.75);
+  onTestFinished(() => random.mockRestore());
+  random.mockReturnValueOnce(0).mockReturnValueOnce(0.25);
+  const system = burst(s);
+  for (let i = 0; i < 2; i++) {
+    system.advanceTime(0.016);
+    expect(system.particles.map((p) => [p.rotationX, p.rotation])).toEqual([
+      [-0.5, -1],
+      [0.5, 1],
+    ]);
+  }
+});
+
+// ConeVolume -> EmitterStoreData (0xF0D6B0), even with rotation3D disabled.
+it("aligns the billboard with the direction of a +Z volume cone", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(1);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 8,
+    length: 1,
+    alignToDirection: true,
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const draw = drawParticle(emitter(), s, {
+    ...billboard,
+    m_RenderAlignment: 2,
+    m_Pivot: vec(0.5),
+  });
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect(p[0]).toBeCloseTo(0, 3);
+  expect(p[2]).toBeCloseTo(-200, 3);
+});
+
+it("adds cone angles before shape scaling, rotation and speed", () => {
+  const s = localBurst();
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 8,
+    angle: 35,
+    length: 1,
+    m_Scale: vec(0, 1, 1),
+    m_Rotation: vec(30, 60),
+    alignToDirection: true,
+  };
+  s.InitialModule.rotation3D = true;
+  s.InitialModule.startRotationX = constant(0.37);
+  s.InitialModule.startRotationY = constant(-0.61);
+  s.InitialModule.startRotation = constant(1.11);
+  s.InitialModule.startSpeed = constant(-1);
+  // Noise seed, then the arc, radius and depth samples from PC 2801.
+  const random = vi.spyOn(Math, "random");
+  onTestFinished(() => random.mockRestore());
+  for (const r of [0, 0.36893897, 0.77185878, 0.3852704])
+    random.mockReturnValueOnce(r);
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const p = system.particles[0];
+  expect(p.rotationX).toBeCloseTo(0.1315905, 6);
+  expect(p.rotationY).toBeCloseTo(-3.5244527, 6);
+  expect(p.rotation).toBeCloseTo(1.11, 6);
+});
+
+// InitialModule::Start clamps each initial dimension independently of SizeModule.
+it.each([
+  { x: 2, y: -1, size: [2, 0] },
+  { x: -2, y: 1, size: [0, 1] },
+])(
+  "clamps the initial size ($x, $y) before drawing a billboard",
+  ({ x, y, size }) => {
+    const s = localBurst();
+    s.InitialModule.startSize = constant(x);
+    s.InitialModule.startSizeY = constant(y);
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    const p = system.particles[0];
+    expect([p.startSizeX, p.startSizeY]).toEqual(size);
+    expect([p.sizeX, p.sizeY]).toEqual(size);
+  },
+);
+
+function sortedBurst(count: number) {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = count;
+  s.EmissionModule.m_Bursts[0].countCurve = constant(count);
+  s.InitialModule.startSize = { ...constant(2), minScalar: 1, minMaxState: 3 };
+  return s;
+}
+
+// PrepareForRenderThreaded -> ParticleSystemRenderer::Sort (0xABD820).
+it.each([1, 4])(
+  "sorts billboards along the local view axis in mode %i",
+  (m_SortMode) => {
+    const s = sortedBurst(2);
+    s.ShapeModule = {
+      ...burstSettings().ShapeModule!,
+      type: 8,
+      length: 1,
+      radius: { value: 1 },
+      radiusThickness: 0,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const node = emitter();
+    node.local.scale = vec(1, 1, 4);
+    node.world = world(node.local);
+    const draw = drawParticle(node, s, { ...billboard, m_SortMode });
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    onTestFinished(() => random.mockRestore());
+    // Size identifies the particles at (0, 1, 0.25) and (1, 0, 0.75).
+    for (const r of [0, 0, 0.25, 0, 0.25, 0.9, 0, 0, 0.75])
+      random.mockReturnValueOnce(r);
+    draw.advance(0.016);
+    const p = draw.batch.mesh.geometry.positions;
+    expect(p[2] - p[0]).toBeCloseTo(190, 3);
+    expect(p[10] - p[8]).toBeCloseTo(100, 3);
+    // The inverse emitter transform changes the viewing direction to (-4, 0, 1).
+    node.local.rotation = euler(vec(0, 45));
+    node.world = world(node.local);
+    draw.advance(0);
+    expect(p[2] - p[0]).toBeCloseTo(100, 3);
+    expect(p[10] - p[8]).toBeCloseTo(190, 3);
+  },
+);
+
+it.each([
+  { mode: 2, widths: [150, 100, 125], later: [150, 100, 0] },
+  { mode: 3, widths: [125, 100, 150], later: [100, 150, 0] },
+])(
+  "sorts surviving particles by remaining lifetime in mode $mode",
+  ({ mode, widths, later }) => {
+    const s = sortedBurst(3);
+    s.InitialModule.startLifetime = {
+      ...constant(1),
+      minScalar: 0.125,
+      minMaxState: 3,
+    };
+    const draw = drawParticle(emitter(), s, { ...billboard, m_SortMode: mode });
+    const random = vi.spyOn(Math, "random");
+    onTestFinished(() => random.mockRestore());
+    // One seed, then lifetime and size per particle. All three share a birth time.
+    for (const r of [0, 0.5, 0, 0.75, 0.5, 0.25, 0.25])
+      random.mockReturnValueOnce(r);
+    const p = draw.batch.mesh.geometry.positions;
+    const sizes = () => [0, 8, 16].map((i) => p[i + 2] - p[i]);
+    draw.advance(0.016);
+    expect(sizes()).toEqual(widths);
+    draw.advance(0.35);
+    expect(sizes()).toEqual(later);
+  },
+);
+
+// SimulateParticles (0xAD3F00) accumulates a float32 percentage per particle.
+it.each([
+  { lifetime: Math.fround(0.65), frame: 40, hz: 60 },
+  { lifetime: 0.75, frame: 46, hz: 60 },
+  { lifetime: 0.75, frame: 75, hz: 100 },
+  { lifetime: 0.25, frame: 16, hz: 60 },
+])(
+  "keeps a $lifetime s particle through frame $frame at $hz Hz",
+  ({ lifetime, frame, hz }) => {
+    const s = localBurst();
+    s.InitialModule.startLifetime = constant(lifetime);
+    const system = burst(s);
+    for (let i = 0; i < frame; i++) system.advanceTime(1 / hz);
+    expect(system.particles[0].alive).toBe(true);
+    system.advanceTime(1 / hz);
+    expect(system.particles[0].alive).toBe(false);
+  },
+);
+
+// Update1b (0xAD7530) only starts the simulation at 10 microseconds or more.
+it("keeps the birth step pending across a five-microsecond initial frame", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(1);
+  const system = burst(s);
+  system.advanceTime(0.000005);
+  expect(system.particles).toHaveLength(0);
+  system.advanceTime(0.016);
+  expect(system.particles[0].position.z).toBeCloseTo(0.016 * 1e-6, 12);
+});
+
+it("applies the 10 microsecond threshold to a frame before consuming delay", () => {
+  const s = localBurst();
+  s.startDelay = constant(0.000005);
+  const system = burst(s);
+  system.advanceTime(0.00001);
+  expect(system.particles).toHaveLength(1);
 });

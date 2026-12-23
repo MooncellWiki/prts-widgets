@@ -221,6 +221,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           if (!system) throw new UnsupportedEffect("Missing ParticleSystem");
           const missing = unsupportedModule(system);
           if (missing) throw new UnsupportedEffect(missing);
+          if (![0, 1, 2, 3, 4].includes(renderer.m_SortMode))
+            throw new UnsupportedEffect("Particle renderer sort mode");
           const binding = surface(mat);
           if (
             ![0, 1].includes(renderer.m_RenderMode) ||

@@ -46,6 +46,7 @@ interface Shape {
   m_Rotation: Vector3;
   m_Scale: Vector3;
   m_Texture: unknown;
+  alignToDirection: boolean;
   randomDirectionAmount: number;
   sphericalDirectionAmount: number;
   randomPositionAmount: number;
@@ -70,6 +71,7 @@ export interface ParticleSystem {
     startRotationX: Curve;
     startRotationY: Curve;
     startRotation: Curve;
+    randomizeRotationDirection: number;
     gravityModifier: Curve;
     startLifetime: Curve;
     startSize: Curve;

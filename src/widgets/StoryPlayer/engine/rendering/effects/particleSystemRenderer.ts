@@ -28,6 +28,7 @@ type ParticleRenderer = Pick<
   | "m_LengthScale"
   | "m_RenderMode"
   | "m_RenderAlignment"
+  | "m_SortMode"
   | "m_SortingFudge"
   | "m_MinParticleSize"
   | "m_MaxParticleSize"
@@ -45,6 +46,39 @@ interface QuadBatch {
 const pixelsPerUnit = 100;
 const cameraZ = -10;
 const planeDistance = 100;
+
+// ParticleSystemRenderer::Sort (0xABD820) uses the same depth key for
+// Distance and Depth with an orthographic camera. Transform the view axis
+// into simulation space using the inverse of the emitter's local TRS.
+function localViewAxis({ x, y, z, w }: Quaternion, s: Vector3) {
+  const view = rotate({ x: -x, y: -y, z: -z, w }, vec(0, 0, 1));
+  return vec(
+    s.x ? view.x / s.x : 0,
+    s.y ? view.y / s.y : 0,
+    s.z ? view.z / s.z : 0,
+  );
+}
+
+function drawOrder(
+  particles: Particle[],
+  mode: number,
+  local: boolean,
+  rotation: Quaternion,
+  scale: Vector3,
+) {
+  if (!mode || particles.length < 2) return particles;
+  // Keep simulation order intact, including when the emitter rotates.
+  const live = particles.filter((p) => p.alive);
+  if (mode === 2 || mode === 3) {
+    // OldestInFront and YoungestInFront compare time left, not age fractions.
+    const remaining = (p: Particle) => (100 - p.agePercent) / p.inverseLifetime;
+    const sign = mode === 2 ? 1 : -1;
+    return live.sort((a, b) => sign * (remaining(b) - remaining(a)));
+  }
+  const axis = local ? localViewAxis(rotation, scale) : vec(0, 0, 1);
+  const depth = ({ x, y, z }: Vector3) => axis.x * x + axis.y * y + axis.z * z;
+  return live.sort((a, b) => depth(b.position) - depth(a.position));
+}
 
 // Both quad jobs use the same per-particle UV flips (0xED1170 -> 0xED1490).
 // Surviving particles can change buffer slots, so retain the choice by identity.
@@ -265,7 +299,14 @@ export function createParticleRenderer(
         max.z = Math.max(max.z, v.z);
       }
       let used = 0;
-      for (const p of instance?.particles ?? []) {
+      const particles = drawOrder(
+        instance?.particles ?? [],
+        renderer.m_SortMode,
+        local,
+        rotation,
+        s,
+      );
+      for (const p of particles) {
         if (!p.alive) continue;
         // UpdateBounds (0xAD7C30) includes each live center and stretch tail
         // in simulation space, using the initial X size even with SizeModule.
