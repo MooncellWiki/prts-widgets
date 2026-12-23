@@ -142,12 +142,13 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 
 **2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。渲染器按单次爆发数量预分配几何，延迟发射的粒子也在实例创建时加入场景排序。
 
+- `FxDelay.OnEnable`（GameAssembly VA `0x1805D9570`）从节点和父级都激活时开始等待。子节点在父级等待结束后才开始自己的延迟。重新激活会重新计时，粒子系统只推进节点可见后的帧内剩余时间，再单独扣除 `startDelay`。
 - `Update1b`（0xAD7530）跳过模拟增量不足 10 微秒的帧。`Update1Incremental`（0xAD6F40）在每个子步扣除剩余延迟，本步还有时间才发射。出生步按有效时长的百万分之一推进粒龄，系统时钟走完有效时长。`SimulateParticles`（0xAD3F00）按每个粒子的寿命倒数，以单精度逐步累加百分比，超过 100% 才移除。
 - 等待世界空间爆发时逐帧记录发射器位置，按帧间位移计算速度，`emitterVelocityMode=2` 时使用自定义速度。重新激活会清空位置历史。`StartModules`（0xAD5320）先在帧末位置采样噪声并限速，再按出生步有效时长乘以后续子步数与出生比例之和，回推发射原点。`NoiseModule::Update`（0xEF15F0）从下一步开始按步末系统时间采样并累加滚动量。刀光的滚动曲线在首键前保持首值。
-- `scalingMode=Local` 时，局部粒子的初始偏移、运动和噪声采样都在未缩放的本地空间进行，绘制时应用当前节点自身缩放、世界旋转和世界位置。世界空间的 Shape 粒子在出生时就对形状偏移和归一化后的方向应用节点自身缩放和世界旋转。无 Shape 时初速只随节点旋转。`ForceModule::Update`（0xAF2C90）对世界空间粒子的局部 Z 力应用当前节点自身缩放和世界旋转，保留先前积累的世界速度。
+- `scalingMode=Local` 时，局部粒子的初始偏移、运动和噪声采样都在未缩放的本地空间进行，绘制时应用当前节点自身缩放、世界旋转和世界位置。世界空间的 Shape 粒子在出生时就对形状偏移和归一化后的方向应用节点自身缩放和世界旋转。Shape 变换后的方向长度平方不超过 1e-30 时，先回退到正 Z 方向再应用节点变换。无 Shape 时初速只随节点旋转。`ForceModule::Update`（0xAF2C90）对世界空间粒子的局部 Z 力应用当前节点自身缩放和世界旋转，保留先前积累的世界速度。
 - `InitialModule::Start`（0xB11010）把初始尺寸各轴限制为非负，按 `randomizeRotationDirection` 为每粒子的三轴初始角抽取同一个符号。启用 `alignToDirection` 时，`EmitterStoreData`（0xF0D6B0）用 Shape 变换前的锥体方向计算 X、Y 偏角，再叠加到初始角。`PrepareForRender`（0xABB770）同时把普通 Billboard 的绘制朝向设为 Local，即使资源指定 View。粒子的模拟空间保持不变。
 - `Gradient::InitializeOptimized`（0x482DC0）合并 RGB 与透明度的关键帧时间，在每个时间点采样两条曲线并转为 Color32。`OptimizedGradient::Evaluate`（0xAE2000）将段内进度乘 255 后截断，用 8 位权重插值。`ColorModule::Update`（0xAF2BC0）再与粒子初始颜色相乘并舍入到字节。Web 将结果归一化后再应用材质染色，保留贴图采样前大于 1 的透明度。
-- `SizeModule::Update`（0xB07BC0）将插值后的各轴尺寸系数限制为非负。`PrepareForRender`（0xABB770）按正交相机宽度和节点 X 缩放换算最小、最大尺寸。普通 Billboard 以较长边为准，围绕锚点偏移后的中心等比缩放。Stretch 只限制宽度，X 锚点按限幅后的带符号宽度偏移，再对两侧应用节点缩放。
+- `SizeModule::Update`（0xB07BC0）将插值后的各轴尺寸系数限制为非负。`PrepareForRender`（0xABB770）按正交相机宽度和节点 X 缩放换算最小、最大尺寸。两类四边形计算限幅比例时将较长边的参考值限制为至少 1e-6，顶点仍使用原始尺寸。普通 Billboard 以较长边为准，围绕锚点偏移后的中心等比缩放。Stretch 只限制宽度，X 锚点按限幅后的带符号宽度偏移，再对两侧应用节点缩放。
 - Billboard 几何任务（0xEA8E10、0xEA4C10）用原始宽高计算锚点，Z 轴锚点沿法线按原始宽度偏移。粒子的三轴初始角以弧度记录，按 Z、X、Y 顺序取负角旋转，Local 模式随后应用发射器旋转。普通 Billboard 和 Stretch 按 `m_Flip.x/y` 分别翻转 U、V（0xED1490）。Web 为每个粒子独立采样，存活期间保持不变。
 - `KillParticles`（0xAC0550）每个子步按四个槽位一组检查过期粒子，组内从后向前用末尾粒子补位，再复查这一组。`ParticleSystemRenderer::Sort`（0xABD820）按 `m_SortMode` 调整批内绘制顺序。0 沿用补位后的顺序，1 和 4 在正交相机下都沿模拟空间的观察方向从远到近绘制，2、3 分别按剩余寿命由长到短、由短到长绘制。
 - `UpdateBounds`（0xAD7C30）在模拟空间合并存活粒子中心和 Stretch 尾端，尾端沿速度反向偏移 `lengthScale × startSizeX`。`CalculateWorldBounds`（0xAC8410）将包围盒中心变换到世界空间。正交相机下，Web 将 `m_SortingFudge` 加到中心相对画布的 Z，再换算为像素，仅用于同层排序。[回归测试](../../../tests/story-player/renderer/particleSystem.spec.ts)

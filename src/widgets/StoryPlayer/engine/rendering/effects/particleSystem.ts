@@ -13,7 +13,6 @@ import {
   add,
   scale,
   mul,
-  normalize,
   rotate,
   euler,
   type Quaternion,
@@ -116,9 +115,13 @@ function spawn(
     );
     // EmitterStoreData (0xF0D6B0) normalizes in shape space. StartParticles
     // (0xAD5A00) supplies the full emitter basis for world-space shapes.
-    const shapeDirection = normalize(
-      rotate(shapeRotation, scale(cone.direction, shape.m_Scale)),
-    );
+    const axis = rotate(shapeRotation, scale(cone.direction, shape.m_Scale));
+    const lengthSq = axis.x * axis.x + axis.y * axis.y + axis.z * axis.z;
+    // A collapsed direction falls back to +Z before the emitter transform.
+    const shapeDirection =
+      Math.fround(lengthSq) > Math.fround(1e-30)
+        ? mul(axis, 1 / Math.sqrt(lengthSq))
+        : vec(0, 0, 1);
     offset = space.transformVector(offset);
     direction = space.transformVector(shapeDirection);
   } else direction = space.rotate(vec(0, 0, 1));

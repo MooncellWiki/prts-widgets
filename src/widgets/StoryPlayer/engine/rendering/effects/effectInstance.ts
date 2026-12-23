@@ -11,6 +11,8 @@ import type { Container } from "pixi.js";
 
 export interface EffectNode extends AnimatedNode {
   world: World;
+  activeSince: number | undefined;
+  visibleAt: number;
   visible: boolean;
   path: string;
 }
@@ -34,6 +36,8 @@ export function instantiateEffect(
       active: n.active,
       properties: new Map(),
       world: placement,
+      activeSince: n.active ? 0 : undefined,
+      visibleAt: Infinity,
       visible: false,
       path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",
     });
@@ -100,7 +104,9 @@ export function instantiateEffect(
           particles.indices,
         );
         draws.push((time, dt) => {
-          particles.advanceTime(Math.min(dt, time - n.delay));
+          particles.advanceTime(
+            node.visible ? Math.min(dt, time - node.visibleAt) : 0,
+          );
           if (node.visible) particles.draw(batch, paint(node, surface, time));
           else batch.mesh.visible = false;
         });
@@ -115,8 +121,13 @@ export function instantiateEffect(
       const node = nodes[i],
         n = asset.nodes[i],
         parent = nodes[n.parent];
-      node.visible =
-        node.active && (parent?.visible ?? true) && time >= n.delay;
+      // FxDelay.OnEnable (2801 VA 0x1805D9570) starts once both the object
+      // and its parent are active. Its own wait must not restart the timer.
+      node.activeSince = node.active ? (node.activeSince ?? time) : undefined;
+      node.visibleAt =
+        Math.max(node.activeSince ?? Infinity, parent?.visibleAt ?? 0) +
+        n.delay;
+      node.visible = time >= node.visibleAt;
       node.world = parent ? world(node.local, parent.world) : placement;
     }
     for (const draw of draws) draw(time, seconds);

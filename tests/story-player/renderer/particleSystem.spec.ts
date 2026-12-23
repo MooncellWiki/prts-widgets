@@ -5,6 +5,8 @@ import {
   LayerGraph,
   setSceneDepth,
 } from "@/widgets/StoryPlayer/engine/rendering/core/LayerGraph";
+import { propertyId } from "@/widgets/StoryPlayer/engine/rendering/effects/animation";
+import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
 import {
   sample,
@@ -1367,3 +1369,164 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
   system.advanceTime(0.016);
   expect(order()).toEqual([7, 1, 5, 3, 6]);
 });
+
+function delayedEmitter(parentDelay = 0, startDelay = 0) {
+  const system = localBurst();
+  system.startDelay = constant(startDelay);
+  const local = emitter().local;
+  const root = new Container();
+  onTestFinished(() => root.destroy({ children: true }));
+  const url = "https://test.invalid/battle/late.avgfx.tar";
+  const advance = instantiateEffect(
+    {
+      url,
+      x: 0,
+      y: 0,
+      rotationX: 0,
+      rotationY: 0,
+      rotationZ: 0,
+      layer: 1,
+      durationMs: 0,
+      delayMs: 0,
+    },
+    {
+      durationMs: 1000,
+      meshes: new Map(),
+      textures: new Map(),
+      masks: new Map(),
+      ranks: new Map([[0, 0]]),
+      destroy() {},
+      nodes: [
+        {
+          name: "root",
+          parent: -1,
+          active: true,
+          local,
+          delay: parentDelay,
+          draws: [],
+          clip: {
+            m_Name: "activate",
+            m_ClipBindingConstant: {
+              genericBindings: [
+                {
+                  typeID: 1,
+                  path: propertyId("blade"),
+                  attribute: propertyId("m_IsActive"),
+                  isPPtrCurve: 0,
+                },
+              ],
+            },
+            m_MuscleClip: {
+              m_StartTime: 0,
+              m_StopTime: 1,
+              m_LoopTime: false,
+              m_Clip: {
+                data: {
+                  m_DenseClip: { m_CurveCount: 0 },
+                  m_ConstantClip: { data: [] },
+                  m_StreamedClip: {
+                    curveCount: 1,
+                    frames: [
+                      { time: 0, keys: [[0, 0, 0, 0, 0]] },
+                      { time: 0.25, keys: [[0, 0, 0, 0, 1]] },
+                      { time: 0.625, keys: [[0, 0, 0, 0, 0]] },
+                      { time: 0.75, keys: [[0, 0, 0, 0, 1]] },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          name: "blade",
+          parent: 0,
+          active: false,
+          local,
+          delay: 0.125,
+          draws: [
+            {
+              renderer: {
+                ...billboard,
+                m_Enabled: true,
+                m_SortingOrder: 0,
+                m_Materials: [],
+                m_CameraVelocityScale: 0,
+                m_VelocityScale: 0,
+                m_FreeformStretching: false,
+                m_UseCustomVertexStreams: false,
+              },
+              surface: { shader: "Additive", maps: {}, colors: {}, floats: {} },
+              system,
+              part: 0,
+            },
+          ],
+        },
+      ],
+    },
+    root,
+  );
+  return (seconds: number) => {
+    advance(seconds);
+    return root.children[0].visible;
+  };
+}
+
+it("starts a fresh FxDelay each time the Animator enables the emitter", () => {
+  const advance = delayedEmitter();
+  for (let i = 0; i < 16; i++) expect(advance(1 / 64)).toBe(false);
+  // Enabled at 0.25 s. Exactly reaching 0.375 s leaves no simulation time.
+  expect(advance(0.125)).toBe(false);
+  expect(advance(0.125)).toBe(true);
+  expect(advance(0.125)).toBe(false);
+  expect(advance(0.125)).toBe(false);
+  expect(advance(0.125)).toBe(false);
+  expect(advance(1 / 64)).toBe(true);
+});
+
+it("waits for the parent, then FxDelay, then the particle start delay", () => {
+  const advance = delayedEmitter(0.375, 0.0625);
+  expect(advance(0.25)).toBe(false);
+  // Cross both FxDelay deadlines. Only 1/32 s reaches the particle system.
+  expect(advance(0.28125)).toBe(false);
+  expect(advance(1 / 32)).toBe(false);
+  expect(advance(1 / 64)).toBe(true);
+});
+
+it.each([4, 8])(
+  "keeps forward velocity when shape %i collapses the entire direction",
+  (type) => {
+    const s = burstSettings();
+    s.moveWithTransform = 0;
+    s.InitialModule.startSpeed = constant(10);
+    Object.assign(s.ShapeModule!, {
+      type,
+      length: 7,
+      m_Scale: vec(1, 1, 0),
+      m_Rotation: vec(0, 60),
+    });
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].velocity.z).toBeCloseTo(10, 4);
+  },
+);
+
+it.each([billboard, stretch])(
+  "uses the 2801 size floor for render mode $m_RenderMode",
+  (renderer) => {
+    const s = localBurst();
+    s.InitialModule.startSpeed = constant(1);
+    s.InitialModule.startSize = constant(1e-7);
+    s.InitialModule.startSizeY = constant(1e-7);
+    const draw = drawParticle(emitter(vec(), vec(0, 90)), s, {
+      ...renderer,
+      m_MinParticleSize: 1 / 12.8,
+      m_MaxParticleSize: 0.5,
+    });
+    draw.advance(0.016);
+    // Reference size 1e-6, original width 1e-7, screen minimum 100 px.
+    const p = draw.batch.mesh.geometry.positions;
+    expect(Math.abs(p[1] - p[7])).toBeCloseTo(10, 3);
+  },
+);

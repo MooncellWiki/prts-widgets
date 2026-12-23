@@ -172,11 +172,13 @@ function billboardScale(
   size: number,
   scaleX: number,
 ) {
-  if (size <= 0) return 1;
+  // Both quad jobs floor the reference size (RVA 0x1761590), keeping
+  // the original dimensions for the vertices and pivot.
+  const reference = Math.max(size, 1e-6);
   const width = STORY_WIDTH / (pixelsPerUnit * Math.max(scaleX, 1e-5));
   const min = m_MinParticleSize * width;
   const max = m_MaxParticleSize < 0 ? Infinity : m_MaxParticleSize * width;
-  return Math.min(max, Math.max(min, size)) / size;
+  return Math.min(max, Math.max(min, reference)) / reference;
 }
 
 // View faces the camera. Local rotates the quad with the emitter, independently
