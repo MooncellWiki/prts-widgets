@@ -142,7 +142,7 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 
 **2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。渲染器按单次爆发数量预分配几何，延迟发射的粒子也在实例创建时加入场景排序。
 
-- `FxDelay.OnEnable`（GameAssembly VA `0x1805D9570`）从节点和父级都激活时开始等待。子节点在父级等待结束后才开始自己的延迟。重新激活会重新计时，粒子系统只推进节点可见后的帧内剩余时间，再单独扣除 `startDelay`。
+- `FxDelay.OnEnable`（GameAssembly VA `0x1805D9570`）在节点和父级都激活时登记 `Invoke`。子节点从父级回调实际执行的那一帧开始等待（UnityPlayer RVA `0x355560`、`0x3583D0`）。等待期间短暂关闭父级会保留原期限。若 `_DelayFunc`（VA `0x1805D96B0`）执行时父级仍关闭，下次激活会重新计时。粒子系统只推进节点可见后的帧内剩余时间，再单独扣除 `startDelay`。
 - `Update1b`（0xAD7530）跳过模拟增量不足 10 微秒的帧。`Update1Incremental`（0xAD6F40）在每个子步扣除剩余延迟，本步还有时间才发射。出生步按有效时长的百万分之一推进粒龄，系统时钟走完有效时长。`SimulateParticles`（0xAD3F00）按每个粒子的寿命倒数，以单精度逐步累加百分比，超过 100% 才移除。恰好 100% 时仍参与补位、颜色采样和包围盒计算，几何任务将 Billboard 半宽、半高和 Stretch 半宽置零。
 - 等待世界空间爆发时逐帧记录发射器位置，按帧间位移计算速度，`emitterVelocityMode=2` 时使用自定义速度。重新激活会清空位置历史。`StartModules`（0xAD5320）先在帧末位置采样噪声并限速，再按出生步有效时长乘以后续子步数与出生比例之和，回推发射原点。`NoiseModule::Update`（0xEF15F0）从下一步开始按步末系统时间采样并累加滚动量。刀光的滚动曲线在首键前保持首值。
 - `ClampVelocityModule::Update`（0xB01470 → 0xAF83B0）在速度长度平方不超过 1e-30 时用零向量作为方向。其余粒子保留限速曲线的符号，插值为负时可以反向。

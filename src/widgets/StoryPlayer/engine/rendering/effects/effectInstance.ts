@@ -16,6 +16,33 @@ export interface EffectNode extends AnimatedNode {
   visible: boolean;
   path: string;
 }
+
+function updateVisibility(
+  node: EffectNode,
+  parent: EffectNode | undefined,
+  delay: number,
+  time: number,
+) {
+  if (delay > 0) {
+    // FxDelay.OnEnable (2801 VA 0x1805D9570) schedules Invoke from this
+    // frame's clock, even if the parent's callback was overdue (RVA 0x355560).
+    if (node.active && (parent?.visible ?? true)) {
+      if (node.visibleAt === Infinity) node.visibleAt = time + delay;
+    } else if (time >= node.visibleAt) {
+      // A parent toggle cannot cancel a pending _DelayFunc (0x1805D96B0).
+      // If it fires while hidden, the next enable starts a fresh wait.
+      node.visibleAt = Infinity;
+    }
+  } else {
+    node.activeSince = node.active ? (node.activeSince ?? time) : undefined;
+    node.visibleAt = Math.max(
+      node.activeSince ?? Infinity,
+      parent?.visibleAt ?? 0,
+    );
+  }
+  node.visible = time >= node.visibleAt;
+}
+
 export function instantiateEffect(
   input: BattleEffectInput,
   asset: EffectAsset,
@@ -31,16 +58,18 @@ export function instantiateEffect(
   const draws: ((time: number, dt: number) => void)[] = [];
   for (const n of asset.nodes) {
     const parent = nodes[n.parent];
-    nodes.push({
+    const node: EffectNode = {
       local: { ...n.local },
       active: n.active,
       properties: new Map(),
       world: placement,
-      activeSince: n.active ? 0 : undefined,
+      activeSince: undefined,
       visibleAt: Infinity,
       visible: false,
       path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",
-    });
+    };
+    updateVisibility(node, parent, n.delay, 0);
+    nodes.push(node);
   }
   asset.nodes.forEach((n, i) => {
     const node = nodes[i];
@@ -121,13 +150,7 @@ export function instantiateEffect(
       const node = nodes[i],
         n = asset.nodes[i],
         parent = nodes[n.parent];
-      // FxDelay.OnEnable (2801 VA 0x1805D9570) starts once both the object
-      // and its parent are active. Its own wait must not restart the timer.
-      node.activeSince = node.active ? (node.activeSince ?? time) : undefined;
-      node.visibleAt =
-        Math.max(node.activeSince ?? Infinity, parent?.visibleAt ?? 0) +
-        n.delay;
-      node.visible = time >= node.visibleAt;
+      updateVisibility(node, parent, n.delay, time);
       node.world = parent ? world(node.local, parent.world) : placement;
     }
     for (const draw of draws) draw(time, seconds);

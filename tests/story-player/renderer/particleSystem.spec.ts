@@ -1525,7 +1525,18 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
   expect(order()).toEqual([7, 1, 5, 3, 6]);
 });
 
-function delayedEmitter(parentDelay = 0, startDelay = 0) {
+function delayedEmitter({
+  parentDelay = 0,
+  bladeDelay = 0.125,
+  startDelay = 0,
+  animateParent = false,
+  activation = [
+    [0, 0],
+    [0.25, 1],
+    [0.625, 0],
+    [0.75, 1],
+  ],
+} = {}) {
   const system = localBurst();
   system.startDelay = constant(startDelay);
   const local = emitter().local;
@@ -1557,7 +1568,7 @@ function delayedEmitter(parentDelay = 0, startDelay = 0) {
           parent: -1,
           active: true,
           local,
-          delay: parentDelay,
+          delay: 0,
           draws: [],
           clip: {
             m_Name: "activate",
@@ -1565,7 +1576,7 @@ function delayedEmitter(parentDelay = 0, startDelay = 0) {
               genericBindings: [
                 {
                   typeID: 1,
-                  path: propertyId("blade"),
+                  path: propertyId(animateParent ? "gate" : "gate/blade"),
                   attribute: propertyId("m_IsActive"),
                   isPPtrCurve: 0,
                 },
@@ -1581,12 +1592,10 @@ function delayedEmitter(parentDelay = 0, startDelay = 0) {
                   m_ConstantClip: { data: [] },
                   m_StreamedClip: {
                     curveCount: 1,
-                    frames: [
-                      { time: 0, keys: [[0, 0, 0, 0, 0]] },
-                      { time: 0.25, keys: [[0, 0, 0, 0, 1]] },
-                      { time: 0.625, keys: [[0, 0, 0, 0, 0]] },
-                      { time: 0.75, keys: [[0, 0, 0, 0, 1]] },
-                    ],
+                    frames: activation.map(([time, value]) => ({
+                      time,
+                      keys: [[0, 0, 0, 0, value]],
+                    })),
                   },
                 },
               },
@@ -1594,11 +1603,19 @@ function delayedEmitter(parentDelay = 0, startDelay = 0) {
           },
         },
         {
-          name: "blade",
+          name: "gate",
           parent: 0,
-          active: false,
+          active: true,
           local,
-          delay: 0.125,
+          delay: parentDelay,
+          draws: [],
+        },
+        {
+          name: "blade",
+          parent: 1,
+          active: animateParent,
+          local,
+          delay: bladeDelay,
           draws: [
             {
               renderer: {
@@ -1627,6 +1644,69 @@ function delayedEmitter(parentDelay = 0, startDelay = 0) {
   };
 }
 
+// FxDelay.OnEnable (0x1805D9570) deactivates the child while Invoke is pending.
+it("preserves the pending child callback when a parent toggles during its wait", () => {
+  const advance = delayedEmitter({
+    animateParent: true,
+    activation: [
+      [0, 1],
+      [1 / 32, 0],
+      [1 / 16, 1],
+    ],
+  });
+  expect(advance(0)).toBe(false);
+  expect(advance(1 / 32)).toBe(false); // Parent off.
+  expect(advance(1 / 32)).toBe(false); // Parent on.
+  expect(advance(1 / 16)).toBe(false); // Original callback at 125 ms.
+  expect(advance(1 / 32)).toBe(true);
+});
+
+it("starts a fresh wait if the callback ran while the parent was inactive", () => {
+  const advance = delayedEmitter({
+    animateParent: true,
+    activation: [
+      [0, 1],
+      [1 / 16, 0],
+      [1 / 4, 1],
+    ],
+  });
+  expect(advance(1 / 16)).toBe(false);
+  expect(advance(1 / 16)).toBe(false); // Callback while hidden.
+  expect(advance(1 / 8)).toBe(false); // Parent on.
+  expect(advance(1 / 16)).toBe(false);
+  expect(advance(1 / 8)).toBe(true);
+});
+
+// DelayedCallManager::Update (0x3583D0) dispatches the parent at 281.25 ms.
+it("starts the child wait when the delayed parent actually becomes active", () => {
+  const advance = delayedEmitter({
+    parentDelay: 1 / 8,
+    activation: [
+      [0, 0],
+      [1 / 16, 1],
+    ],
+  });
+  expect(advance(0)).toBe(false);
+  expect(advance(1 / 16)).toBe(false); // Child enabled under an inactive parent.
+  expect(advance(7 / 32)).toBe(false); // Parent callback. Child wait starts now.
+  expect(advance(1 / 16)).toBe(false);
+  expect(advance(1 / 16)).toBe(false);
+  expect(advance(1 / 32)).toBe(true);
+});
+
+it("passes the parent's remaining frame time through a child without FxDelay", () => {
+  const advance = delayedEmitter({
+    parentDelay: 1 / 8,
+    bladeDelay: 0,
+    activation: [
+      [0, 0],
+      [1 / 16, 1],
+    ],
+  });
+  expect(advance(1 / 16)).toBe(false);
+  expect(advance(3 / 32)).toBe(true);
+});
+
 it("starts a fresh FxDelay each time the Animator enables the emitter", () => {
   const advance = delayedEmitter();
   for (let i = 0; i < 16; i++) expect(advance(1 / 64)).toBe(false);
@@ -1640,10 +1720,10 @@ it("starts a fresh FxDelay each time the Animator enables the emitter", () => {
 });
 
 it("waits for the parent, then FxDelay, then the particle start delay", () => {
-  const advance = delayedEmitter(0.375, 0.0625);
+  const advance = delayedEmitter({ parentDelay: 0.375, startDelay: 0.0625 });
   expect(advance(0.25)).toBe(false);
-  // Cross both FxDelay deadlines. Only 1/32 s reaches the particle system.
-  expect(advance(0.28125)).toBe(false);
+  expect(advance(0.125)).toBe(false); // Parent callback starts the child wait.
+  expect(advance(5 / 32)).toBe(false); // Only 1/32 s reaches the particle system.
   expect(advance(1 / 32)).toBe(false);
   expect(advance(1 / 64)).toBe(true);
 });
