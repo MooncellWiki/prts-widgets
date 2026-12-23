@@ -11,7 +11,6 @@ import type { Container } from "pixi.js";
 
 export interface EffectNode extends AnimatedNode {
   world: World;
-  activeSince: number | undefined;
   visibleAt: number;
   visible: boolean;
   path: string;
@@ -23,24 +22,21 @@ function updateVisibility(
   delay: number,
   time: number,
 ) {
-  if (delay > 0) {
+  const active = node.active && (parent?.visible ?? true);
+  if (delay <= 0) {
+    node.visible = active;
+    return;
+  }
+  if (active) {
     // FxDelay.OnEnable (2801 VA 0x1805D9570) schedules Invoke from this
     // frame's clock, even if the parent's callback was overdue (RVA 0x355560).
-    if (node.active && (parent?.visible ?? true)) {
-      if (node.visibleAt === Infinity) node.visibleAt = time + delay;
-    } else if (time >= node.visibleAt) {
-      // A parent toggle cannot cancel a pending _DelayFunc (0x1805D96B0).
-      // If it fires while hidden, the next enable starts a fresh wait.
-      node.visibleAt = Infinity;
-    }
-  } else {
-    node.activeSince = node.active ? (node.activeSince ?? time) : undefined;
-    node.visibleAt = Math.max(
-      node.activeSince ?? Infinity,
-      parent?.visibleAt ?? 0,
-    );
+    if (node.visibleAt === Infinity) node.visibleAt = time + delay;
+  } else if (time >= node.visibleAt) {
+    // A parent toggle cannot cancel a pending _DelayFunc (0x1805D96B0).
+    // If it fires while hidden, the next enable starts a fresh wait.
+    node.visibleAt = Infinity;
   }
-  node.visible = time >= node.visibleAt;
+  node.visible = active && time >= node.visibleAt;
 }
 
 export function instantiateEffect(
@@ -63,7 +59,6 @@ export function instantiateEffect(
       active: n.active,
       properties: new Map(),
       world: placement,
-      activeSince: undefined,
       visibleAt: Infinity,
       visible: false,
       path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",
@@ -133,9 +128,9 @@ export function instantiateEffect(
           particles.indices,
         );
         draws.push((time, dt) => {
-          particles.advanceTime(
-            node.visible ? Math.min(dt, time - node.visibleAt) : 0,
-          );
+          // DelayedCallManager (0x3583D0) runs before BeginUpdateAll (0xAC76F0).
+          // Reactivated systems receive the full frame, including startDelay.
+          particles.advanceTime(dt);
           if (node.visible) particles.draw(batch, paint(node, surface, time));
           else batch.mesh.visible = false;
         });

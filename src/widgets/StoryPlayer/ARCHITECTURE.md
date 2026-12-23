@@ -142,7 +142,7 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 
 **2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。渲染器按单次爆发数量预分配几何，延迟发射的粒子也在实例创建时加入场景排序。
 
-- `FxDelay.OnEnable`（GameAssembly VA `0x1805D9570`）在节点和父级都激活时登记 `Invoke`。子节点从父级回调实际执行的那一帧开始等待（UnityPlayer RVA `0x355560`、`0x3583D0`）。等待期间短暂关闭父级会保留原期限。若 `_DelayFunc`（VA `0x1805D96B0`）执行时父级仍关闭，下次激活会重新计时。粒子系统只推进节点可见后的帧内剩余时间，再单独扣除 `startDelay`。
+- `FxDelay.OnEnable`（GameAssembly VA `0x1805D9570`）在节点和父级都激活时登记 `Invoke`。子节点从父级回调实际执行的那一帧开始等待（UnityPlayer RVA `0x355560`、`0x3583D0`）。等待期间短暂关闭父级会保留原期限。若 `_DelayFunc`（VA `0x1805D96B0`）执行时父级仍关闭，下次激活会重新计时。到期回调先于粒子 `BeginUpdateAll`（`0xAC76F0`）执行。恢复激活的系统在回调帧就收到整帧时间，恰好到期时也一样。粒子自身的 `startDelay` 仍在子步中扣除。
 - `Update1b`（0xAD7530）跳过模拟增量不足 10 微秒的帧。`Update1Incremental`（0xAD6F40）在每个子步扣除剩余延迟，本步还有时间才发射。出生步按有效时长的百万分之一推进粒龄，系统时钟走完有效时长。`SimulateParticles`（0xAD3F00）按每个粒子的寿命倒数，以单精度逐步累加百分比，超过 100% 才移除。恰好 100% 时仍参与补位、颜色采样和包围盒计算，几何任务将 Billboard 半宽、半高和 Stretch 半宽置零。
 - 等待世界空间爆发时逐帧记录发射器位置，按帧间位移计算速度，`emitterVelocityMode=2` 时使用自定义速度。重新激活会清空位置历史。`StartModules`（0xAD5320）先在帧末位置采样噪声并限速，再按出生步有效时长乘以后续子步数与出生比例之和，回推发射原点。`NoiseModule::Update`（0xEF15F0）从下一步开始按步末系统时间采样并累加滚动量。刀光的滚动曲线在首键前保持首值。
 - `ClampVelocityModule::Update`（0xB01470 → 0xAF83B0）在速度长度平方不超过 1e-30 时用零向量作为方向。其余粒子保留限速曲线的符号，插值为负时可以反向。
@@ -153,4 +153,5 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 - Billboard 几何任务（0xEA8E10、0xEA4C10）用原始宽高计算锚点，Z 轴锚点沿法线按原始宽度偏移。粒子的三轴初始角以弧度记录，按 Z、X、Y 顺序取负角旋转，Local 模式随后应用发射器旋转。普通 Billboard 和 Stretch 按 `m_Flip.x/y` 分别翻转 U、V（0xED1490）。Web 为每个粒子独立采样，存活期间保持不变。
 - `KillParticles`（0xAC0550）每个子步按四个槽位一组检查过期粒子，组内从后向前用末尾粒子补位，再复查这一组。`ParticleSystemRenderer::Sort`（0xABD820）按 `m_SortMode` 调整批内绘制顺序。0 沿用补位后的顺序，1 和 4 在正交相机下都沿模拟空间的观察方向从远到近绘制，2、3 分别按剩余寿命由长到短、由短到长绘制。
 - [批内排序](engine/rendering/effects/particleSort.ts)使用单精度键。深度从模拟空间的相机位置沿归一化观察方向计算，扣除近裁剪距离后下限为 1e-6。非零模式沿用 `QSort`（0xAB1890、0xAB1C00）的交换顺序。少于 32 个存活粒子时插入排序保留同键顺序，从 32 个开始分区会交换同键粒子，影响半透明叠色。
-- `UpdateBounds`（0xAD7C30）在模拟空间合并存活粒子中心和 Stretch 尾端，尾端沿速度反向偏移 `lengthScale × startSizeX`。`CalculateWorldBounds`（0xAC8410）将包围盒中心变换到世界空间。正交相机下，Web 将 `m_SortingFudge` 加到中心相对画布的 Z，再换算为像素，仅用于同层排序。[回归测试](../../../tests/story-player/renderer/particleSystem.spec.ts)
+- `DetermineSupportsProcedural`（0xACA0E0）决定 `UpdateBounds`（0xAD7C30）能否[预计算局部包围盒中心](engine/rendering/effects/particleBounds.ts)。符合条件的本地系统用最长寿命、初速范围和局部力计算整段运动的范围。单常量与零组成区间，双常量用两端值。`ShapeModule::CalculateProceduralBounds`（0xF0BF90）对锥体发射范围应用 Shape 的缩放、旋转和平移，对方向范围只应用旋转。粒子尺寸和 Stretch 的对称扩张不改变中心。
+- 世界空间、启用噪声或限速、非零 `stopAction` 等系统在模拟空间合并存活粒子中心和 Stretch 尾端，尾端沿速度反向偏移 `lengthScale × startSizeX`。两条路径都用 `CalculateWorldBounds`（0xAC8410）将中心变换到世界空间。正交相机下，Web 将 `m_SortingFudge` 加到中心相对画布的 Z，再换算为像素，仅用于同层排序。[回归测试](../../../tests/story-player/renderer/particleSystem.spec.ts)

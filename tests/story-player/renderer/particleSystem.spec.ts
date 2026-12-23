@@ -567,11 +567,35 @@ it("captures the world position at emission and keeps a View billboard facing th
   root.destroy({ children: true });
 });
 
-it.each([0, 1])(
-  "sorts Stretch by the initial size and tail in simulation space %i",
-  (space) => {
+// PC 2801 UpdateBounds (0xAD7C30) can bound the whole local trajectory.
+// A one-second flight at ±2 units/s has its center at ±100 px from frame one.
+it.each([
+  { speed: 2, meshZ: 50, expected: ["particles", "mesh"] },
+  { speed: -2, meshZ: -50, expected: ["mesh", "particles"] },
+])(
+  "sorts a local billboard by its procedural bounds at speed $speed",
+  ({ speed, meshZ, expected }) => {
+    const s = localBurst();
+    s.InitialModule.startSpeed = constant(speed);
+    expect(unsupportedModule(s)).toBeUndefined();
+    const { advance, order } = drawBesideMesh(
+      createParticleRenderer(emitter(), s, billboard),
+    );
+    advance(0.016);
+    expect(order(meshZ)).toEqual(expected);
+  },
+);
+
+it.each([
+  { space: 0, stopAction: 0, depth: 6.6 },
+  { space: 0, stopAction: 1, depth: -7 },
+  { space: 1, stopAction: 0, depth: -7 },
+])(
+  "sorts Stretch in space $space with stopAction=$stopAction",
+  ({ space, stopAction, depth }) => {
     const settings = burstSettings();
     settings.moveWithTransform = space;
+    settings.stopAction = stopAction;
     settings.InitialModule.startSize = constant(0.3);
     settings.SizeModule = {
       separateAxes: true,
@@ -586,10 +610,9 @@ it.each([0, 1])(
       createParticleRenderer(node, settings, stretch),
     );
     advance(0.016);
-    // Center at +5 px, tail at 5 - 0.8 * 30 = -19 px. Bounds center is -7 px.
-    expect(order()).toEqual(["mesh", "particles"]);
-    expect(order(-7.01)).toEqual(["particles", "mesh"]);
-    expect(order(-6.99)).toEqual(["mesh", "particles"]);
+    // Travel midpoint at 5 + 0.8 * 2 px, or live tail midpoint at 5 - 0.8 * 15 px.
+    expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
+    expect(order(depth + 0.01)).toEqual(["mesh", "particles"]);
   },
 );
 
@@ -613,27 +636,85 @@ it.each([
   },
 );
 
-it("rotates the local bounds center after combining all live particles", () => {
-  const settings = burstSettings();
-  settings.moveWithTransform = 0;
-  settings.InitialModule.maxNumParticles = 3;
-  settings.EmissionModule.m_Bursts[0].countCurve = constant(3);
-  settings.InitialModule.startSpeed = constant(0);
-  settings.ShapeModule!.radius.value = 1;
-  settings.ShapeModule!.radiusThickness = 0;
-  // One system seed, then azimuth and radius for (+X, +Y, -X).
-  const random = vi.spyOn(Math, "random");
-  for (const value of [0, 0, 0, 0.25, 0, 0.5, 0])
-    random.mockReturnValueOnce(value);
-  onTestFinished(() => random.mockRestore());
-  const node = emitter(vec(0, 0, -10), vec(45, 45));
+it.each([
+  { limit: undefined, depth: -10 },
+  {
+    limit: {
+      separateAxis: false,
+      dampen: 1,
+      drag: constant(0),
+      magnitude: constant(1),
+    },
+    depth: 15,
+  },
+])(
+  "sorts a rotated cone at depth $depth based on its velocity limit",
+  ({ limit, depth }) => {
+    const settings = burstSettings();
+    settings.moveWithTransform = 0;
+    settings.InitialModule.maxNumParticles = 3;
+    settings.EmissionModule.m_Bursts[0].countCurve = constant(3);
+    settings.InitialModule.startSpeed = constant(0);
+    settings.ShapeModule!.radius.value = 1;
+    settings.ShapeModule!.radiusThickness = 0;
+    settings.ClampVelocityModule = limit;
+    // One system seed, then azimuth and radius for (+X, +Y, -X).
+    const random = vi.spyOn(Math, "random");
+    for (const value of [0, 0, 0, 0.25, 0, 0.5, 0])
+      random.mockReturnValueOnce(value);
+    onTestFinished(() => random.mockRestore());
+    const node = emitter(vec(0, 0, -10), vec(45, 45));
+    const { advance, order } = drawBesideMesh(
+      createParticleRenderer(node, settings, billboard),
+    );
+    advance(0.016);
+    // The full cone is centered on the emitter. Only the dynamic path uses
+    // the three live particles' center (0, 0.5, 0), which projects to +15 px.
+    expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
+    expect(order(depth + 0.01)).toEqual(["mesh", "particles"]);
+  },
+);
+
+// 2801 ShapeModule::CalculateProceduralBounds (0xF0BF90) and local force.
+// Only the two-constant speed range has a nonzero minimum travel.
+it.each([
+  { speed: constant(2), depth: 1048.50235 },
+  {
+    speed: { ...constant(2), minMaxState: 3 as const, minScalar: 1 },
+    depth: 1013.14697,
+  },
+])("sorts a transformed ConeVolume at depth $depth", ({ speed, depth }) => {
+  const s = burstSettings();
+  s.moveWithTransform = 0;
+  Object.assign(s.ShapeModule!, {
+    type: 8,
+    radius: { value: 1 },
+    angle: 30,
+    length: 2,
+    m_Position: vec(0, 0, 5),
+    m_Rotation: vec(0, 45),
+    m_Scale: vec(2, 3, 4),
+  });
+  s.InitialModule.startSpeed = speed;
+  s.InitialModule.startLifetime = {
+    ...constant(1),
+    minMaxState: 3,
+    minScalar: 2,
+  };
+  s.ForceModule = {
+    inWorldSpace: false,
+    randomizePerFrame: false,
+    x: constant(0),
+    y: constant(0),
+    z: { ...constant(3), minMaxState: 3, minScalar: -1 },
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
   const { advance, order } = drawBesideMesh(
-    createParticleRenderer(node, settings, { ...stretch, m_RenderMode: 0 }),
+    createParticleRenderer(emitter(), s, billboard),
   );
   advance(0.016);
-  // Local center (0, 0.5, 0) projects to +15 px. World Z extrema average to -10 px.
-  expect(order(14.99)).toEqual(["particles", "mesh"]);
-  expect(order(15.01)).toEqual(["mesh", "particles"]);
+  expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
+  expect(order(depth + 0.01)).toEqual(["mesh", "particles"]);
 });
 
 it("keeps a delayed particle batch in the layer and reorders it as it crosses another draw at the same order", () => {
@@ -1644,6 +1725,25 @@ function delayedEmitter({
   };
 }
 
+// The 125 ms Invoke callback runs before ParticleSystem::BeginUpdate.
+// Only the system's own startDelay consumes part of that frame's delta.
+it.each([
+  { dt: 1 / 64, startDelay: 0 },
+  { dt: 0.016, startDelay: 0.01 },
+])(
+  "emits on the FxDelay callback frame with dt=$dt and startDelay=$startDelay",
+  ({ dt, startDelay }) => {
+    const advance = delayedEmitter({
+      animateParent: true,
+      activation: [[0, 1]],
+      bladeDelay: 0.125,
+      startDelay,
+    });
+    for (let i = 0; i < 7; i++) expect(advance(dt)).toBe(false);
+    expect(advance(dt)).toBe(true);
+  },
+);
+
 // FxDelay.OnEnable (0x1805D9570) deactivates the child while Invoke is pending.
 it("preserves the pending child callback when a parent toggles during its wait", () => {
   const advance = delayedEmitter({
@@ -1657,7 +1757,7 @@ it("preserves the pending child callback when a parent toggles during its wait",
   expect(advance(0)).toBe(false);
   expect(advance(1 / 32)).toBe(false); // Parent off.
   expect(advance(1 / 32)).toBe(false); // Parent on.
-  expect(advance(1 / 16)).toBe(false); // Original callback at 125 ms.
+  expect(advance(1 / 16)).toBe(true); // Original callback at 125 ms.
   expect(advance(1 / 32)).toBe(true);
 });
 
@@ -1690,14 +1790,15 @@ it("starts the child wait when the delayed parent actually becomes active", () =
   expect(advance(1 / 16)).toBe(false); // Child enabled under an inactive parent.
   expect(advance(7 / 32)).toBe(false); // Parent callback. Child wait starts now.
   expect(advance(1 / 16)).toBe(false);
-  expect(advance(1 / 16)).toBe(false);
+  expect(advance(1 / 16)).toBe(true); // Child callback at 406.25 ms.
   expect(advance(1 / 32)).toBe(true);
 });
 
-it("passes the parent's remaining frame time through a child without FxDelay", () => {
+it("gives a child without FxDelay the full frame when its parent activates", () => {
   const advance = delayedEmitter({
     parentDelay: 1 / 8,
     bladeDelay: 0,
+    startDelay: 1 / 16,
     activation: [
       [0, 0],
       [1 / 16, 1],
@@ -1710,20 +1811,20 @@ it("passes the parent's remaining frame time through a child without FxDelay", (
 it("starts a fresh FxDelay each time the Animator enables the emitter", () => {
   const advance = delayedEmitter();
   for (let i = 0; i < 16; i++) expect(advance(1 / 64)).toBe(false);
-  // Enabled at 0.25 s. Exactly reaching 0.375 s leaves no simulation time.
-  expect(advance(0.125)).toBe(false);
+  // Enabled at 0.25 s. Each callback precedes its frame's particle update.
+  expect(advance(0.125)).toBe(true);
   expect(advance(0.125)).toBe(true);
   expect(advance(0.125)).toBe(false);
   expect(advance(0.125)).toBe(false);
-  expect(advance(0.125)).toBe(false);
+  expect(advance(0.125)).toBe(true);
   expect(advance(1 / 64)).toBe(true);
 });
 
 it("waits for the parent, then FxDelay, then the particle start delay", () => {
-  const advance = delayedEmitter({ parentDelay: 0.375, startDelay: 0.0625 });
+  const advance = delayedEmitter({ parentDelay: 0.375, startDelay: 6 / 32 });
   expect(advance(0.25)).toBe(false);
   expect(advance(0.125)).toBe(false); // Parent callback starts the child wait.
-  expect(advance(5 / 32)).toBe(false); // Only 1/32 s reaches the particle system.
+  expect(advance(5 / 32)).toBe(false); // Child callback leaves 1/32 s of startDelay.
   expect(advance(1 / 32)).toBe(false);
   expect(advance(1 / 64)).toBe(true);
 });

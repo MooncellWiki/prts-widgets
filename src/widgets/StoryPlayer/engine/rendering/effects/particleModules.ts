@@ -54,6 +54,7 @@ interface Shape {
 
 export interface ParticleSystem {
   lengthInSec: number;
+  stopAction?: number;
   looping: boolean;
   prewarm: boolean;
   playOnAwake: boolean;

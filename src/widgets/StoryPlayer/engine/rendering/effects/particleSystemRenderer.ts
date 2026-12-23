@@ -1,6 +1,7 @@
 import { STORY_WIDTH } from "../../types";
 import { setSceneDepth } from "../core/LayerGraph";
 
+import { proceduralBoundsCenter } from "./particleBounds";
 import { sortParticles } from "./particleSort";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
@@ -264,6 +265,7 @@ export function createParticleRenderer(
   renderer: ParticleRenderer,
 ) {
   const local = system.moveWithTransform === 0;
+  const fixedCenter = proceduralBoundsCenter(system);
   // PrepareForRender (0xABB770) forces Local alignment for a directional
   // Shape, even when the renderer specifies View and simulation is in World.
   const localBillboard =
@@ -339,13 +341,16 @@ export function createParticleRenderer(
       );
       for (const p of particles) {
         if (!p.alive) continue;
-        // UpdateBounds (0xAD7C30) includes each live center and stretch tail
-        // in simulation space, using the initial X size even with SizeModule.
-        include(p.position);
+        if (!fixedCenter) {
+          // Dynamic UpdateBounds (0xAD837B) uses the initial X size for tails.
+          include(p.position);
+          if (renderer.m_RenderMode === 1) {
+            const length = renderer.m_LengthScale * p.startSizeX;
+            include(add(p.position, mul(normalize(p.velocity), -length)));
+          }
+        }
         const position = toWorld(p.position);
         if (renderer.m_RenderMode === 1) {
-          const length = renderer.m_LengthScale * p.startSizeX;
-          include(add(p.position, mul(normalize(p.velocity), -length)));
           const velocity = local ? toWorldVector(p.velocity) : p.velocity;
           if (!stretchQuad(quads, used, p, position, velocity)) continue;
         } else {
@@ -356,7 +361,7 @@ export function createParticleRenderer(
       batch.mesh.visible = used > 0;
       if (!used) return;
       // CalculateWorldBounds (0xAC8410) transforms the completed AABB.
-      const center = toWorld(mul(add(min, max), 0.5));
+      const center = toWorld(fixedCenter ?? mul(add(min, max), 0.5));
       // AddAsRenderNode (0xAB69B0) passes sortingFudge to the orthographic
       // sorter (0x3293C0). Web depth increases away from the camera.
       const depth =
