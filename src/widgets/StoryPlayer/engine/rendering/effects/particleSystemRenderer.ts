@@ -1,6 +1,7 @@
 import { STORY_WIDTH } from "../../types";
 import { setSceneDepth } from "../core/LayerGraph";
 
+import { sortParticles } from "./particleSort";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
@@ -45,39 +46,59 @@ interface QuadBatch {
 // half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
 const pixelsPerUnit = 100;
 const cameraZ = -10;
+const nearClip = Math.fround(0.3);
 const planeDistance = 100;
 
 // ParticleSystemRenderer::Sort (0xABD820) uses the same depth key for
-// Distance and Depth with an orthographic camera. Transform the view axis
-// into simulation space using the inverse of the emitter's local TRS.
-function localViewAxis({ x, y, z, w }: Quaternion, s: Vector3) {
-  const view = rotate({ x: -x, y: -y, z: -z, w }, vec(0, 0, 1));
-  return vec(
-    s.x ? view.x / s.x : 0,
-    s.y ? view.y / s.y : 0,
-    s.z ? view.z / s.z : 0,
-  );
-}
-
+// Distance and Depth with an orthographic camera. The camera position
+// and view axis both use the inverse emitter transform in local simulation.
 function drawOrder(
   particles: Particle[],
   mode: number,
   local: boolean,
   rotation: Quaternion,
   scale: Vector3,
+  offset: Vector3,
 ) {
   if (!mode || particles.length < 2) return particles;
-  // Keep simulation order intact, including when the emitter rotates.
-  const live = particles.filter((p) => p.alive);
+  const f32 = Math.fround;
   if (mode === 2 || mode === 3) {
     // OldestInFront and YoungestInFront compare time left, not age fractions.
-    const remaining = (p: Particle) => (100 - p.agePercent) / p.inverseLifetime;
     const sign = mode === 2 ? 1 : -1;
-    return live.sort((a, b) => sign * (remaining(b) - remaining(a)));
+    return sortParticles(
+      particles,
+      (p) => (sign * f32(100 - p.agePercent)) / p.inverseLifetime,
+    );
   }
-  const axis = local ? localViewAxis(rotation, scale) : vec(0, 0, 1);
-  const depth = ({ x, y, z }: Vector3) => axis.x * x + axis.y * y + axis.z * z;
-  return live.sort((a, b) => depth(b.position) - depth(a.position));
+
+  let axis = vec(0, 0, 1);
+  let fromCamera = vec(0, 0, -cameraZ);
+  if (local) {
+    const { x, y, z, w } = rotation;
+    const inverse = { x: -x, y: -y, z: -z, w };
+    function toLocal(v: Vector3) {
+      const r = rotate(inverse, v);
+      return vec(
+        scale.x ? r.x / scale.x : 0,
+        scale.y ? r.y / scale.y : 0,
+        scale.z ? r.z / scale.z : 0,
+      );
+    }
+    const view = toLocal(axis);
+    const length = Math.hypot(view.x, view.y, view.z);
+    axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
+    fromCamera = toLocal(add(fromCamera, offset));
+  }
+  // Unity compares the unsigned bits of negative float depths. Use their
+  // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
+  const depth = ({ x, y, z }: Vector3) => {
+    const xy = f32(f32(axis.x * x) + f32(axis.y * y));
+    return f32(xy + f32(axis.z * z));
+  };
+  const originDepth = f32(depth(fromCamera) - nearClip);
+  return sortParticles(particles, (p) =>
+    Math.max(1e-6, depth(p.position) + originDepth),
+  );
 }
 
 // Both quad jobs use the same per-particle UV flips (0xED1170 -> 0xED1490).
@@ -140,17 +161,18 @@ function stretchQuad(
   if (speed <= 1e-15 || sideLength <= 1e-15) return false;
   const along = (pixelsPerUnit * sizeY) / speed;
   const pivot = 2 * renderer.m_Pivot.y * along;
-  const length = -renderer.m_LengthScale * along * sizeScale.x;
+  // 0xEB8A00 takes the cross product of the two end positions. Mirroring
+  // the signed length also reverses the width axis and its pivot.
+  const length = renderer.m_LengthScale * along * sizeScale.x;
   // Only the width is limited. Both pivots precede the emitter's axis scales.
-  const limit = billboardScale(renderer, Math.max(sizeX, sizeY), sizeScale.x);
+  const limit = billboardScale(renderer, particle, sizeScale.x);
   const halfWidth =
-    (Math.sign(renderer.m_LengthScale) * pixelsPerUnit * sizeX * limit) /
-    (2 * sideLength);
+    (Math.sign(length) * pixelsPerUnit * sizeX * limit) / (2 * sideLength);
   const crossPivot = -2 * renderer.m_Pivot.x * halfWidth;
   const x0 = pixelsPerUnit * x + pivot * vx + crossPivot * sideX;
   const y0 = pixelsPerUnit * y + pivot * vy + crossPivot * sideY;
-  const x1 = x0 + length * vx;
-  const y1 = y0 + length * vy;
+  const x1 = x0 - length * vx;
+  const y1 = y0 - length * vy;
   const sx = halfWidth * sideX * sizeScale.x;
   const sy = halfWidth * sideY * sizeScale.y;
   writeQuad(
@@ -169,12 +191,15 @@ function stretchQuad(
 // (0x2F0E10) to particle units. The billboard job limits the larger axis.
 function billboardScale(
   { m_MinParticleSize = 0, m_MaxParticleSize = -1 }: ParticleRenderer,
-  size: number,
+  { sizeX, sizeY, agePercent }: Particle,
   scaleX: number,
 ) {
+  // 0xEA8E10, 0xEA4C10 and 0xE9C7A0 mask the half extents at 100%.
+  // Keep the particle's slot and bounds through its last simulation step.
+  if (agePercent >= 100) return 0;
   // Both quad jobs floor the reference size (RVA 0x1761590), keeping
   // the original dimensions for the vertices and pivot.
-  const reference = Math.max(size, 1e-6);
+  const reference = Math.max(sizeX, sizeY, 1e-6);
   const width = STORY_WIDTH / (pixelsPerUnit * Math.max(scaleX, 1e-5));
   const min = m_MinParticleSize * width;
   const max = m_MaxParticleSize < 0 ? Infinity : m_MaxParticleSize * width;
@@ -215,8 +240,7 @@ function billboardQuad(
     const normal = axis(vec(0, 0, 1));
     center = add(center, mul(normal, pivot.z * sizeX * pixelsPerUnit));
   }
-  const half =
-    billboardScale(renderer, Math.max(sizeX, sizeY), sizeScale.x) / 2;
+  const half = billboardScale(renderer, particle, sizeScale.x) / 2;
   const leftEdge = add(center, mul(right, -half));
   const rightEdge = add(center, mul(right, half));
   const top = mul(up, half);
@@ -311,6 +335,7 @@ export function createParticleRenderer(
         local,
         rotation,
         s,
+        offset,
       );
       for (const p of particles) {
         if (!p.alive) continue;

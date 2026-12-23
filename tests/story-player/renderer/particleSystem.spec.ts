@@ -727,10 +727,8 @@ it("drops emitter motion history on reactivation during a delay", () => {
   expect((p[0] + p[4]) / 2).toBeCloseTo(90, 3);
 });
 
-it("clamps a shared size curve after Hermite interpolation", () => {
-  // SizeModule::Update, 0xB07BC0. Both keys are positive.
-  const s = localBurst();
-  const curve: Curve = {
+function dippingCurve(): Curve {
+  return {
     ...constant(1),
     minMaxState: 1,
     maxCurve: {
@@ -740,7 +738,42 @@ it("clamps a shared size curve after Hermite interpolation", () => {
       ],
     },
   };
-  s.SizeModule = { curve, separateAxes: false, y: constant(1) };
+}
+
+function limitedBurst(speed: number) {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(speed);
+  s.ClampVelocityModule = {
+    separateAxis: false,
+    dampen: 1,
+    drag: constant(0),
+    magnitude: dippingCurve(),
+  };
+  return s;
+}
+
+it("keeps a stationary local billboard finite when the speed limit curve dips below zero", () => {
+  const s = limitedBurst(0);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const draw = drawParticle(emitter(), s, billboard);
+  for (let i = 0; i < 6; i++) draw.advance(1 / 32);
+  const p = draw.batch.mesh.geometry.positions;
+  expect(p[0]).toBeCloseTo(-100);
+  draw.advance(1 / 32);
+  expect(p.every(Number.isFinite)).toBe(true);
+  expect(p[0]).toBeCloseTo(-100);
+});
+
+it("reverses a moving particle when the speed limit becomes negative", () => {
+  const system = burst(limitedBurst(1));
+  for (let i = 0; i < 7; i++) system.advanceTime(1 / 32);
+  expect(system.particles[0].velocity.z).toBeCloseTo(-0.0546875, 5);
+});
+
+it("clamps a shared size curve after Hermite interpolation", () => {
+  // SizeModule::Update, 0xB07BC0. Both keys are positive.
+  const s = localBurst();
+  s.SizeModule = { curve: dippingCurve(), separateAxes: false, y: constant(1) };
   const system = burst(s);
   system.advanceTime(0.016);
   for (let i = 0; i < 20; i++) system.advanceTime(0.025);
@@ -1161,6 +1194,81 @@ it.each([
   },
 );
 
+// Vary the width to identify each slot in the geometry buffer.
+function sortedSlots(
+  count: number,
+  m_SortMode: number,
+  alternateLifetimes = false,
+) {
+  const s = sortedBurst(count);
+  if (alternateLifetimes)
+    s.InitialModule.startLifetime = {
+      ...constant(1),
+      minScalar: 0.5,
+      minMaxState: 3,
+    };
+  const draw = drawParticle(emitter(), s, { ...billboard, m_SortMode });
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  onTestFinished(() => random.mockRestore());
+  random.mockReturnValueOnce(0); // Noise seed
+  for (let i = 0; i < count; i++) {
+    if (alternateLifetimes) random.mockReturnValueOnce((i % 2) / 2);
+    random.mockReturnValueOnce(i / count);
+  }
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  return Array.from({ length: count }, (_, i) =>
+    Math.round(((p[i * 8 + 2] - p[i * 8]) / 100 - 1) * count),
+  );
+}
+
+// ParticleSystemRenderer::Sort (0xABD820) partitions from 32 live entries.
+it.each([1, 2, 3, 4])(
+  "matches the 2801 order for equal depth and lifetime in mode %i",
+  (mode) => {
+    const slots = Array.from({ length: 31 }, (_, i) => i);
+    expect(sortedSlots(31, mode)).toEqual(slots);
+    expect(sortedSlots(32, mode)).toEqual([...slots.reverse(), 31]);
+  },
+);
+
+it("uses the 2801 pivot order for two interleaved lifetimes", () => {
+  // Mode 2 puts the odd slots (0.75 s) before the even ones (0.5 s).
+  expect(sortedSlots(33, 2, true)).toEqual([
+    31, 1, 3, 29, 5, 7, 27, 9, 11, 25, 13, 15, 23, 17, 19, 21, 30, 28, 26, 24,
+    22, 16, 18, 32, 14, 12, 10, 8, 6, 4, 2, 0, 20,
+  ]);
+});
+
+it("uses three medians for a 66-particle batch with alternating lifetimes", () => {
+  const slots = sortedSlots(66, 2, true);
+  // The last four long-lived slots and the first four short-lived slots.
+  expect(slots.slice(29, 37)).toEqual([3, 63, 1, 21, 32, 64, 54, 58]);
+});
+
+it.each([
+  { z: 0, length: 1e-6 }, // Both depths round to the same float at the canvas.
+  { z: -10000, length: 0.25 }, // Both are inside the camera's near distance.
+])(
+  "preserves ties in camera-relative depth at emitter z=$z",
+  ({ z, length }) => {
+    const s = sortedBurst(2);
+    s.ShapeModule = { ...burstSettings().ShapeModule!, type: 8, length };
+    const draw = drawParticle(emitter(vec(0, 0, z)), s, {
+      ...billboard,
+      m_SortMode: 4,
+    });
+    const random = vi.spyOn(Math, "random");
+    onTestFinished(() => random.mockRestore());
+    // One seed, then size, azimuth, radius and depth for each particle.
+    for (const r of [0, 0, 0, 0, 0.25, 0.5, 0, 0, 0.75])
+      random.mockReturnValueOnce(r);
+    draw.advance(0.016);
+    const p = draw.batch.mesh.geometry.positions;
+    expect([p[2] - p[0], p[10] - p[8]]).toEqual([100, 150]);
+  },
+);
+
 // SimulateParticles (0xAD3F00) accumulates a float32 percentage per particle.
 it.each([
   { lifetime: Math.fround(0.65), frame: 40, hz: 60 },
@@ -1252,6 +1360,53 @@ it("samples the endpoint on the live frame at exactly 100 percent", () => {
   expect(p.agePercent).toBe(100);
   expect(p.color.a).toBe(1);
 });
+
+// The 2801 geometry jobs mask the half extents with agePercent < 100.
+// Particle simulation still keeps the particle at exactly 100 percent.
+it.each([billboard, stretch])(
+  "projects zero area at exactly 100 percent in render mode $m_RenderMode",
+  (renderer) => {
+    const s = localBurst();
+    s.InitialModule.startLifetime = constant(0.25);
+    s.InitialModule.startSize = constant(1);
+    s.InitialModule.startSpeed = constant(1);
+    const draw = drawParticle(emitter(vec(), vec(0, 90)), s, renderer);
+    const p = draw.batch.mesh.geometry.positions;
+    const area = () =>
+      Math.abs((p[2] - p[0]) * (p[7] - p[1]) - (p[3] - p[1]) * (p[6] - p[0]));
+    for (let i = 0; i < 15; i++) draw.advance(1 / 60);
+    expect(area()).toBeCloseTo(10000, 2);
+    draw.advance(1 / 60);
+    expect(draw.batch.mesh.visible).toBe(true);
+    expect(area()).toBe(0);
+    // Stretch retains its length even though its width is zero.
+    expect(p[2] - p[0]).toBeCloseTo(renderer === stretch ? -100 : 0, 3);
+  },
+);
+
+// Non-freeform Stretch (0xEB8A00) derives the width axis from the two ends.
+it.each([1, -1])(
+  "keeps the transverse pivot on the correct side of a mirrored stretch with length %i",
+  (length) => {
+    const s = localBurst();
+    s.moveWithTransform = 1;
+    s.InitialModule.startSize = constant(1);
+    s.InitialModule.startSpeed = constant(1);
+    const node = emitter(vec(), vec(0, 90));
+    node.local.scale = vec(-1, 1, 1);
+    node.world = world(node.local);
+    const draw = drawParticle(node, s, {
+      ...stretch,
+      m_Pivot: vec(0.5),
+      m_LengthScale: length,
+    });
+    draw.advance(0.016);
+    const p = draw.batch.mesh.geometry.positions;
+    expect(p[2] - p[0]).toBeCloseTo(100 * length, 3);
+    expect(p[1]).toBeCloseTo(-100 * length, 3);
+    expect(p[7]).toBeCloseTo(0, 3);
+  },
+);
 
 // Gradient::InitializeOptimized (0x482DC0) inserts an RGB sample at the
 // intermediate alpha key. Start Color32 = (128, 51, 204, 127).

@@ -24,6 +24,8 @@ const maxParticleStep = Math.fround(0.0333333);
 const minParticleStep = Math.fround(1e-5);
 // StartModules (0xAD557B–0xAD55FA) clamps the burst's birth fraction.
 const birthFraction = 1e-6;
+// UnityPlayer RVA 0x1761560, shared by direction normalization and speed limits.
+const minLengthSq = Math.fround(1e-30);
 
 export interface EmitterSpace {
   position: Vector3;
@@ -119,7 +121,7 @@ function spawn(
     const lengthSq = axis.x * axis.x + axis.y * axis.y + axis.z * axis.z;
     // A collapsed direction falls back to +Z before the emitter transform.
     const shapeDirection =
-      Math.fround(lengthSq) > Math.fround(1e-30)
+      Math.fround(lengthSq) > minLengthSq
         ? mul(axis, 1 / Math.sqrt(lengthSq))
         : vec(0, 0, 1);
     offset = space.transformVector(offset);
@@ -173,7 +175,15 @@ function limitVelocity(
   dampen: number,
   dt: number,
 ) {
-  const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+  const { x, y, z } = velocity;
+  const speedSq = x * x + y * y + z * z;
+  // MagnitudeUpdateTpl (0xAF83B0) masks degenerate directions even when
+  // a Hermite segment dips below zero. Moving particles keep the signed cap.
+  if (Math.fround(speedSq) <= minLengthSq) {
+    velocity.x = velocity.y = velocity.z = 0;
+    return;
+  }
+  const speed = Math.sqrt(speedSq);
   if (speed <= cap || dampen === 0) return;
   const retained = (1 - dampen) ** (30 * Math.abs(dt));
   const ratio = (cap + (speed - cap) * retained) / speed;
@@ -342,7 +352,7 @@ export function createParticleSystem(
           scroll = Math.fround(scroll + dt * sample(speed, t));
         }
         // SimulateParticles (0xAD3F00) accumulates float32 percentages.
-        // A particle at exactly 100% still contributes its last frame.
+        // At 100% the slot is still live, but the renderer masks its extent.
         const percent = Math.fround(dt * 100);
         let expired = false;
         for (const state of states) {
