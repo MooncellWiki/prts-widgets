@@ -186,11 +186,10 @@ function billboardQuad(
   first: number,
   particle: Particle,
   position: Vector3,
-  rotation: Quaternion,
+  rotation: Quaternion | undefined,
 ) {
   const { renderer, sizeScale } = quads;
   const { sizeX, sizeY, rotationX, rotationY, rotation: z } = particle;
-  const local = renderer.m_RenderAlignment === 2;
   // RenderJobCommon -> 0xEA4C10 -> 0xEB7310. Apply negative Z, X, Y
   // angles before the Local emitter rotation and the projected axis scales.
   const spin =
@@ -199,7 +198,7 @@ function billboardQuad(
       : undefined;
   const axis = (v: Vector3) => {
     const oriented = spin ? rotate(spin, v) : v;
-    return scale(local ? rotate(rotation, oriented) : oriented, sizeScale);
+    return scale(rotation ? rotate(rotation, oriented) : oriented, sizeScale);
   };
   const right = mul(axis(vec(1)), sizeX * pixelsPerUnit);
   const up = mul(axis(vec(0, 1)), sizeY * pixelsPerUnit);
@@ -239,6 +238,10 @@ export function createParticleRenderer(
   renderer: ParticleRenderer,
 ) {
   const local = system.moveWithTransform === 0;
+  // PrepareForRender (0xABB770) forces Local alignment for a directional
+  // Shape, even when the renderer specifies View and simulation is in World.
+  const localBillboard =
+    renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
   const origin = () =>
     add(
       mul(node.world.position, 1 / pixelsPerUnit),
@@ -275,6 +278,7 @@ export function createParticleRenderer(
     },
     draw(batch: Batch, style: Style) {
       const { rotation } = node.world;
+      const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
       const s = node.local.scale;
       const toWorld = (v: Vector3) =>
@@ -318,7 +322,7 @@ export function createParticleRenderer(
           const velocity = local ? toWorldVector(p.velocity) : p.velocity;
           if (!stretchQuad(quads, used, p, position, velocity)) continue;
         } else {
-          billboardQuad(quads, used, p, position, rotation);
+          billboardQuad(quads, used, p, position, billboardRotation);
         }
         used += 4;
       }

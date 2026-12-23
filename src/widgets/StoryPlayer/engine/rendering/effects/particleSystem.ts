@@ -1,6 +1,7 @@
 import {
-  channel,
+  colorByte,
   mix,
+  prepareGradient,
   sample,
   type Color,
   type ParticleSystem,
@@ -76,7 +77,7 @@ function initialColor(
 ): Color {
   const factor = color.minMaxState === 2 ? Math.random() : 1;
   const start = (key: keyof Color) =>
-    mix(color.minColor[key], color.maxColor[key], factor);
+    colorByte(mix(color.minColor[key], color.maxColor[key], factor)) / 255;
   return { r: start("r"), g: start("g"), b: start("b"), a: start("a") };
 }
 
@@ -127,7 +128,7 @@ function spawn(
 
   const force = system.ForceModule;
   const forceZ = force ? sample(force.z) : 0;
-  const color = initialColor(initial.startColor);
+  const startColor = initialColor(initial.startColor);
   const baseVelocity = mul(direction, speed);
   const position = add(space.position, offset);
   // InitialModule::Start picks one sign for all three start angles (radians).
@@ -135,7 +136,7 @@ function spawn(
   const sign = reverse > 0 && Math.random() < reverse ? -1 : 1;
   return {
     forceZ,
-    color,
+    startColor,
     baseVelocity,
     particle: {
       position,
@@ -153,7 +154,7 @@ function spawn(
         alignY +
         (initial.rotation3D ? sign * sample(initial.startRotationY) : 0),
       rotation: sign * sample(initial.startRotation),
-      color: { ...color },
+      color: { ...startColor },
       alive: true,
     },
   };
@@ -217,24 +218,36 @@ function integrate(
   position.z += velocity.z * dt;
 }
 
-function updateAppearance(system: ParticleSystem, state: State) {
-  const { color, particle } = state;
+function updateSize(
+  size: NonNullable<ParticleSystem["SizeModule"]>,
+  particle: Particle,
+) {
   const t = particle.agePercent / 100;
-  if (system.SizeModule) {
-    const { curve, separateAxes, y } = system.SizeModule;
-    // SizeModule::Update (0xB07BC0) clamps after curve interpolation.
-    const xFactor = Math.max(0, sample(curve, t));
-    const yFactor = separateAxes ? Math.max(0, sample(y, t)) : xFactor;
-    particle.sizeX = particle.startSizeX * xFactor;
-    particle.sizeY = particle.startSizeY * yFactor;
+  const { curve, separateAxes, y } = size;
+  // SizeModule::Update (0xB07BC0) clamps after curve interpolation.
+  const xFactor = Math.max(0, sample(curve, t));
+  const yFactor = separateAxes ? Math.max(0, sample(y, t)) : xFactor;
+  particle.sizeX = particle.startSizeX * xFactor;
+  particle.sizeY = particle.startSizeY * yFactor;
+}
+
+// KillParticles (0xAC0550) scans four slots at a time, highest index first.
+// KillParticle (0xABA7F0) fills each hole from the tail. Check the group
+// again because a replacement may also have expired on this step.
+function compactParticles(particles: Particle[], liveCount: number) {
+  let first = 0;
+  while (first < liveCount) {
+    const before = liveCount;
+    for (let i = Math.min(first + 4, before) - 1; i >= first; i--) {
+      const p = particles[i];
+      if (p.alive) continue;
+      liveCount--;
+      particles[i] = particles[liveCount];
+      particles[liveCount] = p;
+    }
+    if (liveCount === before) first += 4;
   }
-  const gradient = system.ColorModule?.gradient.maxGradient;
-  if (gradient) {
-    particle.color.r = color.r * channel(gradient, "r", t);
-    particle.color.g = color.g * channel(gradient, "g", t);
-    particle.color.b = color.b * channel(gradient, "b", t);
-    particle.color.a = color.a * channel(gradient, "a", t);
-  }
+  return liveCount;
 }
 
 /** A single burst at t=0, with an independently sampled lifetime per particle. */
@@ -243,9 +256,15 @@ export function createParticleSystem(
   emitter: () => EmitterSpace,
 ) {
   const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
+  const updateColor =
+    system.ColorModule &&
+    prepareGradient(system.ColorModule.gradient.maxGradient);
   const noiseOrigin = noiseOffset(Math.floor(Math.random() * 0x100000000));
   const states: State[] = [];
+  // States own particle identities. The renderer sees the compacted order,
+  // including in sort mode 0. Dead particles stay behind the live prefix.
   const particles: Particle[] = [];
+  let liveCount = count;
   let delay = Math.fround(sample(system.startDelay));
   let systemTime = 0;
   let scroll = 0;
@@ -282,7 +301,7 @@ export function createParticleSystem(
       // Update1b (0xAD772F) splits the whole frame. Update1Incremental
       // (0xAD6F40) consumes the float32 delay within each step.
       let remaining = Math.fround(seconds);
-      if (remaining <= 0) return;
+      if (remaining <= 0 || !liveCount) return;
       const space = emitter();
       if (!states.length && system.moveWithTransform === 1)
         trackEmitter(space.position, remaining);
@@ -322,6 +341,7 @@ export function createParticleSystem(
         // SimulateParticles (0xAD3F00) accumulates float32 percentages.
         // A particle at exactly 100% still contributes its last frame.
         const percent = Math.fround(dt * 100);
+        let expired = false;
         for (const state of states) {
           const p = state.particle;
           if (!p.alive) continue;
@@ -330,6 +350,7 @@ export function createParticleSystem(
           );
           if (end > 100) {
             p.alive = false;
+            expired = true;
             continue;
           }
           integrate(system, state, noiseOrigin, forceAxis, dt, scroll);
@@ -340,9 +361,13 @@ export function createParticleSystem(
           }
           p.agePercent = end;
         }
+        if (expired) liveCount = compactParticles(particles, liveCount);
       }
-      for (const state of states)
-        if (state.particle.alive) updateAppearance(system, state);
+      for (const { particle, startColor } of states) {
+        if (!particle.alive) continue;
+        if (system.SizeModule) updateSize(system.SizeModule, particle);
+        updateColor?.(particle.agePercent, startColor, particle.color);
+      }
     },
   };
 }

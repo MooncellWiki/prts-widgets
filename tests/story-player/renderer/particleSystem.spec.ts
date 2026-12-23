@@ -31,7 +31,7 @@ function constant(scalar: number): Curve {
 }
 
 // A zero-angle cone at the origin moves at one unit per second along Z.
-// The alpha ramp independently exposes normalized particle age.
+// The linear alpha ramp is quantized to a Color32 before material tinting.
 function burstSettings(): ParticleSystem {
   const origin = { x: 0, y: 0, z: 0 };
   const white = { r: 1, g: 1, b: 1, a: 1 };
@@ -93,6 +93,7 @@ function burstSettings(): ParticleSystem {
           m_NumAlphaKeys: 2,
           key0: { ...white, a: 0 },
           key1: white,
+          ctime0: 0,
           atime0: 0,
           atime1: 65535,
         },
@@ -187,7 +188,7 @@ it("projects a stretched quad and preserves alpha above one through the vertex b
     3, -50, 203, -50, 203, 50, 3, 50,
   ]);
   expect(Array.from(geometry.uvs)).toEqual([0, 1, 1, 1, 1, 0, 0, 0]);
-  expect(geometry.getBuffer("aTint").data[3]).toBeCloseTo(1.5);
+  expect(geometry.getBuffer("aTint").data[3]).toBeCloseTo((2 * 190) / 255, 6);
   advance(0.02);
   expect(batch.mesh.visible).toBe(false);
   root.destroy({ children: true });
@@ -200,7 +201,8 @@ it("applies the burst birth fraction on the first positive step only", () => {
   system.advanceTime(1 / 60);
   const particle = system.particles[0];
   expect(particle.position.z).toBeCloseTo(1e-6 / 60, 12);
-  expect(particle.color.a).toBeCloseTo(1e-6 / 60 / 0.04, 10);
+  expect(particle.agePercent / 100).toBeCloseTo(1e-6 / 60 / 0.04, 10);
+  expect(particle.color.a).toBe(0);
 
   system.advanceTime(1 / 60);
   expect(particle.position.z).toBeCloseTo(Math.fround(1 / 60) * (1 + 1e-6), 12);
@@ -214,7 +216,8 @@ it("ages the burst for the full second substep of a 50 ms frame", () => {
   const age = Math.fround(0.025) * (1 + 1e-6);
   expect(particle.position.z).toBeCloseTo(age, 12);
   // 2801 SimulateParticles stores 62.50006103515625% after these two steps.
-  expect(particle.color.a).toBeCloseTo(0.6250006103515625, 10);
+  expect(particle.agePercent).toBe(62.50006103515625);
+  expect(particle.color.a).toBe(158 / 255);
 
   system.advanceTime(0.016);
   expect(particle.alive).toBe(false);
@@ -471,7 +474,7 @@ it("projects a local blade from its pivot and follows the animated rotation with
   expect(Array.from(geometry.positions, Math.round)).toEqual([
     -20, -40, -20, -240, 80, -240, 80, -40,
   ]);
-  expect(geometry.getBuffer("aTint").data[3]).toBeCloseTo(0.5);
+  expect(geometry.getBuffer("aTint").data[3]).toBeCloseTo((2 * 63) / 255, 6);
   // Local billboard rotation precedes the quad job's projected X/Z scales.
   node.local.scale = vec(2, 3, 4);
   advance(0);
@@ -1192,4 +1195,175 @@ it("applies the 10 microsecond threshold to a frame before consuming delay", () 
   const system = burst(s);
   system.advanceTime(0.00001);
   expect(system.particles).toHaveLength(1);
+});
+
+// PC 2801 ColorModule::Update (0xAF2BC0). The "a" billboard in
+// avg_daoguang_zhixian_01_large and avg_036_daoguang_01 shares this ramp.
+it.each([
+  { frame: 29, alphaByte: 112 },
+  { frame: 40, alphaByte: 2 },
+])(
+  "uses the PC slash alpha byte at 60 Hz on frame $frame",
+  ({ frame, alphaByte }) => {
+    const s = localBurst();
+    s.InitialModule.startLifetime = constant(Math.fround(0.65));
+    s.InitialModule.startSize = constant(13);
+    const white = { r: 1, g: 1, b: 1, a: 1 };
+    s.ColorModule = {
+      gradient: {
+        minMaxState: 1,
+        maxGradient: {
+          m_Mode: 0,
+          m_NumColorKeys: 2,
+          m_NumAlphaKeys: 3,
+          key0: white,
+          key1: white,
+          key2: { r: 0, g: 0, b: 0, a: 0 },
+          ctime0: 0,
+          ctime1: 65535,
+          atime0: 14071,
+          atime1: 22745,
+          atime2: 65535,
+        },
+      },
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const draw = drawParticle(emitter(), s, {
+      ...billboard,
+      m_RenderAlignment: 2,
+    });
+    for (let i = 0; i < frame; i++) draw.advance(1 / 60);
+    expect(draw.batch.mesh.visible).toBe(true);
+    // geometryBatch multiplies the particle color by twice the material tint.
+    const alpha = draw.batch.mesh.geometry.getBuffer("aTint").data[3];
+    expect(alpha).toBeCloseTo((2 * alphaByte) / 255, 6);
+  },
+);
+
+it("samples the endpoint on the live frame at exactly 100 percent", () => {
+  const s = burstSettings();
+  s.InitialModule.startLifetime = constant(0.25);
+  const system = burst(s);
+  for (let i = 0; i < 16; i++) system.advanceTime(1 / 60);
+  const p = system.particles[0];
+  expect(p.alive).toBe(true);
+  expect(p.agePercent).toBe(100);
+  expect(p.color.a).toBe(1);
+});
+
+// Gradient::InitializeOptimized (0x482DC0) inserts an RGB sample at the
+// intermediate alpha key. Start Color32 = (128, 51, 204, 127).
+it("merges RGB and alpha keys before multiplying by the initial color", () => {
+  const s = burstSettings();
+  s.InitialModule.startColor.maxColor = {
+    r: 0.5,
+    g: 0.2,
+    b: 0.8,
+    a: 127 / 255,
+  };
+  s.ColorModule!.gradient.maxGradient = {
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 3,
+    key0: { r: 0, g: 1, b: 0.5, a: 0 },
+    key1: { r: 1, g: 0, b: 1, a: 1 },
+    key2: { r: 0, g: 0, b: 0, a: 0 },
+    ctime0: 0,
+    ctime1: 65535,
+    atime0: 0,
+    atime1: 16384,
+    atime2: 65535,
+  };
+  const system = burst(s);
+  system.advanceTime(0.01);
+  system.advanceTime(0.01);
+  const { color } = system.particles[0];
+  expect(color).toEqual({
+    r: 32 / 255,
+    g: 38 / 255,
+    b: 127 / 255,
+    a: 126 / 255,
+  });
+  system.advanceTime(0.01);
+  expect(color).toEqual({
+    r: 64 / 255,
+    g: 26 / 255,
+    b: 153 / 255,
+    a: 85 / 255,
+  });
+});
+
+// PrepareForRender (0xABB770) overrides View before SetMatrices (0xABD2C0).
+it.each([0, 1])(
+  "rotates a direction-aligned View billboard in simulation space %i",
+  (space) => {
+    const s = localBurst();
+    s.moveWithTransform = space;
+    s.InitialModule.startSpeed = constant(1);
+    s.ShapeModule = {
+      ...burstSettings().ShapeModule!,
+      type: 8,
+      length: 1,
+      alignToDirection: true,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const draw = drawParticle(emitter(vec(), vec(0, 60)), s, {
+      ...billboard,
+      m_RenderAlignment: 0,
+      m_Pivot: vec(0.5),
+    });
+    draw.advance(0.016);
+    const p = draw.batch.mesh.geometry.positions;
+    // A +Z cone reverses X. The 60-degree Y rotation halves the projection.
+    expect(p[2] - p[0]).toBeCloseTo(-100, 3);
+  },
+);
+
+// KillParticle (0xABA7F0) moves the last live particle into the vacated slot.
+it("keeps the compacted draw order after the first particle expires in mode 0", () => {
+  const s = sortedBurst(3);
+  s.InitialModule.startLifetime = {
+    ...constant(1),
+    minScalar: 0.01,
+    minMaxState: 3,
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const draw = drawParticle(emitter(), s, billboard);
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  onTestFinished(() => random.mockRestore());
+  // One seed followed by three pairs of lifetime and width samples.
+  for (const r of [0, 0, 0, 0.5, 0.25, 0.75, 0.75])
+    random.mockReturnValueOnce(r);
+  const p = draw.batch.mesh.geometry.positions;
+  const widths = () => [0, 8, 16].map((i) => p[i + 2] - p[i]);
+  draw.advance(0.016);
+  expect(widths()).toEqual([100, 125, 175]);
+  draw.advance(0.016);
+  expect(widths()).toEqual([175, 125, 0]);
+});
+
+// KillParticles (0xAC0550) revisits the first four slots when particle 8
+// replaces particle 0. Both expire on the same substep.
+it("compacts simultaneous deaths across groups and tracks the moved particles", () => {
+  const s = sortedBurst(10);
+  s.InitialModule.startSize = constant(1);
+  s.InitialModule.startLifetime = {
+    ...constant(0.06),
+    minScalar: 0.01,
+    minMaxState: 3,
+  };
+  const random = vi.spyOn(Math, "random");
+  onTestFinished(() => random.mockRestore());
+  random.mockReturnValueOnce(0); // Noise seed
+  for (const r of [0, 0.75, 0, 0.75, 0, 0.75, 0.75, 0.75, 0, 0.25])
+    random.mockReturnValueOnce(r);
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const original = [...system.particles];
+  const order = () =>
+    system.particles.filter((p) => p.alive).map((p) => original.indexOf(p));
+  system.advanceTime(0.016);
+  expect(order()).toEqual([7, 1, 9, 3, 6, 5]);
+  system.advanceTime(0.016);
+  expect(order()).toEqual([7, 1, 5, 3, 6]);
 });

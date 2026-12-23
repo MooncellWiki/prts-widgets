@@ -288,24 +288,73 @@ export function sample(curve: Curve, t = 0): number {
   return curve.scalar * keys[keys.length - 1].value;
 }
 
-export function channel(
-  gradient: Gradient,
-  name: keyof Color,
-  t: number,
-): number {
+const f32 = Math.fround;
+
+export function colorByte(value: number) {
+  return Math.round(f32(Math.min(1, Math.max(0, value)) * 255));
+}
+
+// Gradient::Evaluate (0xF8E50) samples the original RGB and alpha ramps
+// independently at each merged key. A ramp without a segment defaults to 1.
+function channel(gradient: Gradient, name: keyof Color, time: number): number {
   const count =
     name === "a" ? gradient.m_NumAlphaKeys : gradient.m_NumColorKeys;
+  if (count < 2) return 1;
   const prefix = name === "a" ? "atime" : "ctime";
-  const time = t * 65535;
   for (let i = 1; i < count; i++) {
     const end = gradient[`${prefix}${i}`];
     if (time > end) continue;
     const start = gradient[`${prefix}${i - 1}`];
-    return mix(
-      gradient[`key${i - 1}`][name],
-      gradient[`key${i}`][name],
-      Math.max(0, (time - start) / (end - start)),
-    );
+    const a = gradient[`key${i - 1}`][name];
+    const b = gradient[`key${i}`][name];
+    const t = f32(Math.max(0, time - start) / Math.max(1, end - start));
+    return f32(a + f32(f32(b - a) * t));
   }
   return gradient[`key${count - 1}`][name];
+}
+
+// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor
+// of 256. ColorModule::Update (0xAF2BC0) then multiplies by the start Color32.
+function tint(start: number, a: number, b: number, weight: number) {
+  const value = a + (((b - a) * weight + 128) >> 8);
+  return Math.round(start * value) / 255;
+}
+
+// Gradient::InitializeOptimized (0x482DC0). Compile once per system so all
+// four channels share a segment and a single byte weight on each update.
+export function prepareGradient(gradient: Gradient) {
+  const times = new Set<number>();
+  // 2801 uses a float reciprocal for RGB times and division for alpha.
+  for (let i = 0; i < gradient.m_NumColorKeys; i++)
+    times.add(f32(gradient[`ctime${i}`] * f32(1 / 65535)));
+  for (let i = 0; i < gradient.m_NumAlphaKeys; i++)
+    times.add(f32(gradient[`atime${i}`] / 65535));
+  // The last of the 16 available slots is reserved for the endpoint.
+  const sorted = [...times].sort((a, b) => a - b).slice(0, 15);
+  sorted.push(1);
+  const keys = sorted.map((time, i) => {
+    const tick = f32(time * 65535);
+    const span = i ? f32(time - sorted[i - 1]) : 0;
+    return {
+      time,
+      inverseSpan: f32(1 / Math.max(span, 1e-6)),
+      r: colorByte(channel(gradient, "r", tick)),
+      g: colorByte(channel(gradient, "g", tick)),
+      b: colorByte(channel(gradient, "b", tick)),
+      a: colorByte(channel(gradient, "a", tick)),
+    };
+  });
+  return (agePercent: number, start: Color, out: Color) => {
+    const t = f32(agePercent * f32(0.01));
+    let i = 0;
+    while (i + 1 < keys.length && t >= keys[i + 1].time) i++;
+    const left = keys[i];
+    const right = keys[i + 1] ?? left;
+    const delta = f32(Math.max(0, t - left.time));
+    const weight = Math.trunc(f32(f32(delta * right.inverseSpan) * 255));
+    out.r = tint(start.r, left.r, right.r, weight);
+    out.g = tint(start.g, left.g, right.g, weight);
+    out.b = tint(start.b, left.b, right.b, weight);
+    out.a = tint(start.a, left.a, right.a, weight);
+  };
 }
