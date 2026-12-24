@@ -900,6 +900,25 @@ describe("StoryRuntime", () => {
     expect(clear).toHaveBeenCalledWith("background", 5, 0);
   });
 
+  it("reads Effect and BgEffect movement targets as Int32 before testing the sentinel", async () => {
+    const renderer: StoryRenderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const runtime = new StoryRuntime(
+      createContext([
+        '[BgEffect(name="sunlight",layer=1,xto=-1.2,yto=10,movetime=1)]',
+        '[Effect(name="spark",xto=2.25,yto=3.25,movetime=1)]',
+        '[name="A"]ok',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(show.mock.calls.map(([input]) => input.move)).toEqual([
+      undefined,
+      { x: 2, y: 3, delay: 0, duration: 1 },
+    ]);
+  });
+
   it("uses BgEffect flip only and requires both coordinates for DOLocalMove", async () => {
     const renderer: StoryRenderer = new FakeRenderer();
     const show = vi.spyOn(renderer, "showBattleEffect");

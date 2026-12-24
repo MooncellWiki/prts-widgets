@@ -4,7 +4,6 @@ import {
   convertStoryParameter,
   exactArg,
   hasTweenDuration,
-  isZeroFloat,
   tryConvertToBoolean,
   tryConvertToInt32,
   tryConvertToSingle,
@@ -55,11 +54,12 @@ export class BattleEffectPanel extends ExecutorComponent {
           return "continue";
         }
         const flip = tryConvertToInt32(param("flip"));
-        // _EffectMove (0x184245370) requires both target coordinates.
-        const xto = number("xto", -1),
-          yto = number("yto", -1);
+        // Both commands read Int32 targets (0x18425EA40) before
+        // _EffectMove (0x184245370) checks the two -1 sentinels.
+        const xto = tryConvertToInt32(param("xto")) ?? -1,
+          yto = tryConvertToInt32(param("yto")) ?? -1;
         const move =
-          !isZeroFloat(xto + 1) && !isZeroFloat(yto + 1)
+          xto !== -1 && yto !== -1
             ? {
                 x: xto,
                 y: yto,

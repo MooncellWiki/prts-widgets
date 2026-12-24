@@ -59,7 +59,7 @@ export function instantiateEffect(
       local: { ...n.local },
       active: n.active,
       properties: new Map(),
-      world: placement,
+      world: parent ? world(n.local, parent.world) : placement,
       visibleAt: Infinity,
       visible: false,
       path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",

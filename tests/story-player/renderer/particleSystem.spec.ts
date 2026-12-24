@@ -140,8 +140,8 @@ function drawBurst(particles: ReturnType<typeof createParticleRenderer>) {
   return {
     root,
     batch,
-    advance(seconds: number) {
-      particles.advanceTime(seconds);
+    advance(seconds: number, capacity?: number) {
+      particles.advanceTime(seconds, capacity);
       particles.draw(batch, style);
     },
   };
@@ -2221,4 +2221,276 @@ it("projects a rotated box's full size and keeps partial cone arcs procedural", 
     arc: { mode: 0, value: 60, spread: 0 },
   };
   expect(proceduralBoundsCenter(s)).toEqual(vec(0, 0, 1));
+});
+
+// PC 2801. SetActive(true) precedes AVGEffectItem._ProcessTween (0x184302DB0).
+it("prewarms sunlight before the initial fade and uses the current cap on reactivation", () => {
+  const s = localBurst();
+  s.looping = s.prewarm = true;
+  s.lengthInSec = 5;
+  s.InitialModule.maxNumParticles = 1000;
+  s.InitialModule.startLifetime = constant(5);
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(1);
+  const node = emitter();
+  const { advance, batch } = drawParticle(node, s, billboard);
+  advance(0.016, 0);
+  expect(batch.mesh.visible).toBe(true);
+
+  node.visible = false;
+  advance(0.016, 0);
+  node.visible = true;
+  advance(0.016, 0);
+  expect(batch.mesh.visible).toBe(false);
+  advance(1, 1);
+  expect(batch.mesh.visible).toBe(true);
+});
+
+// NoiseModule::Update (0xEF15F0) only advances scroll for the existing range.
+it.each([
+  { rate: 64, steps: 2, scroll: [0, 1 / 32, 1 / 32] },
+  { rate: 16, steps: 5, scroll: [0, 1 / 32] },
+])(
+  "shares the current noise offset across births at $rate particles/s",
+  ({ rate, steps, scroll }) => {
+    const s = localBurst();
+    s.InitialModule.maxNumParticles = 8;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = constant(rate);
+    s.NoiseModule = {
+      quality: 2,
+      octaves: 1,
+      separateAxes: false,
+      remapEnabled: false,
+      strength: constant(1),
+      frequency: 1,
+      damping: false,
+      scrollSpeed: constant(2),
+      positionAmount: constant(1),
+      rotationAmount: constant(0),
+      sizeAmount: constant(0),
+    };
+    const curl = vi.spyOn(noise, "curlNoise");
+    onTestFinished(() => curl.mockRestore());
+    const system = burst(s);
+    for (let i = 0; i < steps; i++) system.advanceTime(1 / 64);
+    expect(curl.mock.calls.map((call) => call[2])).toEqual(scroll);
+  },
+);
+
+// ParticleSystemState::Tick -> Update1Incremental (0xAF2B60 -> 0xAD6F40).
+it.each([
+  { duration: 1 / 16, rate: 64, steps: 2, count: 2 },
+  { duration: Math.fround(0.15), rate: 100, steps: 5, count: 12 },
+])(
+  "ages survivors without emitting on the step reaching $duration seconds",
+  ({ duration, rate, steps, count }) => {
+    const s = localBurst();
+    s.lengthInSec = duration;
+    s.InitialModule.maxNumParticles = 32;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = constant(rate);
+    const system = burst(s);
+    for (let i = 1; i < steps; i++) system.advanceTime(1 / 32);
+    expect(system.particles).toHaveLength(count);
+    const first = system.particles[0];
+    const age = first.agePercent;
+    system.advanceTime(1 / 32);
+    expect(first.agePercent - age).toBeCloseTo(3.125, 5);
+    expect(system.particles).toHaveLength(count);
+  },
+);
+
+// StartModules (0xAD5320) passes distinct clocks to InitialModule and StartVelocity.
+it("samples initial values once per tick while interpolating the start speed", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(64);
+  s.InitialModule.startSpeed = linearRamp(64);
+  s.InitialModule.startLifetime = linearRamp(64);
+  s.InitialModule.startSize = linearRamp(64);
+  s.InitialModule.startRotation = linearRamp(64);
+  s.InitialModule.startColor = burstSettings().ColorModule!.gradient;
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(1 / 32);
+  const { particles } = system;
+  expect(particles.map((p) => Math.round(p.velocity.z))).toEqual([2, 1]);
+  expect(
+    particles.map((p) => [
+      p.inverseLifetime,
+      p.startSizeX,
+      p.rotation,
+      Math.round(p.color.a * 255),
+    ]),
+  ).toEqual([
+    [0.5, 2, 2, 8],
+    [0.5, 2, 2, 8],
+  ]);
+});
+
+it("transforms local velocity into world simulation space before integrating it", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.VelocityModule = {
+    x: constant(1),
+    y: constant(0),
+    z: constant(0),
+    inWorldSpace: false,
+    orbitalX: constant(0),
+    orbitalY: constant(0),
+    orbitalZ: constant(0),
+    radial: constant(0),
+    speedModifier: constant(1),
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = createParticleSystem(s, () => ({
+    position: vec(),
+    transformVector: ({ x, y, z }) => vec(-y, 2 * x, z),
+    rotate: ({ x, y, z }) => vec(-y, x, z),
+  }));
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  const p = system.particles[0];
+  expect(p.velocity).toMatchObject({ x: 0, y: 2, z: 0 });
+  expect(p.position.y).toBeCloseTo(0.032, 6);
+});
+
+it("reverses angular velocity with the initial rotation direction", () => {
+  const s = localBurst();
+  s.InitialModule.randomizeRotationDirection = 1;
+  s.InitialModule.startRotation = constant(2);
+  s.RotationModule = {
+    curve: constant(1),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  expect(system.particles[0].rotation).toBeCloseTo(-2.016, 6);
+});
+
+it("truncates fractional burst curve counts in AccumulateBurst (0xAF0B80)", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 4;
+  const curve = linearRamp(1.75);
+  for (const key of curve.maxCurve.m_Curve) {
+    key.value = 1;
+    key.inSlope = key.outSlope = 0;
+  }
+  s.EmissionModule.m_Bursts[0].countCurve = curve;
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  expect(system.particles).toHaveLength(1);
+});
+
+it("evaluates burst counts at the interval end, including the tail of a loop", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 64;
+  s.EmissionModule.m_Bursts[0].countCurve = linearRamp(64);
+  const first = burst(s);
+  first.advanceTime(1 / 32);
+  expect(first.particles).toHaveLength(2);
+
+  s.looping = true;
+  s.EmissionModule.m_Bursts[0].time = 0.99;
+  const loop = burst(s);
+  loop.advanceTime(63 / 64);
+  expect(loop.particles).toHaveLength(0);
+  loop.advanceTime(1 / 32);
+  expect(loop.particles).toHaveLength(64);
+});
+
+it.each([
+  { draw: 0.3, expected: 3 },
+  { draw: 0.5, expected: 4 },
+  { draw: 0.7, expected: 5 },
+])(
+  "selects equal-width integer burst buckets at $draw",
+  ({ draw, expected }) => {
+    const s = localBurst();
+    s.InitialModule.maxNumParticles = 8;
+    s.EmissionModule.m_Bursts[0].countCurve = {
+      ...constant(5),
+      minMaxState: 3,
+      minScalar: 3,
+    };
+    const system = burst(s);
+    const random = vi.spyOn(Math, "random").mockReturnValue(draw);
+    onTestFinished(() => random.mockRestore());
+    system.advanceTime(0.016);
+    expect(system.particles).toHaveLength(expected);
+  },
+);
+
+function grid() {
+  return {
+    mode: 0,
+    tilesX: 2,
+    tilesY: 4,
+    cycles: 3,
+    startFrame: constant(0),
+    frameOverTime: constant(0.5),
+    animationType: 0,
+    rowMode: 0,
+    rowIndex: 0,
+  };
+}
+
+it.each([
+  { animationType: 0, rowIndex: 0, start: 0, expected: 2 },
+  { animationType: 0, rowIndex: 0, start: 0.25, expected: 4 },
+  { animationType: 1, rowIndex: 2, start: 0, expected: 4 },
+  { animationType: 1, rowIndex: 2, start: 0.5, expected: 5 },
+])(
+  "advances an 8 fps sheet in seconds with row $rowIndex and start $start",
+  ({ animationType, rowIndex, start, expected }) => {
+    const s = localBurst();
+    s.InitialModule.startLifetime = constant(2);
+    s.UVModule = {
+      ...grid(),
+      timeMode: 2,
+      fps: 8,
+      animationType,
+      rowIndex,
+      startFrame: constant(start),
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    system.advanceTime(0.26);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+it.each([
+  { speed: 0, x: 1, y: 5, expected: 0 },
+  { speed: 3, x: 1, y: 5, expected: 3 },
+  { speed: 6, x: 1, y: 5, expected: 7 },
+  { speed: 2, x: 5, y: 1, expected: 5 },
+  { speed: 2, x: 0, y: 0, expected: 0 },
+])(
+  "maps speed $speed in [$x, $y] to a sheet frame",
+  ({ speed, x, y, expected }) => {
+    const s = localBurst();
+    s.InitialModule.startSpeed = constant(speed);
+    s.UVModule = { ...grid(), timeMode: 1, speedRange: { x, y }, cycles: 1 };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+it("rejects non-grid sheets or missing frame rates before binding", () => {
+  const s = localBurst();
+  s.UVModule = { ...grid(), mode: 1 };
+  expect(unsupportedModule(s)).toBe("UVModule");
+  s.UVModule = { ...grid(), timeMode: 2, fps: NaN };
+  expect(unsupportedModule(s)).toBe("UVModule");
 });

@@ -6,6 +6,7 @@ import {
   sample,
   sampleColor,
   type Color,
+  type Curve,
   type ParticleSystem,
   type Vector3,
 } from "./particleModules";
@@ -82,6 +83,7 @@ function startCone(
 
 interface State extends Particle {
   forceZ: number;
+  rotationSign: 1 | -1;
   startColor: Color;
   baseVelocity: Vector3;
   random: ReturnType<typeof lifetimeSamples>;
@@ -105,6 +107,7 @@ function spawn(
   system: ParticleSystem,
   space: EmitterSpace,
   phase: number,
+  birthPhase: number,
   shapeRotation?: Quaternion,
 ): State {
   const initial = system.InitialModule;
@@ -114,7 +117,9 @@ function spawn(
     Math.fround(sample(initial.startLifetime, phase)),
   );
   const sizeX = Math.max(0, sample(initial.startSize, phase));
-  const speed = sample(initial.startSpeed, phase);
+  // StartModules (0xAD5320) gives InitialModule the step endpoint.
+  // Only StartVelocity (0xAD5F10) gets the interpolated birth phase.
+  const speed = sample(initial.startSpeed, birthPhase);
   const shape = system.ShapeModule;
   let offset = vec(),
     direction: Vector3;
@@ -174,6 +179,7 @@ function spawn(
   const sign = reverse > 0 && Math.random() < reverse ? -1 : 1;
   return {
     forceZ,
+    rotationSign: sign,
     startColor,
     baseVelocity,
     random: defaultSamples,
@@ -233,7 +239,7 @@ interface SimulationFrame {
 function integrate(
   system: ParticleSystem,
   particle: State,
-  { noiseOrigin, forceAxis, gravity }: SimulationFrame,
+  { space, noiseOrigin, forceAxis, gravity }: SimulationFrame,
   phase: number,
   dt: number,
   scroll: number,
@@ -256,9 +262,18 @@ function integrate(
     : { x: 0, y: 0, z: 0 };
   const v = system.VelocityModule;
   if (v) {
-    drift.x += sample(v.x, t, random.x);
-    drift.y += sample(v.y, t, random.y);
-    drift.z += sample(v.z, t, random.z);
+    // VelocityModule::Update (0xF85940) maps local velocity to simulation
+    // space. Noise is already in that space.
+    const extra = space.transformVector(
+      vec(
+        sample(v.x, t, random.x),
+        sample(v.y, t, random.y),
+        sample(v.z, t, random.z),
+      ),
+    );
+    drift.x += extra.x;
+    drift.y += extra.y;
+    drift.z += extra.z;
   }
   // InitialModule::Update (0xB13480) samples gravity on the system clock.
   const g =
@@ -266,9 +281,12 @@ function integrate(
   baseVelocity.x += gravity.x * g;
   baseVelocity.y += gravity.y * g;
   baseVelocity.z += gravity.z * g;
+  // RotationModule::Update (0xB01C10) reuses the initial direction.
   if (system.RotationModule)
     particle.rotation +=
-      sample(system.RotationModule.curve, t, random.rotation) * dt;
+      particle.rotationSign *
+      sample(system.RotationModule.curve, t, random.rotation) *
+      dt;
   const impulse = forceZ * dt;
   velocity.x = baseVelocity.x + forceAxis.x * impulse + drift.x;
   velocity.y = baseVelocity.y + forceAxis.y * impulse + drift.y;
@@ -303,14 +321,46 @@ function updateSize(
   particle.sizeY = particle.startSizeY * yFactor;
 }
 
+// UVModule::Update (0xF40C90) dispatches to lifetime, speed or FPS timing.
+function sheetProgress(
+  uv: NonNullable<ParticleSystem["UVModule"]>,
+  particle: State,
+) {
+  const { agePercent, inverseLifetime, velocity } = particle;
+  if (uv.timeMode === 2) {
+    // UpdateSheetTpl<2> (0xF13FB0) advances by elapsed seconds, independent
+    // of the lifetime curve and cycles. A single row loops after tilesX.
+    const count = uv.animationType === 1 ? uv.tilesX : uv.tilesX * uv.tilesY;
+    const age =
+      inverseLifetime > 0
+        ? f32(f32(agePercent * f32(0.01)) / inverseLifetime)
+        : 0;
+    return f32(age * f32(uv.fps / count));
+  }
+  if (uv.timeMode === 1) {
+    // 0xAB7D70 constructs a linear speed remap, including reversed ranges.
+    // UpdateSheetTpl<1> (0xF13580) keeps the upper endpoint on the last tile.
+    const { x, y } = uv.speedRange;
+    const span = f32(y - x);
+    const scale = Math.abs(span) > 1e-9 ? f32(1 / span) : x;
+    const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+    const t = Math.min(1, Math.max(0, (speed - x) * scale));
+    return f32(t * f32(uv.cycles * f32(0.999999)));
+  }
+  return (
+    uv.cycles *
+    sample(uv.frameOverTime, agePercent / 100, particle.random.frame)
+  );
+}
+
 function updateFrame(
   uv: NonNullable<ParticleSystem["UVModule"]>,
   particle: State,
 ) {
-  const { random, agePercent } = particle;
-  const frame =
-    sample(uv.startFrame, 0, random.startFrame) +
-    uv.cycles * sample(uv.frameOverTime, agePercent / 100, random.frame);
+  const { random } = particle;
+  const frame = f32(
+    sample(uv.startFrame, 0, random.startFrame) + sheetProgress(uv, particle),
+  );
   const { tilesX, tilesY } = uv;
   const progress = frame - Math.floor(frame);
   if (uv.animationType === 1) {
@@ -339,6 +389,15 @@ function compactParticles(particles: Particle[], liveCount: number) {
     if (liveCount === before) first += 4;
   }
   return liveCount;
+}
+
+// AccumulateBurst (0xAF0B80) draws an inclusive integer for two constants.
+// Curves are sampled at the emission interval's right endpoint.
+function burstCount(curve: Curve, phase: number) {
+  if (curve.minMaxState !== 3) return Math.trunc(f32(sample(curve, phase)));
+  const lo = Math.trunc(Math.min(curve.minScalar, curve.scalar));
+  const hi = Math.trunc(Math.max(curve.minScalar, curve.scalar));
+  return lo + Math.floor(Math.random() * (hi - lo + 1));
 }
 
 // EmissionModule::EmitOverTime (2801 RVA 0xAF19F0). The fractional
@@ -399,6 +458,12 @@ export function createParticleSystem(
     previousPosition = { ...position };
   }
 
+  // EmitBursts (0xAF0D60) includes the left endpoint only.
+  function emitBurst(from: number, to: number) {
+    if (!burst || burst.time < from || burst.time >= to) return 0;
+    return burstCount(burst.countCurve, f32(to / duration));
+  }
+
   // EmitOverTime samples the right endpoint of each part of a wrapped
   // interval. EmitCommon (0xAF17A0) carries only the fractional rate count.
   function emission(from: number, to: number) {
@@ -413,16 +478,11 @@ export function createParticleSystem(
     const continuous = Math.floor(total);
     carry = f32(total - continuous);
     const spacing = amount >= 1e-4 ? f32(1 / amount) : 1;
-    let count = continuous;
-    // EmitBursts (0xAF0D60) includes the left endpoint only.
-    if (
-      burst &&
-      (wrap
-        ? burst.time >= from || burst.time < to
-        : burst.time >= from && burst.time < to)
-    )
-      count += Math.round(sample(burst.countCurve, burst.time / duration));
-    return { count, continuous, spacing };
+    // On wrap, extend the tail to include a burst exactly at duration.
+    const extra = wrap
+      ? emitBurst(from, f32(duration + 1e-4)) + emitBurst(0, to)
+      : emitBurst(from, to);
+    return { count: continuous + extra, continuous, spacing };
   }
 
   function updateExisting(
@@ -487,10 +547,10 @@ export function createParticleSystem(
           : birthFraction;
       const dt = f32(active * fraction);
       const birthPhase = Math.max(0, f32((systemTime - dt) / duration));
-      const p = spawn(system, frame.space, birthPhase, shapeRotation);
+      const p = spawn(system, frame.space, phase, birthPhase, shapeRotation);
       if (randomize)
         p.random = lifetimeSamples(Math.floor(Math.random() * 0x100000000));
-      integrate(system, p, frame, phase, dt, 0);
+      integrate(system, p, frame, phase, dt, scroll);
       if (emitterVelocity) {
         const rewind = (active * (rest + fraction)) / system.simulationSpeed;
         p.position.x -= emitterVelocity.x * rewind;
@@ -557,12 +617,14 @@ export function createParticleSystem(
         : Math.min(duration, end);
       const phase = f32(systemTime / duration);
       const speed = system.NoiseModule?.scrollSpeed;
-      const hadParticles = liveCount > 0;
-      if (speed && hadParticles)
+      // NoiseModule::Update (0xEF15F0) advances only for an existing
+      // particle range. Births on this step sample the same offset.
+      if (speed && liveCount > 0)
         scroll = f32(scroll + active * sample(speed, phase, 1));
 
       updateExisting(frame, phase, active);
-      if (!system.looping && from >= duration) continue;
+      // Update1Incremental (0xAD6F40) stops emitting on the terminal tick.
+      if (!system.looping && systemTime >= duration) continue;
 
       // Update1Incremental nudges the left endpoint when a step spans an
       // entire cycle, distinguishing a wrap from an empty interval.
@@ -571,8 +633,6 @@ export function createParticleSystem(
         systemTime,
       );
       const born = Math.max(0, Math.min(count, capacity - liveCount));
-      if (speed && !hadParticles && !born)
-        scroll = f32(scroll + active * sample(speed, phase, 1));
       if (!born) continue;
       startParticles(frame, phase, active, rest, born, continuous, spacing);
     }

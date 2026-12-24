@@ -303,7 +303,12 @@ export function createParticleRenderer(
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
-  let instance: ReturnType<typeof createParticleSystem> | undefined;
+  // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
+  // lowers the cap. Delayed activations below use the cap at that time.
+  let instance =
+    node.visible && system.looping && system.prewarm
+      ? createParticleSystem(system, emitter)
+      : undefined;
   const firstUV = quadUVs(renderer.m_Flip);
   const count = particleCapacity(system);
   const indices = new Uint32Array(count * 6);

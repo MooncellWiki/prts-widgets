@@ -59,6 +59,11 @@ export type ColorCurve =
   | { minMaxState: 1 | 4; maxGradient: Gradient }
   | { minMaxState: 3; minGradient: Gradient; maxGradient: Gradient };
 
+type SheetTiming =
+  | { timeMode?: 0 }
+  | { timeMode: 1; speedRange: { x: number; y: number } }
+  | { timeMode: 2; fps: number };
+
 export interface ParticleSystem {
   VelocityModule?: {
     x: Curve;
@@ -72,7 +77,8 @@ export interface ParticleSystem {
     radial: Curve;
   };
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
-  UVModule?: {
+  UVModule?: SheetTiming & {
+    mode?: number;
     tilesX: number;
     tilesY: number;
     cycles: number;
@@ -199,6 +205,28 @@ function supportedColor(curve: ColorCurve) {
   }
 }
 
+function supportedSheet(uv: NonNullable<ParticleSystem["UVModule"]>) {
+  if (
+    (uv.mode ?? 0) !== 0 ||
+    !(uv.tilesX > 0 && uv.tilesY > 0) ||
+    !overLifetime(uv.startFrame)
+  )
+    return false;
+  switch (uv.timeMode) {
+    case undefined:
+    case 0:
+      return overLifetime(uv.frameOverTime);
+    case 1:
+      return (
+        Number.isFinite(uv.speedRange?.x) && Number.isFinite(uv.speedRange?.y)
+      );
+    case 2:
+      return Number.isFinite(uv.fps);
+    default:
+      return false;
+  }
+}
+
 // A one-shot burst only needs its own slots. Continuous or repeating
 // emitters reuse the same batch up to the serialized particle limit.
 export function particleCapacity(system: ParticleSystem) {
@@ -290,14 +318,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   if (rotation && (rotation.separateAxes || !overLifetime(rotation.curve)))
     return "RotationModule";
   const uv = system.UVModule;
-  if (
-    uv &&
-    (uv.tilesX <= 0 ||
-      uv.tilesY <= 0 ||
-      !overLifetime(uv.frameOverTime) ||
-      !overLifetime(uv.startFrame))
-  )
-    return "UVModule";
+  if (uv && !supportedSheet(uv)) return "UVModule";
   if (
     shape &&
     (![4, 5, 8].includes(shape.type) ||

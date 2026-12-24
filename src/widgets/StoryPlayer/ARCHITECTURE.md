@@ -158,7 +158,9 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 
 **3 · 循环粒子和背景天气**　[BattleEffectPanel](engine/panels/BattleEffectPanel.ts) 和视图共用 Effect 与 BgEffect 的预载和实例，背景按层延迟替换、清除和重置。连续发射可跨帧累计，预热只作用于循环，增加 Box、重力、旋转、速度、双曲线和 UV 网格。
 
-- `_ExcuteBgEffect`（GameAssembly VA 0x184245440）的回调（0x184261C70）在延迟结束后先移除同层旧实例，再生成新实例。已找到归档但 Web 缺少绘制能力时也执行移除。未指定层或层号为负的清场只立即清第 0–4 层，保留等待中的回调。显式清层可以操作第 5 层。故事重置释放全部实例。背景只读 `flip` 处理旋转。`xto`、`yto` 均有效时按 `movedelay` 和 `movetime` 移动发射器。
-- `_TryRemoveBgEffectWithLayer`（0x1842477B0）在退场开始时释放层号。缺少根 `AVGEffectItem` 时直接销毁，`NONE` 不调整透明度。`TWEEN` 用 SmoothStep 改变 `_particleSystemList` 所列系统的粒子数上限（0x1843030E0）。同一归档的实例分别持有上限。
-- `ComputePrewarmStartParameters`（UnityPlayer RVA 0xAC8CC0）按最长寿命回推相位，按项目固定步长约 33.3333 ms 推进，保留不足一步的时间。`Update1Incremental` 先回收过期粒子。`EmitOverTime` 在区间右端采样，跨循环分段累计。`StartModules` 用发射余量逐粒计算出生相位、粒龄和位移补偿，爆发粒子单独处理。
+- `_ExcuteBgEffect`（GameAssembly VA 0x184245440）的回调（0x184261C70）在延迟结束后先移除同层旧实例，再生成新实例。已找到归档但 Web 缺少绘制能力时也执行移除。未指定层或层号为负的清场只立即清第 0–4 层，保留等待中的回调。显式清层可以操作第 5 层。故事重置释放全部实例。背景只读 `flip` 处理旋转。`Effect` 和 `BgEffect` 先按 Int32 读取 `xto`、`yto`。两者均不为 −1 时，`_EffectMove`（0x184245370）允许按 `movedelay` 和 `movetime` 移动发射器。
+- `_TryRemoveBgEffectWithLayer`（0x1842477B0）在退场开始时释放层号。缺少根 `AVGEffectItem` 时直接销毁，`NONE` 不调整透明度。`TWEEN` 用 SmoothStep 改变 `_particleSystemList` 所列系统的粒子数上限（0x1843030E0）。同一归档的实例分别持有上限。背景回调先激活节点，再调用 `_ProcessTween`（0x184302DB0）。初始可见且开启预热的循环系统以预制体上限预热，后续降低上限不会清除已有粒子。延迟激活或重新激活时按当时的上限预热。
+- `ComputePrewarmStartParameters`（UnityPlayer RVA 0xAC8CC0）按最长寿命回推相位，按项目固定步长约 33.3333 ms 推进，保留不足一步的时间。`Update1Incremental`（0xAD6F40）先回收过期粒子。非循环系统到达时长的子步仍推进旧粒子，停止发射新粒子。`EmitOverTime` 在区间右端采样，跨循环分段累计。`AccumulateBurst`（0xAF0B80）将曲线结果截断为整数，双常量则在两端均包含的整数区间内均匀抽样。
+- `StartModules`（0xAD5320）在子步末的系统相位采样初始寿命、尺寸、转角和颜色，按每粒的出生时刻计算初速、粒龄和位移补偿。`NoiseModule::Update`（0xEF15F0）仅在子步开始时有粒子的情况下累加滚动量，同一步出生的粒子共用当前偏移。`VelocityModule::Update`（0xF85940）将局部附加速度变换到模拟空间，`RotationModule::Update`（0xB01C10）沿用初始旋转方向。
+- `UVModule::Update`（0xF40C90）按 `timeMode` 选择图集帧。模式 0 使用粒龄曲线，模式 1 把当前速率映射到指定范围，模式 2 按已存活秒数和帧率推进。单行动画只在选定行内循环。
 - [随机取样](engine/rendering/effects/particleRandom.ts) 按 2801 的 RandN 从单粒种子派生各模块的稳定样本。局部模拟用当帧发射器逆变换处理世界重力。[曲线范围](engine/rendering/effects/particleCurveRange.ts) 供预热和包围盒计算共用。Box 和部分圆弧也可以预计算，速度模块贡献整段寿命内的积分位移范围。
