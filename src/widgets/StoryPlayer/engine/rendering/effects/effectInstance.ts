@@ -155,17 +155,18 @@ export function instantiateEffect(
     }
   });
   let time = 0;
-  let moveTime = 0;
-  return (seconds: number, capacity = 1, moveDelta = seconds) => {
+  return (seconds: number, capacity = 1, sinceSpawn?: number) => {
     time += seconds;
-    moveTime += moveDelta;
+    // The animator and particle manager receive the full frame. DOLocalMove
+    // and FxDelay.Invoke start at the clock when the effect was created.
+    const elapsed = sinceSpawn ?? time;
     // Both commands use DOLocalMove with the default DOTween ease. Move
     // the emitter itself so that world-space particles keep their positions.
     const move = input.move;
-    if (move && moveDelta > 0 && moveTime >= move.delay) {
+    if (move && elapsed > 0 && elapsed >= move.delay) {
       const t =
         move.duration > 0
-          ? Math.min(1, (moveTime - move.delay) / move.duration)
+          ? Math.min(1, (elapsed - move.delay) / move.duration)
           : 1;
       const progress = dotweenDefaultEase(t);
       placement.position.x = input.x + (move.x - input.x) * progress;
@@ -176,7 +177,7 @@ export function instantiateEffect(
       const node = nodes[i],
         n = asset.nodes[i],
         parent = nodes[n.parent];
-      updateVisibility(node, parent, n.delay, time);
+      updateVisibility(node, parent, n.delay, elapsed);
       node.world = parent ? world(node.local, parent.world) : placement;
     }
     for (const draw of draws) draw(time, seconds, capacity);

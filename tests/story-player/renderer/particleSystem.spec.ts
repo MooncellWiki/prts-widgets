@@ -1,4 +1,4 @@
-import { Container } from "pixi.js";
+import { Assets, Container, type Mesh } from "pixi.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
@@ -6,6 +6,7 @@ import {
   setSceneDepth,
 } from "@/widgets/StoryPlayer/engine/rendering/core/LayerGraph";
 import { propertyId } from "@/widgets/StoryPlayer/engine/rendering/effects/animation";
+import type { EffectAsset } from "@/widgets/StoryPlayer/engine/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
 import { proceduralBoundsCenter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleBounds";
@@ -27,6 +28,7 @@ import {
   vec,
   world,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/transform";
+import { BattleEffectView } from "@/widgets/StoryPlayer/engine/rendering/panels/BattleEffectView";
 
 function constant(scalar: number): Curve {
   return {
@@ -1620,6 +1622,24 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
   expect(order()).toEqual([7, 1, 5, 3, 6]);
 });
 
+function billboardDraw(system: ParticleSystem) {
+  return {
+    renderer: {
+      ...billboard,
+      m_Enabled: true,
+      m_SortingOrder: 0,
+      m_Materials: [],
+      m_CameraVelocityScale: 0,
+      m_VelocityScale: 0,
+      m_FreeformStretching: false,
+      m_UseCustomVertexStreams: false,
+    },
+    surface: { shader: "Additive", maps: {}, colors: {}, floats: {} },
+    system,
+    part: 0,
+  };
+}
+
 function delayedEmitter({
   parentDelay = 0,
   bladeDelay = 0.125,
@@ -1715,23 +1735,7 @@ function delayedEmitter({
           active: animateParent,
           local,
           delay: bladeDelay,
-          draws: [
-            {
-              renderer: {
-                ...billboard,
-                m_Enabled: true,
-                m_SortingOrder: 0,
-                m_Materials: [],
-                m_CameraVelocityScale: 0,
-                m_VelocityScale: 0,
-                m_FreeformStretching: false,
-                m_UseCustomVertexStreams: false,
-              },
-              surface: { shader: "Additive", maps: {}, colors: {}, floats: {} },
-              system,
-              part: 0,
-            },
-          ],
+          draws: [billboardDraw(system)],
         },
       ],
     },
@@ -2960,3 +2964,234 @@ it.each([
     expect(system.particles[0].frame).toBe(frame);
   },
 );
+
+// ComputePrewarmStartParameters (0xAC8CC0) rounds 7.5 / 0.06f to 125
+// before ceilf. Check both endpoints of the burst interval.
+it.each([
+  { end: false, count: 83 },
+  { end: true, count: 124 },
+])(
+  "starts prewarm at phase zero with burst at end = $end",
+  ({ end, count }) => {
+    const s = prewarmed(constant(0), 200);
+    s.lengthInSec = Math.fround(0.06);
+    s.InitialModule.startLifetime = constant(7.5);
+    s.EmissionModule.m_Bursts = localBurst().EmissionModule.m_Bursts;
+    s.EmissionModule.m_Bursts[0].time = end ? s.lengthInSec : 0;
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+// Update1b (0xAD7530) multiplies a float frame time by simulationSpeed.
+it("retains the fractional birth below 1 on the first 20 ms frame at 5x", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.simulationSpeed = 5;
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(10);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  const counts = [0, 1].map(() => {
+    system.advanceTime(0.02);
+    return system.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual([0, 1]);
+});
+
+// Play (0xACF090) tests prewarm before testing looping.
+it("skips start delay even when prewarm is set on a non-looping emitter", () => {
+  const s = localBurst();
+  s.prewarm = true;
+  s.startDelay = constant(0.5);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  expect(system.particles).toHaveLength(0);
+  system.advanceTime(0.016);
+  expect(system.particles).toHaveLength(1);
+});
+
+// InitialModule::GetGravity (0xB0FF00) checks the scalar before sampling.
+it("skips a two-constant gravity modifier with zero scalar", () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  s.InitialModule.gravityModifier = {
+    ...constant(0),
+    minMaxState: 3,
+    minScalar: 1,
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.03125);
+  system.advanceTime(0.03125);
+  expect(system.particles[0].velocity.y).toBe(0);
+});
+
+// FindMinMaxIntegrated (0xACC7E0) uses the generic polynomial curve
+// for five keys. Its last segment extends to 1.01f (0x4908B0).
+it("sorts by the full integrated bounds of a five-key Z velocity curve", () => {
+  const z = linearRamp(10);
+  const key = z.maxCurve.m_Curve[0];
+  z.maxCurve.m_Curve = [0, 0.25, 0.5, 0.75, 1].map((time) => ({
+    ...key,
+    time,
+    value: time,
+  }));
+  const s = localBurst();
+  s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const { advance, order } = drawBesideMesh(
+    createParticleRenderer(emitter(), s, billboard),
+  );
+  advance(0.016);
+  expect(order(252)).toEqual(["particles", "mesh"]);
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2.55025, 4);
+});
+
+it("keeps optimized velocity bounds at 1 and extends a discontinuous last step", () => {
+  const ramp = linearRamp(10);
+  expect(curveRange(ramp, true)).toEqual([0, 5]);
+  const keys = ramp.maxCurve.m_Curve;
+  keys.splice(1, 0, { ...keys[0], time: 0.5, value: 0.5 });
+  expect(curveRange(ramp, true)).toEqual([0, 5]);
+  keys[2].inSlope = Infinity;
+  // 10 * (0.125 + 0.51 * 0.5). Actual particle motion still ends at t=1.
+  expect(curveRange(ramp, true)[1]).toBeCloseTo(3.8, 5);
+  expect(curveIntegral(ramp, 1, 0)).toBeCloseTo(3.75, 5);
+});
+
+it("uses the generic bounds for both curves when only one needs a clamped tail", () => {
+  const minCurve = linearRamp(1).maxCurve;
+  for (const key of minCurve.m_Curve)
+    Object.assign(key, { value: -1, inSlope: 0, outSlope: 0 });
+  minCurve.m_Curve[1].time = 0.75;
+  const pair: Curve = { ...linearRamp(2), minMaxState: 2, minCurve };
+  const [min, max] = curveRange(pair, true);
+  expect(min).toBeCloseTo(-2.02, 5);
+  expect(max).toBeCloseTo(1.0201, 5);
+});
+
+it("includes the velocity zero crossing between 1 and 1.01 in generic bounds", () => {
+  const v = linearRamp(10);
+  const key = v.maxCurve.m_Curve[0];
+  v.maxCurve.m_Curve = [0, 0.25, 0.5, 1].map((time) => ({
+    ...key,
+    time,
+    value: time - 1.005,
+  }));
+  expect(curveRange(v, true)[0]).toBeCloseTo(-5.050125, 5);
+});
+
+function drawTimedEffect(
+  system: ParticleSystem,
+  {
+    kind,
+    delayMs = 0,
+    fadeMs = 0,
+    nodeDelay = 0,
+  }: {
+    kind: "background" | "battle";
+    delayMs?: number;
+    fadeMs?: number;
+    nodeDelay?: number;
+  },
+) {
+  const url = `https://test.invalid/${kind}/timed.avgfx.tar`;
+  const asset: EffectAsset = {
+    durationMs: 1000,
+    fadeType: 2,
+    fadeSystems: new Set([system]),
+    meshes: new Map(),
+    textures: new Map(),
+    masks: new Map(),
+    ranks: new Map([[0, 0]]),
+    destroy() {},
+    nodes: [
+      {
+        name: "root",
+        parent: -1,
+        active: true,
+        local: emitter().local,
+        delay: nodeDelay,
+        draws: [billboardDraw(system)],
+      },
+    ],
+  };
+  Assets.cache.set(url, asset);
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  onTestFinished(() => {
+    view.clear();
+    layers.world.destroy({ children: true });
+    Assets.cache.remove(url);
+  });
+  view.show({
+    url,
+    kind,
+    fade: fadeMs > 0,
+    fadeMs,
+    x: 0,
+    y: 0,
+    rotationX: 0,
+    rotationY: 0,
+    rotationZ: 0,
+    layer: 1,
+    durationMs: 0,
+    delayMs,
+  });
+  return (ms: number) => {
+    view.advanceTime(ms);
+    const mesh = layers.battleEffects.children[0]?.children[0] as
+      Mesh | undefined;
+    if (!mesh?.visible) return 0;
+    // These unit-scale billboards are centered at the origin. Unused
+    // quads are collapsed to zero after the last live particle.
+    const positions = mesh.geometry.getBuffer("aPosition").data;
+    let count = 0;
+    for (let i = 0; i < positions.length; i += 8) {
+      if (positions[i] !== 0) count++;
+    }
+    return count;
+  };
+}
+
+// Normal DOTween Update precedes BeginUpdateAll (UnityPlayer 0xAC76F0).
+// The outer command delay never shortens the particle frame.
+it.each([
+  { kind: "battle", delayMs: 250, internalDelay: 0 },
+  { kind: "background", delayMs: 242.1875, internalDelay: 1 / 64 },
+] as const)(
+  "advances particles for the full $kind activation frame after $delayMs ms",
+  ({ kind, delayMs, internalDelay }) => {
+    const s = localBurst();
+    s.startDelay = constant(internalDelay);
+    const advance = drawTimedEffect(s, { kind, delayMs });
+    for (let i = 0; i < 7; i++) expect(advance(31.25)).toBe(0);
+    expect(advance(31.25)).toBe(1);
+  },
+);
+
+// FxDelay.OnEnable registers Invoke using the activation frame's clock.
+it("starts FxDelay when the delayed Effect is instantiated", () => {
+  const advance = drawTimedEffect(localBurst(), {
+    kind: "battle",
+    delayMs: 250,
+    nodeDelay: 1 / 64,
+  });
+  for (let i = 0; i < 8; i++) expect(advance(31.25)).toBe(0);
+  expect(advance(31.25)).toBe(1);
+});
+
+// _ProcessTween (0x184302DB0) starts a new ScaledStopwatch at activation.
+// Model an initial read at the reset tick, then a 50 ms clock increment.
+it("starts the BgEffect TWEEN emission cap at the activation callback", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.rateOverTime = constant(500);
+  s.EmissionModule.m_Bursts = [];
+  const advance = drawTimedEffect(s, { kind: "background", fadeMs: 1000 });
+  expect([advance(50), advance(50)]).toEqual([0, 7]);
+});

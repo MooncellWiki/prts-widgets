@@ -13,8 +13,9 @@ import type { LoadedEffect } from "../effects/effectAsset";
 interface EffectInstance {
   input: BattleEffectInput;
   asset: LoadedEffect;
-  ageMs: number;
-  exit?: { elapsed: number; duration: number };
+  elapsedSeconds: number;
+  lifetimeSeconds?: number;
+  fade?: { elapsedMs: number; durationMs: number; hiding: boolean };
   root?: Container;
   advance?: ReturnType<typeof instantiateEffect>;
 }
@@ -49,71 +50,93 @@ export class BattleEffectView {
       // A valid prefab still replaces its layer even if Web cannot draw it.
       if (input.kind !== "background") return;
     }
-    this.instances.add({ input, asset, ageMs: -input.delayMs });
+    this.instances.add({ input, asset, elapsedSeconds: 0 });
+  }
+
+  private activate(instance: EffectInstance) {
+    const { input, asset } = instance;
+    // _ExcuteBgEffect callback (0x184261C70) removes first, then generates.
+    if (input.kind === "background") this.clearLayer(input.layer, 0);
+    if ("unsupported" in asset) return;
+    if (input.kind === "background") {
+      // The fade path only reactivates the instance if GetComponent succeeded.
+      if ((input.fade || input.fadeMs > 0) && asset.fadeType === undefined)
+        return;
+      this.backgrounds.set(input.layer, instance);
+      // _ProcessTween (0x184302DB0) resets its ScaledStopwatch here.
+      if (asset.fadeType === 2 && input.fadeMs > 0)
+        instance.fade = {
+          elapsedMs: 0,
+          durationMs: input.fadeMs,
+          hiding: false,
+        };
+    } else if (asset.durationMs > 0) {
+      instance.lifetimeSeconds = Math.fround(
+        (input.durationMs || asset.durationMs) / 1000,
+      );
+    }
+
+    const root = new Container({ eventMode: "none" });
+    root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
+    const advance = instantiateEffect(input, asset, root, this.warn);
+    instance.root = root;
+    this.layers.battleEffects.addChild(root);
+    // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).
+    // Keep transforms and lifetime on the instance, but sort renderers
+    // from overlapping instances together on the scene camera.
+    const base = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
+    for (const draw of root.children) {
+      draw.zIndex += base;
+      this.layers.sceneDraw.attach(draw);
+    }
+    return advance;
   }
 
   advanceTime(deltaMs: number): void {
+    const seconds = Math.fround(deltaMs / 1000);
     for (const instance of this.instances) {
-      const { input, asset } = instance;
-      instance.ageMs += deltaMs;
-      if (instance.ageMs < 0) continue;
-      if (!instance.advance && input.kind === "background") {
-        // _ExcuteBgEffect callback (0x184261C70) removes first, then generates.
-        this.clearLayer(input.layer, 0);
-      }
-      if (
-        "unsupported" in asset ||
-        (input.kind === "background" &&
-          (input.fade || input.fadeMs > 0) &&
-          asset.fadeType === undefined)
-      ) {
-        // The fade path only reactivates the instance if GetComponent succeeded.
-        this.remove(instance);
-        continue;
-      }
-      if (
-        input.kind === "battle" &&
-        asset.durationMs > 0 &&
-        instance.ageMs >= (input.durationMs || asset.durationMs)
-      ) {
-        this.remove(instance);
-        continue;
-      }
-      const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
-      // Effect and BgEffect register DOLocalMove in OnComplete (2801 VA
-      // 0x1842618D0 / 0x184261C70). TweenManager.Update (0x18452B3F0)
-      // captured its active count before either callback ran.
-      const moveDelta = instance.advance ? seconds : 0;
+      // TweenManager.Update (0x18452B750) adds float seconds before comparing
+      // to the interval. Counting down in ms can cross a frame early or late.
+      instance.elapsedSeconds = Math.fround(instance.elapsedSeconds + seconds);
       if (!instance.advance) {
-        if (input.kind === "background")
-          this.backgrounds.set(input.layer, instance);
-        const root = new Container({ eventMode: "none" });
-        root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
-        instance.advance = instantiateEffect(input, asset, root, this.warn);
-        instance.root = root;
-        this.layers.battleEffects.addChild(root);
-        // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).
-        // Keep transforms and lifetime on the instance, but sort renderers
-        // from overlapping instances together on the scene camera.
-        const base = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
-        for (const draw of root.children) {
-          draw.zIndex += base;
-          this.layers.sceneDraw.attach(draw);
-        }
-      }
-      const exit = instance.exit;
-      let capacity = 1;
-      if (exit) {
-        exit.elapsed += deltaMs;
-        if (exit.elapsed >= exit.duration) {
+        if (
+          instance.elapsedSeconds < Math.fround(instance.input.delayMs / 1000)
+        )
+          continue;
+        const advance = this.activate(instance);
+        if (!advance) {
           this.remove(instance);
           continue;
         }
-        capacity = 1 - smoothStep(exit.elapsed / exit.duration);
-      } else if (asset.fadeType === 2 && input.fadeMs > 0) {
-        capacity = smoothStep(instance.ageMs / input.fadeMs);
+        // OnComplete (0x1842618D0 / 0x184261C70) registers DOLocalMove and
+        // _TryGenEffect's destruction sequence after TweenManager.Update
+        // (0x18452B3F0) captured this frame's active count. Both start at zero.
+        instance.advance = advance;
+        instance.elapsedSeconds = 0;
+      } else {
+        if (
+          instance.lifetimeSeconds !== undefined &&
+          instance.elapsedSeconds >= instance.lifetimeSeconds
+        ) {
+          this.remove(instance);
+          continue;
+        }
+        if (instance.fade) instance.fade.elapsedMs += deltaMs;
       }
-      instance.advance(seconds, capacity, moveDelta);
+
+      const fade = instance.fade;
+      let capacity = 1;
+      if (fade) {
+        if (fade.hiding && fade.elapsedMs >= fade.durationMs) {
+          this.remove(instance);
+          continue;
+        }
+        const progress = smoothStep(fade.elapsedMs / fade.durationMs);
+        capacity = fade.hiding ? 1 - progress : progress;
+      }
+      // Script Update precedes ParticleSystem::BeginUpdateAll (0xAC76F0).
+      // An emitter that just joined the manager receives the entire frame.
+      instance.advance(seconds, capacity, instance.elapsedSeconds);
     }
   }
 
@@ -131,7 +154,7 @@ export class BattleEffectView {
     if (fade <= 0 || "unsupported" in asset || asset.fadeType === undefined)
       this.remove(instance);
     else if (asset.fadeType === 2)
-      instance.exit = { elapsed: 0, duration: fade };
+      instance.fade = { elapsedMs: 0, durationMs: fade, hiding: true };
   }
   // PC 2801 _ClearAllBgEffect (0x184244FF0) keeps delayed spawns.
   clear(kind?: BattleEffectInput["kind"], layer = -1, fade = 0) {

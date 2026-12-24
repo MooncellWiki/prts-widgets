@@ -250,7 +250,7 @@ it("interleaves renderers across instances and detaches only the expired instanc
     ["A", 183],
     ["B", 183],
   ]);
-  view.advanceTime(850);
+  view.advanceTime(900);
   expect(order()).toEqual([
     ["B", 182],
     ["B", 182],
@@ -475,3 +475,69 @@ it.each([
     }
   },
 );
+
+// _TryGenEffect (0x1842472D0) registers its own DOTween sequence inside
+// OnComplete. Like DOLocalMove, it first ticks on the following update.
+it.each([
+  { delayMs: 0, durationMs: 31.25, frames: 1 },
+  { delayMs: 15.625, durationMs: 46.875, frames: 2 },
+  { delayMs: 0, durationMs: 7500, frames: 240 },
+])(
+  "starts the $durationMs ms lifetime on the next update after a $delayMs ms delay",
+  async ({ delayMs, durationMs, frames }) => {
+    await loadEffect();
+    const layers = new LayerGraph();
+    layers.attach(new Container());
+    const view = new BattleEffectView(layers);
+    try {
+      view.show({ ...input, durationMs, delayMs });
+      for (let i = 0; i < frames; i++) view.advanceTime(31.25);
+      expect(layers.battleEffects.children).toHaveLength(1);
+      view.advanceTime(31.25);
+      expect(layers.battleEffects.children).toHaveLength(0);
+    } finally {
+      view.clear();
+      layers.world.destroy({ children: true });
+    }
+  },
+);
+
+// TweenManager.Update accumulates seconds in single precision (0x18452B750).
+it("activates a 0.2 s Effect on the fourth 50 ms update", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  try {
+    view.show({ ...input, delayMs: Math.fround(0.2) * 1000 });
+    for (let i = 0; i < 3; i++) view.advanceTime(50);
+    expect(layers.battleEffects.children).toHaveLength(0);
+    view.advanceTime(50);
+    expect(layers.battleEffects.children).toHaveLength(1);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
+it("keeps the previous BgEffect until the 41st 25 ms update for a 1 s delay", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  try {
+    const bg = { ...input, kind: "background" as const };
+    view.show(bg);
+    view.advanceTime(25);
+    const [old] = layers.battleEffects.children;
+    view.show({ ...bg, delayMs: 1000 });
+    for (let i = 0; i < 40; i++) view.advanceTime(25);
+    expect(old.destroyed).toBe(false);
+    view.advanceTime(25);
+    expect(old.destroyed).toBe(true);
+    expect(layers.battleEffects.children).toHaveLength(1);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});

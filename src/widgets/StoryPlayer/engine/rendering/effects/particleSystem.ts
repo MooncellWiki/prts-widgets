@@ -319,12 +319,15 @@ function integrate(
     drift.y += extra.y;
     drift.z += extra.z;
   }
-  // InitialModule::Update (0xB13480) samples gravity on the system clock.
-  const g =
-    sample(system.InitialModule.gravityModifier, phase, random.gravity) * dt;
-  baseVelocity.x += gravity.x * g;
-  baseVelocity.y += gravity.y * g;
-  baseVelocity.z += gravity.z * g;
+  // InitialModule::GetGravity (0xB0FF00) checks scalar before sampling
+  // on the system clock, even for a two-constant range.
+  const modifier = system.InitialModule.gravityModifier;
+  if (modifier.scalar !== 0) {
+    const g = sample(modifier, phase, random.gravity) * dt;
+    baseVelocity.x += gravity.x * g;
+    baseVelocity.y += gravity.y * g;
+    baseVelocity.z += gravity.z * g;
+  }
   // RotationModule::Update (0xB01C10) reuses the initial direction.
   if (system.RotationModule)
     particle.rotation +=
@@ -489,9 +492,8 @@ export function createParticleSystem(
   const births: State[] = [];
   let liveCount = 0;
   let carry = 0;
-  // ParticleSystem::Play (0xACF090) bypasses CalculateStartDelay on prewarm.
-  const prewarm = system.looping && system.prewarm;
-  let delay = prewarm ? 0 : f32(sample(system.startDelay));
+  // Play (0xACF090) skips CalculateStartDelay on the prewarm flag alone.
+  let delay = system.prewarm ? 0 : f32(sample(system.startDelay));
   let systemTime = 0;
   let pending = 0;
   let scroll = 0;
@@ -646,7 +648,9 @@ export function createParticleSystem(
     }
   }
 
-  function simulate(seconds: number, capacity: number, fixed: boolean) {
+  function simulate(frameSeconds: number, capacity: number, fixed: boolean) {
+    // Update1b (0xAD7530) reads a float before multiplying by simulationSpeed.
+    const seconds = f32(frameSeconds);
     const delta = f32(seconds * system.simulationSpeed);
     if (delta <= 0 || (!liveCount && !system.looping && systemTime >= duration))
       return;
@@ -730,12 +734,12 @@ export function createParticleSystem(
   // Play -> Simulate -> ComputePrewarmStartParameters (0xAC8CC0).
   // At Play the requested time is zero. Walk back by the longest lifetime
   // and wrap the start into the loop before applying the fixed clock.
-  if (prewarm) {
+  if (system.looping && system.prewarm) {
     const max = curveRange(system.InitialModule.startLifetime)[1];
     const span = Number.isFinite(max) ? f32(Math.max(0, max)) : duration;
-    systemTime = f32(
-      f32(f32(Math.ceil(span / duration) * duration) - span) % duration,
-    );
+    // divss rounds before ceilf, including at exact cycle boundaries.
+    const cycles = Math.ceil(f32(span / duration));
+    systemTime = f32(f32(f32(cycles * duration) - span) % duration);
     simulate(
       f32(span / Math.max(0.001, system.simulationSpeed)),
       initialCapacity,

@@ -2,6 +2,21 @@ import { mix, sample, type Curve } from "./particleModules";
 
 type Keys = Curve["maxCurve"]["m_Curve"];
 
+// BuildOptimized (0xAC7A80 -> 0x490B00) has two polynomial slots.
+// A jump on the last step or a clamped tail needs the generic path.
+function canOptimize(keys: Keys) {
+  if (keys.length > 3 || keys.some((key) => key.weightedMode)) return false;
+  if (keys.length === 1) return true;
+  const last = keys[keys.length - 1];
+  const prev = keys[keys.length - 2];
+  return (
+    Math.abs(keys[0].time) <= 1e-4 &&
+    Math.abs(last.time - 1) <= 1e-4 &&
+    (Math.abs(last.value - prev.value) <= 1e-9 ||
+      (Number.isFinite(prev.outSlope) && Number.isFinite(last.inSlope)))
+  );
+}
+
 // The Hermite polynomial used by sample(), in segment coordinates [0, 1].
 function segment(left: Keys[number], right: Keys[number]) {
   const span = right.time - left.time;
@@ -59,6 +74,13 @@ export function curveRange(curve: Curve, integrate = false) {
     return [Math.min(other, scalar), Math.max(other, scalar)] as const;
   }
 
+  // FindMinMaxIntegrated (0xACC7E0) selects one representation for both
+  // curves. Only the generic bounds extend the last segment to 1.01f.
+  const optimized =
+    integrate &&
+    canOptimize(curve.maxCurve.m_Curve) &&
+    (minMaxState !== 2 || canOptimize(curve.minCurve.m_Curve));
+  const end = optimized ? 1 : Math.fround(1.01);
   let min = Infinity,
     max = -Infinity;
   function include(value: number) {
@@ -69,8 +91,12 @@ export function curveRange(curve: Curve, integrate = false) {
   function visit({ m_Curve: keys }: Curve["maxCurve"]) {
     const first = keys[0],
       last = keys[keys.length - 1];
-    let area = first.time * first.value;
+    let area = optimized ? 0 : first.time * first.value;
     if (integrate) include(0);
+    if (integrate && keys.length === 1) {
+      include(end * first.value);
+      return;
+    }
     include(integrate ? area : first.value);
     for (let i = 1; i < keys.length; i++) {
       const left = keys[i - 1],
@@ -90,12 +116,21 @@ export function curveRange(curve: Curve, integrate = false) {
                 (-b - Math.sqrt(discriminant)) / (3 * a),
                 (-b + Math.sqrt(discriminant)) / (3 * a),
               ];
-      const turns = roots.filter((x) => x > 0 && x < 1);
+      // The optimized builder snaps the outer times to 0 and 1. The
+      // generic builder (0x4908B0) adds a constant tail if the last key
+      // precedes 1, otherwise it extrapolates the final polynomial.
+      const startTime = optimized && i === 1 ? 0 : left.time;
+      const endTime =
+        integrate && right === last && (optimized || last.time === 1)
+          ? end
+          : right.time;
+      const limit = (endTime - startTime) / (right.time - left.time);
+      const turns = roots.filter((x) => x > 0 && x < limit);
       if (integrate) {
         // FindMinMaxIntegrated (0xACC7E0). Each monotone segment can
         // cross zero once, giving an extremum of the displacement.
         let from = 0;
-        for (const to of [...turns.sort((x, y) => x - y), 1]) {
+        for (const to of [...turns.sort((x, y) => x - y), limit]) {
           const start = value(from);
           if (start * value(to) < 0) {
             let lo = from,
@@ -110,13 +145,14 @@ export function curveRange(curve: Curve, integrate = false) {
           include(integral(to));
           from = to;
         }
-        area = integral(1);
+        area = integral(limit);
       } else {
         for (const x of turns) include(value(x));
         include(right.value);
       }
     }
-    if (integrate) include(area + (1 - last.time) * last.value);
+    if (integrate && !optimized && last.time !== 1)
+      include(area + (end - last.time) * last.value);
   }
   visit(curve.maxCurve);
   if (minMaxState === 2) visit(curve.minCurve);
