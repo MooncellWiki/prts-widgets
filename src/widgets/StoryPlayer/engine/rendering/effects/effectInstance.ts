@@ -3,6 +3,7 @@ import { setSceneDepth } from "../core/LayerGraph";
 
 import { bindClip, propertyId, type AnimatedNode } from "./animation";
 import { geometryBatch, paint, white } from "./material";
+import { linearVelocity } from "./particleModules";
 import { createParticleRenderer } from "./particleSystemRenderer";
 import { world, point, euler, vec, type World } from "./transform";
 
@@ -44,6 +45,7 @@ export function instantiateEffect(
   input: BattleEffectInput,
   asset: EffectAsset,
   instanceRoot: Container,
+  warn?: (message: string) => void,
 ) {
   const placement = world({
     position: vec(input.x, input.y),
@@ -119,6 +121,10 @@ export function instantiateEffect(
           batch.upload();
         });
       } else if (system) {
+        if (system.VelocityModule && !linearVelocity(system))
+          warn?.(
+            `Particle Velocity curves must all be in the same mode (${input.url}, ${n.name})`,
+          );
         const particles = createParticleRenderer(node, system, renderer);
         const batch = geometryBatch(
           instanceRoot,

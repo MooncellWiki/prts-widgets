@@ -227,6 +227,16 @@ function supportedSheet(uv: NonNullable<ParticleSystem["UVModule"]>) {
   }
 }
 
+// VelocityModule::Update and UpdateProcedural (0xF85940, 0xF86210)
+// dispatch all three axes together. A mismatch skips only linear velocity.
+export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
+  return v &&
+    v.x.minMaxState === v.y.minMaxState &&
+    v.y.minMaxState === v.z.minMaxState
+    ? v
+    : undefined;
+}
+
 // A one-shot burst only needs its own slots. Continuous or repeating
 // emitters reuse the same batch up to the serialized particle limit.
 export function particleCapacity(system: ParticleSystem) {

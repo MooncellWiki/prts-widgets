@@ -84,7 +84,7 @@ export class BattleEffectView {
           this.backgrounds.set(input.layer, instance);
         const root = new Container({ eventMode: "none" });
         root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
-        instance.advance = instantiateEffect(input, asset, root);
+        instance.advance = instantiateEffect(input, asset, root, this.warn);
         instance.root = root;
         this.layers.battleEffects.addChild(root);
         // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).

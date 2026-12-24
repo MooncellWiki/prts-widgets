@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { loadContextByScript } from "@/widgets/StoryPlayer/context";
 import { parseStory } from "@/widgets/StoryPlayer/engine/parser";
+import { collectContextAssetUrls } from "@/widgets/StoryPlayer/engine/preload";
 import { StoryRuntime } from "@/widgets/StoryPlayer/engine/runtime";
 import type {
   RuntimeWarning,
@@ -898,6 +899,26 @@ describe("StoryRuntime", () => {
       }),
     );
     expect(clear).toHaveBeenCalledWith("background", 5, 0);
+  });
+
+  // PC 2801 level_main_16-16_beg.txt, lines 824 and 833.
+  it("preloads and dispatches the background key for $eb_transition", async () => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const context = createContext([
+      '[BgEffect(name="$eb_transition",layer=1)]',
+      '[name="A"]ok',
+    ]);
+    context.storyVariables = { eb_transition: "avg_066_fool's_transition" };
+    const url = expect.stringContaining(
+      "/background/avg_066_fool's_transition.avgfx.tar",
+    );
+    expect.soft(collectContextAssetUrls(context)).toContainEqual(url);
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+    await runtime.start();
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "background", layer: 1, url }),
+    );
   });
 
   it("reads Effect and BgEffect movement targets as Int32 before testing the sentinel", async () => {

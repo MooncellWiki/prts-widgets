@@ -7,11 +7,15 @@ import {
   type ParticleSystem,
   type Vector3,
 } from "./particleModules";
+import { prewarmBurstPadding } from "./particleProcedural";
 import { sortParticles } from "./particleSort";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
+  direction,
   eulerRadians,
+  hierarchyScale,
+  inverseDirection,
   mul,
   normalize,
   rotate,
@@ -71,9 +75,7 @@ function toLocal(v: Vector3, rotation: Quaternion, scale: Vector3) {
 function drawOrder(
   particles: Particle[],
   mode: number,
-  local: boolean,
-  rotation: Quaternion,
-  scale: Vector3,
+  toSimulation: ((v: Vector3) => Vector3) | undefined,
   offset: Vector3,
 ) {
   if (!mode || particles.length < 2) return particles;
@@ -89,11 +91,11 @@ function drawOrder(
 
   let axis = vec(0, 0, 1);
   let fromCamera = vec(0, 0, -cameraZ);
-  if (local) {
-    const view = toLocal(axis, rotation, scale);
+  if (toSimulation) {
+    const view = toSimulation(axis);
     const length = Math.hypot(view.x, view.y, view.z);
     axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
-    fromCamera = toLocal(add(fromCamera, offset), rotation, scale);
+    fromCamera = toSimulation(add(fromCamera, offset));
   }
   // Unity compares the unsigned bits of negative float depths. Use their
   // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
@@ -290,16 +292,19 @@ export function createParticleRenderer(
     );
   // UpdateLocalToWorldMatrixAndScales (0xAD9400). Only Hierarchy inherits
   // parent scale. Local simulation defers the transform until draw time.
-  const emitterScale = () =>
-    system.scalingMode === 0 ? node.world.scale : node.local.scale;
+  const hierarchy = system.scalingMode === 0;
   const toWorldVector = (v: Vector3) =>
-    rotate(node.world.rotation, scale(v, emitterScale()));
+    hierarchy
+      ? direction(node.world, v)
+      : rotate(node.world.rotation, scale(v, node.local.scale));
+  const toLocalVector = (v: Vector3) =>
+    hierarchy
+      ? inverseDirection(node.world, v)
+      : toLocal(v, node.world.rotation, node.local.scale);
   const emitter = () => ({
     position: local ? vec() : origin(),
     // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
-    gravity: local
-      ? toLocal(vec(0, -9.81), node.world.rotation, emitterScale())
-      : undefined,
+    gravity: local ? toLocalVector(vec(0, -9.81)) : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
@@ -310,7 +315,8 @@ export function createParticleRenderer(
       ? createParticleSystem(system, emitter)
       : undefined;
   const firstUV = quadUVs(renderer.m_Flip);
-  const count = particleCapacity(system);
+  const count =
+    particleCapacity(system) + (fixedCenter ? prewarmBurstPadding(system) : 0);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;
@@ -331,7 +337,7 @@ export function createParticleRenderer(
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
-      const s = emitterScale();
+      const s = hierarchy ? hierarchyScale(node.world) : node.local.scale;
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
@@ -358,9 +364,7 @@ export function createParticleRenderer(
       const particles = drawOrder(
         instance?.particles ?? [],
         renderer.m_SortMode,
-        local,
-        rotation,
-        s,
+        local ? toLocalVector : undefined,
         offset,
       );
       for (const p of particles) {

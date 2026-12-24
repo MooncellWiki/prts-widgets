@@ -141,6 +141,7 @@ export function battleEffectName(
 }
 
 export function battleEffectUrl(name: string, kind: EffectKind): string | null {
-  if (!/^[a-z0-9_-]+$/.test(name)) return null;
+  // 2801 $eb_transition resolves to avg_066_fool's_transition.
+  if (!/^[a-z0-9_'-]+$/.test(name)) return null;
   return `${TORAPPU_ORIGIN}/assets/avg/effects/${kind}/${name}.avgfx.tar`;
 }

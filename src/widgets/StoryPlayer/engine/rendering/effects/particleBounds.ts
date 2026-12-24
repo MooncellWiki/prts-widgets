@@ -1,23 +1,11 @@
 import { curveRange } from "./particleCurveRange";
+import {
+  linearVelocity,
+  type ParticleSystem,
+  type Vector3,
+} from "./particleModules";
+import { supportsProcedural } from "./particleProcedural";
 import { euler, rotate, vec } from "./transform";
-
-import type { Curve, ParticleSystem, Vector3 } from "./particleModules";
-
-// CurvesSupportProcedural (0xAC9F70) needs at most eight polynomial
-// segments, including the clamped portions before/after the authored keys.
-function procedural(curve: Curve) {
-  const fits = ({ m_Curve: keys }: Curve["maxCurve"]) => {
-    let segments = keys.length - 1;
-    if (keys[0].time !== 0) segments++;
-    if (keys[keys.length - 1].time !== 1) segments++;
-    return segments <= 8;
-  };
-  return (
-    curve.minMaxState === 0 ||
-    curve.minMaxState === 3 ||
-    (fits(curve.maxCurve) && (curve.minMaxState !== 2 || fits(curve.minCurve)))
-  );
-}
 
 // ShapeModule::CalculateProceduralBounds (0xF0BF90) transforms two boxes.
 // Positions use the shape's TRS. Directions use only its rotation.
@@ -66,28 +54,15 @@ function shapeCenter(
   return vec(center("x"), center("y"), center("z"));
 }
 
-// PC 2801 DetermineSupportsProcedural (0xACA0E0) for modules admitted by
-// unsupportedModule. Undefined selects UpdateBounds' live-particle path.
+// Undefined selects UpdateBounds' live-particle path.
 export function proceduralBoundsCenter(system: ParticleSystem) {
+  if (!supportsProcedural(system)) return;
   const {
     InitialModule: initial,
     ShapeModule: shape,
     ForceModule: force,
-    VelocityModule: velocity,
-    RotationModule: rotation,
   } = system;
-  if (
-    system.moveWithTransform !== 0 ||
-    system.stopAction ||
-    (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
-    (rotation && !procedural(rotation.curve)) ||
-    (shape && shape.arc.mode !== 0) ||
-    system.NoiseModule ||
-    system.ClampVelocityModule ||
-    initial.gravityModifier.minMaxState !== 0 ||
-    initial.startLifetime.scalar === Infinity
-  )
-    return;
+  const velocity = linearVelocity(system);
 
   // UpdateBounds (0xAD7C30) uses the longest lifetime. Particle size and
   // Stretch padding expand both sides equally, leaving the center unchanged.

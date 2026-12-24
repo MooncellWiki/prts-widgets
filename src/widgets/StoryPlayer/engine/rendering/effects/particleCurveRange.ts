@@ -1,4 +1,54 @@
-import type { Curve } from "./particleModules";
+import { mix, sample, type Curve } from "./particleModules";
+
+type Keys = Curve["maxCurve"]["m_Curve"];
+
+// The Hermite polynomial used by sample(), in segment coordinates [0, 1].
+function segment(left: Keys[number], right: Keys[number]) {
+  const span = right.time - left.time;
+  const d = left.value;
+  const step =
+    !Number.isFinite(left.outSlope) || !Number.isFinite(right.inSlope);
+  const c = step ? 0 : left.outSlope * span;
+  const b = step ? 0 : 3 * (right.value - d) - 2 * c - right.inSlope * span;
+  const a = step ? 0 : right.value - d - c - b;
+  return {
+    a,
+    b,
+    c,
+    value: (x: number) => ((a * x + b) * x + c) * x + d,
+    area: (x: number) =>
+      span * x * ((((a * x) / 4 + b / 3) * x + c / 2) * x + d),
+  };
+}
+
+// VelocityModule and RotationModule integrate in normalized lifetime.
+// Each side of a two-curve range can have its own key times.
+function areaUntil(keys: Keys, t: number) {
+  const first = keys[0];
+  let area = Math.min(t, first.time) * first.value;
+  for (let i = 1; i < keys.length; i++) {
+    const left = keys[i - 1],
+      right = keys[i];
+    if (t <= left.time) return area;
+    const span = right.time - left.time;
+    if (span > 0)
+      area += segment(left, right).area(Math.min(1, (t - left.time) / span));
+  }
+  const last = keys[keys.length - 1];
+  return area + Math.max(0, t - last.time) * last.value;
+}
+
+export function curveIntegral(curve: Curve, t: number, random: number) {
+  if (curve.minMaxState === 0 || curve.minMaxState === 3)
+    return t * sample(curve, t, random);
+  const max = areaUntil(curve.maxCurve.m_Curve, t);
+  return (
+    curve.scalar *
+    (curve.minMaxState === 2
+      ? mix(areaUntil(curve.minCurve.m_Curve, t), max, random)
+      : max)
+  );
+}
 
 // PC 2801 MinMaxCurve::FindMinMax (0xACC4B0). A single constant is paired
 // with zero. Two constants keep their endpoints, even with the same sign.
@@ -25,18 +75,9 @@ export function curveRange(curve: Curve, integrate = false) {
     for (let i = 1; i < keys.length; i++) {
       const left = keys[i - 1],
         right = keys[i];
-      const span = right.time - left.time;
-      if (span <= 0) continue;
-      // Same Hermite polynomial as sample(), in segment coordinates [0, 1].
-      const d = left.value;
-      const step =
-        !Number.isFinite(left.outSlope) || !Number.isFinite(right.inSlope);
-      const c = step ? 0 : left.outSlope * span;
-      const b = step ? 0 : 3 * (right.value - d) - 2 * c - right.inSlope * span;
-      const a = step ? 0 : right.value - d - c - b;
-      const value = (x: number) => ((a * x + b) * x + c) * x + d;
-      const integral = (x: number) =>
-        area + span * x * ((((a * x) / 4 + b / 3) * x + c / 2) * x + d);
+      if (right.time <= left.time) continue;
+      const { a, b, c, value, area: segmentArea } = segment(left, right);
+      const integral = (x: number) => area + segmentArea(x);
       const discriminant = b * b - 3 * a * c;
       const roots =
         a === 0
