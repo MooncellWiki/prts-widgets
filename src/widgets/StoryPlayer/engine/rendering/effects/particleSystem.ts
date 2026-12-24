@@ -1,3 +1,4 @@
+import { curveRange } from "./particleCurveRange";
 import {
   colorByte,
   mix,
@@ -9,6 +10,7 @@ import {
   type Vector3,
 } from "./particleModules";
 import { curlNoise, noiseOffset } from "./particleNoise";
+import { lifetimeSamples } from "./particleRandom";
 import {
   vec,
   add,
@@ -19,8 +21,10 @@ import {
   type Quaternion,
 } from "./transform";
 
-// PC 2801 globalgamemanagers, TimeManager.Maximum_Particle_Timestep.
+// PC 2801 globalgamemanagers, both Fixed Timestep and Maximum Particle Timestep.
 const maxParticleStep = Math.fround(0.0333333);
+const f32 = Math.fround;
+const defaultSamples = lifetimeSamples(0);
 // Update1b (0xAD7530) checks the frame delta before splitting or consuming delay.
 const minParticleStep = Math.fround(1e-5);
 // StartModules (0xAD557B–0xAD55FA) clamps the burst's birth fraction.
@@ -30,6 +34,7 @@ const minLengthSq = Math.fround(1e-30);
 
 export interface EmitterSpace {
   position: Vector3;
+  gravity?: Vector3;
   transformVector: (v: Vector3) => Vector3;
   rotate: (v: Vector3) => Vector3;
 }
@@ -79,7 +84,7 @@ interface State extends Particle {
   forceZ: number;
   startColor: Color;
   baseVelocity: Vector3;
-  random: number;
+  random: ReturnType<typeof lifetimeSamples>;
 }
 
 function initialColor(
@@ -171,7 +176,7 @@ function spawn(
     forceZ,
     startColor,
     baseVelocity,
-    random: 0,
+    random: defaultSamples,
     frame: 0,
     position,
     velocity: { ...baseVelocity },
@@ -216,13 +221,20 @@ function limitVelocity(
   velocity.z *= ratio;
 }
 
+interface SimulationFrame {
+  space: EmitterSpace;
+  noiseOrigin: Vector3;
+  forceAxis: Vector3;
+  gravity: Vector3;
+}
+
 // UpdateModulesPreSimulationIncremental (0xADAA50). Only base velocity
 // carries over. Force changes it permanently, noise is added for this step.
 function integrate(
   system: ParticleSystem,
   particle: State,
-  noiseOrigin: Vector3,
-  forceAxis: Vector3,
+  { noiseOrigin, forceAxis, gravity }: SimulationFrame,
+  phase: number,
   dt: number,
   scroll: number,
 ) {
@@ -238,19 +250,25 @@ function integrate(
         noiseOrigin,
         scroll,
         frequency,
-        sample(noise.strength, t, random) / (noise.damping ? frequency : 1),
+        sample(noise.strength, t, random.noise) /
+          (noise.damping ? frequency : 1),
       )
     : { x: 0, y: 0, z: 0 };
   const v = system.VelocityModule;
   if (v) {
-    drift.x += sample(v.x, t, random);
-    drift.y += sample(v.y, t, random);
-    drift.z += sample(v.z, t, random);
+    drift.x += sample(v.x, t, random.x);
+    drift.y += sample(v.y, t, random.y);
+    drift.z += sample(v.z, t, random.z);
   }
-  baseVelocity.y -=
-    9.81 * sample(system.InitialModule.gravityModifier, t, random) * dt;
+  // InitialModule::Update (0xB13480) samples gravity on the system clock.
+  const g =
+    sample(system.InitialModule.gravityModifier, phase, random.gravity) * dt;
+  baseVelocity.x += gravity.x * g;
+  baseVelocity.y += gravity.y * g;
+  baseVelocity.z += gravity.z * g;
   if (system.RotationModule)
-    particle.rotation += sample(system.RotationModule.curve, t, random) * dt;
+    particle.rotation +=
+      sample(system.RotationModule.curve, t, random.rotation) * dt;
   const impulse = forceZ * dt;
   velocity.x = baseVelocity.x + forceAxis.x * impulse + drift.x;
   velocity.y = baseVelocity.y + forceAxis.y * impulse + drift.y;
@@ -258,7 +276,7 @@ function integrate(
   if (limit)
     limitVelocity(
       velocity,
-      sample(limit.magnitude, t, random),
+      sample(limit.magnitude, t, random.limit),
       limit.dampen,
       dt,
     );
@@ -277,9 +295,9 @@ function updateSize(
   const t = particle.agePercent / 100;
   const { curve, separateAxes, y } = size;
   // SizeModule::Update (0xB07BC0) clamps after curve interpolation.
-  const xFactor = Math.max(0, sample(curve, t, particle.random));
+  const xFactor = Math.max(0, sample(curve, t, particle.random.size));
   const yFactor = separateAxes
-    ? Math.max(0, sample(y, t, particle.random))
+    ? Math.max(0, sample(y, t, particle.random.size))
     : xFactor;
   particle.sizeX = particle.startSizeX * xFactor;
   particle.sizeY = particle.startSizeY * yFactor;
@@ -291,12 +309,15 @@ function updateFrame(
 ) {
   const { random, agePercent } = particle;
   const frame =
-    sample(uv.startFrame, 0, random) +
-    uv.cycles * sample(uv.frameOverTime, agePercent / 100, random);
+    sample(uv.startFrame, 0, random.startFrame) +
+    uv.cycles * sample(uv.frameOverTime, agePercent / 100, random.frame);
   const { tilesX, tilesY } = uv;
   const progress = frame - Math.floor(frame);
   if (uv.animationType === 1) {
-    const row = uv.rowMode === 1 ? Math.floor(random * tilesY) : uv.rowIndex;
+    const row =
+      uv.rowMode === 1
+        ? Math.min(tilesY - 1, Math.floor(random.row * tilesY))
+        : uv.rowIndex;
     particle.frame = row * tilesX + Math.floor(progress * tilesX);
   } else particle.frame = Math.floor(progress * tilesX * tilesY);
 }
@@ -325,10 +346,11 @@ function compactParticles(particles: Particle[], liveCount: number) {
 export function createParticleSystem(
   system: ParticleSystem,
   emitter: () => EmitterSpace,
+  initialCapacity = system.InitialModule.maxNumParticles,
 ) {
   const { rateOverTime, m_Bursts } = system.EmissionModule;
   const burst = m_Bursts[0];
-  const duration = system.lengthInSec;
+  const duration = f32(system.lengthInSec);
   const gradient = system.ColorModule?.gradient;
   const updateColor =
     gradient?.minMaxState === 1
@@ -350,17 +372,14 @@ export function createParticleSystem(
       system.NoiseModule?.strength,
       system.ClampVelocityModule?.magnitude,
     ].some((curve) => curve && curve.minMaxState >= 2);
-  const rateRandom =
-    rateOverTime.minMaxState >= 2 ||
-    (system.NoiseModule?.scrollSpeed.minMaxState ?? 0) >= 2
-      ? Math.random()
-      : 0;
   // Dead slots stay behind the compacted live prefix until the next emission.
   const particles: State[] = [];
+  const births: State[] = [];
   let liveCount = 0;
   let carry = 0;
   let delay = Math.fround(sample(system.startDelay));
   let systemTime = 0;
+  let pending = 0;
   let scroll = 0;
   let previousPosition: Vector3 | undefined;
   let emitterVelocity: Vector3 | undefined;
@@ -380,110 +399,118 @@ export function createParticleSystem(
     previousPosition = { ...position };
   }
 
-  function emit(space: EmitterSpace, from: number, to: number) {
-    if (!system.looping) to = Math.min(to, duration);
-    if (from >= to) return;
-    const phase = (from % duration) / duration;
-    carry += Math.max(0, sample(rateOverTime, phase, rateRandom)) * (to - from);
-    let count = Math.floor(carry);
-    carry -= count;
-    if (burst) {
-      // Include the left endpoint only, even when a step ends on a loop boundary.
-      const cycle = system.looping
-        ? Math.ceil((from - burst.time) / duration)
-        : 0;
-      const at = cycle * duration + burst.time;
-      if (at >= from && at < to)
-        count += Math.round(sample(burst.countCurve, phase));
-    }
-    count = Math.min(count, system.InitialModule.maxNumParticles - liveCount);
-    for (let i = 0; i < count; i++) {
-      const p = spawn(system, space, phase, shapeRotation);
-      if (randomize) p.random = Math.random();
-      particles[liveCount++] = p;
-    }
+  // EmitOverTime samples the right endpoint of each part of a wrapped
+  // interval. EmitCommon (0xAF17A0) carries only the fractional rate count.
+  function emission(from: number, to: number) {
+    const random = rateOverTime.minMaxState >= 2 ? Math.random() : 0;
+    const rate = (at: number) =>
+      f32(Math.max(0, sample(rateOverTime, f32(at / duration), random)));
+    const wrap = from > to;
+    const amount = wrap
+      ? f32(f32(rate(duration) * f32(duration - from)) + f32(rate(to) * to))
+      : f32(rate(to) * f32(to - from));
+    const total = f32(carry + amount);
+    const continuous = Math.floor(total);
+    carry = f32(total - continuous);
+    const spacing = amount >= 1e-4 ? f32(1 / amount) : 1;
+    let count = continuous;
+    // EmitBursts (0xAF0D60) includes the left endpoint only.
+    if (
+      burst &&
+      (wrap
+        ? burst.time >= from || burst.time < to
+        : burst.time >= from && burst.time < to)
+    )
+      count += Math.round(sample(burst.countCurve, burst.time / duration));
+    return { count, continuous, spacing };
   }
 
-  function advanceTime(seconds: number) {
-    // Update1b (0xAD772F) splits the whole frame. Update1Incremental
-    // (0xAD6F40) consumes the float32 delay within each step.
-    let remaining = Math.fround(seconds * system.simulationSpeed);
-    if (
-      remaining <= 0 ||
-      (!liveCount && !system.looping && systemTime >= duration)
-    )
-      return;
-    const space = emitter();
-    if (system.moveWithTransform === 1) trackEmitter(space.position, remaining);
-    if (remaining < minParticleStep) return;
-    // ForceModule::Update -> GetTransformationMatrix (0xAF2C90 -> 0xABA2D0).
-    // Only local Z force is supported. The Animator updates its basis once
-    // per frame, while the magnitude belongs to each particle.
-    const forceAxis = system.ForceModule
-      ? space.transformVector(vec(0, 0, 1))
-      : vec();
-    // Keep substep rounding from losing the last emission of a full prewarm.
-    const frameEnd = systemTime + Math.max(0, remaining - delay);
-    const steps = Math.ceil(remaining / maxParticleStep);
-    const step = Math.fround(remaining / steps);
-    for (let i = 0; i < steps; i++) {
-      const elapsed = Math.min(step, remaining);
-      remaining = Math.fround(remaining - elapsed);
-      const active = Math.fround(elapsed - delay);
-      delay = Math.max(0, -active);
-      if (active <= 0) continue;
-
-      const existing = liveCount;
-      const endTime = i + 1 === steps ? frameEnd : systemTime + active;
-      emit(space, systemTime, endTime);
-      const born = liveCount > existing;
-      // StartModules (0xAD5320) samples noise and limits velocity at the
-      // frame-end position before subtracting the remaining emitter motion.
-      const rewind =
-        born && emitterVelocity
-          ? mul(emitterVelocity, active * (remaining / step + birthFraction))
-          : undefined;
-      const speed = system.NoiseModule?.scrollSpeed;
-      if (speed && (!born || existing)) {
-        const t = system.looping
-          ? (endTime % duration) / duration
-          : Math.min(1, endTime / duration);
-        scroll = Math.fround(scroll + active * sample(speed, t, rateRandom));
+  function updateExisting(
+    frame: SimulationFrame,
+    phase: number,
+    active: number,
+  ) {
+    // Update1Incremental (0xAD6F40) frees expired slots before AddNewParticles.
+    let expired = false;
+    for (let i = 0; i < liveCount; i++) {
+      const p = particles[i];
+      const age = f32(
+        p.agePercent + f32(f32(active * 100) * p.inverseLifetime),
+      );
+      if (age > 100) {
+        p.alive = false;
+        expired = true;
+        continue;
       }
-      systemTime = endTime;
-      // SimulateParticles (0xAD3F00) accumulates float32 percentages.
-      // Only particles born in this step use the clamped birth fraction.
-      let expired = false;
-      for (let j = 0; j < liveCount; j++) {
-        const p = particles[j];
-        const birth = j >= existing;
-        const dt = birth ? Math.fround(active * birthFraction) : active;
-        const percent = Math.fround(dt * 100);
-        const end = Math.fround(
-          p.agePercent + Math.fround(percent * p.inverseLifetime),
-        );
-        if (end > 100) {
-          p.alive = false;
-          expired = true;
-          continue;
-        }
-        integrate(system, p, noiseOrigin, forceAxis, dt, birth ? 0 : scroll);
-        if (birth && rewind) {
-          p.position.x -= rewind.x;
-          p.position.y -= rewind.y;
-          p.position.z -= rewind.z;
-        }
-        p.agePercent = end;
-      }
-      if (expired) liveCount = compactParticles(particles, liveCount);
+      integrate(system, p, frame, phase, active, scroll);
+      p.agePercent = age;
     }
+    if (expired) liveCount = compactParticles(particles, liveCount);
+  }
+
+  function commitBirths(survivors: number) {
+    let endLane = births.length;
+    for (let i = 0; i < endLane;) {
+      if (births[i].agePercent <= 100) i++;
+      else {
+        births[i] = births[--endLane];
+        if (survivors) survivors--;
+      }
+    }
+    // 0xAC98D0 fills the gap before the aligned batch from its tail.
+    const gap = Math.min(survivors, -liveCount & 3);
+    for (let i = survivors - gap; i < survivors; i++)
+      particles[liveCount++] = births[i];
+    for (let i = 0; i < survivors - gap; i++)
+      particles[liveCount++] = births[i];
+    births.length = 0;
+  }
+
+  function startParticles(
+    frame: SimulationFrame,
+    phase: number,
+    active: number,
+    rest: number,
+    born: number,
+    continuous: number,
+    spacing: number,
+  ) {
+    // AddNewParticles (0xAC66A0) reserves whole SIMD groups. StartModules
+    // checks all rate lanes for expiry, even if capacity clipped the count.
+    const lanes = Math.max(born, Math.min(continuous, Math.ceil(born / 4) * 4));
+    for (let i = 0; i < lanes; i++) {
+      // StartModules (0xAD5320) lays out rate births newest first, then
+      // clamps the separate burst group to the end of the step.
+      const fraction =
+        i < continuous
+          ? Math.max(birthFraction, Math.min(1, f32(f32(i + carry) * spacing)))
+          : birthFraction;
+      const dt = f32(active * fraction);
+      const birthPhase = Math.max(0, f32((systemTime - dt) / duration));
+      const p = spawn(system, frame.space, birthPhase, shapeRotation);
+      if (randomize)
+        p.random = lifetimeSamples(Math.floor(Math.random() * 0x100000000));
+      integrate(system, p, frame, phase, dt, 0);
+      if (emitterVelocity) {
+        const rewind = (active * (rest + fraction)) / system.simulationSpeed;
+        p.position.x -= emitterVelocity.x * rewind;
+        p.position.y -= emitterVelocity.y * rewind;
+        p.position.z -= emitterVelocity.z * rewind;
+      }
+      p.agePercent = f32(f32(dt * 100) * p.inverseLifetime);
+      births[i] = p;
+    }
+    commitBirths(born);
+  }
+
+  function updateAppearance() {
     for (let i = 0; i < liveCount; i++) {
       const p = particles[i];
       if (system.SizeModule) updateSize(system.SizeModule, p);
       if (system.UVModule) updateFrame(system.UVModule, p);
       if (updateColor) updateColor(p.agePercent, p.startColor, p.color);
       else if (gradient) {
-        const c = sampleColor(gradient, p.agePercent / 100, p.random);
+        const c = sampleColor(gradient, p.agePercent / 100, p.random.color);
         p.color.r = c.r * p.startColor.r;
         p.color.g = c.g * p.startColor.g;
         p.color.b = c.b * p.startColor.b;
@@ -491,7 +518,86 @@ export function createParticleSystem(
       }
     }
   }
-  if (system.prewarm && system.looping)
-    advanceTime(duration / system.simulationSpeed);
+
+  function simulate(seconds: number, capacity: number, fixed: boolean) {
+    const delta = f32(seconds * system.simulationSpeed);
+    if (delta <= 0 || (!liveCount && !system.looping && systemTime >= duration))
+      return;
+    const space = emitter();
+    if (system.moveWithTransform === 1) trackEmitter(space.position, seconds);
+    if (delta < minParticleStep) return;
+    const frame = {
+      space,
+      noiseOrigin,
+      gravity: space.gravity ?? vec(0, -9.81),
+      forceAxis: system.ForceModule
+        ? space.transformVector(vec(0, 0, 1))
+        : vec(),
+    };
+    // Update1b (0xAD7530) uses complete fixed steps for prewarm. Regular
+    // frames are divided evenly and also consume the pending partial step.
+    const step = fixed
+      ? maxParticleStep
+      : f32(delta / Math.ceil(f32(delta / maxParticleStep)));
+    pending = f32(pending + delta);
+    while (pending >= (fixed ? step : f32(1e-6))) {
+      const elapsed = Math.min(step, pending);
+      const rest = Math.max(0, f32(pending / elapsed) - 1);
+      const remaining = f32(pending - elapsed);
+      if (remaining === pending) break;
+      pending = remaining;
+      const active = f32(elapsed - delay);
+      delay = Math.max(0, -active);
+      if (active <= 0) continue;
+
+      const from = systemTime;
+      const end = f32(from + active);
+      systemTime = system.looping
+        ? f32(end % duration)
+        : Math.min(duration, end);
+      const phase = f32(systemTime / duration);
+      const speed = system.NoiseModule?.scrollSpeed;
+      const hadParticles = liveCount > 0;
+      if (speed && hadParticles)
+        scroll = f32(scroll + active * sample(speed, phase, 1));
+
+      updateExisting(frame, phase, active);
+      if (!system.looping && from >= duration) continue;
+
+      // Update1Incremental nudges the left endpoint when a step spans an
+      // entire cycle, distinguishing a wrap from an empty interval.
+      const { count, continuous, spacing } = emission(
+        elapsed >= duration ? f32(from + 1e-6) : from,
+        systemTime,
+      );
+      const born = Math.max(0, Math.min(count, capacity - liveCount));
+      if (speed && !hadParticles && !born)
+        scroll = f32(scroll + active * sample(speed, phase, 1));
+      if (!born) continue;
+      startParticles(frame, phase, active, rest, born, continuous, spacing);
+    }
+    updateAppearance();
+  }
+  // Play -> Simulate -> ComputePrewarmStartParameters (0xAC8CC0).
+  // At Play the requested time is zero. Walk back by the longest lifetime
+  // and wrap the start into the loop before applying the fixed clock.
+  if (system.prewarm && system.looping) {
+    const max = curveRange(system.InitialModule.startLifetime)[1];
+    const span = Number.isFinite(max) ? f32(Math.max(0, max)) : duration;
+    systemTime = f32(
+      f32(f32(Math.ceil(span / duration) * duration) - span) % duration,
+    );
+    simulate(
+      f32(span / Math.max(0.001, system.simulationSpeed)),
+      initialCapacity,
+      true,
+    );
+  }
+  function advanceTime(
+    seconds: number,
+    capacity = system.InitialModule.maxNumParticles,
+  ) {
+    simulate(seconds, capacity, false);
+  }
   return { particles, advanceTime };
 }

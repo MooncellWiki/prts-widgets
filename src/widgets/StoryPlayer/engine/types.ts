@@ -462,7 +462,9 @@ export interface ShowItemLayout {
 export type EffectKind = "battle" | "background";
 export interface BattleEffectInput {
   kind: EffectKind;
+  fade?: boolean;
   fadeMs: number;
+  move?: { x: number; y: number; delay: number; duration: number };
   url: string;
   x: number;
   y: number;

@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { loadContextByScript } from "@/widgets/StoryPlayer/context";
 import { parseStory } from "@/widgets/StoryPlayer/engine/parser";
 import { StoryRuntime } from "@/widgets/StoryPlayer/engine/runtime";
-import type { RuntimeWarning } from "@/widgets/StoryPlayer/engine/types";
+import type {
+  RuntimeWarning,
+  StoryRenderer,
+} from "@/widgets/StoryPlayer/engine/types";
 
 import {
   createContext,
@@ -895,6 +898,39 @@ describe("StoryRuntime", () => {
       }),
     );
     expect(clear).toHaveBeenCalledWith("background", 5, 0);
+  });
+
+  it("uses BgEffect flip only and requires both coordinates for DOLocalMove", async () => {
+    const renderer: StoryRenderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const runtime = new StoryRuntime(
+      createContext([
+        '[BgEffect(name="sunlight",layer=1,x=-600,y=250,xto=-400,yto=0,movedelay=1,movetime=5,rox=2,roy=3,roz=4,flip=1,fade=1,fadetime=1)]',
+        '[BgEffect(name="sunlight",layer=1,xto=2)]',
+        "[BgEffect(fadetime=1.5)]",
+        '[Effect(name="spark",rox=2,roy=3,roz=4,flip=1,xto=-1,yto=0)]',
+        '[name="A"]ok',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(show.mock.calls[0][0]).toMatchObject({
+      move: { x: -400, y: 0, delay: 1, duration: 5 },
+      rotationX: 0,
+      rotationY: 180,
+      rotationZ: 0,
+      fadeMs: 1000,
+    });
+    expect(show.mock.calls[1][0].move).toBeUndefined();
+    expect(clear).toHaveBeenCalledWith("background", -1, 0);
+    expect(show.mock.calls[2][0]).toMatchObject({
+      rotationX: 2,
+      rotationY: 183,
+      rotationZ: 4,
+    });
+    expect(show.mock.calls[2][0].move).toBeUndefined();
   });
 
   it("blocks on video command until playback completes", async () => {

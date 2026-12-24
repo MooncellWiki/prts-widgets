@@ -1,3 +1,4 @@
+import { dotweenDefaultEase } from "../core/DotweenEase";
 import { setSceneDepth } from "../core/LayerGraph";
 
 import { bindClip, propertyId, type AnimatedNode } from "./animation";
@@ -51,7 +52,7 @@ export function instantiateEffect(
   });
   const nodes: EffectNode[] = [];
   const animations: ((time: number) => void)[] = [];
-  const draws: ((time: number, dt: number) => void)[] = [];
+  const draws: ((time: number, dt: number, capacity: number) => void)[] = [];
   for (const n of asset.nodes) {
     const parent = nodes[n.parent];
     const node: EffectNode = {
@@ -127,10 +128,20 @@ export function instantiateEffect(
           particles.vertexCount,
           particles.indices,
         );
-        draws.push((time, dt) => {
+        const tween = asset.fadeSystems.has(system);
+        draws.push((time, dt, capacity) => {
           // DelayedCallManager (0x3583D0) runs before BeginUpdateAll (0xAC76F0).
           // Reactivated systems receive the full frame, including startDelay.
-          particles.advanceTime(dt);
+          // AVGEffectItem._UpdateParticleCount (0x1843030E0) truncates the
+          // scaled limit of each listed system. Prefabs are shared across instances.
+          particles.advanceTime(
+            dt,
+            tween
+              ? Math.trunc(
+                  Math.fround(system.InitialModule.maxNumParticles * capacity),
+                )
+              : undefined,
+          );
           if (node.visible) particles.draw(batch, paint(node, surface, time));
           else batch.mesh.visible = false;
         });
@@ -138,8 +149,20 @@ export function instantiateEffect(
     }
   });
   let time = 0;
-  return (seconds: number) => {
+  return (seconds: number, capacity = 1) => {
     time += seconds;
+    // _ExcuteBgEffect's DOLocalMove uses the default DOTween ease. Move
+    // the emitter itself so that world-space particles keep their positions.
+    const move = input.move;
+    if (move && time >= move.delay) {
+      const t =
+        move.duration > 0
+          ? Math.min(1, (time - move.delay) / move.duration)
+          : 1;
+      const progress = dotweenDefaultEase(t);
+      placement.position.x = input.x + (move.x - input.x) * progress;
+      placement.position.y = input.y + (move.y - input.y) * progress;
+    }
     for (const animate of animations) animate(time);
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i],
@@ -148,6 +171,6 @@ export function instantiateEffect(
       updateVisibility(node, parent, n.delay, time);
       node.world = parent ? world(node.local, parent.world) : placement;
     }
-    for (const draw of draws) draw(time, seconds);
+    for (const draw of draws) draw(time, seconds, capacity);
   };
 }

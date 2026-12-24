@@ -3,7 +3,9 @@ import { battleEffectName, battleEffectUrl } from "../asset";
 import {
   convertStoryParameter,
   exactArg,
-  toBoolean,
+  hasTweenDuration,
+  isZeroFloat,
+  tryConvertToBoolean,
   tryConvertToInt32,
   tryConvertToSingle,
 } from "../commandParams";
@@ -28,22 +30,23 @@ export class BattleEffectPanel extends ExecutorComponent {
         const name = battleEffectName(args, this.variables);
         const param = (key: string) =>
           convertStoryParameter(exactArg(args, key), this.variables, "exact");
-        const number = (key: string) => {
+        const number = (key: string, fallback = 0) => {
           const value = param(key);
           const n = value === undefined ? null : tryConvertToSingle(value);
-          return n !== null && Number.isFinite(n) ? n : 0;
+          return n !== null && Number.isFinite(n) ? n : fallback;
         };
         const layer =
           tryConvertToInt32(param("layer")) ?? (kind === "battle" ? 0 : -1);
-        const fadeMs =
-          kind === "background" && !this.quick()
-            ? Math.max(0, number("fadetime") * 1000)
-            : 0;
-        if (
-          !name &&
-          (kind === "background" || Object.keys(args).length === 0)
-        ) {
-          this.renderer.resetBattleEffects(kind, layer, fadeMs);
+        const background = kind === "background";
+        const fadeTime = background ? number("fadetime") : 0;
+        const fadeMs = hasTweenDuration(fadeTime) ? fadeTime * 1000 : 0;
+        if (!name && (background || Object.keys(args).length === 0)) {
+          // _ExcuteBgEffect (0x184245440) checks NeedSkipEffectFade only on exit.
+          this.renderer.resetBattleEffects(
+            kind,
+            layer,
+            background && layer >= 0 && !this.quick() ? fadeMs : 0,
+          );
           return "continue";
         }
         const url = battleEffectUrl(name, kind);
@@ -52,16 +55,31 @@ export class BattleEffectPanel extends ExecutorComponent {
           return "continue";
         }
         const flip = tryConvertToInt32(param("flip"));
+        // _EffectMove (0x184245370) requires both target coordinates.
+        const xto = number("xto", -1),
+          yto = number("yto", -1);
+        const move =
+          !isZeroFloat(xto + 1) && !isZeroFloat(yto + 1)
+            ? {
+                x: xto,
+                y: yto,
+                delay: Math.max(0, number("movedelay")),
+                duration: Math.max(0, number("movetime")),
+              }
+            : undefined;
+        const fade = background && !!tryConvertToBoolean(param("fade"));
         this.renderer.showBattleEffect({
+          move,
           url,
           x: number("x"),
           y: number("y"),
-          rotationX: number("rox") + (flip === 2 ? 180 : 0),
-          rotationY: number("roy") + (flip === 1 ? 180 : 0),
-          rotationZ: number("roz"),
+          rotationX: (background ? 0 : number("rox")) + (flip === 2 ? 180 : 0),
+          rotationY: (background ? 0 : number("roy")) + (flip === 1 ? 180 : 0),
+          rotationZ: background ? 0 : number("roz"),
           layer,
           kind,
-          fadeMs: toBoolean(param("fade")) ? fadeMs : 0,
+          fade,
+          fadeMs: fade ? fadeMs : 0,
           delayMs: Math.max(0, number("delay") * 1000),
           durationMs: number("duration") * 1000,
         });

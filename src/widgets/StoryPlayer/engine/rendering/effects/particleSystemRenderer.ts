@@ -55,6 +55,16 @@ const cameraZ = -10;
 const nearClip = Math.fround(0.3);
 const planeDistance = 100;
 
+function toLocal(v: Vector3, rotation: Quaternion, scale: Vector3) {
+  const { x, y, z, w } = rotation;
+  const r = rotate({ x: -x, y: -y, z: -z, w }, v);
+  return vec(
+    scale.x ? r.x / scale.x : 0,
+    scale.y ? r.y / scale.y : 0,
+    scale.z ? r.z / scale.z : 0,
+  );
+}
+
 // ParticleSystemRenderer::Sort (0xABD820) uses the same depth key for
 // Distance and Depth with an orthographic camera. The camera position
 // and view axis both use the inverse emitter transform in local simulation.
@@ -80,20 +90,10 @@ function drawOrder(
   let axis = vec(0, 0, 1);
   let fromCamera = vec(0, 0, -cameraZ);
   if (local) {
-    const { x, y, z, w } = rotation;
-    const inverse = { x: -x, y: -y, z: -z, w };
-    function toLocal(v: Vector3) {
-      const r = rotate(inverse, v);
-      return vec(
-        scale.x ? r.x / scale.x : 0,
-        scale.y ? r.y / scale.y : 0,
-        scale.z ? r.z / scale.z : 0,
-      );
-    }
-    const view = toLocal(axis);
+    const view = toLocal(axis, rotation, scale);
     const length = Math.hypot(view.x, view.y, view.z);
     axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
-    fromCamera = toLocal(add(fromCamera, offset));
+    fromCamera = toLocal(add(fromCamera, offset), rotation, scale);
   }
   // Unity compares the unsigned bits of negative float depths. Use their
   // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
@@ -296,6 +296,10 @@ export function createParticleRenderer(
     rotate(node.world.rotation, scale(v, emitterScale()));
   const emitter = () => ({
     position: local ? vec() : origin(),
+    // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
+    gravity: local
+      ? toLocal(vec(0, -9.81), node.world.rotation, emitterScale())
+      : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
@@ -310,13 +314,13 @@ export function createParticleRenderer(
   return {
     vertexCount: count * 4,
     indices,
-    advanceTime(seconds: number) {
+    advanceTime(seconds: number, capacity?: number) {
       if (!node.visible) {
         instance = undefined;
         return;
       }
-      instance ??= createParticleSystem(system, emitter);
-      instance.advanceTime(seconds);
+      instance ??= createParticleSystem(system, emitter, capacity);
+      instance.advanceTime(seconds, capacity);
     },
     draw(batch: Batch, style: Style) {
       const { rotation } = node.world;

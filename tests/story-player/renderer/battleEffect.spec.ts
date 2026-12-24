@@ -26,7 +26,13 @@ const zero = { x: 0, y: 0, z: 0 };
 
 // Like the 2801 slashes, a disabled particle renderer precedes the mesh
 // renderers in sorting order. Use nonconsecutive orders to test compression.
-async function loadEffect(colors = [255, 128, 0, 255]) {
+async function loadEffect(
+  colors = [255, 128, 0, 255],
+  {
+    fadeType = 0,
+    rect = false,
+  }: { fadeType?: number | null; rect?: boolean } = {},
+) {
   const objects: { type: string; data: unknown }[] = [];
   function add(type: string, data: unknown) {
     return ref(objects.push({ type, data }) - 1);
@@ -67,7 +73,9 @@ async function loadEffect(colors = [255, 128, 0, 255]) {
       m_IsActive: true,
       m_Component,
     });
-    const transform = add("Transform", {
+    const anchored = rect && name === "8";
+    const transform = add(anchored ? "RectTransform" : "Transform", {
+      ...(anchored ? { m_AnchoredPosition: { x: 0, y: -10.5 } } : {}),
       m_GameObject: go,
       m_LocalPosition: zero,
       m_LocalScale: { x: 1, y: 1, z: 1 },
@@ -91,11 +99,16 @@ async function loadEffect(colors = [255, 128, 0, 255]) {
   const root = node(
     "root",
     [
-      add("MonoBehaviour", {
-        m_Enabled: true,
-        _effectDuration: 1,
-        m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
-      }),
+      ...(fadeType !== null
+        ? [
+            add("MonoBehaviour", {
+              m_Enabled: true,
+              _fadeType: fadeType,
+              _effectDuration: 1,
+              m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
+            }),
+          ]
+        : []),
       add("ParticleSystemRenderer", { m_Enabled: false, m_SortingOrder: -4 }),
     ],
     children,
@@ -271,4 +284,154 @@ it("replaces a background layer on delayed activation and keeps the other effect
   expect(layers.battleEffects.children).toEqual([other]);
   view.clear();
   layers.world.destroy({ children: true });
+});
+
+it("replaces the old layer at activation even if the new archive has unsupported modules", async () => {
+  await loadEffect();
+  const next = "https://example.org/background/steam.avgfx.tar";
+  Assets.cache.set(next, { unsupported: "CustomDataModule" });
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const rain = { ...input, kind: "background" as const };
+  try {
+    view.show(rain);
+    view.show({ ...rain, layer: 2 });
+    view.advanceTime(16);
+    const [first, second] = layers.battleEffects.children;
+    view.show({ ...rain, url: next, delayMs: 100 });
+    view.advanceTime(50);
+    expect(first.destroyed).toBe(false);
+    view.advanceTime(50);
+    expect(first.destroyed).toBe(true);
+    expect(second.destroyed).toBe(false);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+    Assets.cache.remove(next);
+  }
+});
+
+it("clears only layers 0 through 4 when no layer is specified", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  for (const layer of [0, 4, 5])
+    view.show({ ...input, kind: "background", layer });
+  view.advanceTime(16);
+  const [first, last, extra] = layers.battleEffects.children;
+  view.clear("background");
+  expect(first.destroyed).toBe(true);
+  expect(last.destroyed).toBe(true);
+  expect(extra.destroyed).toBe(false);
+  view.clear("background", 5);
+  expect(extra.destroyed).toBe(true);
+  layers.world.destroy({ children: true });
+});
+
+it("ignores fadetime when clearing the entire background group", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  view.show({ ...input, kind: "background" });
+  view.advanceTime(16);
+  view.clear("background", -1, 1500);
+  expect(layers.battleEffects.children).toHaveLength(0);
+  layers.world.destroy({ children: true });
+});
+
+it("shows a background with fade type NONE at full opacity", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  view.show({ ...input, kind: "background", fadeMs: 1000 });
+  view.advanceTime(250);
+  const [root] = layers.battleEffects.children;
+  expect(root.alpha).toBe(1);
+  view.clear();
+  layers.world.destroy({ children: true });
+});
+
+it("removes a background without AVGEffectItem immediately on a timed layer clear", async () => {
+  await loadEffect(undefined, { fadeType: null });
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  view.show({ ...input, kind: "background" });
+  view.advanceTime(16);
+  view.clear("background", input.layer, 1000);
+  expect(layers.battleEffects.children).toHaveLength(0);
+  view.show({ ...input, kind: "background", fade: true });
+  view.advanceTime(16);
+  expect(layers.battleEffects.children).toHaveLength(0);
+  layers.world.destroy({ children: true });
+});
+
+it("detaches a TWEEN hide before a replacement and finishes it independently", async () => {
+  await loadEffect(undefined, { fadeType: 2 });
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const weather = { ...input, kind: "background" as const, fadeMs: 1000 };
+  view.show(weather);
+  view.advanceTime(250);
+  const [old] = layers.battleEffects.children;
+  expect(old.alpha).toBe(1);
+  view.clear("background", input.layer, 1000);
+  view.show(weather);
+  view.advanceTime(500);
+  const current = layers.battleEffects.children[1];
+  expect(old.destroyed).toBe(false);
+  expect(old.alpha).toBe(1);
+  view.advanceTime(500);
+  expect(old.destroyed).toBe(true);
+  expect(layers.battleEffects.children).toEqual([current]);
+  view.clear();
+  layers.world.destroy({ children: true });
+});
+
+it("keeps a delayed spawn across a group clear and ignores a missing prefab", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const weather = { ...input, kind: "background" as const };
+  view.show({ ...weather, delayMs: 100 });
+  view.clear("background");
+  view.advanceTime(100);
+  const [active] = layers.battleEffects.children;
+  view.show({ ...weather, url: "https://example.org/missing.avgfx.tar" });
+  view.advanceTime(100);
+  expect(active.destroyed).toBe(false);
+  view.clear();
+  layers.world.destroy({ children: true });
+});
+
+it("moves the emitter after movedelay and retains a RectTransform child's anchored offset", async () => {
+  const asset = await loadEffect(undefined, { rect: true });
+  const root = new Container();
+  const advance = instantiateEffect(
+    {
+      ...input,
+      kind: "background",
+      x: -600,
+      y: 250,
+      move: { x: -400, y: 0, delay: 1, duration: 5 },
+    },
+    asset,
+    root,
+  );
+  const positions = (root.children[0] as Mesh).geometry.getBuffer(
+    "aPosition",
+  ).data;
+  advance(1);
+  expect(Array.from(positions.slice(0, 2))).toEqual([-602, -239.5]);
+  advance(2.5);
+  expect(Array.from(positions.slice(0, 2))).toEqual([-452, -52]);
+  advance(2.5);
+  expect(Array.from(positions.slice(0, 2))).toEqual([-402, 10.5]);
+  root.destroy({ children: true });
 });

@@ -1,17 +1,27 @@
+import { curveRange } from "./particleCurveRange";
 import { euler, rotate, vec } from "./transform";
 
 import type { Curve, ParticleSystem, Vector3 } from "./particleModules";
 
-// MinMaxCurve::FindMinMax (0xACC4B0) pairs a single constant with zero.
-// Two constants use their own endpoints, even if they have the same sign.
-function range({ minMaxState, scalar, minScalar }: Curve) {
-  const other = minMaxState === 3 ? minScalar : 0;
-  return [Math.min(other, scalar), Math.max(other, scalar)] as const;
+// CurvesSupportProcedural (0xAC9F70) needs at most eight polynomial
+// segments, including the clamped portions before/after the authored keys.
+function procedural(curve: Curve) {
+  const fits = ({ m_Curve: keys }: Curve["maxCurve"]) => {
+    let segments = keys.length - 1;
+    if (keys[0].time !== 0) segments++;
+    if (keys[keys.length - 1].time !== 1) segments++;
+    return segments <= 8;
+  };
+  return (
+    curve.minMaxState === 0 ||
+    curve.minMaxState === 3 ||
+    (fits(curve.maxCurve) && (curve.minMaxState !== 2 || fits(curve.minCurve)))
+  );
 }
 
 // ShapeModule::CalculateProceduralBounds (0xF0BF90) transforms two boxes.
 // Positions use the shape's TRS. Directions use only its rotation.
-function coneCenter(
+function shapeCenter(
   shape: NonNullable<ParticleSystem["ShapeModule"]>,
   minTravel: number,
   maxTravel: number,
@@ -21,18 +31,23 @@ function coneCenter(
   const right = rotate(rotation, vec(1));
   const up = rotate(rotation, vec(0, 1));
   const forward = rotate(rotation, vec(0, 0, 1));
-  const angle = (shape.angle * Math.PI) / 180;
+  const box = shape.type === 5;
+  const angle = box ? 0 : (shape.angle * Math.PI) / 180;
   const spread = Math.sin(angle);
   const length = shape.type === 8 ? shape.length : 0;
-  const radius = shape.radius.value + length * spread;
+  const radius = box ? 0.5 : shape.radius.value + length * spread;
   const depth = length * Math.cos(angle);
 
   function center(axis: keyof Vector3) {
     const x = right[axis],
       y = up[axis],
       z = forward[axis];
-    // Project the two boxes onto one simulation axis. Both start at Z=0.
-    const width = radius * (Math.abs(x * scale.x) + Math.abs(y * scale.y));
+    // Box spans ±0.5 on all axes. Cone and ConeVolume start at Z=0.
+    const width =
+      radius *
+      (Math.abs(x * scale.x) +
+        Math.abs(y * scale.y) +
+        (box ? Math.abs(z * scale.z) : 0));
     const end = z * scale.z * depth;
     const lo = position[axis] - width + Math.min(0, end);
     const hi = position[axis] + width + Math.max(0, end);
@@ -58,17 +73,15 @@ export function proceduralBoundsCenter(system: ParticleSystem) {
     InitialModule: initial,
     ShapeModule: shape,
     ForceModule: force,
+    VelocityModule: velocity,
+    RotationModule: rotation,
   } = system;
   if (
     system.moveWithTransform !== 0 ||
     system.stopAction ||
-    system.VelocityModule ||
-    shape?.type === 5 ||
-    (shape && shape.arc.value !== 360) ||
-    initial.gravityModifier.scalar !== 0 ||
-    [initial.startSpeed, initial.startLifetime].some(
-      (curve) => curve.minMaxState === 1 || curve.minMaxState === 2,
-    ) ||
+    (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
+    (rotation && !procedural(rotation.curve)) ||
+    (shape && shape.arc.mode !== 0) ||
     system.NoiseModule ||
     system.ClampVelocityModule ||
     initial.gravityModifier.minMaxState !== 0 ||
@@ -78,17 +91,24 @@ export function proceduralBoundsCenter(system: ParticleSystem) {
 
   // UpdateBounds (0xAD7C30) uses the longest lifetime. Particle size and
   // Stretch padding expand both sides equally, leaving the center unchanged.
-  const [, lifetime] = range(initial.startLifetime);
-  const [minSpeed, maxSpeed] = range(initial.startSpeed);
+  const [, lifetime] = curveRange(initial.startLifetime);
+  const [minSpeed, maxSpeed] = curveRange(initial.startSpeed);
   const a = minSpeed * lifetime,
     b = maxSpeed * lifetime;
   const center = shape
-    ? coneCenter(shape, a, b)
+    ? shapeCenter(shape, a, b)
     : vec(0, 0, (Math.min(0, a, b) + Math.max(0, a, b)) / 2);
+  if (velocity) {
+    // VelocityModule::CalculateProceduralBounds (0xF85670).
+    for (const axis of ["x", "y", "z"] as const) {
+      const [min, max] = curveRange(velocity[axis], true);
+      center[axis] += ((Math.min(0, min) + Math.max(0, max)) * lifetime) / 2;
+    }
+  }
   if (force) {
     // ForceModule::CalculateProceduralBounds (0xAF1330) adds the range
     // of 0.5 * acceleration * lifetime², including zero displacement.
-    const [min, max] = range(force.z);
+    const [min, max] = curveRange(force.z);
     center.z += ((Math.min(0, min) + Math.max(0, max)) * lifetime ** 2) / 4;
   }
   return center;

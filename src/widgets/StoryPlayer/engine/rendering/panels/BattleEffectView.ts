@@ -8,20 +8,27 @@ import {
 } from "../core/LayerGraph";
 import { instantiateEffect } from "../effects/effectInstance";
 
-import type { EffectAsset, LoadedEffect } from "../effects/effectAsset";
+import type { LoadedEffect } from "../effects/effectAsset";
 
 interface EffectInstance {
   input: BattleEffectInput;
-  asset: EffectAsset;
+  asset: LoadedEffect;
   ageMs: number;
   exit?: { elapsed: number; duration: number };
   root?: Container;
-  advance?: (seconds: number) => void;
+  advance?: ReturnType<typeof instantiateEffect>;
+}
+
+// AVGEffectItem.Update (2801 VA 0x184301C60) uses TweenUtils.SmoothStep.
+function smoothStep(t: number) {
+  return t >= 1 ? 1 : t * t * (3 - 2 * t);
 }
 
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
 export class BattleEffectView {
   private readonly instances = new Set<EffectInstance>();
+  // Delayed spawns and effects finishing HideEffect do not occupy a layer.
+  private readonly backgrounds = new Map<number, EffectInstance>();
 
   constructor(
     private readonly layers: LayerGraph,
@@ -39,7 +46,8 @@ export class BattleEffectView {
       this.warn?.(
         `unsupported battle effect: ${input.url} (${asset.unsupported})`,
       );
-      return;
+      // A valid prefab still replaces its layer even if Web cannot draw it.
+      if (input.kind !== "background") return;
     }
     this.instances.add({ input, asset, ageMs: -input.delayMs });
   }
@@ -49,6 +57,20 @@ export class BattleEffectView {
       const { input, asset } = instance;
       instance.ageMs += deltaMs;
       if (instance.ageMs < 0) continue;
+      if (!instance.advance && input.kind === "background") {
+        // _ExcuteBgEffect callback (0x184261C70) removes first, then generates.
+        this.clearLayer(input.layer, 0);
+      }
+      if (
+        "unsupported" in asset ||
+        (input.kind === "background" &&
+          (input.fade || input.fadeMs > 0) &&
+          asset.fadeType === undefined)
+      ) {
+        // The fade path only reactivates the instance if GetComponent succeeded.
+        this.remove(instance);
+        continue;
+      }
       if (
         input.kind === "battle" &&
         asset.durationMs > 0 &&
@@ -58,8 +80,8 @@ export class BattleEffectView {
         continue;
       }
       if (!instance.advance) {
-        // _ExcuteBgEffect: replacement happens when the delay expires.
-        if (input.kind === "background") this.clearLayer(input.layer, 0);
+        if (input.kind === "background")
+          this.backgrounds.set(input.layer, instance);
         const root = new Container({ eventMode: "none" });
         root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
         instance.advance = instantiateEffect(input, asset, root);
@@ -75,19 +97,19 @@ export class BattleEffectView {
         }
       }
       const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
-      if (instance.root) {
-        const exit = instance.exit;
-        if (exit) {
-          exit.elapsed += deltaMs;
-          if (exit.elapsed >= exit.duration) {
-            this.remove(instance);
-            continue;
-          }
-          instance.root.alpha = 1 - exit.elapsed / exit.duration;
-        } else if (input.fadeMs)
-          instance.root.alpha = Math.min(1, instance.ageMs / input.fadeMs);
+      const exit = instance.exit;
+      let capacity = 1;
+      if (exit) {
+        exit.elapsed += deltaMs;
+        if (exit.elapsed >= exit.duration) {
+          this.remove(instance);
+          continue;
+        }
+        capacity = 1 - smoothStep(exit.elapsed / exit.duration);
+      } else if (asset.fadeType === 2 && input.fadeMs > 0) {
+        capacity = smoothStep(instance.ageMs / input.fadeMs);
       }
-      instance.advance(seconds);
+      instance.advance(seconds, capacity);
     }
   }
 
@@ -95,23 +117,27 @@ export class BattleEffectView {
     instance.root?.destroy({ children: true });
     this.instances.delete(instance);
   }
-  private clearLayer(layer: number | undefined, fade: number) {
-    for (const instance of this.instances)
-      if (
-        instance.root &&
-        instance.input.kind === "background" &&
-        (layer === undefined || instance.input.layer === layer)
-      ) {
-        if (fade > 0) instance.exit = { elapsed: 0, duration: fade };
-        else this.remove(instance);
-      }
+  private clearLayer(layer: number, fade: number) {
+    const instance = this.backgrounds.get(layer);
+    if (!instance) return;
+    this.backgrounds.delete(layer);
+    // _TryRemoveBgEffectWithLayer (0x1842477B0) detaches even on a timed hide.
+    // HideEffect (0x184301610) leaves NONE alone. Only TWEEN drives the cap.
+    const { asset } = instance;
+    if (fade <= 0 || "unsupported" in asset || asset.fadeType === undefined)
+      this.remove(instance);
+    else if (asset.fadeType === 2)
+      instance.exit = { elapsed: 0, duration: fade };
   }
   // PC 2801 _ClearAllBgEffect (0x184244FF0) keeps delayed spawns.
   clear(kind?: BattleEffectInput["kind"], layer = -1, fade = 0) {
     if (kind === "background") {
-      this.clearLayer(layer >= 0 ? layer : undefined, fade);
-    } else
-      for (const instance of this.instances)
-        if (!kind || instance.input.kind === kind) this.remove(instance);
+      if (layer >= 0) this.clearLayer(layer, fade);
+      else for (let i = 0; i < 5; i++) this.clearLayer(i, 0);
+      return;
+    }
+    if (!kind) this.backgrounds.clear();
+    for (const instance of this.instances)
+      if (!kind || instance.input.kind === kind) this.remove(instance);
   }
 }

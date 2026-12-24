@@ -18,6 +18,7 @@ interface GameObject {
 }
 interface Transform {
   m_GameObject: Ref;
+  m_AnchoredPosition?: { x: number; y: number };
   m_LocalPosition: Vector3;
   m_LocalRotation: Pose["rotation"];
   m_LocalScale: Vector3;
@@ -110,7 +111,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     throw new Error(`Unexpected manifest for ${url}`);
   function read<T>(ref: Ref, type: string): T {
     const entry = objects[ref.$ref];
-    if (entry?.type !== type) throw new Error(`Expected ${type} in ${key}`);
+    if (
+      entry?.type !== type &&
+      !(type === "Transform" && entry?.type === "RectTransform")
+    )
+      throw new Error(`Expected ${type} in ${key}`);
     return entry.data as T;
   }
   const textures = new Map<number, Sampler>();
@@ -138,6 +143,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     };
   }
   let durationMs = 0;
+  let fadeType: number | undefined;
+  const fadeSystems = new Set<ParticleSystem>();
   const nodes: NodeData[] = [];
   const seen = new Set<number>();
   function visit(ref: Ref, parent: number) {
@@ -149,14 +156,18 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     );
     const get = <T>(type: string) =>
       components.find((c) => c.type === type)?.data as T | undefined;
-    const t = get<Transform>("Transform");
+    const t = get<Transform>("Transform") ?? get<Transform>("RectTransform");
     if (!t) throw new UnsupportedEffect("Transform");
+    // A RectTransform under a plain Transform has zero parent rect size.
+    const anchor = t.m_AnchoredPosition;
     const node: NodeData = {
       name: go.m_Name,
       parent,
       active: go.m_IsActive,
       local: {
-        position: t.m_LocalPosition,
+        position: anchor
+          ? { ...t.m_LocalPosition, x: anchor.x, y: anchor.y }
+          : t.m_LocalPosition,
         rotation: t.m_LocalRotation,
         scale: t.m_LocalScale,
       },
@@ -170,6 +181,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           m_Enabled: number;
           m_Script: Ref;
           _effectDuration?: number;
+          _fadeType?: number;
+          _particleSystemList?: (Ref | null)[];
           _delayTime?: number;
           _subFXDelayConfigs?: unknown[];
         };
@@ -179,7 +192,13 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           "MonoScript",
         ).m_ClassName;
         if (name === "AVGEffectItem") {
-          if (parent < 0) durationMs = (s._effectDuration ?? 0) * 1000;
+          if (parent < 0) {
+            durationMs = (s._effectDuration ?? 0) * 1000;
+            fadeType = s._fadeType ?? 0;
+            for (const ref of s._particleSystemList ?? [])
+              if (ref)
+                fadeSystems.add(read<ParticleSystem>(ref, "ParticleSystem"));
+          }
         } else if (name === "FxDelay") node.delay = s._delayTime ?? 0;
         else if (name !== "ParticleEffect" || s._subFXDelayConfigs?.length)
           throw new UnsupportedEffect(name);
@@ -240,6 +259,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       } else if (
         ![
           "Transform",
+          "RectTransform",
           "MeshFilter",
           "ParticleSystem",
           "MeshCollider",
@@ -259,6 +279,6 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   const ranks = new Map(
     [...sortingOrders].sort((a, b) => a - b).map((order, i) => [order, i]),
   );
-  return { nodes, textures, masks, ranks, durationMs };
+  return { nodes, textures, masks, ranks, durationMs, fadeType, fadeSystems };
 }
 export type EffectPrefab = ReturnType<typeof readEffectPrefab>;

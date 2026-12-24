@@ -157,3 +157,8 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 - 世界空间、启用噪声或限速、非零 `stopAction` 等系统在模拟空间合并存活粒子中心和 Stretch 尾端，尾端沿速度反向偏移 `lengthScale × startSizeX`。两条路径都用 `CalculateWorldBounds`（0xAC8410）将中心变换到世界空间。正交相机下，Web 将 `m_SortingFudge` 加到中心相对画布的 Z，再换算为像素，仅用于同层排序。[回归测试](../../../tests/story-player/renderer/particleSystem.spec.ts)
 
 **3 · 循环粒子和背景天气**　[BattleEffectPanel](engine/panels/BattleEffectPanel.ts) 和视图共用 Effect 与 BgEffect 的预载和实例，背景按层延迟替换、清除和重置。连续发射可跨帧累计，预热只作用于循环，增加 Box、重力、旋转、速度、双曲线和 UV 网格。
+
+- `_ExcuteBgEffect`（GameAssembly VA 0x184245440）的回调（0x184261C70）在延迟结束后先移除同层旧实例，再生成新实例。已找到归档但 Web 缺少绘制能力时也执行移除。未指定层或层号为负的清场只立即清第 0–4 层，保留等待中的回调。显式清层可以操作第 5 层。故事重置释放全部实例。背景只读 `flip` 处理旋转。`xto`、`yto` 均有效时按 `movedelay` 和 `movetime` 移动发射器。
+- `_TryRemoveBgEffectWithLayer`（0x1842477B0）在退场开始时释放层号。缺少根 `AVGEffectItem` 时直接销毁，`NONE` 不调整透明度。`TWEEN` 用 SmoothStep 改变 `_particleSystemList` 所列系统的粒子数上限（0x1843030E0）。同一归档的实例分别持有上限。
+- `ComputePrewarmStartParameters`（UnityPlayer RVA 0xAC8CC0）按最长寿命回推相位，按项目固定步长约 33.3333 ms 推进，保留不足一步的时间。`Update1Incremental` 先回收过期粒子。`EmitOverTime` 在区间右端采样，跨循环分段累计。`StartModules` 用发射余量逐粒计算出生相位、粒龄和位移补偿，爆发粒子单独处理。
+- [随机取样](engine/rendering/effects/particleRandom.ts) 按 2801 的 RandN 从单粒种子派生各模块的稳定样本。局部模拟用当帧发射器逆变换处理世界重力。[曲线范围](engine/rendering/effects/particleCurveRange.ts) 供预热和包围盒计算共用。Box 和部分圆弧也可以预计算，速度模块贡献整段寿命内的积分位移范围。

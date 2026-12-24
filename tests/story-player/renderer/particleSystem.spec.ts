@@ -8,6 +8,8 @@ import {
 import { propertyId } from "@/widgets/StoryPlayer/engine/rendering/effects/animation";
 import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
+import { proceduralBoundsCenter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleBounds";
+import { curveRange } from "@/widgets/StoryPlayer/engine/rendering/effects/particleCurveRange";
 import {
   sample,
   unsupportedModule,
@@ -1649,6 +1651,8 @@ function delayedEmitter({
     },
     {
       durationMs: 1000,
+      fadeType: undefined,
+      fadeSystems: new Set(),
       meshes: new Map(),
       textures: new Map(),
       masks: new Map(),
@@ -1880,7 +1884,8 @@ it.each([billboard, stretch])(
 
 it("carries fractional emission across a loop and reuses expired slots", () => {
   const s = localBurst();
-  s.lengthInSec = 0.03125;
+  // The second step crosses the boundary halfway through the interval.
+  s.lengthInSec = 0.046875;
   s.looping = true;
   s.InitialModule.startLifetime = constant(0.02);
   s.EmissionModule.rateOverTime = constant(16);
@@ -1900,6 +1905,21 @@ it("carries fractional emission across a loop and reuses expired slots", () => {
   expect(system.particles[0].alive).toBe(true);
 });
 
+it("uses the 2801 interval adjustment when every step spans a whole loop", () => {
+  const s = localBurst();
+  s.lengthInSec = 0.03125;
+  s.looping = true;
+  s.EmissionModule.rateOverTime = constant(16);
+  s.EmissionModule.m_Bursts = [];
+  const system = burst(s);
+  system.advanceTime(0.03125);
+  system.advanceTime(0.03125);
+  // Update1Incremental passes [1e-6, 0] to EmitOverTime. Carry is 0.999968.
+  expect(system.particles).toHaveLength(0);
+  system.advanceTime(0.03125);
+  expect(system.particles[0].agePercent).toBeCloseTo(3.1248, 4);
+});
+
 it("prewarms continuous emission with a zero-count burst and preserves live particles at wrap", () => {
   const s = localBurst();
   s.looping = s.prewarm = true;
@@ -1910,11 +1930,13 @@ it("prewarms continuous emission with a zero-count burst and preserves live part
   s.EmissionModule.m_Bursts[0].countCurve = constant(0);
   expect(unsupportedModule(s)).toBeUndefined();
   const system = burst(s);
-  expect(system.particles).toHaveLength(2);
+  // ComputePrewarmStartParameters uses two seconds of lifetime with the 2801 fixed step.
+  expect(system.particles).toHaveLength(3);
   const first = system.particles[0];
   const age = first.agePercent;
+  expect(age).toBeCloseTo(75, 2);
   system.advanceTime(0.5);
-  expect(system.particles).toHaveLength(3);
+  expect(system.particles).toHaveLength(4);
   expect(system.particles[0]).toBe(first);
   expect(first.agePercent).toBeGreaterThan(age);
 });
@@ -1936,4 +1958,267 @@ it("flips the UVs inside the selected weather tile", () => {
   expect(Array.from(draw.batch.mesh.geometry.uvs)).toEqual([
     1, 1, 0.5, 1, 0.5, 0.5, 1, 0.5,
   ]);
+});
+
+// UnityPlayer 2801: EmitOverTime -> EmitCommon -> StartModules.
+it("spreads time-based births within the step at rain_far's rate", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(15);
+  s.InitialModule.maxNumParticles = 16;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(150);
+  const system = burst(s);
+  system.advanceTime(0.016);
+
+  const positions = system.particles
+    .map((p) => p.position.z)
+    .sort((a, b) => a - b);
+  expect(positions).toHaveLength(2);
+  expect(positions[0]).toBeCloseTo(0.04, 5);
+  expect(positions[1]).toBeCloseTo(0.14, 5);
+});
+
+function linearRamp(scalar: number): Curve {
+  return {
+    ...constant(scalar),
+    minMaxState: 1,
+    maxCurve: {
+      m_Curve: [
+        { time: 0, value: 0, inSlope: 1, outSlope: 1, weightedMode: 0 },
+        { time: 1, value: 1, inSlope: 1, outSlope: 1, weightedMode: 0 },
+      ],
+    },
+  };
+}
+
+it("samples the rate at the end of the emission interval", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = linearRamp(1024);
+  const system = burst(s);
+  system.advanceTime(1 / 32);
+  expect(system.particles).toHaveLength(1);
+  system.advanceTime(1 / 32);
+  expect(system.particles).toHaveLength(3);
+});
+
+it("samples the start speed at each particle's birth time", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = linearRamp(32);
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(64);
+  const system = burst(s);
+  system.advanceTime(1 / 32);
+
+  const speeds = system.particles
+    .map((p) => p.velocity.z)
+    .sort((a, b) => a - b);
+  expect(speeds).toHaveLength(2);
+  expect(speeds[0]).toBeCloseTo(0.5, 4);
+  expect(speeds[1]).toBeCloseTo(1, 4);
+});
+
+it("reuses an expired slot for emission in the same step", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 1;
+  s.InitialModule.startLifetime = constant(0.01);
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(64);
+  const system = burst(s);
+  system.advanceTime(1 / 64);
+  expect(system.particles[0].alive).toBe(true);
+  system.advanceTime(1 / 64);
+  expect(system.particles.filter((p) => p.alive)).toHaveLength(1);
+  expect(system.particles[0].agePercent).toBeLessThan(0.001);
+});
+
+it("samples velocity axes independently and keeps the samples stable", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(2986698944 / 0x100000000)
+    .mockReturnValue(0.1);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const range = (): Curve => ({ ...constant(1), minMaxState: 3, minScalar: 0 });
+  s.VelocityModule = {
+    x: range(),
+    y: range(),
+    z: range(),
+    inWorldSpace: false,
+    orbitalX: constant(0),
+    orbitalY: constant(0),
+    orbitalZ: constant(0),
+    radial: constant(0),
+    speedModifier: constant(1),
+  };
+  s.RotationModule = {
+    curve: range(),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  s.UVModule = {
+    tilesX: 2,
+    tilesY: 4,
+    cycles: 1,
+    startFrame: range(),
+    frameOverTime: range(),
+    animationType: 1,
+    rowMode: 1,
+    rowIndex: 0,
+  };
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const particle = system.particles[0];
+  const initial = { ...particle.velocity };
+  expect(initial.x).toBeCloseTo(0.8959688, 6);
+  expect(initial.y).toBeCloseTo(0.4217107, 6);
+  expect(initial.z).toBeCloseTo(0.411657, 6);
+  // UVModule: start 0.0766088 + frame 0.547111, random row 2.
+  expect(particle.frame).toBe(5);
+  system.advanceTime(0.016);
+  expect(particle.velocity).toEqual(initial);
+  expect(particle.rotation).toBeCloseTo(0.3269636 * 0.016, 6);
+});
+
+it("keeps gravity vertical when the local emitter is rotated 90 degrees about X", () => {
+  const s = localBurst();
+  s.InitialModule.gravityModifier = constant(1);
+  const draw = drawParticle(emitter(vec(), vec(90)), s, billboard);
+  draw.advance(0.016);
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect((p[1] + p[5]) / 2).toBeCloseTo(0.251136, 3);
+});
+
+// DetermineSupportsProcedural (0xACA0E0) permits boxes and constant velocity.
+it.each([
+  { extraSpeed: 0, depth: 100 },
+  { extraSpeed: 2, depth: 200 },
+])(
+  "sorts a local box by the full trajectory with added Z speed $extraSpeed",
+  ({ extraSpeed, depth }) => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    onTestFinished(() => random.mockRestore());
+    const s = localBurst();
+    s.InitialModule.startSpeed = constant(2);
+    s.ShapeModule = { ...burstSettings().ShapeModule!, type: 5 };
+    s.VelocityModule = {
+      x: constant(0),
+      y: constant(0),
+      z: constant(extraSpeed),
+      inWorldSpace: false,
+      speedModifier: constant(1),
+      orbitalX: constant(0),
+      orbitalY: constant(0),
+      orbitalZ: constant(0),
+      radial: constant(0),
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const { advance, order } = drawBesideMesh(
+      createParticleRenderer(emitter(), s, billboard),
+    );
+    advance(0.016);
+    expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
+    expect(order(depth + 0.01)).toEqual(["mesh", "particles"]);
+  },
+);
+
+it("prewarms the five-second xx lifetime across the four-second loop", () => {
+  const s = localBurst();
+  s.prewarm = s.looping = true;
+  s.lengthInSec = 4;
+  s.InitialModule.maxNumParticles = 1000;
+  s.InitialModule.startLifetime = constant(5);
+  s.EmissionModule.rateOverTime = constant(20);
+  s.EmissionModule.m_Bursts = [];
+  const system = burst(s);
+  expect(system.particles).toHaveLength(99);
+  expect(system.particles[0].agePercent).toBeCloseTo(99, 2);
+  system.advanceTime(0.016);
+  expect(system.particles).toHaveLength(100);
+});
+
+it("preserves both rate and burst births when filling a partially used SIMD group", () => {
+  const s = localBurst();
+  s.InitialModule.startLifetime = constant(0.02);
+  s.InitialModule.maxNumParticles = 16;
+  s.EmissionModule.rateOverTime = constant(150);
+  s.EmissionModule.m_Bursts[0].countCurve = constant(2);
+  const system = burst(s);
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  const ages = system.particles.filter((p) => p.alive).map((p) => p.agePercent);
+  expect(ages).toHaveLength(5);
+  // Three survivors leave a one-slot gap, filled from the tail of the new group.
+  expect(ages[3]).toBeCloseTo(60, 4);
+  expect(ages[4]).toBeCloseTo(26.66667, 4);
+});
+
+it("counts expired rate lanes before committing a capacity-limited batch", () => {
+  const s = localBurst();
+  s.InitialModule.startLifetime = constant(0.02);
+  s.InitialModule.maxNumParticles = 3;
+  s.EmissionModule.rateOverTime = constant(150);
+  s.EmissionModule.m_Bursts = [];
+  const system = burst(s);
+  for (const t of [0.016, 0.016, 0.03125]) system.advanceTime(t);
+  const alive = system.particles.filter((p) => p.alive);
+  expect(alive).toHaveLength(2);
+  expect(alive[0].agePercent).toBeCloseTo(16.25, 4);
+  expect(alive[1].agePercent).toBeCloseTo(49.58335, 4);
+});
+
+it("changes the emission cap per instance without killing live particles", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 32;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(150);
+  const a = burst(s),
+    b = burst(s);
+  const counts = [32, 1, 0, 8].map((cap) => {
+    a.advanceTime(1 / 32, cap);
+    b.advanceTime(1 / 32);
+    return a.particles.length;
+  });
+  expect(counts).toEqual([4, 4, 4, 8]);
+  expect(b.particles).toHaveLength(18);
+  expect(s.InitialModule.maxNumParticles).toBe(32);
+});
+
+it("takes Hermite extrema for lifetime and integrated displacement for velocity", () => {
+  const peak = linearRamp(1);
+  Object.assign(peak.maxCurve.m_Curve[0], { value: 1, outSlope: 4 });
+  Object.assign(peak.maxCurve.m_Curve[1], { value: 1, inSlope: -4 });
+  expect(curveRange(peak)).toEqual([1, 2]);
+  const reversing = linearRamp(2);
+  reversing.maxCurve.m_Curve[0].value = -0.5;
+  reversing.maxCurve.m_Curve[1].value = 0.5;
+  expect(curveRange(reversing, true)[0]).toBeCloseTo(-0.25, 6);
+});
+
+it("projects a rotated box's full size and keeps partial cone arcs procedural", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(2);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    m_Position: vec(10, 2, 3),
+    m_Rotation: vec(0, 35, 0),
+    m_Scale: vec(4, 3, 9),
+  };
+  const center = proceduralBoundsCenter(s)!;
+  expect(center.x).toBeCloseTo(7.68327585, 5);
+  expect(center.y).toBeCloseTo(1.75, 5);
+  expect(center.z).toBeCloseTo(3.8191522, 5);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    angle: 30,
+    radius: { value: 1 },
+    arc: { mode: 0, value: 60, spread: 0 },
+  };
+  expect(proceduralBoundsCenter(s)).toEqual(vec(0, 0, 1));
 });
