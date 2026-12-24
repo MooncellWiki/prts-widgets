@@ -435,3 +435,43 @@ it("moves the emitter after movedelay and retains a RectTransform child's anchor
   expect(Array.from(positions.slice(0, 2))).toEqual([-402, 10.5]);
   root.destroy({ children: true });
 });
+
+// GameAssembly 2801 0x1842618D0 / 0x184261C70 register DOLocalMove in OnComplete.
+// TweenManager.Update (0x18452B3F0) has already captured the active count.
+it.each([
+  { kind: "background", delayMs: 0 },
+  { kind: "background", delayMs: 25 },
+  { kind: "background", delayMs: 50 },
+  { kind: "battle", delayMs: 0 },
+] as const)(
+  "starts $kind movement on the update after activation (delay $delayMs ms)",
+  async ({ kind, delayMs }) => {
+    await loadEffect();
+    const layers = new LayerGraph();
+    layers.attach(new Container());
+    const view = new BattleEffectView(layers);
+    // act47side_08_end, line 717. The fixture's first vertex is (-2, 0).
+    view.show({
+      ...input,
+      kind,
+      delayMs,
+      x: -600,
+      y: 250,
+      move: { x: -400, y: 0, delay: 0, duration: 5 },
+    });
+    try {
+      view.advanceTime(50);
+      const [root] = layers.battleEffects.children;
+      const position = () =>
+        (root.children[0] as Mesh).geometry.getBuffer("aPosition").data;
+      expect.soft(position()[0]).toBeCloseTo(-602, 3);
+      expect.soft(position()[1]).toBeCloseTo(-250, 3);
+      view.advanceTime(50);
+      expect.soft(position()[0]).toBeCloseTo(-598.02, 3);
+      expect.soft(position()[1]).toBeCloseTo(-245.025, 3);
+    } finally {
+      view.clear();
+      layers.world.destroy({ children: true });
+    }
+  },
+);

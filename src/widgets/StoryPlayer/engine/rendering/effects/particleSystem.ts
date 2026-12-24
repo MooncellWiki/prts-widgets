@@ -1,6 +1,7 @@
 import { curveIntegral, curveRange } from "./particleCurveRange";
 import {
   colorByte,
+  emitsOverTime,
   linearVelocity,
   mix,
   prepareGradient,
@@ -247,8 +248,10 @@ function integrateProcedural(
   p: State,
   { gravity, forceAxis, linear }: SimulationFrame,
   age: number,
+  remainingLifetime: number,
 ) {
-  const t = Math.min(1, f32(age * p.inverseLifetime));
+  const remaining = f32(remainingLifetime * p.inverseLifetime);
+  const t = Math.max(0, Math.min(1, f32(1 - remaining)));
   p.agePercent = f32(100 * t);
   const g = system.InitialModule.gravityModifier.scalar;
   for (const axis of ["x", "y", "z"] as const) {
@@ -411,10 +414,12 @@ function updateFrame(
   const { tilesX, tilesY } = uv;
   const progress = frame - Math.floor(frame);
   if (uv.animationType === 1) {
-    const row =
-      uv.rowMode === 1
-        ? Math.min(tilesY - 1, Math.floor(random.row * tilesY))
-        : uv.rowIndex;
+    // UpdateSingleRow2Tpl (0xF2F930). Billboard renderers have no meshes,
+    // so Mesh Index selects the first row regardless of the saved rowIndex.
+    let row = 0;
+    if (uv.rowMode === 0) row = Math.max(0, Math.min(tilesY - 1, uv.rowIndex));
+    else if (uv.rowMode === 1)
+      row = Math.min(tilesY - 1, Math.floor(random.row * tilesY));
     particle.frame = row * tilesX + Math.floor(progress * tilesX);
   } else particle.frame = Math.floor(progress * tilesX * tilesY);
 }
@@ -519,7 +524,9 @@ export function createParticleSystem(
   function emission(from: number, to: number) {
     const random = rateOverTime.minMaxState >= 2 ? Math.random() : 0;
     const rate = (at: number) =>
-      f32(Math.max(0, sample(rateOverTime, f32(at / duration), random)));
+      emitsOverTime(rateOverTime)
+        ? f32(Math.max(0, sample(rateOverTime, f32(at / duration), random)))
+        : 0;
     const wrap = from > to;
     const amount = wrap
       ? f32(f32(rate(duration) * f32(duration - from)) + f32(rate(to) * to))
@@ -711,10 +718,10 @@ export function createParticleSystem(
     }
     procedural?.generate(
       system.InitialModule.startLifetime,
-      (phase, lifetime, age) => {
+      (phase, lifetime, age, remainingLifetime) => {
         // In UpdateProcedural the entire record shares the endpoint speed.
         const p = createParticle(space, phase, phase, lifetime);
-        integrateProcedural(system, p, frame, age);
+        integrateProcedural(system, p, frame, age, remainingLifetime);
         particles[liveCount++] = p;
       },
     );

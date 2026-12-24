@@ -1,5 +1,11 @@
 import { curveRange } from "./particleCurveRange";
-import { sample, type Curve, type ParticleSystem } from "./particleModules";
+import {
+  emitsOverTime,
+  repeats,
+  sample,
+  type Curve,
+  type ParticleSystem,
+} from "./particleModules";
 
 const f32 = Math.fround;
 // PC 2801 globalgamemanagers, both Fixed Timestep and Maximum Particle Timestep.
@@ -24,6 +30,7 @@ export function prewarmBurstPadding(system: ParticleSystem) {
   if (
     !system.looping ||
     !system.prewarm ||
+    !emitsOverTime(rateOverTime) ||
     !m_Bursts.length ||
     curveRange(m_Bursts[0].countCurve)[1] <= 0
   )
@@ -36,13 +43,23 @@ export function prewarmBurstPadding(system: ParticleSystem) {
   return Math.ceil(rate * step) + 1;
 }
 
-// CurvesSupportProcedural (0xAC9F70) needs at most eight polynomial
-// segments, including the clamped portions before/after the authored keys.
+// CurvesSupportProcedural (0xAC9F70 -> 0x4921D0) accepts at most eight
+// polynomial segments. Only clamped tails can add a constant segment.
 function procedural(curve: Curve) {
-  const fits = ({ m_Curve: keys }: Curve["maxCurve"]) => {
+  const fits = ({
+    m_Curve: keys,
+    m_PreInfinity,
+    m_PostInfinity,
+  }: Curve["maxCurve"]) => {
     let segments = keys.length - 1;
-    if (keys[0].time !== 0) segments++;
-    if (keys[keys.length - 1].time !== 1) segments++;
+    if (keys[0].time !== 0) {
+      if (repeats(m_PreInfinity)) return false;
+      segments++;
+    }
+    if (keys[keys.length - 1].time !== 1) {
+      if (repeats(m_PostInfinity)) return false;
+      segments++;
+    }
     return segments <= 8;
   };
   return (
@@ -134,10 +151,16 @@ export class ProceduralPrewarm {
   // until the next regular step, including the last partial group.
   generate(
     curve: Curve,
-    emit: (phase: number, lifetime: number, age: number) => void,
+    emit: (
+      phase: number,
+      lifetime: number,
+      age: number,
+      remainingLifetime: number,
+    ) => void,
   ) {
     const lifetimes = new Float32Array(4);
     const ages = new Float32Array(4);
+    const remaining = new Float32Array(4);
     for (const group of this.groups) {
       const { phase, count, age, carry, spacing } = group;
       for (let first = 0; first < count; first += 4) {
@@ -147,10 +170,14 @@ export class ProceduralPrewarm {
           const offset = i < lanes ? f32(f32(first + i + carry) * spacing) : 0;
           lifetimes[i] = Math.max(1e-6, sample(curve, phase));
           ages[i] = age + offset;
-          if (lifetimes[i] - age > offset) expired = false;
+          // GenerateProcedural subtracts before rounding the per-lane age.
+          // Reusing ages[i] here can delay expiry by a whole frame.
+          remaining[i] = f32(lifetimes[i] - age) - offset;
+          if (remaining[i] > 0) expired = false;
         }
         if (expired) continue;
-        for (let i = 0; i < lanes; i++) emit(phase, lifetimes[i], ages[i]);
+        for (let i = 0; i < lanes; i++)
+          emit(phase, lifetimes[i], ages[i], remaining[i]);
       }
     }
   }

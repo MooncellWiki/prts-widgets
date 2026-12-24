@@ -155,15 +155,17 @@ export function instantiateEffect(
     }
   });
   let time = 0;
-  return (seconds: number, capacity = 1) => {
+  let moveTime = 0;
+  return (seconds: number, capacity = 1, moveDelta = seconds) => {
     time += seconds;
-    // _ExcuteBgEffect's DOLocalMove uses the default DOTween ease. Move
+    moveTime += moveDelta;
+    // Both commands use DOLocalMove with the default DOTween ease. Move
     // the emitter itself so that world-space particles keep their positions.
     const move = input.move;
-    if (move && time >= move.delay) {
+    if (move && moveDelta > 0 && moveTime >= move.delay) {
       const t =
         move.duration > 0
-          ? Math.min(1, (time - move.delay) / move.duration)
+          ? Math.min(1, (moveTime - move.delay) / move.duration)
           : 1;
       const progress = dotweenDefaultEase(t);
       placement.position.x = input.x + (move.x - input.x) * progress;

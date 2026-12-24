@@ -2736,7 +2736,8 @@ it("does not add linear velocity when the three curve modes disagree", () => {
   const s = localBurst();
   s.VelocityModule = localVelocity(constant(1), linearRamp(0), constant(0));
   expect(unsupportedModule(s)).toBeUndefined();
-  expect(proceduralBoundsCenter(s)?.x).toBe(0);
+  // CalculateProceduralBounds (0xF85670) still considers each axis.
+  expect.soft(proceduralBoundsCenter(s)?.x).toBeCloseTo(0.5, 5);
   const system = burst(s);
   system.advanceTime(0.016);
   system.advanceTime(0.016);
@@ -2802,3 +2803,160 @@ it("keeps the oldest 18 dust births before culling expired particles", () => {
   expect.soft(live).toHaveLength(14);
   expect(Math.min(...ages)).toBeCloseTo(0.856343, 5);
 });
+
+// InitialModule::GenerateProcedural (0xB0EBA0) normalizes remaining lifetime
+// before subtracting from one. A single float step changes the expiry tick.
+it("releases the boundary lane on the second frame after prewarm", () => {
+  const s = prewarmed(constant(120), 11);
+  s.InitialModule.startLifetime = constant(2);
+  const system = burst(s);
+  const active = () => system.particles.filter((p) => p.alive);
+  expect(active()).toHaveLength(11);
+  expect.soft(active()[10].agePercent).toBe(Math.fround(96.66657257080078));
+  system.advanceTime(1 / 30);
+  expect(active()).toHaveLength(11);
+  system.advanceTime(1 / 30);
+  expect.soft(active()).toHaveLength(10);
+  expect.soft(active()[2].agePercent).toBeCloseTo(1.2499993, 5);
+});
+
+// AnimationCurveTpl<float>::Evaluate (0x48BE80), keys at 0.25 and 0.625.
+// Loop repeats at the end key itself. PingPong reaches it before reversing.
+it.each([
+  { pre: 0, post: 1, before: 1, end: 0, after: 2, later: 1 },
+  { pre: 1, post: 0, before: 2, end: 3, after: 1, later: 2 },
+  { pre: 2, post: 2, before: 0, end: 3, after: 3, later: 3 },
+])(
+  "samples particle curve tails independently (pre $pre, post $post)",
+  ({ pre, post, before, end, after, later }) => {
+    const c = linearRamp(1);
+    const [a, b] = c.maxCurve.m_Curve;
+    Object.assign(a, { time: 0.25, outSlope: 8 });
+    Object.assign(b, { time: 0.625, value: 3, inSlope: 8 });
+    c.maxCurve.m_PreInfinity = pre;
+    c.maxCurve.m_PostInfinity = post;
+    expect(sample(c, 0.125)).toBeCloseTo(before, 5);
+    expect(sample(c, 0.625)).toBeCloseTo(end, 5);
+    expect(sample(c, 0.875)).toBeCloseTo(after, 5);
+    expect(sample(c, 1.5)).toBeCloseTo(later, 5);
+  },
+);
+
+// CurvesSupportProcedural (0xAC9F70) also checks the infinity modes
+// when a velocity curve ends before normalized time 1.
+it.each([
+  { post: 2, survivors: 0 },
+  { post: 1, survivors: 2 },
+  { post: 0, survivors: 2 },
+])(
+  "prewarms a partial velocity curve with post-infinity $post",
+  ({ post, survivors }) => {
+    const s = prewarmed(constant(8), 2);
+    s.InitialModule.startLifetime = linearRamp(1);
+    const y = linearRamp(12);
+    y.maxCurve.m_Curve[1].time = 0.5;
+    y.maxCurve.m_PostInfinity = post;
+    s.VelocityModule = localVelocity(linearRamp(0), y, linearRamp(0));
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(survivors);
+  },
+);
+
+it.each([
+  { start: 0.25, survivors: 2 },
+  { start: 0, survivors: 0 },
+])(
+  "checks the lower rotation curve's looping prefix at $start",
+  ({ start, survivors }) => {
+    const s = prewarmed(constant(8), 2);
+    s.InitialModule.startLifetime = linearRamp(1);
+    const minCurve = linearRamp(1).maxCurve;
+    minCurve.m_Curve[0].time = start;
+    minCurve.m_PreInfinity = 1;
+    s.RotationModule = {
+      separateAxes: false,
+      x: constant(0),
+      y: constant(0),
+      curve: { ...linearRamp(1), minMaxState: 2, minCurve },
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(survivors);
+  },
+);
+
+it("keeps the procedural Z bounds even when mixed modes suppress motion", () => {
+  const s = localBurst();
+  s.VelocityModule = localVelocity(linearRamp(0), constant(0), constant(4));
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  expect(system.particles[0].velocity.z).toBe(0);
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2, 5);
+});
+
+// EmitOverTime (0xAF19F0) checks scalar > 0 before sampling either endpoint.
+it.each([
+  { scalar: 0, count: 0 },
+  { scalar: 0, count: 1 },
+  { scalar: -4, count: 1 },
+])(
+  "keeps only $count burst births when rate scalar is $scalar",
+  ({ scalar, count }) => {
+    const s = localBurst();
+    s.InitialModule.maxNumParticles = 8;
+    s.EmissionModule.m_Bursts.length = count;
+    s.EmissionModule.rateOverTime = {
+      ...constant(scalar),
+      minMaxState: 3,
+      minScalar: 100,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    onTestFinished(() => random.mockRestore());
+    const system = burst(s);
+    system.advanceTime(1 / 32);
+    expect(system.particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+it("reserves no continuous slots for a disabled rate alongside a burst", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.rateOverTime = {
+    ...constant(0),
+    minMaxState: 3,
+    minScalar: 100,
+  };
+  const vertices = () =>
+    createParticleRenderer(emitter(), s, billboard).vertexCount;
+  expect.soft(vertices()).toBe(4);
+  s.looping = s.prewarm = true;
+  expect(vertices()).toBe(32);
+});
+
+// UVModule::UpdateSheetTpl<0> (0xF141F0), single row, billboard.
+it.each([
+  { rowMode: 0, rowIndex: -1, frame: 0 },
+  { rowMode: 0, rowIndex: 1, frame: 2 },
+  { rowMode: 0, rowIndex: 5, frame: 6 },
+  { rowMode: 2, rowIndex: 1, frame: 0 },
+])(
+  "selects a valid tile for row mode $rowMode and index $rowIndex",
+  ({ rowMode, rowIndex, frame }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      timeMode: 0,
+      animationType: 1,
+      cycles: 1,
+      frameOverTime: constant(0),
+      rowMode,
+      rowIndex,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].frame).toBe(frame);
+  },
+);

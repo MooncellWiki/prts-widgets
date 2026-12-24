@@ -20,14 +20,17 @@ interface Keyframe {
   weightedMode: number;
 }
 
+interface AnimationCurve {
+  m_Curve: Keyframe[];
+  m_PreInfinity?: number;
+  m_PostInfinity?: number;
+}
+
 export type Curve = {
   scalar: number;
   minScalar: number;
-  maxCurve: { m_Curve: Keyframe[] };
-} & (
-  | { minMaxState: 0 | 1 | 3 }
-  | { minMaxState: 2; minCurve: { m_Curve: Keyframe[] } }
-);
+  maxCurve: AnimationCurve;
+} & ({ minMaxState: 0 | 1 | 3 } | { minMaxState: 2; minCurve: AnimationCurve });
 
 export interface Gradient {
   m_Mode: number;
@@ -237,13 +240,19 @@ export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
     : undefined;
 }
 
+// EmitOverTime (0xAF19F0) gates sampling on the serialized scalar, even
+// for a two-constant range with a positive minScalar.
+export function emitsOverTime(rate: Curve) {
+  return rate.scalar > 0;
+}
+
 // A one-shot burst only needs its own slots. Continuous or repeating
 // emitters reuse the same batch up to the serialized particle limit.
 export function particleCapacity(system: ParticleSystem) {
   const { rateOverTime, m_Bursts } = system.EmissionModule;
   const count = m_Bursts[0]?.countCurve;
   return !system.looping &&
-    constant(rateOverTime, 0) &&
+    !emitsOverTime(rateOverTime) &&
     count?.minMaxState === 0
     ? count.scalar
     : system.InitialModule.maxNumParticles;
@@ -386,18 +395,39 @@ export function sample(curve: Curve, t = 0, random?: number): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
     return mix(curve.minScalar, curve.scalar, random ?? Math.random());
-  const max = evaluate(curve.maxCurve.m_Curve, t);
+  const max = evaluate(curve.maxCurve, t);
   return (
     curve.scalar *
     (curve.minMaxState === 2
-      ? mix(evaluate(curve.minCurve.m_Curve, t), max, random ?? Math.random())
+      ? mix(evaluate(curve.minCurve, t), max, random ?? Math.random())
       : max)
   );
 }
-function evaluate(keys: Keyframe[], t: number) {
+
+// GetPreInfinity / GetPostInfinity (0x48E660 / 0x48E630). The serialized
+// values for PingPong and Loop differ from the public WrapMode enum.
+export function repeats(mode: number | undefined) {
+  return mode === 0 || mode === 1;
+}
+
+function evaluate(curve: AnimationCurve, t: number) {
+  const keys = curve.m_Curve;
   if (!keys.length) return 0;
-  // AnimationCurveTpl<float>::Evaluate (2801 RVA 0x48BE80) clamps before the first key.
-  if (t <= keys[0].time) return keys[0].value;
+  const first = keys[0],
+    last = keys[keys.length - 1];
+  // AnimationCurveTpl<float>::Evaluate (0x48BE80) wraps over the authored
+  // interval. Loop maps the last key back to the first, PingPong reverses.
+  if (t < first.time || t >= last.time) {
+    const before = t < first.time;
+    const mode = before ? curve.m_PreInfinity : curve.m_PostInfinity;
+    const span = last.time - first.time;
+    if (!repeats(mode) || span <= 0) return before ? first.value : last.value;
+    const period = mode === 0 ? 2 * span : span;
+    const elapsed = t - first.time;
+    const offset = elapsed - Math.floor(elapsed / period) * period;
+    t = first.time + (offset > span ? period - offset : offset);
+  }
+  if (t <= first.time) return first.value;
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];
@@ -411,7 +441,7 @@ function evaluate(keys: Keyframe[], t: number) {
       span * u * (1 - u) * ((1 - u) * a.outSlope - u * b.inSlope)
     );
   }
-  return keys[keys.length - 1].value;
+  return last.value;
 }
 
 const f32 = Math.fround;

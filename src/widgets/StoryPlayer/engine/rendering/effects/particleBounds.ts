@@ -1,11 +1,8 @@
 import { curveRange } from "./particleCurveRange";
-import {
-  linearVelocity,
-  type ParticleSystem,
-  type Vector3,
-} from "./particleModules";
 import { supportsProcedural } from "./particleProcedural";
 import { euler, rotate, vec } from "./transform";
+
+import type { ParticleSystem, Vector3 } from "./particleModules";
 
 // ShapeModule::CalculateProceduralBounds (0xF0BF90) transforms two boxes.
 // Positions use the shape's TRS. Directions use only its rotation.
@@ -61,8 +58,8 @@ export function proceduralBoundsCenter(system: ParticleSystem) {
     InitialModule: initial,
     ShapeModule: shape,
     ForceModule: force,
+    VelocityModule: velocity,
   } = system;
-  const velocity = linearVelocity(system);
 
   // UpdateBounds (0xAD7C30) uses the longest lifetime. Particle size and
   // Stretch padding expand both sides equally, leaving the center unchanged.
@@ -74,7 +71,8 @@ export function proceduralBoundsCenter(system: ParticleSystem) {
     ? shapeCenter(shape, a, b)
     : vec(0, 0, (Math.min(0, a, b) + Math.max(0, a, b)) / 2);
   if (velocity) {
-    // VelocityModule::CalculateProceduralBounds (0xF85670).
+    // CalculateProceduralBounds (0xF85670) integrates each axis even when
+    // mixed curve modes suppress the linear velocity in Update (0xF85940).
     for (const axis of ["x", "y", "z"] as const) {
       const [min, max] = curveRange(velocity[axis], true);
       center[axis] += ((Math.min(0, min) + Math.max(0, max)) * lifetime) / 2;

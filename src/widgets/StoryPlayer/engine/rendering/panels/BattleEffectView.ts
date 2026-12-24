@@ -79,6 +79,11 @@ export class BattleEffectView {
         this.remove(instance);
         continue;
       }
+      const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
+      // Effect and BgEffect register DOLocalMove in OnComplete (2801 VA
+      // 0x1842618D0 / 0x184261C70). TweenManager.Update (0x18452B3F0)
+      // captured its active count before either callback ran.
+      const moveDelta = instance.advance ? seconds : 0;
       if (!instance.advance) {
         if (input.kind === "background")
           this.backgrounds.set(input.layer, instance);
@@ -96,7 +101,6 @@ export class BattleEffectView {
           this.layers.sceneDraw.attach(draw);
         }
       }
-      const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
       const exit = instance.exit;
       let capacity = 1;
       if (exit) {
@@ -109,7 +113,7 @@ export class BattleEffectView {
       } else if (asset.fadeType === 2 && input.fadeMs > 0) {
         capacity = smoothStep(instance.ageMs / input.fadeMs);
       }
-      instance.advance(seconds, capacity);
+      instance.advance(seconds, capacity, moveDelta);
     }
   }
 
