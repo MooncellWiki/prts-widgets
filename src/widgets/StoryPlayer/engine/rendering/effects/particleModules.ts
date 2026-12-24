@@ -38,6 +38,7 @@ export interface Gradient {
 interface Shape {
   type: number;
   angle: number;
+  length: number;
   radius: { value: number };
   radiusThickness: number;
   arc: { value: number; mode: number; spread: number };
@@ -45,22 +46,33 @@ interface Shape {
   m_Rotation: Vector3;
   m_Scale: Vector3;
   m_Texture: unknown;
+  alignToDirection: boolean;
   randomDirectionAmount: number;
   sphericalDirectionAmount: number;
   randomPositionAmount: number;
 }
 
 export interface ParticleSystem {
+  lengthInSec: number;
+  stopAction?: number;
   looping: boolean;
   prewarm: boolean;
   playOnAwake: boolean;
   simulationSpeed: number;
   startDelay: Curve;
   moveWithTransform: number;
+  emitterVelocityMode: number;
   scalingMode: number;
   InitialModule: {
     maxNumParticles: number;
+    customEmitterVelocity: Vector3;
     size3D: boolean;
+    startSizeY: Curve;
+    rotation3D: boolean;
+    startRotationX: Curve;
+    startRotationY: Curve;
+    startRotation: Curve;
+    randomizeRotationDirection: number;
     gravityModifier: Curve;
     startLifetime: Curve;
     startSize: Curve;
@@ -77,7 +89,7 @@ export interface ParticleSystem {
       probability: number;
     }[];
   };
-  ShapeModule: Shape;
+  ShapeModule?: Shape;
   SizeModule?: { curve: Curve; y: Curve; separateAxes: boolean };
   ColorModule?: { gradient: { minMaxState: number; maxGradient: Gradient } };
   ClampVelocityModule?: {
@@ -126,8 +138,8 @@ function constant(curve: Curve, value: number) {
       (curve.minMaxState === 3 && curve.minScalar === value))
   );
 }
-function startValue(curve: Curve) {
-  return curve.minMaxState === 0 || curve.minMaxState === 3;
+function startValue(curve: Curve | undefined) {
+  return curve?.minMaxState === 0 || curve?.minMaxState === 3;
 }
 function overLifetime(curve: Curve) {
   return (
@@ -136,9 +148,6 @@ function overLifetime(curve: Curve) {
       curve.maxCurve.m_Curve.length > 0 &&
       curve.maxCurve.m_Curve.every((key) => !key.weightedMode))
   );
-}
-export function uniform(v: Vector3, value: number) {
-  return v.x === value && v.y === value && v.z === value;
 }
 
 /** Return the missing Unity behavior, independent of prefab or object name. */
@@ -152,10 +161,10 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     system.prewarm ||
     !system.playOnAwake ||
     system.simulationSpeed !== 1 ||
-    !constant(system.startDelay, 0)
+    !startValue(system.startDelay)
   )
     return "ParticleSystem timing";
-  if (system.moveWithTransform !== 1 || system.scalingMode !== 1)
+  if (![0, 1].includes(system.moveWithTransform) || system.scalingMode !== 1)
     return "ParticleSystem simulation space or scaling";
   const {
     InitialModule: initial,
@@ -169,11 +178,16 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   } = system;
   if (
     !initial ||
-    initial.size3D ||
     !constant(initial.gravityModifier, 0) ||
-    ![initial.startLifetime, initial.startSize, initial.startSpeed].every(
-      startValue,
-    ) ||
+    ![
+      initial.startLifetime,
+      initial.startSize,
+      initial.startSpeed,
+      initial.startRotation,
+    ].every(startValue) ||
+    (initial.size3D && !startValue(initial.startSizeY)) ||
+    (initial.rotation3D &&
+      ![initial.startRotationX, initial.startRotationY].every(startValue)) ||
     ![0, 2].includes(initial.startColor.minMaxState)
   )
     return "InitialModule";
@@ -193,20 +207,17 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   )
     return "EmissionModule (expected one burst at t=0)";
   if (
-    shape?.type !== 4 ||
-    shape.radiusThickness !== 1 ||
-    shape.arc.value !== 360 ||
-    shape.arc.mode !== 0 ||
-    shape.arc.spread !== 0 ||
-    shape.m_Texture ||
-    !uniform(shape.m_Position, 0) ||
-    !uniform(shape.m_Rotation, 0) ||
-    !uniform(shape.m_Scale, 1) ||
-    shape.randomDirectionAmount ||
-    shape.sphericalDirectionAmount ||
-    shape.randomPositionAmount
+    shape &&
+    (![4, 8].includes(shape.type) ||
+      shape.arc.value !== 360 ||
+      shape.arc.mode !== 0 ||
+      shape.arc.spread !== 0 ||
+      shape.m_Texture ||
+      shape.randomDirectionAmount ||
+      shape.sphericalDirectionAmount ||
+      shape.randomPositionAmount)
   )
-    return "ShapeModule (expected a full cone base)";
+    return "ShapeModule";
   if (
     force &&
     (force.inWorldSpace ||
@@ -223,7 +234,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
       noise.separateAxes ||
       noise.remapEnabled ||
       !overLifetime(noise.strength) ||
-      noise.scrollSpeed.minMaxState !== 0 ||
+      !overLifetime(noise.scrollSpeed) ||
       !constant(noise.positionAmount, 1) ||
       !constant(noise.rotationAmount, 0) ||
       !constant(noise.sizeAmount, 0))
@@ -238,7 +249,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     return "ClampVelocityModule";
   if (
     size &&
-    (!size.separateAxes || !overLifetime(size.curve) || !overLifetime(size.y))
+    (!overLifetime(size.curve) || (size.separateAxes && !overLifetime(size.y)))
   )
     return "SizeModule";
   if (
@@ -259,6 +270,8 @@ export function sample(curve: Curve, t = 0): number {
   if (curve.minMaxState === 3)
     return mix(curve.minScalar, curve.scalar, Math.random());
   const keys = curve.maxCurve.m_Curve;
+  // AnimationCurveTpl<float>::Evaluate (2801 RVA 0x48BE80), clamp before the first key.
+  if (t <= keys[0].time) return curve.scalar * keys[0].value;
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];
@@ -276,24 +289,73 @@ export function sample(curve: Curve, t = 0): number {
   return curve.scalar * keys[keys.length - 1].value;
 }
 
-export function channel(
-  gradient: Gradient,
-  name: keyof Color,
-  t: number,
-): number {
+const f32 = Math.fround;
+
+export function colorByte(value: number) {
+  return Math.round(f32(Math.min(1, Math.max(0, value)) * 255));
+}
+
+// Gradient::Evaluate (0xF8E50) samples the original RGB and alpha ramps
+// independently at each merged key. A ramp without a segment defaults to 1.
+function channel(gradient: Gradient, name: keyof Color, time: number): number {
   const count =
     name === "a" ? gradient.m_NumAlphaKeys : gradient.m_NumColorKeys;
+  if (count < 2) return 1;
   const prefix = name === "a" ? "atime" : "ctime";
-  const time = t * 65535;
   for (let i = 1; i < count; i++) {
     const end = gradient[`${prefix}${i}`];
     if (time > end) continue;
     const start = gradient[`${prefix}${i - 1}`];
-    return mix(
-      gradient[`key${i - 1}`][name],
-      gradient[`key${i}`][name],
-      Math.max(0, (time - start) / (end - start)),
-    );
+    const a = gradient[`key${i - 1}`][name];
+    const b = gradient[`key${i}`][name];
+    const t = f32(Math.max(0, time - start) / Math.max(1, end - start));
+    return f32(a + f32(f32(b - a) * t));
   }
   return gradient[`key${count - 1}`][name];
+}
+
+// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor
+// of 256. ColorModule::Update (0xAF2BC0) then multiplies by the start Color32.
+function tint(start: number, a: number, b: number, weight: number) {
+  const value = a + (((b - a) * weight + 128) >> 8);
+  return Math.round(start * value) / 255;
+}
+
+// Gradient::InitializeOptimized (0x482DC0). Compile once per system so all
+// four channels share a segment and a single byte weight on each update.
+export function prepareGradient(gradient: Gradient) {
+  const times = new Set<number>();
+  // 2801 uses a float reciprocal for RGB times and division for alpha.
+  for (let i = 0; i < gradient.m_NumColorKeys; i++)
+    times.add(f32(gradient[`ctime${i}`] * f32(1 / 65535)));
+  for (let i = 0; i < gradient.m_NumAlphaKeys; i++)
+    times.add(f32(gradient[`atime${i}`] / 65535));
+  // The last of the 16 available slots is reserved for the endpoint.
+  const sorted = [...times].sort((a, b) => a - b).slice(0, 15);
+  sorted.push(1);
+  const keys = sorted.map((time, i) => {
+    const tick = f32(time * 65535);
+    const span = i ? f32(time - sorted[i - 1]) : 0;
+    return {
+      time,
+      inverseSpan: f32(1 / Math.max(span, 1e-6)),
+      r: colorByte(channel(gradient, "r", tick)),
+      g: colorByte(channel(gradient, "g", tick)),
+      b: colorByte(channel(gradient, "b", tick)),
+      a: colorByte(channel(gradient, "a", tick)),
+    };
+  });
+  return (agePercent: number, start: Color, out: Color) => {
+    const t = f32(agePercent * f32(0.01));
+    let i = 0;
+    while (i + 1 < keys.length && t >= keys[i + 1].time) i++;
+    const left = keys[i];
+    const right = keys[i + 1] ?? left;
+    const delta = f32(Math.max(0, t - left.time));
+    const weight = Math.trunc(f32(f32(delta * right.inverseSpan) * 255));
+    out.r = tint(start.r, left.r, right.r, weight);
+    out.g = tint(start.g, left.g, right.g, weight);
+    out.b = tint(start.b, left.b, right.b, weight);
+    out.a = tint(start.a, left.a, right.a, weight);
+  };
 }

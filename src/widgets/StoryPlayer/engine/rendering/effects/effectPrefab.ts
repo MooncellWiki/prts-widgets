@@ -27,10 +27,13 @@ export interface Renderer {
   m_Enabled: boolean;
   m_Materials: (Ref | null)[];
   m_SortingOrder: number;
+  m_SortingFudge?: number;
   m_RenderMode: number;
   m_Flip: Vector3;
   m_RenderAlignment: number;
   m_Pivot: Vector3;
+  m_MinParticleSize?: number;
+  m_MaxParticleSize?: number;
   m_LengthScale: number;
   m_VelocityScale: number;
   m_CameraVelocityScale: number;
@@ -91,6 +94,7 @@ export class UnsupportedEffect extends Error {}
 const shaders = new Set([
   "Additive",
   "AlphaBlend",
+  "Dissolve/Dissolve Add",
   "Dissolve/Dissolve AB",
   "Dissolve/Dissolve AB UVTween",
 ]);
@@ -217,12 +221,18 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           if (!system) throw new UnsupportedEffect("Missing ParticleSystem");
           const missing = unsupportedModule(system);
           if (missing) throw new UnsupportedEffect(missing);
+          if (![0, 1, 2, 3, 4].includes(renderer.m_SortMode))
+            throw new UnsupportedEffect("Particle renderer sort mode");
           const binding = surface(mat);
           if (
-            renderer.m_RenderMode !== 1 ||
-            renderer.m_FreeformStretching ||
-            renderer.m_VelocityScale ||
-            binding.shader !== "Additive"
+            ![0, 1].includes(renderer.m_RenderMode) ||
+            (renderer.m_RenderMode === 0 &&
+              ![0, 2].includes(renderer.m_RenderAlignment)) ||
+            (renderer.m_RenderMode === 1 &&
+              (renderer.m_FreeformStretching ||
+                renderer.m_VelocityScale ||
+                renderer.m_CameraVelocityScale)) ||
+            renderer.m_UseCustomVertexStreams
           )
             throw new UnsupportedEffect("Particle renderer");
           node.draws.push({ renderer, surface: binding, system, part: 0 });

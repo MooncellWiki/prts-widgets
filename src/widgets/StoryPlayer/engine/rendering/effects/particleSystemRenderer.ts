@@ -1,57 +1,156 @@
-import { createParticleSystem, type Particle } from "./particleSystem";
-import { vec, type Pose, type Quaternion } from "./transform";
+import { STORY_WIDTH } from "../../types";
+import { setSceneDepth } from "../core/LayerGraph";
 
-import type { BattleEffectInput } from "../../types";
+import { proceduralBoundsCenter } from "./particleBounds";
+import { sortParticles } from "./particleSort";
+import { createParticleSystem, type Particle } from "./particleSystem";
+import {
+  add,
+  eulerRadians,
+  mul,
+  normalize,
+  rotate,
+  scale,
+  vec,
+  type Quaternion,
+} from "./transform";
+
+import type { EffectNode } from "./effectInstance";
 import type { Renderer } from "./effectPrefab";
 import type { geometryBatch, paint } from "./material";
 import type { ParticleSystem, Vector3 } from "./particleModules";
 
 type Batch = ReturnType<typeof geometryBatch>;
 type Style = ReturnType<typeof paint>;
-type StretchRenderer = Pick<Renderer, "m_Pivot" | "m_LengthScale">;
+type FlipUV = { u: number; v: number };
+type ParticleRenderer = Pick<
+  Renderer,
+  | "m_Pivot"
+  | "m_Flip"
+  | "m_LengthScale"
+  | "m_RenderMode"
+  | "m_RenderAlignment"
+  | "m_SortMode"
+  | "m_SortingFudge"
+  | "m_MinParticleSize"
+  | "m_MaxParticleSize"
+>;
+interface QuadBatch {
+  batch: Batch;
+  renderer: ParticleRenderer;
+  style: Style;
+  sizeScale: Vector3;
+  firstUV: (particle: Particle) => FlipUV;
+}
 
-const radians = Math.PI / 180;
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
 // half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
 const pixelsPerUnit = 100;
 const cameraZ = -10;
+const nearClip = Math.fround(0.3);
 const planeDistance = 100;
 
-// The bound transform has identity ancestors. Apply the emitter
-// quaternion first, then the command's Unity Euler angles in Z-X-Y order.
-function rotate(input: BattleEffectInput, q: Quaternion, v: Vector3) {
-  const tx = 2 * (q.y * v.z - q.z * v.y);
-  const ty = 2 * (q.z * v.x - q.x * v.z);
-  const tz = 2 * (q.x * v.y - q.y * v.x);
-  const x = v.x + q.w * tx + q.y * tz - q.z * ty;
-  const y = v.y + q.w * ty + q.z * tx - q.x * tz;
-  const z = v.z + q.w * tz + q.x * ty - q.y * tx;
-  const rx = input.rotationX * radians;
-  const ry = input.rotationY * radians;
-  const rz = input.rotationZ * radians;
-  const zx = x * Math.cos(rz) - y * Math.sin(rz);
-  const zy = x * Math.sin(rz) + y * Math.cos(rz);
-  const xz = zy * Math.sin(rx) + z * Math.cos(rx);
-  return {
-    x: zx * Math.cos(ry) + xz * Math.sin(ry),
-    y: zy * Math.cos(rx) - z * Math.sin(rx),
-    z: xz * Math.cos(ry) - zx * Math.sin(ry),
+// ParticleSystemRenderer::Sort (0xABD820) uses the same depth key for
+// Distance and Depth with an orthographic camera. The camera position
+// and view axis both use the inverse emitter transform in local simulation.
+function drawOrder(
+  particles: Particle[],
+  mode: number,
+  local: boolean,
+  rotation: Quaternion,
+  scale: Vector3,
+  offset: Vector3,
+) {
+  if (!mode || particles.length < 2) return particles;
+  const f32 = Math.fround;
+  if (mode === 2 || mode === 3) {
+    // OldestInFront and YoungestInFront compare time left, not age fractions.
+    const sign = mode === 2 ? 1 : -1;
+    return sortParticles(
+      particles,
+      (p) => (sign * f32(100 - p.agePercent)) / p.inverseLifetime,
+    );
+  }
+
+  let axis = vec(0, 0, 1);
+  let fromCamera = vec(0, 0, -cameraZ);
+  if (local) {
+    const { x, y, z, w } = rotation;
+    const inverse = { x: -x, y: -y, z: -z, w };
+    function toLocal(v: Vector3) {
+      const r = rotate(inverse, v);
+      return vec(
+        scale.x ? r.x / scale.x : 0,
+        scale.y ? r.y / scale.y : 0,
+        scale.z ? r.z / scale.z : 0,
+      );
+    }
+    const view = toLocal(axis);
+    const length = Math.hypot(view.x, view.y, view.z);
+    axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
+    fromCamera = toLocal(add(fromCamera, offset));
+  }
+  // Unity compares the unsigned bits of negative float depths. Use their
+  // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
+  const depth = ({ x, y, z }: Vector3) => {
+    const xy = f32(f32(axis.x * x) + f32(axis.y * y));
+    return f32(xy + f32(axis.z * z));
+  };
+  const originDepth = f32(depth(fromCamera) - nearClip);
+  return sortParticles(particles, (p) =>
+    Math.max(1e-6, depth(p.position) + originDepth),
+  );
+}
+
+// Both quad jobs use the same per-particle UV flips (0xED1170 -> 0xED1490).
+// Surviving particles can change buffer slots, so retain the choice by identity.
+function quadUVs({ x, y }: Vector3 = vec()) {
+  if ((x === 0 || x === 1) && (y === 0 || y === 1)) {
+    const uv = { u: x, v: 1 - y };
+    return () => uv;
+  }
+  const flips = new WeakMap<Particle, FlipUV>();
+  return (particle: Particle) => {
+    let uv = flips.get(particle);
+    if (!uv) {
+      uv = { u: Math.random() < x ? 1 : 0, v: Math.random() < y ? 0 : 1 };
+      flips.set(particle, uv);
+    }
+    return uv;
   };
 }
 
-// ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
-// Non-freeform stretch with zero velocity scale and
-// a Y-only pivot. The U=0 edge starts at 2 * pivotY * sizeY along the
-// 3D velocity. U=1 subtracts lengthScale * sizeY from that edge.
-// The width axis uses the camera ray, so its projection can be skewed.
-function stretchQuad(
-  batch: Batch,
+function writeQuad(
+  { batch, style, firstUV }: QuadBatch,
   first: number,
   particle: Particle,
-  renderer: StretchRenderer,
-  style: Style,
+  a: Vector3,
+  b: Vector3,
+  c: Vector3,
+  d: Vector3,
 ) {
-  const { position, velocity, sizeX, sizeY, color } = particle;
+  const { u, v } = firstUV(particle);
+  const { color } = particle;
+  batch.vertex(first, a, u, v, color, style);
+  batch.vertex(first + 1, b, 1 - u, v, color, style);
+  batch.vertex(first + 2, c, 1 - u, 1 - v, color, style);
+  batch.vertex(first + 3, d, u, 1 - v, color, style);
+}
+
+// ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
+// Non-freeform stretch with zero velocity scale. Before UV flips,
+// the U=0 edge starts at 2 * pivotY * sizeY along the
+// 3D velocity. U=1 subtracts lengthScale * sizeY * scaleX from that edge.
+// The width axis uses the camera ray, so its projection can be skewed.
+function stretchQuad(
+  quads: QuadBatch,
+  first: number,
+  particle: Particle,
+  position: Vector3,
+  velocity: Vector3,
+) {
+  const { renderer, sizeScale } = quads;
+  const { sizeX, sizeY } = particle;
   const { x, y, z } = position;
   const { x: vx, y: vy, z: vz } = velocity;
   const speed = Math.hypot(vx, vy, vz);
@@ -63,41 +162,132 @@ function stretchQuad(
   if (speed <= 1e-15 || sideLength <= 1e-15) return false;
   const along = (pixelsPerUnit * sizeY) / speed;
   const pivot = 2 * renderer.m_Pivot.y * along;
-  const length = -renderer.m_LengthScale * along;
+  // 0xEB8A00 takes the cross product of the two end positions. Mirroring
+  // the signed length also reverses the width axis and its pivot.
+  const length = renderer.m_LengthScale * along * sizeScale.x;
+  // Only the width is limited. Both pivots precede the emitter's axis scales.
+  const limit = billboardScale(renderer, particle, sizeScale.x);
   const halfWidth =
-    (Math.sign(renderer.m_LengthScale) * pixelsPerUnit * sizeX) /
-    (2 * sideLength);
-  const sx = halfWidth * sideX;
-  const sy = halfWidth * sideY;
-  const x0 = pixelsPerUnit * x + pivot * vx;
-  const y0 = pixelsPerUnit * y + pivot * vy;
-  const x1 = x0 + length * vx;
-  const y1 = y0 + length * vy;
-  batch.vertex(first, vec(x0 - sx, y0 - sy), 0, 1, color, style);
-  batch.vertex(first + 1, vec(x1 - sx, y1 - sy), 1, 1, color, style);
-  batch.vertex(first + 2, vec(x1 + sx, y1 + sy), 1, 0, color, style);
-  batch.vertex(first + 3, vec(x0 + sx, y0 + sy), 0, 0, color, style);
+    (Math.sign(length) * pixelsPerUnit * sizeX * limit) / (2 * sideLength);
+  const crossPivot = -2 * renderer.m_Pivot.x * halfWidth;
+  const x0 = pixelsPerUnit * x + pivot * vx + crossPivot * sideX;
+  const y0 = pixelsPerUnit * y + pivot * vy + crossPivot * sideY;
+  const x1 = x0 - length * vx;
+  const y1 = y0 - length * vy;
+  const sx = halfWidth * sideX * sizeScale.x;
+  const sy = halfWidth * sideY * sizeScale.y;
+  writeQuad(
+    quads,
+    first,
+    particle,
+    vec(x0 - sx, y0 - sy),
+    vec(x1 - sx, y1 - sy),
+    vec(x1 + sx, y1 + sy),
+    vec(x0 + sx, y0 + sy),
+  );
   return true;
 }
 
-// A burst has fixed capacity. All quads share one Torappu/Particles draw,
-// so the fragment shader applies tint and opacity after sampling the texture.
-export function createParticleRenderer(
-  input: BattleEffectInput,
-  system: ParticleSystem,
-  renderer: StretchRenderer,
-  local: Pose,
+// PrepareForRender (0xABB770) converts the orthographic camera width
+// (0x2F0E10) to particle units. The billboard job limits the larger axis.
+function billboardScale(
+  { m_MinParticleSize = 0, m_MaxParticleSize = -1 }: ParticleRenderer,
+  { sizeX, sizeY, agePercent }: Particle,
+  scaleX: number,
 ) {
-  const instance = createParticleSystem(system, {
-    position: {
-      x: input.x / pixelsPerUnit,
-      y: input.y / pixelsPerUnit,
-      z: cameraZ + planeDistance,
-    },
-    scale: local.scale.x,
-    rotate: (v) => rotate(input, local.rotation, v),
+  // 0xEA8E10, 0xEA4C10 and 0xE9C7A0 mask the half extents at 100%.
+  // Keep the particle's slot and bounds through its last simulation step.
+  if (agePercent >= 100) return 0;
+  // Both quad jobs floor the reference size (RVA 0x1761590), keeping
+  // the original dimensions for the vertices and pivot.
+  const reference = Math.max(sizeX, sizeY, 1e-6);
+  const width = STORY_WIDTH / (pixelsPerUnit * Math.max(scaleX, 1e-5));
+  const min = m_MinParticleSize * width;
+  const max = m_MaxParticleSize < 0 ? Infinity : m_MaxParticleSize * width;
+  return Math.min(max, Math.max(min, reference)) / reference;
+}
+
+// View faces the camera. Local rotates the quad with the emitter, independently
+// of whether the particle's position is simulated in local or world space.
+function billboardQuad(
+  quads: QuadBatch,
+  first: number,
+  particle: Particle,
+  position: Vector3,
+  rotation: Quaternion | undefined,
+) {
+  const { renderer, sizeScale } = quads;
+  const { sizeX, sizeY, rotationX, rotationY, rotation: z } = particle;
+  // RenderJobCommon -> 0xEA4C10 -> 0xEB7310. Apply negative Z, X, Y
+  // angles before the Local emitter rotation and the projected axis scales.
+  const spin =
+    rotationX || rotationY || z
+      ? eulerRadians(vec(-rotationX, -rotationY, -z))
+      : undefined;
+  const axis = (v: Vector3) => {
+    const oriented = spin ? rotate(spin, v) : v;
+    return scale(rotation ? rotate(rotation, oriented) : oriented, sizeScale);
+  };
+  const right = mul(axis(vec(1)), sizeX * pixelsPerUnit);
+  const up = mul(axis(vec(0, 1)), sizeY * pixelsPerUnit);
+  // 0xEA8E10 offsets the center using the original dimensions, including
+  // sizeX along the normal. Only the edges scale with the screen limits.
+  const pivot = renderer.m_Pivot;
+  let center = add(
+    mul(position, pixelsPerUnit),
+    add(mul(right, pivot.x), mul(up, pivot.y)),
+  );
+  if (pivot.z) {
+    const normal = axis(vec(0, 0, 1));
+    center = add(center, mul(normal, pivot.z * sizeX * pixelsPerUnit));
+  }
+  const half = billboardScale(renderer, particle, sizeScale.x) / 2;
+  const leftEdge = add(center, mul(right, -half));
+  const rightEdge = add(center, mul(right, half));
+  const top = mul(up, half);
+  const bottom = mul(up, -half);
+  writeQuad(
+    quads,
+    first,
+    particle,
+    add(leftEdge, top),
+    add(rightEdge, top),
+    add(rightEdge, bottom),
+    add(leftEdge, bottom),
+  );
+}
+
+// Allocate one fixed batch before the scene attaches its renderers, even for
+// delayed bursts. Only the simulation restarts when the Animator reactivates it.
+export function createParticleRenderer(
+  node: Pick<EffectNode, "local" | "world" | "visible">,
+  system: ParticleSystem,
+  renderer: ParticleRenderer,
+) {
+  const local = system.moveWithTransform === 0;
+  const fixedCenter = proceduralBoundsCenter(system);
+  // PrepareForRender (0xABB770) forces Local alignment for a directional
+  // Shape, even when the renderer specifies View and simulation is in World.
+  const localBillboard =
+    renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
+  const origin = () =>
+    add(
+      mul(node.world.position, 1 / pixelsPerUnit),
+      vec(0, 0, cameraZ + planeDistance),
+    );
+  // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
+  // Apply the emitter's own scale at birth for world shapes and at draw
+  // time for local particles. Neither inherits the parent's scale.
+  const toWorldVector = (v: Vector3) =>
+    rotate(node.world.rotation, scale(v, node.local.scale));
+  const emitter = () => ({
+    position: local ? vec() : origin(),
+    transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
+    rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
-  const count = instance.particles.length;
+  let instance: ReturnType<typeof createParticleSystem> | undefined;
+  const firstUV = quadUVs(renderer.m_Flip);
+  const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;
@@ -106,18 +296,77 @@ export function createParticleRenderer(
   return {
     vertexCount: count * 4,
     indices,
-    advanceTime: instance.advanceTime,
+    advanceTime(seconds: number) {
+      if (!node.visible) {
+        instance = undefined;
+        return;
+      }
+      instance ??= createParticleSystem(system, emitter);
+      instance.advanceTime(seconds);
+    },
     draw(batch: Batch, style: Style) {
+      const { rotation } = node.world;
+      const billboardRotation = localBillboard ? rotation : undefined;
+      const offset = origin();
+      const s = node.local.scale;
+      const toWorld = (v: Vector3) =>
+        local ? add(offset, toWorldVector(v)) : v;
+      // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
+      // apply the X/Z scales to the projected horizontal/vertical axes.
+      const quads = {
+        batch,
+        renderer,
+        style,
+        firstUV,
+        sizeScale: vec(s.x, s.z, s.y),
+      };
+      const min = vec(Infinity, Infinity, Infinity);
+      const max = vec(-Infinity, -Infinity, -Infinity);
+      function include(v: Vector3) {
+        min.x = Math.min(min.x, v.x);
+        min.y = Math.min(min.y, v.y);
+        min.z = Math.min(min.z, v.z);
+        max.x = Math.max(max.x, v.x);
+        max.y = Math.max(max.y, v.y);
+        max.z = Math.max(max.z, v.z);
+      }
       let used = 0;
-      for (const particle of instance.particles) {
-        if (
-          particle.alive &&
-          stretchQuad(batch, used, particle, renderer, style)
-        )
-          used += 4;
+      const particles = drawOrder(
+        instance?.particles ?? [],
+        renderer.m_SortMode,
+        local,
+        rotation,
+        s,
+        offset,
+      );
+      for (const p of particles) {
+        if (!p.alive) continue;
+        if (!fixedCenter) {
+          // Dynamic UpdateBounds (0xAD837B) uses the initial X size for tails.
+          include(p.position);
+          if (renderer.m_RenderMode === 1) {
+            const length = renderer.m_LengthScale * p.startSizeX;
+            include(add(p.position, mul(normalize(p.velocity), -length)));
+          }
+        }
+        const position = toWorld(p.position);
+        if (renderer.m_RenderMode === 1) {
+          const velocity = local ? toWorldVector(p.velocity) : p.velocity;
+          if (!stretchQuad(quads, used, p, position, velocity)) continue;
+        } else {
+          billboardQuad(quads, used, p, position, billboardRotation);
+        }
+        used += 4;
       }
       batch.mesh.visible = used > 0;
       if (!used) return;
+      // CalculateWorldBounds (0xAC8410) transforms the completed AABB.
+      const center = toWorld(fixedCenter ?? mul(add(min, max), 0.5));
+      // AddAsRenderNode (0xAB69B0) passes sortingFudge to the orthographic
+      // sorter (0x3293C0). Web depth increases away from the camera.
+      const depth =
+        center.z - cameraZ - planeDistance + (renderer.m_SortingFudge ?? 0);
+      setSceneDepth(batch.mesh, depth * pixelsPerUnit);
       // Collapse unused triangles so expired particles leave no stale quads.
       batch.mesh.geometry.positions.fill(0, used * 2);
       batch.upload();
