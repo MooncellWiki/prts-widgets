@@ -3195,3 +3195,47 @@ it("starts the BgEffect TWEEN emission cap at the activation callback", () => {
   const advance = drawTimedEffect(s, { kind: "background", fadeMs: 1000 });
   expect([advance(50), advance(50)]).toEqual([0, 7]);
 });
+
+// PC 2801 TimeManager::Update (RVA 0x465860) caps the scaled frame at
+// 0.3333333432674408 s before BeginUpdateAll. Match the two avg_rain_02
+// emission rates. Update1b (0xAD7530) accumulates float fractions per step.
+it.each([
+  { rate: 150, count: 49 },
+  { rate: 20, count: 6 },
+])("caps a long activation frame at $rate particles/s", ({ rate, count }) => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.rateOverTime = constant(rate);
+  s.EmissionModule.m_Bursts = [];
+  const advance = drawTimedEffect(s, { kind: "background" });
+  expect(advance(1000)).toBe(count);
+});
+
+// EmitOverTime (0xAF19F0) samples the interval's right endpoint. Both
+// the generic and optimized curves use the new value at the step key.
+it("starts a stepped emission rate on its interior key", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  const key = { inSlope: 0, outSlope: 0, weightedMode: 0 };
+  s.EmissionModule.rateOverTime = {
+    ...constant(32),
+    minMaxState: 1,
+    maxCurve: {
+      m_Curve: [
+        { ...key, time: 0, value: 0, outSlope: Infinity },
+        { ...key, time: 1 / 16, value: 1 },
+        { ...key, time: 1, value: 1 },
+      ],
+    },
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  const counts = Array.from({ length: 3 }, () => {
+    system.advanceTime(1 / 32);
+    return system.particles.length;
+  });
+  expect(counts).toEqual([0, 1, 2]);
+});

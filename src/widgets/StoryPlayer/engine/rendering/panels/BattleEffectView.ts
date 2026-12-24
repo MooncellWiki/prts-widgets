@@ -1,11 +1,13 @@
 import { Assets, Container } from "pixi.js";
 
+import { isZeroFloat } from "../../commandParams";
 import { STORY_HEIGHT, STORY_WIDTH, type BattleEffectInput } from "../../types";
 import {
   canvasOrderForLayer,
   sceneCanvasOrder,
   type LayerGraph,
 } from "../core/LayerGraph";
+import { MAX_SCALED_FRAME_DELTA_MS } from "../core/TweenRunner";
 import { instantiateEffect } from "../effects/effectInstance";
 
 import type { LoadedEffect } from "../effects/effectAsset";
@@ -23,6 +25,17 @@ interface EffectInstance {
 // AVGEffectItem.Update (2801 VA 0x184301C60) uses TweenUtils.SmoothStep.
 function smoothStep(t: number) {
   return t >= 1 ? 1 : t * t * (3 - 2 * t);
+}
+
+// _TryGenEffect (0x1842472D0) uses MathUtil.Equals (0x186A42730) in
+// seconds. A zero prefab duration suppresses the destruction sequence.
+function battleLifetimeSeconds(prefabMs: number, overrideMs: number) {
+  const prefab = Math.fround(prefabMs / 1000);
+  if (isZeroFloat(prefab)) return;
+  const override = Math.fround(overrideMs / 1000);
+  return isZeroFloat(override) || isZeroFloat(prefab - override)
+    ? prefab
+    : override;
 }
 
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
@@ -70,9 +83,10 @@ export class BattleEffectView {
           durationMs: input.fadeMs,
           hiding: false,
         };
-    } else if (asset.durationMs > 0) {
-      instance.lifetimeSeconds = Math.fround(
-        (input.durationMs || asset.durationMs) / 1000,
+    } else {
+      instance.lifetimeSeconds = battleLifetimeSeconds(
+        asset.durationMs,
+        input.durationMs,
       );
     }
 
@@ -93,7 +107,11 @@ export class BattleEffectView {
   }
 
   advanceTime(deltaMs: number): void {
-    const seconds = Math.fround(deltaMs / 1000);
+    // PC 2801 TimeManager::Update (0x465860) caps Time.deltaTime before
+    // DOTween and BeginUpdateAll. ScaledStopwatch keeps the raw elapsed ms.
+    const seconds = Math.fround(
+      Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000,
+    );
     for (const instance of this.instances) {
       // TweenManager.Update (0x18452B750) adds float seconds before comparing
       // to the interval. Counting down in ms can cross a frame early or late.

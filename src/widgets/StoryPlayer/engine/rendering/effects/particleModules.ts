@@ -432,6 +432,8 @@ function evaluate(curve: AnimationCurve, t: number) {
     const a = keys[i - 1],
       b = keys[i];
     if (t > b.time) continue;
+    // A stepped segment holds its left value only up to the next key.
+    if (t === b.time) return b.value;
     if (!Number.isFinite(a.outSlope) || !Number.isFinite(b.inSlope))
       return a.value;
     const span = b.time - a.time;

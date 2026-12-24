@@ -250,7 +250,7 @@ it("interleaves renderers across instances and detaches only the expired instanc
     ["A", 183],
     ["B", 183],
   ]);
-  view.advanceTime(900);
+  for (let i = 0; i < 3; i++) view.advanceTime(300);
   expect(order()).toEqual([
     ["B", 182],
     ["B", 182],
@@ -520,21 +520,94 @@ it("activates a 0.2 s Effect on the fourth 50 ms update", async () => {
   }
 });
 
-it("keeps the previous BgEffect until the 41st 25 ms update for a 1 s delay", async () => {
+// DOTweenComponent.Update (0x184510E70) reads the capped Time.deltaTime.
+// 40 additions of 0.025f fall short of 1, while three capped ticks reach it.
+it.each([
+  { frameMs: 25, frames: 41 },
+  { frameMs: 1000, frames: 3 },
+])(
+  "replaces BgEffect after $frames updates of $frameMs ms for a 1 s delay",
+  async ({ frameMs, frames }) => {
+    await loadEffect();
+    const layers = new LayerGraph();
+    layers.attach(new Container());
+    const view = new BattleEffectView(layers);
+    try {
+      const bg = { ...input, kind: "background" as const };
+      view.show(bg);
+      view.advanceTime(25);
+      const [old] = layers.battleEffects.children;
+      view.show({ ...bg, delayMs: 1000 });
+      for (let i = 1; i < frames; i++) view.advanceTime(frameMs);
+      expect(old.destroyed).toBe(false);
+      view.advanceTime(frameMs);
+      expect(old.destroyed).toBe(true);
+      expect(layers.battleEffects.children).toHaveLength(1);
+    } finally {
+      view.clear();
+      layers.world.destroy({ children: true });
+    }
+  },
+);
+
+// DoUpdateDelay (0x1848AD120) returns zero at equality. TweenManager.Update
+// (0x18452B750) only enters the zero-duration branch on positive overshoot.
+it("waits past movedelay for an instantaneous BgEffect move", async () => {
   await loadEffect();
   const layers = new LayerGraph();
   layers.attach(new Container());
   const view = new BattleEffectView(layers);
   try {
-    const bg = { ...input, kind: "background" as const };
-    view.show(bg);
-    view.advanceTime(25);
-    const [old] = layers.battleEffects.children;
-    view.show({ ...bg, delayMs: 1000 });
-    for (let i = 0; i < 40; i++) view.advanceTime(25);
-    expect(old.destroyed).toBe(false);
-    view.advanceTime(25);
-    expect(old.destroyed).toBe(true);
+    view.show({
+      ...input,
+      kind: "background",
+      move: { x: 100, y: 0, delay: 1 / 16, duration: 0 },
+    });
+    const xs = Array.from({ length: 4 }, () => {
+      view.advanceTime(31.25);
+      const [root] = layers.battleEffects.children;
+      return (root.children[0] as Mesh).geometry.getBuffer("aPosition").data[0];
+    });
+    expect(xs).toEqual([-2, -2, -2, 98]);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
+// _TryGenEffect (0x1842472D0) compares both zero and the prefab duration
+// using MathUtil.Equals(float, float) (0x186A42730).
+it.each([0.000005, 0.00001, 1.000005])(
+  "keeps the prefab's 1 s lifetime for duration=%s within tolerance",
+  async (seconds) => {
+    await loadEffect();
+    const layers = new LayerGraph();
+    layers.attach(new Container());
+    const view = new BattleEffectView(layers);
+    try {
+      view.show({ ...input, durationMs: Math.fround(seconds) * 1000 });
+      view.advanceTime(125);
+      for (let i = 0; i < 7; i++) view.advanceTime(125);
+      expect(layers.battleEffects.children).toHaveLength(1);
+      view.advanceTime(125);
+      expect(layers.battleEffects.children).toHaveLength(0);
+    } finally {
+      view.clear();
+      layers.world.destroy({ children: true });
+    }
+  },
+);
+
+it("skips timed destruction when the root duration compares equal to zero", async () => {
+  const asset = await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  try {
+    asset.durationMs = Math.fround(0.00001) * 1000;
+    view.show({ ...input, durationMs: 125 });
+    view.advanceTime(125);
+    view.advanceTime(125);
     expect(layers.battleEffects.children).toHaveLength(1);
   } finally {
     view.clear();

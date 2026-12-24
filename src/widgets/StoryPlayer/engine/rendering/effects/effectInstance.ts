@@ -163,7 +163,9 @@ export function instantiateEffect(
     // Both commands use DOLocalMove with the default DOTween ease. Move
     // the emitter itself so that world-space particles keep their positions.
     const move = input.move;
-    if (move && elapsed > 0 && elapsed >= move.delay) {
+    // DoUpdateDelay (0x1848AD120) waits for positive time past the delay,
+    // even for an instantaneous move.
+    if (move && elapsed > move.delay) {
       const t =
         move.duration > 0
           ? Math.min(1, (elapsed - move.delay) / move.duration)
