@@ -417,10 +417,12 @@ describe("MedalList 组件回归测试", () => {
       host1.querySelector(".medal-reward-badge")?.textContent?.trim(),
     ).toBe("1");
     // desc 渲染 HTML 标签
-    expect(host1.querySelector("p i")?.textContent).toBe("300次");
+    expect(host1.querySelector(".whitespace-pre-wrap i")?.textContent).toBe(
+      "300次",
+    );
 
     // 切换破译结果：decrypt 保持转义纯文本，不解析 <tag>
-    const decryptTrigger = Array.from(host2.querySelectorAll("div")).find(
+    const decryptTrigger = Array.from(host2.querySelectorAll("button")).find(
       (el) => el.textContent?.trim() === "获得方式",
     )!;
     decryptTrigger.click();

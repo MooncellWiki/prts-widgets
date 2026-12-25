@@ -48,7 +48,7 @@ const showTrimed = ref(false);
 </script>
 
 <template>
-  <AkCard :horizontal="!isMobile" class="shadow-md">
+  <AkCard :horizontal="!isMobile">
     <template #cover>
       <div
         :class="[
@@ -74,11 +74,8 @@ const showTrimed = ref(false);
       <div
         :class="[
           'flex flex-row justify-between',
-          'bg-gradient-to-r color-white px-1 py-1.5',
+          'bg-gradient-to-r color-white px-1 py-1.5 text-shadow-[0_0_5px_#0007,0_0_5px_#0007]',
           rarityGradient[medalData.rarity],
-          medalData.deprecate && showDeprecateBadge
-            ? 'color-gray-6! text-shadow-[0_0_3px_#fff,0_0_4px_#fff,0_0_3px_#fff] deprecated'
-            : 'color-white text-shadow-[0_0_5px_#0007,0_0_5px_#0007]',
         ]"
       >
         <div class="flex items-center gap-1">
@@ -104,20 +101,16 @@ const showTrimed = ref(false);
       </div>
     </template>
     <div class="px-2 py-1 pb-2">
-      <p
+      <div
         class="ak-fs-sm ak-fg-2 whitespace-pre-wrap line-height-relaxed italic my-1!"
         v-html="medalData.desc"
       />
-      <div class="ak-fs-xs">
+      <div class="ak-fs-xs flex flex-col gap-0.5">
         <div
           v-if="!medalData.decrypt"
           :class="[medalData.method ? '' : 'flex items-center']"
         >
-          <div
-            class="inline-block border border-light border-opacity-25 border-rounded-full border-solid bg-[#4c4c4c] px-2 color-white font-bold"
-          >
-            获得方式
-          </div>
+          <div class="medal-label">获得方式</div>
           <span
             v-if="medalData.method"
             class="pl-0.25"
@@ -142,19 +135,13 @@ const showTrimed = ref(false);
         <div v-else class="pb-1">
           <AkTooltip>
             <template #trigger>
-              <div
-                :class="[
-                  'inline-block border border-light border-opacity-25 border-rounded-full border-solid color-white font-bold px-2 transition-duration-100',
-                  {
-                    'bg-[#4c4c4c] hover:bg-[#777] cursor-pointer': !isDecrypt,
-                    'bg-[#1976d2] hover:bg-[#1976d2]/60 cursor-pointer':
-                      isDecrypt,
-                  },
-                ]"
+              <button
+                type="button"
+                :class="['medal-label', { 'medal-label--decrypt': isDecrypt }]"
                 @click="isDecrypt = !isDecrypt"
               >
                 {{ isDecrypt ? "破译结果" : "获得方式" }}
-              </div>
+              </button>
             </template>
             点击<b>{{ isDecrypt ? "加密" : "破译" }}</b
             >蚀刻章获得方式
@@ -167,12 +154,14 @@ const showTrimed = ref(false);
         <div v-if="medalData.isTrim">
           <AkTooltip>
             <template #trigger>
-              <div
-                class="inline-block cursor-pointer border border-white border-rounded-full border-solid from-[#b2ebf2] to-[#d1c4e9] bg-gradient-to-b px-2 color-black font-bold"
+              <button
+                type="button"
+                class="medal-label medal-label--trim"
+                :aria-pressed="showTrimed"
                 @click="showTrimed = !showTrimed"
               >
                 镀层方式
-              </div>
+              </button>
             </template>
             点击切换显示<b>{{ showTrimed ? "未镀层" : "镀层" }}</b
             >章
@@ -180,11 +169,7 @@ const showTrimed = ref(false);
           <span class="pl-0.25" v-html="medalData.trimMethod" />
         </div>
         <div v-if="medalData.reward" class="flex items-start">
-          <div
-            class="inline-block border border-light border-opacity-25 border-rounded-full border-solid bg-#ff7f27 px-2 color-white font-bold"
-          >
-            随章奖励
-          </div>
+          <div class="medal-label medal-label--reward">随章奖励</div>
           <div v-for="reward in medalData.reward" :key="reward[0]">
             <a :href="`/w/${reward[2]}`" class="medal-reward-link">
               <img
@@ -207,9 +192,53 @@ const showTrimed = ref(false);
   </AkCard>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 :deep(.ak-card__body) {
   padding: 0;
+}
+
+// 行首的小标签；能点的那两种是 button，别的皮肤给 button 的外观这里全部重写
+.medal-label {
+  box-sizing: border-box;
+  display: inline-block;
+  flex: none;
+  min-height: 0;
+  padding: 0 var(--ak-space-2);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 0;
+  background: #4c4c4c;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+
+  &--decrypt {
+    background: #1976d2;
+  }
+
+  &--trim {
+    border-color: #fff;
+    background: linear-gradient(#b2ebf2, #d1c4e9);
+    color: #000;
+  }
+
+  // 橙底配白字对比度不够，用黑字
+  &--reward {
+    background: #ff7f27;
+    color: #000;
+  }
+}
+
+button.medal-label {
+  cursor: pointer;
+
+  &:hover {
+    filter: brightness(1.2);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 2px;
+  }
 }
 
 .medal-reward-link {

@@ -379,11 +379,10 @@ onBeforeUnmount(() => {
   object-fit: contain;
   padding: var(--ak-space-5);
   background: #2f2f2fdb;
-  border-radius: 5px;
   user-select: none;
   touch-action: none;
   cursor: grab;
-  transition: transform 0.15s ease;
+  transition: transform var(--ak-dur-fast) var(--ak-ease);
 }
 
 .medal-image-preview--dragging {
@@ -401,8 +400,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 6px var(--ak-space-3);
   background: #000000b3;
-  border-radius: 5px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--ak-shadow-lg);
 }
 
 .medal-image-tool {
@@ -413,7 +411,7 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 0;
   background: transparent;
   color: rgba(255, 255, 255, 0.9);
   font-size: 20px;

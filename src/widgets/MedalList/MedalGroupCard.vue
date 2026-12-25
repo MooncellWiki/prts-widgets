@@ -19,12 +19,10 @@ const props = withDefaults(
     groupData: MedalGroup;
     showDeprecateBadge?: boolean;
     deprecateText?: string;
-    cardClass?: string;
   }>(),
   {
     showDeprecateBadge: true,
     deprecateText: "",
-    cardClass: "",
   },
 );
 
@@ -43,7 +41,7 @@ function goToLink(link: string) {
 </script>
 
 <template>
-  <AkCard :class="cardClass">
+  <AkCard>
     <template #header>
       <div
         class="flex items-center justify-between m-0! <sm:flex-row p-2.5! <sm:p-1!"
@@ -64,6 +62,8 @@ function goToLink(link: string) {
             <AkButton
               variant="contrast"
               size="sm"
+              aria-label="切换镀层"
+              :aria-pressed="showTrimed"
               :class="[
                 'gap-1',
                 {
@@ -89,6 +89,7 @@ function goToLink(link: string) {
                   variant="contrast"
                   size="sm"
                   class="gap-1"
+                  aria-label="前往活动"
                   @click="goToLink(groupData.bindEvent[1])"
                 >
                   <span class="mdi mdi-flag-variant" />
@@ -105,7 +106,12 @@ function goToLink(link: string) {
               placement="bottom-end"
               @select="(k) => goToLink(k.toString())"
             >
-              <AkButton variant="contrast" size="sm" class="gap-1">
+              <AkButton
+                variant="contrast"
+                size="sm"
+                class="gap-1"
+                aria-label="前往活动"
+              >
                 <span class="mdi mdi-flag-variant" />
                 <span class="<sm:hidden"> 前往活动</span>
               </AkButton>

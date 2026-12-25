@@ -16,7 +16,7 @@ defineProps<{
       <template #trigger>
         <img
           :class="[
-            'h-30px border-rounded-2px bg-[#2f2f2f]/86 px-0.5',
+            'h-30px bg-[#2f2f2f]/86 px-0.5',
             { 'mini-trim': !!medalData.isTrim },
           ]"
           :src="`${TORAPPU_ENDPOINT}/assets/medal_icon/${medalData.picId}.png`"
@@ -45,10 +45,10 @@ defineProps<{
   line-height: var(--ak-lh-body);
 }
 
+// 镀层章描一圈边，和普通章区分开
 .mini-trim {
-  box-shadow:
-    0 0 5px #2f6c74,
-    0 0 5px #bbf7ff;
+  outline: 1px solid #2f6c74;
+  outline-offset: -1px;
 }
 .mini-trim-text {
   background-clip: text;
@@ -58,7 +58,7 @@ defineProps<{
 
 html.skin-theme-clientpref-night {
   .mini-trim {
-    box-shadow: 0 0 5px #e2d7ff;
+    outline-color: #e2d7ff;
   }
   .mini-trim-text {
     background-image: linear-gradient(180deg, #338c97, #49377a);
@@ -68,7 +68,7 @@ html.skin-theme-clientpref-night {
 @media (prefers-color-scheme: dark) {
   html.skin-theme-clientpref-os {
     .mini-trim {
-      box-shadow: 0 0 5px #e2d7ff;
+      outline-color: #e2d7ff;
     }
     .mini-trim-text {
       background-image: linear-gradient(180deg, #338c97, #49377a);

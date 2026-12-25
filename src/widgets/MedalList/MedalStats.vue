@@ -58,6 +58,8 @@ const stats = computed(() => {
               size="sm"
               variant="ghost"
               class="px-1"
+              aria-label="把加密蚀刻章算进来"
+              :aria-pressed="showSecret"
               @click="showSecret = !showSecret"
             >
               <span v-if="showSecret" class="mdi mdi-eye text-2xl" />
@@ -80,10 +82,10 @@ const stats = computed(() => {
       </AkStat>
     </div>
     <template #footer>
-      <p class="my-0">
+      <div>
         <span class="mdi mdi-information-variant-circle" />
         可能包含暂未实装进入游戏的蚀刻章
-      </p>
+      </div>
     </template>
   </AkCard>
 </template>

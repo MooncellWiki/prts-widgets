@@ -35,7 +35,6 @@ const openDialog = ref(false);
       :group-data="groupData"
       :show-deprecate-badge="showDeprecateBadge"
       :deprecate-text="deprecateText"
-      card-class="shadow-md"
     >
       <!--独立窗口分歧-->
       <AkPanel
