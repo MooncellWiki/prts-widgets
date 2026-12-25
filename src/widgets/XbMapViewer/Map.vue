@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, useTemplateRef } from "vue";
+
+import { useElementSize } from "@vueuse/core";
 
 import Block from "./Block.vue";
 
@@ -67,30 +69,24 @@ function getToken(row: number, col: number) {
   return tokens.value[`${row}-${col}`];
 }
 
-const rootRef = ref<HTMLElement>();
-const fontsize = ref("");
-const bordersize = ref("");
+// 模板里的 id、.xbmap 和各地块的类名别改：地块配色在 wiki 的 微件:XbMapViewer/style 里，按它们选
+const rootRef = useTemplateRef<HTMLElement>("rootRef");
+const { width: rootWidth } = useElementSize(rootRef);
 const width = computed(() => {
   const mapData = props.map.mapData;
   return mapData.width ?? mapData.map[0].length;
 });
 
-onMounted(() => {
-  if (!rootRef.value || !props.map) return;
-
-  fontsize.value = `${
-    (rootRef.value.getBoundingClientRect().width /
-      width.value /
-      (props.embed ? 5 : 9)) *
-    5
-  }px`;
-
-  bordersize.value = width.value <= 25 ? "2px" : "1px";
-});
+// 图标字号和格子边框跟着格子大小走；窗口缩放、侧栏收起时一起变
+const cellSize = computed(() => rootWidth.value / width.value);
+const fontsize = computed(() => `${(cellSize.value / 9) * 5}px`);
+const bordersize = computed(() =>
+  width.value <= 25 && cellSize.value >= 32 ? "2px" : "1px",
+);
 </script>
 
 <template>
-  <div :id="embed ? 'mapmodal' : 'map'" ref="rootRef" class="xbmap w-full">
+  <div :id="embed ? 'mapmodal' : 'map'" ref="rootRef" class="xbmap">
     <div v-for="(row, i) in map.mapData.map" :key="i" class="row">
       <Block
         v-for="(board, n) in row"
@@ -106,6 +102,15 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.xbmap {
+  width: 100%;
+}
+
+/* 放大查看：格子至少 28px，手机上比屏幕宽，由对话框正文横向滚动 */
+#mapmodal {
+  min-width: calc(v-bind(width) * 28px);
+}
+
 #map .row {
   display: grid;
   grid-template-columns: repeat(v-bind(width), 1fr);
