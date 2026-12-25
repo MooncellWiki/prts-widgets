@@ -1,20 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, useTemplateRef } from "vue";
 
 import {
-  NButton,
-  NCard,
-  NCollapseTransition,
-  NConfigProvider,
-  NLayout,
-  NLayoutContent,
-  NSpace,
-  NTabPane,
-  NTabs,
-  NTooltip,
-} from "naive-ui";
+  AkButton,
+  AkChip,
+  AkIcon,
+  AkScope,
+  AkTab,
+  AkTabs,
+  AkTooltip,
+} from "@mooncellwiki/prts-design-vue";
 
-import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import { floorSortStore } from "./store";
 
@@ -24,30 +22,27 @@ const props = defineProps<{
   floorList: string[];
 }>();
 const curCateTab = ref(props.tabList[0]);
-const { theme, themeOverrides, isDark } = useTheme({
-  common: { borderRadius: "0" },
-  Card: { actionColor: "#343434", borderColor: "#ADADAD" },
-  Tabs: {
-    tabTextColorHoverLine: "#4294CF",
-    tabTextColorActiveLine: "#4294CF",
-    barColor: "#4294CF",
-    tabFontWeightActive: "bold",
-    tabGapSmallLine: "1em",
-    tabPaddingSmallLine: "0.3em 0.5em",
-  },
-  Breadcrumb: { itemTextColor: "#A8AFB5" },
-  Button: { textColorTextHover: "#4294CF", textColorTextPressed: "#07426D" },
-});
+const curEvents = computed(
+  () => props.eventNameList[props.tabList.indexOf(curCateTab.value)] ?? [],
+);
+const theme = useHostTheme();
+const { narrow } = useWidgetLayout(useTemplateRef<HTMLElement>("root"));
 
+/** 分类多时页签栏放不下、要横着滚；展开后换成折行排开的全部分类，选一个就收回去 */
 const showFullCate = ref(false);
-
-const tabChangeAndColseFullCate = () => {
-  showFullCate.value = false;
-};
 
 const changeTab = (name: string) => {
   curCateTab.value = name;
   showFullCate.value = false;
+};
+
+/** 页签栏没有滚动条：鼠标滚轮直接当横向滚动，滚到头再还给页面 */
+const onTabsWheel = (event: WheelEvent) => {
+  const bar = (event.currentTarget as HTMLElement).querySelector(".ak-tabs");
+  if (!bar || !event.deltaY) return;
+  const before = bar.scrollLeft;
+  bar.scrollLeft += event.deltaY;
+  if (bar.scrollLeft !== before) event.preventDefault();
 };
 
 function checkFloorAvil(ename: string) {
@@ -66,167 +61,171 @@ onMounted(() => {
 
 <template>
   <h2 id="ISEventNavHeader">事件导航</h2>
-  <NConfigProvider
-    preflight-style-disabled
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-    :class="['ISEventCategory', isDark && 'prts-widget-dark']"
-  >
-    <NSpace class="max-w-full w-140">
-      <NLayout>
-        <NLayoutContent>
-          <div class="bg-[#2f2f2f] px-2 py-1 c-white">
-            <i class="mdi mdi-information-variant-circle"></i>
-            可以使用鼠标滚轮或手指拖动来滚动分类栏，或点击
-            <i class="mdi mdi-menu"></i> 展开所有分类查询。
-          </div>
-          <NCard class="relative" size="small">
-            <NLayout>
-              <div
-                class="border-l-4 border-l-#2f2f2f border-l-solid px-1 font-bold"
-              >
-                分类筛选 | 事件导航
-              </div>
-              <div></div>
-            </NLayout>
-            <NLayout class="my-1">
-              <NCollapseTransition :show="showFullCate">
-                <div
-                  class="flex items-center justify-between bg-[#2f2f2f] px-1 pr-0 font-size-xs c-white"
-                >
-                  <div class="pointer-events-none">
-                    <i class="mdi mdi-menu"></i>
-                    Category.
-                  </div>
-                  <NButton
-                    color="#2f2f2f"
-                    size="small"
-                    @click="
-                      () => {
-                        showFullCate = !showFullCate;
-                      }
-                    "
-                  >
-                    <i class="mdi mdi-chevron-up"></i>
-                  </NButton>
-                </div>
-                <NSpace
-                  class="bg-darkgray border b-[#2f2f2f50] b-solid from-[#e9e9e9] to-[#e9e9e900] bg-gradient-to-b pa-1.5"
-                >
-                  <NButton
-                    v-for="tabName in tabList"
-                    :key="tabName"
-                    size="small"
-                    :quaternary="tabName !== curCateTab"
-                    :type="tabName === curCateTab ? 'info' : 'default'"
-                    @click="changeTab(tabName)"
-                  >
-                    {{ tabName }}
-                  </NButton>
-                </NSpace>
-              </NCollapseTransition>
-              <NCollapseTransition :show="!showFullCate">
-                <NTabs
-                  v-model:value="curCateTab"
-                  type="line"
-                  size="small"
-                  animated
-                  :class="{ 'opacity-50': showFullCate }"
-                  @update:value="tabChangeAndColseFullCate"
-                >
-                  <template #suffix>
-                    <NButton
-                      quaternary
-                      size="small"
-                      @click="
-                        () => {
-                          showFullCate = !showFullCate;
-                        }
-                      "
-                    >
-                      <i class="mdi mdi-menu"></i>
-                    </NButton>
-                  </template>
-                  <NTabPane
-                    v-for="(tabName, index) in tabList"
-                    :key="tabName"
-                    :name="tabName"
-                    @click="tabChangeAndColseFullCate"
-                  >
-                    <NSpace class="max-w-full w-140">
-                      <NButton
-                        v-for="eventName in eventNameList![index]"
-                        :key="eventName"
-                        size="small"
-                        quaternary
-                        tag="a"
-                        :href="`#${eventName}`"
-                        :disabled="!checkFloorAvil(eventName)"
-                      >
-                        <span
-                          :class="{
-                            'decoration-line-through':
-                              !checkFloorAvil(eventName),
-                          }"
-                          >{{ eventName }}</span
-                        >
-                      </NButton>
-                    </NSpace>
-                  </NTabPane>
-                </NTabs>
-              </NCollapseTransition>
-            </NLayout>
-            <NLayout>
-              <div class="border-l-4 border-l-#2f2f2f border-l-solid px-1">
-                <b>属层筛选</b>&nbsp;
-                <NTooltip
-                  placement="bottom"
-                  trigger="hover"
-                  :style="{ maxWidth: '350px' }"
-                >
-                  <template #trigger>
-                    <span
-                      style="white-space: nowrap; color: #f59e0b; cursor: help"
-                    >
-                      <i class="mdi mdi-alert-outline"></i>
-                    </span>
-                  </template>
-                  层数分类中的全部或部分内容为玩家统计数据，PRTS无法保证内容的时效性与准确性
-                </NTooltip>
-              </div>
-              <NSpace class="my-1" :size="2">
-                <NButton
-                  v-for="(floorName, index) in floorList"
-                  :key="floorName"
-                  size="small"
-                  :quaternary="index !== floorSortStore.floorSort.curFloorTab"
-                  :type="
-                    index === floorSortStore.floorSort.curFloorTab
-                      ? 'info'
-                      : 'default'
-                  "
-                  @click="floorSortStore.floorSort.curFloorTab = index"
-                >
-                  {{ floorName }}
-                </NButton>
-              </NSpace>
-            </NLayout>
-          </NCard>
-        </NLayoutContent>
-      </NLayout>
-    </NSpace>
-  </NConfigProvider>
+  <AkScope class="is-nav-scope ak-not-prose" :theme="theme" data-no-toggle>
+    <div ref="root" :class="['is-nav', { 'is-nav--narrow': narrow }]">
+      <div class="is-nav__label">分类筛选</div>
+      <div class="is-nav__cates">
+        <div
+          v-if="showFullCate"
+          class="is-nav__wrap"
+          role="group"
+          aria-label="事件分类"
+        >
+          <AkChip
+            v-for="tabName in tabList"
+            :key="tabName"
+            :model-value="tabName === curCateTab"
+            @update:model-value="changeTab(tabName)"
+          >
+            {{ tabName }}
+          </AkChip>
+        </div>
+        <div v-else class="is-nav__tabs" @wheel="onTabsWheel">
+          <AkTabs v-model="curCateTab" label="事件分类">
+            <AkTab
+              v-for="tabName in tabList"
+              :key="tabName"
+              :name="tabName"
+              :tab="tabName"
+            />
+          </AkTabs>
+        </div>
+        <AkButton
+          :size="narrow ? 'md' : 'sm'"
+          variant="ghost"
+          :icon="showFullCate ? 'up' : 'list'"
+          :label="showFullCate ? '收起全部分类' : '展开全部分类'"
+          :aria-expanded="showFullCate"
+          @click="showFullCate = !showFullCate"
+        />
+      </div>
+
+      <div class="is-nav__label">事件</div>
+      <div>
+        <div class="is-nav__wrap">
+          <AkButton
+            v-for="eventName in curEvents"
+            :key="eventName"
+            :size="narrow ? 'md' : 'sm'"
+            :href="`#${eventName}`"
+            :disabled="!checkFloorAvil(eventName)"
+          >
+            <span :class="{ 'is-nav__off': !checkFloorAvil(eventName) }">{{
+              eventName
+            }}</span>
+          </AkButton>
+        </div>
+        <p class="is-nav__hint">
+          可以使用鼠标滚轮或手指拖动来滚动分类栏，或点击
+          <AkIcon class="is-nav__icon" name="list" /> 展开所有分类查询。
+        </p>
+      </div>
+
+      <div class="is-nav__label">
+        属层筛选
+        <AkTooltip placement="bottom">
+          <template #trigger>
+            <span class="is-nav__warn" aria-label="数据说明">
+              <AkIcon class="is-nav__icon" name="warn" />
+            </span>
+          </template>
+          层数分类中的全部或部分内容为玩家统计数据，PRTS无法保证内容的时效性与准确性
+        </AkTooltip>
+      </div>
+      <div class="is-nav__wrap" role="group" aria-label="属层">
+        <AkChip
+          v-for="(floorName, index) in floorList"
+          :key="floorName"
+          :model-value="index === floorSortStore.floorSort.curFloorTab"
+          @update:model-value="floorSortStore.floorSort.curFloorTab = index"
+        >
+          {{ floorName }}
+        </AkChip>
+      </div>
+    </div>
+  </AkScope>
 </template>
 
-<style scoped>
-@import "@/styles/dark-mode.scss";
-@import "./dark-mode.css";
-a {
-  text-decoration: none;
-  color: unset;
+<style scoped lang="scss">
+// 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
+.is-nav-scope.ak-scope[data-theme] {
+  background-color: transparent;
 }
 
-:deep(.n-tabs .n-tabs-nav .n-tabs-nav__suffix) {
-  padding-left: 0.2em;
+// 标签在左、选项在右；手机排布标签叠在选项上方
+.is-nav {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--ak-space-3) var(--ak-space-4);
+  padding: var(--ak-space-4);
+  border: 1px solid var(--ak-border);
+  background: var(--ak-bg-surface);
+  font-size: var(--ak-fs-sm);
+
+  &--narrow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ak-space-2);
+    padding: var(--ak-space-3);
+  }
+
+  &__label {
+    display: flex;
+    align-items: center;
+    align-self: start;
+    gap: var(--ak-space-1);
+    min-height: 30px;
+    color: var(--ak-fg-secondary);
+    font-weight: 700;
+  }
+
+  &--narrow &__label {
+    min-height: 0;
+
+    &:not(:first-child) {
+      margin-top: var(--ak-space-2);
+    }
+  }
+
+  &__cates {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--ak-space-1);
+  }
+
+  &__tabs {
+    flex: 1;
+    min-width: 0;
+  }
+
+  &__wrap {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: var(--ak-space-2);
+  }
+
+  // 不在所选层数里出现的事件
+  &__off {
+    text-decoration: line-through;
+  }
+
+  &__hint {
+    margin: var(--ak-space-2) 0 0;
+    padding: 0;
+    color: var(--ak-fg-muted);
+    font-size: var(--ak-fs-xs);
+  }
+
+  &__icon {
+    width: var(--ak-icon-xs);
+    height: var(--ak-icon-xs);
+    vertical-align: -2px;
+  }
+
+  &__warn {
+    display: inline-flex;
+    color: var(--ak-warning);
+    cursor: help;
+  }
 }
 </style>
