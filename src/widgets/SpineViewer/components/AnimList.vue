@@ -179,8 +179,8 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px 8px 14px;
+  gap: var(--ak-space-2);
+  padding: 10px var(--ak-space-3) var(--ak-space-2) 14px;
   border-bottom: 1px solid var(--ak-border-subtle);
 
   b {
@@ -194,15 +194,15 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px 0;
+  padding: var(--ak-space-1) 0;
   scrollbar-width: thin;
 }
 
 .sv__group {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 4px 14px;
+  gap: var(--ak-space-2);
+  padding: 10px var(--ak-space-3) var(--ak-space-1) 14px;
 
   &::after {
     content: "";
@@ -216,9 +216,9 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   box-sizing: border-box;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ak-space-2);
   width: 100%;
-  padding: 6px 12px 6px 11px;
+  padding: 6px var(--ak-space-3) 6px 11px;
   border-left: 3px solid transparent;
   cursor: pointer;
   font: 700 13px/1.3 var(--ak-font-label);
@@ -266,7 +266,7 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   // 判定次数：悬停出判定帧提示（.sv__tip），虚线下划线同设计系统的术语提示 .ak-term
   em {
     font-style: normal;
-    margin-right: 8px;
+    margin-right: var(--ak-space-2);
     color: var(--ak-fg);
     border-bottom: 1px dashed currentColor;
     cursor: help;

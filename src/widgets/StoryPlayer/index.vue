@@ -1131,7 +1131,7 @@ defineExpose({
   margin: 0;
 }
 
-@media (max-width: 38rem) {
+@media (max-width: 639px) {
   .story-controls-group .ak-btn--ghost {
     padding-inline: var(--ak-space-2);
   }
