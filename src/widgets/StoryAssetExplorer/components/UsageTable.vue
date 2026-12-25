@@ -196,7 +196,7 @@ function splitPath(path: string): [dir: string, name: string] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--ak-space-2) var(--ak-space-3);
   margin-bottom: var(--ak-space-2);
 }
 
@@ -215,6 +215,8 @@ function splitPath(path: string): [dir: string, name: string] {
 }
 
 .sae-usage__table {
+  display: table; // Minerva 在窄屏把正文表格改成 display: block，这里照表格排
+  margin: 0;
   min-width: 480px;
 
   td {
@@ -224,7 +226,7 @@ function splitPath(path: string): [dir: string, name: string] {
 
 // 分组行：同 akas 的剧本表（活动名一行，浅底、上边一道深线）
 .sae-usage__group > tr:first-child > th {
-  padding: 6px 8px;
+  padding: 6px var(--ak-space-2);
   background: var(--ak-bg-surface-2);
   border-top: 1px solid var(--ak-border-strong);
   font-weight: 700;
@@ -249,7 +251,7 @@ function splitPath(path: string): [dir: string, name: string] {
 }
 
 .sae-usage__path {
-  font: 12px / 1.5 var(--ak-font-mono);
+  font: var(--ak-fs-xs) / 1.5 var(--ak-font-mono);
   overflow-wrap: anywhere;
 
   > span {
@@ -274,9 +276,9 @@ function splitPath(path: string): [dir: string, name: string] {
 .sae-face-tag {
   all: unset;
   display: inline-block;
-  margin: 1px 4px 1px 0;
+  margin: 1px var(--ak-space-1) 1px 0;
   padding: 0 5px;
-  font: 12px / 18px var(--ak-font-mono);
+  font: var(--ak-fs-xs) / 18px var(--ak-font-mono);
   border: 1px solid var(--ak-border);
   color: var(--ak-fg-secondary);
   cursor: pointer;

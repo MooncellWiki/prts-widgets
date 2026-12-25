@@ -171,12 +171,12 @@ const label = (entry: Entry) =>
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 6px 8px 8px;
+    padding: 6px var(--ak-space-2) var(--ak-space-2);
     min-width: 0;
   }
 
   &__id {
-    font: 500 12px / 1.4 var(--ak-font-mono);
+    font: 500 var(--ak-fs-xs) / 1.4 var(--ak-font-mono);
     overflow-wrap: anywhere;
     // 最多两行
     display: -webkit-box;
@@ -193,7 +193,7 @@ const label = (entry: Entry) =>
   &__meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 0 8px;
+    gap: 0 var(--ak-space-2);
     font-size: var(--ak-fs-xs);
     color: var(--ak-fg-muted);
 
