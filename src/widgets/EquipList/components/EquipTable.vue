@@ -6,10 +6,10 @@ import {
   AkSelect,
   type SelectValue,
 } from "@mooncellwiki/prts-design-vue";
-import { useElementSize } from "@vueuse/core";
 
 import ListPager from "@/components/list/ListPager.vue";
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 import { getImagePath, isMobile } from "@/utils/utils";
 
 import { colorMap, customLabel } from "../consts";
@@ -25,13 +25,8 @@ const props = defineProps<{
 
 const store = useEquipListStore();
 const root = useTemplateRef<HTMLElement>("root");
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
+const { width, narrow: cards } = useWidgetLayout(root);
 const narrow = computed(() => width.value < 480);
-const cards = computed(() => width.value < 640);
 const page = ref(1);
 const pageSize = defineModel<number>("pageSize", { default: 10 });
 /** 展开着的模组：operator.name */
@@ -268,7 +263,7 @@ function toggleRow(row: EquipRow) {
   &__meta {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--ak-space-1);
     min-width: 0;
   }
 
@@ -288,7 +283,7 @@ function toggleRow(row: EquipRow) {
   &__head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ak-space-2);
     min-width: 0;
   }
 
@@ -355,7 +350,7 @@ function toggleRow(row: EquipRow) {
   }
 
   &__detail {
-    padding-top: 4px;
+    padding-top: var(--ak-space-1);
     margin-top: 6px;
     border-top: 1px solid var(--ak-border);
 
@@ -473,7 +468,7 @@ function toggleRow(row: EquipRow) {
 
   .ep-table th,
   .ep-table td {
-    padding: 4px 6px;
+    padding: var(--ak-space-1) 6px;
   }
 
   .ep-table__data {
@@ -492,7 +487,7 @@ function toggleRow(row: EquipRow) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--ak-space-2);
   margin-top: var(--ak-space-3);
 }
 

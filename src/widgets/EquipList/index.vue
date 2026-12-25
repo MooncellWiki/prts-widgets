@@ -8,10 +8,10 @@ import {
   AkSpinner,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { useElementSize } from "@vueuse/core";
 
 import { getLanguage } from "@/utils/i18n";
 import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import Toolbar from "./Toolbar.vue";
 import EquipGroup from "./components/EquipGroup.vue";
@@ -62,11 +62,7 @@ const timeData = computed<FilterOption[]>(() =>
 
 /* 排布看结果区自己的宽度，不看视口（侧栏收起 / 展开都会改变它）：< 640 是手机排布 */
 const root = useTemplateRef<HTMLElement>("root");
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
+const { narrow } = useWidgetLayout(root);
 
 const view = ref<EquipView>(View.TABLE);
 const group = ref<EquipGroupBy>(GroupBy.SUB);
@@ -210,73 +206,68 @@ const clearAdvancedFilters = () => {
 
 <template>
   <AkScope class="ep ak-not-prose" :theme="scopeTheme">
-    <div class="ep-page">
-      <div ref="root" :class="['ep-root', { 'ep--narrow': width < 640 }]">
-        <FilterPanel
-          v-model:advanced-open="advancedOpen"
-          :filters="operatorFilters"
-          :selection="operatorSelection"
-          :advanced-count="advancedCount"
-          :disabled="busy"
-          @toggle="toggleOperator"
-          @clear="clearOperator"
-          @clear-advanced="clearAdvancedFilters"
-        >
-          <template #advanced>
-            <ModuleFilterPanel
-              v-model:selection="filterSelection"
-              :time-options="timeData"
-              :disabled="busy"
-              :narrow="width < 640"
-            />
-          </template>
-        </FilterPanel>
+    <div ref="root" :class="['ep-root', { 'ep--narrow': narrow }]">
+      <FilterPanel
+        v-model:advanced-open="advancedOpen"
+        :filters="operatorFilters"
+        :selection="operatorSelection"
+        :advanced-count="advancedCount"
+        :disabled="busy"
+        @toggle="toggleOperator"
+        @clear="clearOperator"
+        @clear-advanced="clearAdvancedFilters"
+      >
+        <template #advanced>
+          <ModuleFilterPanel
+            v-model:selection="filterSelection"
+            :time-options="timeData"
+            :disabled="busy"
+            :narrow="narrow"
+          />
+        </template>
+      </FilterPanel>
 
-        <Toolbar
-          v-model:q="searchQuery"
-          v-model:sort="sort"
-          v-model:view="view"
-          v-model:group="group"
-        />
+      <Toolbar
+        v-model:q="searchQuery"
+        v-model:sort="sort"
+        v-model:view="view"
+        v-model:group="group"
+      />
 
-        <div v-if="totalModuleCount > 0" class="ep-count">
-          <template v-if="CharEquipList.length === totalModuleCount">
-            共 <b>{{ totalModuleCount }}</b> 个模组
-          </template>
-          <template v-else>
-            <b>{{ CharEquipList.length }}</b> / {{ totalModuleCount }} 个模组
-          </template>
-        </div>
-
-        <AkScope tag="div" class="ep-result" :theme="scopeTheme">
-          <AkEmpty v-if="failed" title="模组数据读取失败">
-            <AkButton variant="link" @click="refetch()">重新读取</AkButton>
-          </AkEmpty>
-          <div v-else-if="!data" class="ep-loading">
-            <AkSpinner description="正在读取模组数据…" />
-          </div>
-          <AkEmpty
-            v-else-if="CharEquipList.length === 0"
-            title="没有符合条件的模组"
-          >
-            放宽几项筛选条件，或者<AkButton
-              variant="link"
-              @click="resetAllFilters"
-            >
-              清除全部条件</AkButton
-            >。
-          </AkEmpty>
-          <div v-else-if="view === View.TABLE">
-            <EquipTable
-              v-model:page-size="tablePageSize"
-              :data="CharEquipList"
-            />
-          </div>
-          <div v-else>
-            <EquipGroup :data="filteredEquipData" :group="group" />
-          </div>
-        </AkScope>
+      <div v-if="totalModuleCount > 0" class="ep-count">
+        <template v-if="CharEquipList.length === totalModuleCount">
+          共 <b>{{ totalModuleCount }}</b> 个模组
+        </template>
+        <template v-else>
+          <b>{{ CharEquipList.length }}</b> / {{ totalModuleCount }} 个模组
+        </template>
       </div>
+
+      <AkScope tag="div" class="ep-result" :theme="scopeTheme">
+        <AkEmpty v-if="failed" title="模组数据读取失败">
+          <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+        </AkEmpty>
+        <div v-else-if="!data" class="ep-loading">
+          <AkSpinner description="正在读取模组数据…" />
+        </div>
+        <AkEmpty
+          v-else-if="CharEquipList.length === 0"
+          title="没有符合条件的模组"
+        >
+          放宽几项筛选条件，或者<AkButton
+            variant="link"
+            @click="resetAllFilters"
+          >
+            清除全部条件</AkButton
+          >。
+        </AkEmpty>
+        <div v-else-if="view === View.TABLE">
+          <EquipTable v-model:page-size="tablePageSize" :data="CharEquipList" />
+        </div>
+        <div v-else>
+          <EquipGroup :data="filteredEquipData" :group="group" />
+        </div>
+      </AkScope>
     </div>
   </AkScope>
 </template>
@@ -286,13 +277,6 @@ const clearAdvancedFilters = () => {
 .ep.ak-scope[data-theme],
 .ep-result.ak-scope[data-theme] {
   background-color: transparent;
-}
-
-.ep-page {
-  max-width: 48rem;
-  margin-inline: auto;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 .ep-count {
@@ -314,28 +298,5 @@ const clearAdvancedFilters = () => {
   justify-content: center;
   min-height: 180px;
   padding: var(--ak-space-4) 0;
-}
-
-@media (min-width: 768px) {
-  .ep-page {
-    padding: 1rem;
-  }
-}
-
-@media (min-width: 1024px) {
-  .ep-page {
-    max-width: 90rem;
-  }
-}
-
-// 手机上给筛选面板留一点边，桌面交给外层 padding
-.ep-root {
-  padding: 5px;
-}
-
-@media (min-width: 768px) {
-  .ep-root {
-    padding: 0;
-  }
 }
 </style>
