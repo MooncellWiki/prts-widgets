@@ -62,6 +62,7 @@ const href = computed(() =>
   width: 100%;
   overflow: hidden;
   border: 1px solid var(--ak-border);
+  border-radius: 0; // Minerva 给正文链接加了圆角
   background: var(--ak-bg-surface);
   color: var(--ak-fg);
   text-decoration: none;

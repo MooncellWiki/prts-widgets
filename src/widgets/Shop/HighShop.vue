@@ -269,7 +269,11 @@ const hasReedition = computed(
               常驻往期复刻
               <AkTooltip>
                 <template #trigger>
-                  <span class="mdi mdi-help-circle-outline" />
+                  <span
+                    class="mdi mdi-help-circle-outline"
+                    role="img"
+                    aria-label="说明"
+                  />
                 </template>
                 本部分物品为往期实装的时装和/或危机合约干员及其信物。<br />
                 <span

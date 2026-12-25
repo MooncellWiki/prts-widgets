@@ -2,6 +2,7 @@
 import { computed, useTemplateRef } from "vue";
 
 import {
+  AkEmpty,
   AkMessage,
   AkScope,
   AkSpinner,
@@ -37,9 +38,10 @@ const goods = computed(() =>
         时装商店数据加载失败：{{ error.message }}
       </AkMessage>
       <AkSpinner v-else-if="!goods" description="正在加载时装商店…" />
-      <div v-else-if="goods.length === 0" class="skin-shop-status">
-        时装商店当前没有在售时装
-      </div>
+      <AkEmpty
+        v-else-if="goods.length === 0"
+        title="时装商店当前没有在售时装"
+      />
       <div v-else class="skin-shop-list">
         <div v-for="good in goods" :key="good.goodId" class="skin-shop-item">
           <SkinPortrait
@@ -128,13 +130,9 @@ const goods = computed(() =>
   }
 }
 
-.skin-shop-status,
-.skin-shop-updated {
-  color: var(--ak-fg-muted);
-  font-size: var(--ak-fs-sm);
-}
-
 .skin-shop-updated {
   margin-top: var(--ak-space-3);
+  color: var(--ak-fg-muted);
+  font-size: var(--ak-fs-sm);
 }
 </style>

@@ -91,7 +91,7 @@ withDefaults(
 }
 
 .shopitem-info-stock.is-unlimited {
-  opacity: 0.4;
+  color: var(--ak-gray-200);
 }
 
 .shopitem-info-progress {
