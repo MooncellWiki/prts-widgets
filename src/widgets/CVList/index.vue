@@ -1,24 +1,25 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 
-import { useQuery } from "@pinia/colada";
 import {
-  NButton,
-  NConfigProvider,
-  NLayout,
-  NSkeleton,
-  NTabPane,
-  NTabs,
-} from "naive-ui";
+  AkButton,
+  AkEmpty,
+  AkScope,
+  AkSkeleton,
+  AkTabPane,
+  AkTabs,
+} from "@mooncellwiki/prts-design-vue";
+import { useQuery } from "@pinia/colada";
 
-import { getNaiveUILocale } from "@/utils/i18n";
-import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import VoiceLangTab from "./VoiceLangTab.vue";
 import { cvListQuery } from "./data";
 
-const { theme, themeOverrides, isDark } = useTheme();
-const i18nConfig = getNaiveUILocale();
+const scopeTheme = useHostTheme();
+const root = useTemplateRef<HTMLElement>("root");
+const { narrow } = useWidgetLayout(root);
 
 const { data: cvData, status, isLoading, refetch } = useQuery(cvListQuery);
 const langTypes = computed(() => Object.entries(cvData.value?.langTypes ?? {}));
@@ -28,72 +29,74 @@ const nameToKey = computed(() =>
 );
 const valueRef = ref("");
 
-// 取到数据时选第一个页签；地址栏 #语言：声优 跳到那个页签、滚到那位声优
+// 取到数据时选第一个页签；地址栏 #语言：声优 跳到那个页签、滚到那位声优。
+// 数据可能在挂载前就取到（入口里 prefetch 了），所以要 immediate
 watch(
   cvData,
-  () => {
+  (data) => {
+    if (!data || valueRef.value) return;
     valueRef.value = tabs.value[0];
     if (window.location.hash) {
       const [lang, name] = decodeURIComponent(window.location.hash).split("：");
       if (tabs.value.includes(lang.slice(1))) valueRef.value = lang.slice(1);
       nextTick(() => {
-        document.querySelector(`#${name}`)?.scrollIntoView();
+        if (name) document.getElementById(name)?.scrollIntoView();
       });
     }
   },
-  { once: true },
+  { immediate: true },
 );
 </script>
 
 <template>
-  <NConfigProvider
-    preflight-style-disabled
-    inline-theme-disabled
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-    :locale="i18nConfig.locale"
-    :date-locale="i18nConfig.dateLocale"
-  >
-    <NLayout
-      :class="[
-        'mx-auto bg-transparent p-2 antialiased',
-        isDark && 'prts-widget-dark',
-      ]"
-    >
-      <template v-if="cvData">
-        <NTabs v-model:value="valueRef" type="line" animated>
-          <NTabPane v-for="tab in tabs" :key="tab" :name="tab">
-            <VoiceLangTab
-              :voice-data="cvData.data[nameToKey[tab]]"
-              :mapping="cvData.mapping"
-              :avatar-mapping="cvData.avatarMapping"
-              :char-mapping="cvData.charMapping"
-            />
-          </NTabPane>
-        </NTabs>
-      </template>
-      <div
-        v-else-if="status === 'error' && !isLoading"
-        class="py-4 text-center"
+  <AkScope class="cv ak-not-prose" :theme="scopeTheme">
+    <div ref="root" :class="['cv-root', { 'cv--narrow': narrow }]">
+      <AkTabs
+        v-if="cvData"
+        label="配音语言"
+        :model-value="valueRef"
+        @update:model-value="valueRef = String($event)"
       >
-        <NButton @click="refetch()">加载失败，点击重试</NButton>
-      </div>
-      <div v-else class="flex flex-col gap-4 py-2">
-        <NSkeleton text style="width: 40%; height: 32px" />
-        <NSkeleton text style="width: 25%; height: 28px" />
-        <div class="flex flex-wrap gap-1">
-          <NSkeleton
-            v-for="i in 18"
-            :key="i"
-            :sharp="true"
-            style="width: 80px; height: 80px"
+        <AkTabPane v-for="tab in tabs" :key="tab" :name="tab" :tab="tab">
+          <VoiceLangTab
+            :voice-data="cvData.data[nameToKey[tab]]"
+            :mapping="cvData.mapping"
+            :avatar-mapping="cvData.avatarMapping"
+            :char-mapping="cvData.charMapping"
           />
+        </AkTabPane>
+      </AkTabs>
+      <AkEmpty
+        v-else-if="status === 'error' && !isLoading"
+        title="配音数据读取失败"
+      >
+        <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+      </AkEmpty>
+      <div v-else class="cv-loading" aria-busy="true">
+        <AkSkeleton width="40%" :height="36" />
+        <AkSkeleton width="25%" :height="20" />
+        <div class="cv-loading__avatars">
+          <AkSkeleton v-for="i in 18" :key="i" square :width="80" />
         </div>
       </div>
-    </NLayout>
-  </NConfigProvider>
+    </div>
+  </AkScope>
 </template>
 
-<style scoped>
-@import "@/styles/dark-mode.scss";
+<style scoped lang="scss">
+// 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
+.cv.ak-scope[data-theme] {
+  background-color: transparent;
+}
+
+.cv-loading {
+  display: grid;
+  gap: var(--ak-space-4);
+}
+
+.cv-loading__avatars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ak-space-2);
+}
 </style>

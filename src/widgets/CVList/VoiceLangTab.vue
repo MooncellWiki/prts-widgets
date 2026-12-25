@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import { NDivider, NH2 } from "naive-ui";
-
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
 
 const props = defineProps<{
@@ -17,7 +15,7 @@ const getAvatarURL = (voiceId: string) => {
   return new URL(
     `/assets/char_avatar/${encodeURIComponent(avatarId)}.png`,
     TORAPPU_ENDPOINT,
-  );
+  ).toString();
 };
 
 const sortedVoiceData = computed(() => {
@@ -25,37 +23,105 @@ const sortedVoiceData = computed(() => {
     cvNameA.localeCompare(cvNameB),
   );
 
-  const ordered = sortedCvNames.map((cvName) => ({
+  return sortedCvNames.map((cvName) => ({
     cvName,
-    voiceIds: props.voiceData[cvName],
+    voices: props.voiceData[cvName].map((voiceId) => ({
+      voiceId,
+      page: props.mapping[props.charMapping[voiceId] || voiceId],
+      avatar: getAvatarURL(voiceId),
+    })),
   }));
-
-  return ordered;
 });
-
-const lastVoiceIdsIndex = computed(() => sortedVoiceData.value.length - 1);
 </script>
 
 <template>
-  <div v-for="(item, index) in sortedVoiceData" :key="item.cvName">
-    <NH2 class="border-b-0">
+  <section v-for="item in sortedVoiceData" :key="item.cvName" class="cv-row">
+    <h2 class="cv-name">
       <span :id="item.cvName" class="mw-headline">{{ item.cvName }}</span>
-    </NH2>
-    <a
-      v-for="voiceId in item.voiceIds"
-      :key="[item.cvName, voiceId].join('_')"
-      :href="`/w/${mapping[charMapping[voiceId] || voiceId]}`"
-    >
-      <img
-        class="min-h-[80px]"
-        style="width: 80px; height: 80px"
-        :src="getAvatarURL(voiceId).toString()"
-        loading="lazy"
-        width="80"
-      />
-    </a>
-    <NDivider v-if="index !== lastVoiceIdsIndex" />
-  </div>
+    </h2>
+    <div class="cv-avatars">
+      <a
+        v-for="voice in item.voices"
+        :key="voice.voiceId"
+        class="cv-avatar ak-avatar ak-avatar--xl"
+        :href="`/w/${voice.page}`"
+        :title="voice.page"
+      >
+        <img
+          :src="voice.avatar"
+          :alt="voice.page"
+          loading="lazy"
+          width="80"
+          height="80"
+        />
+      </a>
+    </div>
+  </section>
 </template>
 
-<style scoped></style>
+<style scoped lang="scss">
+// 一位声优一行：名字一列、头像一列，行间细线
+.cv-row {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--ak-space-2) var(--ak-space-4);
+  padding: var(--ak-space-4) 0;
+  border-bottom: 1px solid var(--ak-border-subtle);
+
+  &:first-child {
+    padding-top: 0;
+  }
+
+  &:last-child {
+    border-bottom: 0;
+  }
+
+  // 手机上名字叠在头像上方
+  .cv--narrow & {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--ak-space-3) 0;
+  }
+}
+
+.cv-name {
+  margin: 0;
+  // 写全字体：旧皮肤给 h2 指定了衬线字
+  font: 700 var(--ak-fs-body) / var(--ak-lh-tight) var(--ak-font-body);
+  overflow-wrap: anywhere;
+
+  // 页眉吸顶只有 Arknights 皮肤有：从 #语言：声优 跳过来时让出页眉
+  > .mw-headline {
+    scroll-margin-top: var(--ak-space-4);
+
+    .skin-arknights & {
+      scroll-margin-top: calc(var(--ak-header-h) + var(--ak-space-4));
+    }
+  }
+}
+
+.cv-avatars {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 80px);
+  gap: var(--ak-space-2);
+
+  // 手机上头像按列宽伸缩，铺满一行
+  .cv--narrow & {
+    grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  }
+}
+
+.cv-avatar {
+  box-sizing: border-box;
+  transition: border-color var(--ak-dur-fast);
+
+  &:hover {
+    border-color: var(--ak-accent);
+  }
+
+  .cv--narrow & {
+    width: auto;
+    height: auto;
+    aspect-ratio: 1;
+  }
+}
+</style>
