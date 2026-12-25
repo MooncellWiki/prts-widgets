@@ -1,0 +1,317 @@
+/* layout:begin template-modules 高调用量模板排版 */
+/* 来源：MooncellWiki/prts-widgets 仓库 docs/wiki/templates/，每条规则对应哪个模板、怎么回退见该目录的 README.md。
+   贴在 MediaWiki:Arknights.css，只影响 Arknights 皮肤，不改模板源码。
+   只管间距、宽度、字号、圆角和窄屏排版，不管颜色（暗色由各模板的 theme 段负责）。
+   多数模板把宽度、字号写在行内 style 里，所以按行内写法匹配，并用 !important 盖过去。 */
+
+/* 0. 模块配置：要整体调整，只改这一段。
+      单个模板要例外，给它的类重新设同名变量，例如
+      .skin-arknights .mw-parser-output .itemInfo { --prts-module-w: 700px; } */
+.skin-arknights .mw-parser-output {
+  --prts-module-w: 100%; /* 信息表宽度，想恢复限宽可改成 825px */
+  --prts-module-gap: var(--ak-space-4); /* 模块上下间距 */
+  --prts-count-fs: var(--ak-fs-sm); /* 道具图标上的数量 */
+  --prts-count-fs-lg: var(--ak-fs-h4); /* 材料消耗里的大号数量 */
+}
+
+/* 1. 信息表宽度
+      现状有 500 / 567 / 600 / 700 / 800 / 825 / 1000px 七种，右边缘对不齐，统一到正文栏宽。
+      涉及：普通关卡信息、突袭关卡信息、关卡装置、关卡模组任务、IngameStory、敌人信息/common2、
+      敌人信息/levelcontent、道具信息、家具信息、装置信息、装置技能、装置出场关卡、收藏品/common，
+      以及干员页里同样写法的表。单元格里的嵌套表、浮动表、.ak-not-prose 与首页 .mp 不动；
+      采购中心、攻击范围这类图标小表保持按内容宽。 */
+.skin-arknights
+  .mw-parser-output
+  table.wikitable:is(
+    [style*="width:min("],
+    [style*="width: min("],
+    [style*="max-width:800px"],
+    [style*="max-width:1000px"],
+    .multi-relic-table
+  ):not([style*="float"], td *, :where(.ak-not-prose, .mp) *),
+.skin-arknights
+  .mw-parser-output
+  .mw-heading:has(> #模组任务)
+  + table.wikitable {
+  box-sizing: border-box;
+  width: var(--prts-module-w) !important;
+  max-width: 100% !important;
+  margin: var(--prts-module-gap) 0;
+}
+.skin-arknights .mw-parser-output .prts-enemy-level-card {
+  box-sizing: border-box; /* 390px 宽时原来超出正文 2px */
+  max-width: var(--prts-module-w) !important;
+}
+/* 表头折行时两行字数相当，不出现「部署费 / 用」。用长写，简写会把 white-space 一起重置 */
+.skin-arknights .mw-parser-output table.wikitable > * > tr > th {
+  text-wrap-style: balance;
+}
+
+/* 2. 模块间距 */
+/* Navbox：和正文留一档；相邻两张不再加（中间常夹着 TemplateStyles 的 link 或空段落） */
+.skin-arknights .mw-parser-output table.navbox {
+  margin-top: var(--prts-module-gap);
+}
+.skin-arknights .mw-parser-output table.navbox + table.navbox,
+.skin-arknights
+  .mw-parser-output
+  table.navbox
+  + :is(link, style, p)
+  + table.navbox {
+  margin-top: -1px;
+}
+/* 剧情跳转：去掉左侧 4px，和正文左缘对齐；390px 宽时两块能并排 */
+.skin-arknights
+  .mw-parser-output
+  div[style*="width: 174px"][style*="height:50px"] {
+  margin: 0 var(--ak-space-1) var(--ak-space-2) 0 !important;
+}
+
+/* 3. 字号与字体：pt、px、smaller 混用，归到令牌 */
+/* 道具图标、家具、材料消耗、关卡报酬上的数量。模板参数里另外指定过字号的不动 */
+.skin-arknights .mw-parser-output [class*="prts-item-quantity-label"] {
+  font-size: var(--prts-count-fs);
+  font-variant-numeric: tabular-nums;
+}
+.skin-arknights
+  .mw-parser-output
+  :is(.prts-item-quantity-label-small, .prts-item-quantity-label-center) {
+  font-size: var(--ak-fs-xs);
+}
+.skin-arknights
+  .mw-parser-output
+  [class*="prts-item-quantity-label"][style*="font-size:10pt"] {
+  font-size: var(--prts-count-fs) !important;
+}
+.skin-arknights
+  .mw-parser-output
+  [class*="prts-item-quantity-label"][style*="font-size:13pt"] {
+  font-size: var(--prts-count-fs-lg) !important;
+}
+/* 敌人头像左上角的编号（B1、DU18）：原来写死 monospace */
+.skin-arknights .mw-parser-output .enemyicon-index {
+  font-family: var(--ak-font-label) !important;
+}
+/* 编队单位头像上的 LV 和等级：原来 6pt（8px）和 10pt */
+.skin-arknights
+  .mw-parser-output
+  [style*="radial-gradient(#FFF"]
+  [style*="font-size:6pt"] {
+  font-size: max(10px, var(--ak-fs-cjk-min)) !important;
+}
+.skin-arknights
+  .mw-parser-output
+  [style*="radial-gradient(#FFF"]
+  [style*="font-size:10pt"] {
+  font-size: var(--ak-fs-sm) !important;
+}
+/* IngameStory（关卡内剧情）：原来整表 line-height:40px，长句折行后行距过大 */
+.skin-arknights .mw-parser-output .ingame-story-table {
+  line-height: var(--ak-lh-body) !important;
+}
+
+/* 4. 小标签：设计系统统一直角。掉落标签、技能类型、收藏品/角标、家具信息的交互标记、装置天赋名 */
+.skin-arknights
+  .mw-parser-output
+  :is(
+    .drop-label,
+    .wikitable span[style*="border-radius:"]:not([style*="%"]),
+    .mc-tooltips > span[style*="border-radius:"]:not([style*="%"])
+  ) {
+  border-radius: var(--ak-radius) !important;
+}
+.skin-arknights
+  .mw-parser-output
+  [style*="margin-left:5px;padding-left:5px;padding-right:5px"] {
+  margin-left: var(--ak-space-1) !important;
+  padding-inline: var(--ak-space-1) !important;
+}
+
+/* 5. 敌方情报：16 列表头不再一字一行，放不下时在表内横滑 */
+.skin-arknights .mw-parser-output .stage-enemy-table-scroll {
+  margin: var(--prts-module-gap) 0;
+  overflow-x: auto;
+}
+.skin-arknights
+  .mw-parser-output
+  .stage-enemy-table-scroll
+  > .stage-enemy-table {
+  box-sizing: border-box;
+  width: 100% !important;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.skin-arknights .mw-parser-output .stage-enemy-table > * > tr > :is(th, td) {
+  padding-inline: var(--ak-space-1);
+  white-space: nowrap;
+}
+.skin-arknights .mw-parser-output .stage-enemy-table > * > tr > th {
+  font-size: var(--ak-fs-xs);
+}
+/* 排序箭头放到文字下面，不占列宽（皮肤默认在右侧留 1.6em，16 列合计多出三百多像素） */
+.skin-arknights .mw-parser-output .stage-enemy-table th.headerSort::after {
+  position: static;
+  display: block;
+  line-height: 1;
+}
+/* 横滑时名称列留在左侧 */
+.skin-arknights .mw-parser-output .stage-enemy-table > * > tr > :nth-child(2) {
+  position: sticky;
+  left: -1px; /* 盖住合并边框露出的 1px */
+  z-index: 1;
+  box-shadow: inset -1px 0 0 var(--ak-border);
+}
+.skin-arknights
+  .mw-parser-output
+  .stage-enemy-table
+  > *
+  > tr
+  > td:nth-child(2) {
+  background: var(--ak-bg-surface);
+}
+/* 整表标题和折叠按钮靠左：原来居中、靠右，窄屏上落在屏幕外，只剩一条空的深色条 */
+.skin-arknights .mw-parser-output .stage-enemy-table > * > tr:first-child > th {
+  padding-inline: var(--ak-space-3);
+  font-size: var(--ak-fs-sm);
+  text-align: left;
+}
+.skin-arknights
+  .mw-parser-output
+  .stage-enemy-table
+  > *
+  > tr:first-child
+  .mw-collapsible-toggle {
+  position: static;
+  float: left;
+  margin-right: var(--ak-space-2);
+}
+
+/* 6. Navigator/item、Navigator/enemy：绝对定位的 600px 灰条改成三栏，跟着正文栏宽走 */
+.skin-arknights .mw-parser-output .tl-idnav {
+  position: static !important;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 100% !important; /* Navigator/enemy 行内写了 width:600px !important，只有 min / max-width 压得住 */
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 0 var(--prts-module-gap) !important;
+  background: var(
+    --ak-gray-500
+  ) !important; /* 原 grey 配白字对比度只有 3.9:1 */
+  border-radius: var(--ak-radius) !important;
+  font-size: 0 !important; /* 模板开头有个撑高用的 &nbsp;，不让它占一行 */
+  line-height: 0;
+  transform: none !important;
+}
+.skin-arknights .mw-parser-output .tl-idnav > div {
+  position: static !important;
+  grid-row: 1;
+  box-sizing: border-box;
+  height: auto !important;
+  padding: 0 var(--ak-space-3);
+  overflow: hidden;
+  font-size: var(--ak-fs-sm);
+  line-height: var(--ak-space-8);
+  text-overflow: ellipsis;
+  transform: none !important;
+}
+.skin-arknights .mw-parser-output .tl-idnav > [style*="left:12px"] {
+  grid-column: 1;
+}
+.skin-arknights .mw-parser-output .tl-idnav > [style*="left:50%"] {
+  grid-column: 2;
+}
+.skin-arknights .mw-parser-output .tl-idnav > [style*="right:12px"] {
+  grid-column: 3;
+}
+
+/* 7. 平板及以下：表头左右内边距减到 4px，两个字的表头不再竖排 */
+@media (max-width: 1119px) {
+  .skin-arknights
+    .mw-parser-output
+    table.wikitable:is(
+      [style*="width:min("],
+      [style*="width: min("],
+      [style*="max-width:800px"],
+      [style*="max-width:1000px"],
+      .nodesktop
+    )
+    > *
+    > tr
+    > th {
+    padding-inline: var(--ak-space-1);
+  }
+}
+
+/* 8. 手机 */
+@media (max-width: 639px) {
+  .skin-arknights
+    .mw-parser-output
+    table.wikitable:is(
+      [style*="width:min("],
+      [style*="width: min("],
+      [style*="max-width:800px"],
+      .multi-relic-table,
+      .nodesktop
+    )
+    > *
+    > tr
+    > :is(th, td) {
+    padding: var(--ak-space-1);
+  }
+  .skin-arknights
+    .mw-parser-output
+    table.wikitable:is(
+      [style*="width:min("],
+      [style*="width: min("],
+      [style*="max-width:800px"],
+      .multi-relic-table,
+      .nodesktop
+    )
+    > *
+    > tr
+    > td:last-child {
+    padding-inline: var(--ak-space-2);
+  }
+  .skin-arknights
+    .mw-parser-output
+    table.wikitable:is(
+      [style*="width:min("],
+      [style*="width: min("],
+      [style*="max-width:800px"],
+      .multi-relic-table,
+      .nodesktop
+    )
+    > *
+    > tr
+    > th:not(:only-child) {
+    font-size: var(--ak-fs-xs);
+  }
+  /* 独占一行的格子里，连续破折号之类不能断行的内容不再撑宽表格 */
+  .skin-arknights
+    .mw-parser-output
+    table.wikitable[style*="width:min("]
+    > *
+    > tr
+    > :only-child {
+    overflow-wrap: anywhere;
+  }
+  /* 装置信息的攻击范围：固定 300px，手机上铺满 */
+  .skin-arknights .mw-parser-output table.wikitable[style*="width:300px"] {
+    width: 100% !important;
+  }
+  /* Navbox 里带 # 的长关卡名原来不能断行，360px 宽时把整页撑宽 12px */
+  .skin-arknights .mw-parser-output .navbox .navbox-list li {
+    overflow-wrap: anywhere;
+  }
+  /* 道具、敌人的上一个 / 下一个原来在手机上整条隐藏 */
+  .skin-arknights .mw-parser-output .tl-idnav.nomobile {
+    display: grid !important;
+  }
+  .skin-arknights .mw-parser-output .tl-idnav > div {
+    line-height: var(--ak-space-10);
+  }
+}
+/* layout:end template-modules */
