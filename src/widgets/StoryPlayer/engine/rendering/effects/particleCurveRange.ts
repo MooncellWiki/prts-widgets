@@ -1,6 +1,8 @@
 import {
+  hermiteSpan,
   mix,
   sample,
+  stepValue,
   usesOptimizedCurves,
   type Curve,
 } from "./particleModules";
@@ -9,17 +11,21 @@ type Keys = Curve["maxCurve"]["m_Curve"];
 
 // The Hermite polynomial used by sample(), in segment coordinates [0, 1].
 function segment(left: Keys[number], right: Keys[number]) {
-  const span = right.time - left.time;
-  const d = left.value;
-  const step =
-    !Number.isFinite(left.outSlope) || !Number.isFinite(right.inSlope);
-  const c = step ? 0 : left.outSlope * span;
-  const b = step ? 0 : 3 * (right.value - d) - 2 * c - right.inSlope * span;
+  const span = hermiteSpan(left, right);
+  const held = stepValue(left, right);
+  const d = held ?? left.value;
+  const step = held !== undefined;
+  const c = step ? 0 : Number(left.outSlope) * span;
+  const b = step
+    ? 0
+    : 3 * (right.value - d) - 2 * c - Number(right.inSlope) * span;
   const a = step ? 0 : right.value - d - c - b;
   return {
+    span,
     a,
     b,
     c,
+    d,
     value: (x: number) => ((a * x + b) * x + c) * x + d,
     area: (x: number) =>
       span * x * ((((a * x) / 4 + b / 3) * x + c / 2) * x + d),
@@ -35,9 +41,9 @@ function areaUntil(keys: Keys, t: number) {
     const left = keys[i - 1],
       right = keys[i];
     if (t <= left.time) return area;
-    const span = right.time - left.time;
-    if (span > 0)
-      area += segment(left, right).area(Math.min(1, (t - left.time) / span));
+    if (right.time <= left.time) continue;
+    const part = segment(left, right);
+    area += part.area((Math.min(t, right.time) - left.time) / part.span);
   }
   const last = keys[keys.length - 1];
   return area + Math.max(0, t - last.time) * last.value;
@@ -53,6 +59,18 @@ export function curveIntegral(curve: Curve, t: number, random: number) {
       ? mix(areaUntil(curve.minCurve.m_Curve, t), max, random)
       : max)
   );
+}
+
+// In 0x490E30 a zero cube-root term leads to division by zero and
+// no usable roots. Only the integrated bounds use this solver. Keep
+// integrating the actual velocity even if the bounds miss its reversal.
+function dropsCubicRoots({ a, b, c, d, span }: ReturnType<typeof segment>) {
+  // The native solver tests the cubic coefficient in time coordinates.
+  if (Math.abs(a) < Math.fround(1e-4) * span ** 3) return false;
+  const shift = b / a / 3;
+  const p = c / a / 3 - shift * shift;
+  const q = shift ** 3 - (shift * (c / a)) / 2 + d / a / 2;
+  return q >= 0 && Math.sqrt(q * q + p * p * p) === q;
 }
 
 // PC 2801 MinMaxCurve::FindMinMax (0xACC4B0). A single constant is paired
@@ -89,8 +107,9 @@ export function curveRange(curve: Curve, integrate = false) {
       const left = keys[i - 1],
         right = keys[i];
       if (right.time <= left.time) continue;
-      const { a, b, c, value, area: segmentArea } = segment(left, right);
-      const integral = (x: number) => area + segmentArea(x);
+      const part = segment(left, right);
+      const { span, a, b, c, value } = part;
+      const integral = (x: number) => area + part.area(x);
       const discriminant = b * b - 3 * a * c;
       const roots =
         a === 0
@@ -111,9 +130,14 @@ export function curveRange(curve: Curve, integrate = false) {
         integrate && right === last && (optimized || last.time === 1)
           ? end
           : right.time;
-      const limit = (endTime - startTime) / (right.time - left.time);
-      const turns = roots.filter((x) => x > 0 && x < limit);
+      const limit = (endTime - startTime) / span;
+      const turns = roots.filter((x) => x >= 0 && x < limit);
       if (integrate) {
+        if (dropsCubicRoots(part)) {
+          area = integral(limit);
+          include(area);
+          continue;
+        }
         // FindMinMaxIntegrated (0xACC7E0). Each monotone segment can
         // cross zero once, giving an extremum of the displacement.
         let from = 0;
@@ -134,11 +158,10 @@ export function curveRange(curve: Curve, integrate = false) {
         }
         area = integral(limit);
       } else {
-        // FindMinMax (0xAC7B10) visits each polynomial's own endpoints.
-        // A step's new value belongs to the following segment, if any.
-        include(left.value);
+        // 0xAC7B10 starts at the first key and visits derivative roots
+        // (including zero) and right endpoints, even after a step.
         for (const x of turns) include(value(x));
-        include(value(1));
+        include(value(limit));
       }
     }
     if (integrate && !optimized && last.time !== 1)

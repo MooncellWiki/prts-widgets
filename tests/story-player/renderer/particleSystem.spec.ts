@@ -8,6 +8,7 @@ import {
 import { propertyId } from "@/widgets/StoryPlayer/engine/rendering/effects/animation";
 import type { EffectAsset } from "@/widgets/StoryPlayer/engine/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
+import { readEffectPrefab } from "@/widgets/StoryPlayer/engine/rendering/effects/effectPrefab";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
 import { proceduralBoundsCenter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleBounds";
 import {
@@ -1967,6 +1968,222 @@ it("flips the UVs inside the selected weather tile", () => {
   ]);
 });
 
+// Exercise the archive reader. Lower-level simulation tests may intentionally
+// inject values outside ParticleSystemReadOnlyState::Transfer's bounds.
+function bindWeather(system: ParticleSystem) {
+  const objects: { type: string; data: unknown }[] = [];
+  const add = (type: string, data: unknown) => ({
+    $ref: objects.push({ type, data }) - 1,
+  });
+  const material = add("Material", {
+    m_Shader: add("Shader", { m_Name: "Torappu/Particles/Additive" }),
+    m_SavedProperties: { m_TexEnvs: [], m_Colors: [], m_Floats: [] },
+  });
+  const particle = add("ParticleSystem", system);
+  const components = [
+    add("Transform", {
+      m_Children: [],
+      m_LocalPosition: vec(),
+      m_LocalScale: vec(1, 1, 1),
+      m_LocalRotation: { ...vec(), w: 1 },
+    }),
+    add("MonoBehaviour", {
+      m_Enabled: 1,
+      m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
+      _particleSystemList: [particle],
+    }),
+    particle,
+    add("ParticleSystemRenderer", {
+      ...billboard,
+      m_RenderAlignment: 0,
+      m_Enabled: true,
+      m_SortingOrder: 0,
+      m_Materials: [material],
+    }),
+  ];
+  const root = add("GameObject", {
+    m_Name: "weather",
+    m_IsActive: true,
+    m_Component: components.map((component) => ({ component })),
+  }).$ref;
+  const prefab = readEffectPrefab(
+    { objects, root, schemaVersion: 1, key: "background/weather" },
+    "https://example.org/background/weather.avgfx.tar",
+  );
+  const bound = prefab.nodes[0].draws[0].system!;
+  expect(prefab.fadeSystems.has(bound)).toBe(true);
+  return bound;
+}
+
+// 0xAC2410 -> 0xAE62E0 clamps serialized length before the first tick.
+it("loads a 15 ms loop as 50 ms before a zero-time burst", () => {
+  const s = localBurst();
+  s.lengthInSec = Math.fround(0.015);
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 8;
+  s.InitialModule.startLifetime = constant(2);
+  const system = burst(bindWeather(s));
+  const counts = Array.from({ length: 6 }, () => {
+    system.advanceTime(0.024);
+    return system.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual([1, 1, 2, 2, 3, 3]);
+});
+
+it("bounds the serialized duration and simulation speed at the native maxima", () => {
+  const s = localBurst();
+  s.lengthInSec = 200000;
+  s.simulationSpeed = 200;
+  const bound = bindWeather(s);
+  expect([bound.lengthInSec, bound.simulationSpeed]).toEqual([100000, 100]);
+});
+
+// StartParticles (0xAD5A00) multiplies by the reciprocal duration.
+it("samples the initial lifetime and size on the 10 ms key of a 5 s system", () => {
+  const s = localBurst();
+  s.lengthInSec = 5;
+  const curve = linearRamp(1);
+  curve.maxCurve.m_Curve = [0, Math.fround(0.002), 1].map((time, i) => ({
+    time,
+    value: i ? 2 : 1,
+    inSlope: 0,
+    outSlope: i ? 0 : "Infinity",
+    weightedMode: 0,
+  }));
+  s.InitialModule.startSize = curve;
+  s.InitialModule.startLifetime = curve;
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.01);
+  const p = system.particles[0];
+  expect([p.startSizeX, p.inverseLifetime]).toEqual([2, 0.5]);
+});
+
+// UVModule::Update -> billboard jobs -> texture coordinates (0xED0B10).
+it.each([
+  {
+    tilesX: 2,
+    tilesY: 6,
+    animationType: 0,
+    rowIndex: 0,
+    progress: 5 / 12,
+    expected: 5,
+  },
+  {
+    tilesX: 5,
+    tilesY: 2,
+    animationType: 0,
+    rowIndex: 0,
+    progress: 0.7,
+    expected: 7,
+  },
+  {
+    tilesX: 5,
+    tilesY: 5,
+    animationType: 1,
+    rowIndex: 1,
+    progress: 0.5,
+    expected: 2,
+  },
+  {
+    tilesX: 6,
+    tilesY: 2,
+    animationType: 1,
+    rowIndex: 1,
+    progress: 5 / 6,
+    expected: 11,
+  },
+])(
+  "rounds the scaled $tilesX by $tilesY sheet position before selecting a tile",
+  ({ tilesX, tilesY, animationType, rowIndex, progress, expected }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      tilesX,
+      tilesY,
+      animationType,
+      rowIndex,
+      cycles: 1,
+      frameOverTime: constant(Math.fround(progress)),
+    };
+    const draw = drawParticle(emitter(), bindWeather(s), billboard);
+    draw.advance(0.016);
+    const [u, v] = draw.batch.mesh.geometry.uvs;
+    expect(u).toBeCloseTo((expected % tilesX) / tilesX, 6);
+    expect(v).toBeCloseTo(1 - Math.floor(expected / tilesX) / tilesY, 6);
+  },
+);
+
+// UVModule::Update (0xF40C90) with the random rows from the 068 CG sheets.
+it.each([
+  { node: "leaf_end", tilesY: 3, expected: 8 },
+  { node: "yudi_middle", tilesY: 2, expected: 5 },
+])(
+  "keeps the last column of $node at a float boundary",
+  ({ tilesY, expected }) => {
+    const random = vi
+      .spyOn(Math, "random")
+      .mockReturnValue(9053514 / 0x100000000);
+    onTestFinished(() => random.mockRestore());
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      tilesX: 3,
+      tilesY,
+      cycles: 1,
+      animationType: 1,
+      rowMode: 1,
+      frameOverTime: {
+        ...constant(Math.fround(0.9999)),
+        minMaxState: 3,
+        minScalar: 0,
+      },
+    };
+    const system = burst(bindWeather(s));
+    system.advanceTime(0.016);
+    system.advanceTime(0.25);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+it.each([0, 2, 1, -1])(
+  "respects the UV0 bit of sheet channel mask %i",
+  (uvChannelMask) => {
+    const s = localBurst();
+    const sheet = { ...grid(), cycles: 1, uvChannelMask };
+    s.UVModule = sheet;
+    const draw = drawParticle(emitter(), bindWeather(s), billboard);
+    draw.advance(0.016);
+    expect(Array.from(draw.batch.mesh.geometry.uvs)).toEqual(
+      uvChannelMask & 1
+        ? [0, 0.5, 0.5, 0.5, 0.5, 0.25, 0, 0.25]
+        : [0, 1, 1, 1, 1, 0, 0, 0],
+    );
+  },
+);
+
+// UVModule::Transfer (0xF12960) clamps settings before Update.
+it.each([
+  {
+    field: "cycles",
+    settings: { cycles: -1, frameOverTime: constant(0.25) },
+    expected: 0,
+  },
+  { field: "fps", settings: { timeMode: 2 as const, fps: -8 }, expected: 0 },
+  {
+    field: "speed range",
+    settings: { timeMode: 1 as const, speedRange: { x: -1, y: 1 } },
+    expected: 0,
+  },
+  { field: "column count", settings: { tilesX: 0 }, expected: 2 },
+])("bounds the sheet $field on load", ({ settings, expected }) => {
+  const s = localBurst();
+  s.UVModule = { ...grid(), cycles: 1, ...settings };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  system.advanceTime(0.25);
+  expect(system.particles[0].frame).toBe(expected);
+});
+
 // UnityPlayer 2801: EmitOverTime -> EmitCommon -> StartModules.
 it("spreads time-based births within the step at rain_far's rate", () => {
   const s = localBurst();
@@ -3520,3 +3737,136 @@ it("mixes the two optimized shuihua ramps at 75 percent lifetime", () => {
   const { r, g, b, a } = p.color;
   expect([r, g, b, a]).toEqual([143, 227, 255, 159].map((c) => c / 255));
 });
+
+// PC 2801 SizeModule (0xB07BC0), VelocityModule (0xF85940) and
+// RotationModule (0xB01C10) sample a float32 fraction of the lifetime.
+it.each([3, 4])(
+  "switches %i-key steps at exactly 55 percent of lifetime",
+  (count) => {
+    const s = localBurst();
+    s.InitialModule.size3D = false;
+    s.InitialModule.startSize = constant(1);
+    const step = linearRamp(1);
+    const [first, last] = step.maxCurve.m_Curve;
+    const times = count === 3 ? [0.55, 1] : [0.55, 0.75, 1];
+    step.maxCurve.m_Curve = [
+      { ...first, outSlope: Infinity },
+      ...times.map((t) => ({
+        ...last,
+        time: Math.fround(t),
+        inSlope: 0,
+        outSlope: 0,
+      })),
+    ];
+    s.VelocityModule = localVelocity(step, step, step);
+    s.SizeModule = { curve: step, separateAxes: false, y: step };
+    s.RotationModule = {
+      curve: step,
+      x: constant(0),
+      y: constant(0),
+      separateAxes: false,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.001);
+    for (let i = 0; i < 54; i++) system.advanceTime(0.01);
+    const p = system.particles[0];
+    expect(p.sizeX).toBe(0);
+    system.advanceTime(0.01);
+    expect(p.agePercent).toBe(55);
+    expect.soft(p.sizeX).toBe(1);
+    expect(p.position.x).toBe(0);
+    system.advanceTime(0.01);
+    expect.soft(p.position.x).toBeCloseTo(0.01, 6);
+    expect(p.rotation).toBeCloseTo(0.01, 6);
+  },
+);
+
+// FindMinMax (0xACC4B0) stops at the last key even when the Hermite
+// coefficient builder (0x48A9C0) had to widen the segment to 0.0001f.
+it("prewarms from the reachable part of a short final lifetime segment", () => {
+  const s = prewarmed(constant(16), 4);
+  const life = linearRamp(1);
+  life.maxCurve.m_Curve = [0, Math.fround(0.99999), 1].map((time) => ({
+    time,
+    value: time === 1 ? 1 : 0.25,
+    inSlope: 0,
+    outSlope: 0,
+    weightedMode: 0,
+  }));
+  s.InitialModule.startLifetime = life;
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect.soft(curveRange(life)[1]).toBeCloseTo(0.27105504, 6);
+  expect.soft(sample(life, 1)).toBeCloseTo(0.27105504, 6);
+  expect.soft(curveIntegral(life, 1, 0)).toBeCloseTo(0.25000007, 7);
+  const live = burst(s).particles.filter((p) => p.alive);
+  expect(live.map((p) => Math.round(p.agePercent * 100))).toEqual([
+    8167, 5667, 3167, 667,
+  ]);
+});
+
+// FindMinMax (0xAC7B10) visits the initial key, derivative roots and
+// segment ends. A jump followed by a straight descent has no root at zero.
+it("excludes an interior lifetime jump followed by a nonzero slope", () => {
+  const s = prewarmed(constant(16), 4);
+  const life = linearRamp(1);
+  const [first, last] = life.maxCurve.m_Curve;
+  const down = { ...last, inSlope: -1, outSlope: -1 };
+  life.maxCurve.m_Curve = [
+    { ...first, value: 0.25, outSlope: Infinity },
+    { ...down, time: 0.5 },
+    { ...down, value: 0.5 },
+  ];
+  s.InitialModule.startLifetime = life;
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect.soft(curveRange(life)).toEqual([0.25, 0.5]);
+  expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(4);
+});
+
+// Torappu writes signed infinities as JSON strings. The coefficient
+// builder (0x48A9C0) gives a positive infinity precedence over a negative.
+it.each([
+  { outgoing: "-Infinity", incoming: 0, held: 1 },
+  { outgoing: 0, incoming: -Infinity, held: 1 },
+  { outgoing: "-Infinity", incoming: "Infinity", held: 0.25 },
+] as const)(
+  "holds the correct endpoint for slopes $outgoing and $incoming",
+  ({ outgoing, incoming, held }) => {
+    const life = linearRamp(1);
+    const [first, last] = life.maxCurve.m_Curve;
+    first.value = 0.25;
+    first.outSlope = outgoing;
+    last.inSlope = incoming;
+    expect.soft(sample(life, 0)).toBe(held);
+    expect.soft(sample(life, 0.25)).toBe(held);
+    expect.soft(curveIntegral(life, 0.25, 0)).toBe(held * 0.25);
+    expect.soft(curveRange(life)).toEqual([0.25, held]);
+    const s = prewarmed(constant(16), 4);
+    s.InitialModule.startLifetime = life;
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(
+      held === 1 ? 4 : 3,
+    );
+  },
+);
+
+// The 2801 cubic solver (0x490E30) can return no finite roots. This
+// affects UpdateBounds (0xAD7C30) only, not the actual displacement.
+it.each([
+  { slope: 12, center: 1 },
+  { slope: 11.9, center: 0.9735171 },
+  { slope: 12.1, center: 0.9822193 },
+])(
+  "matches the procedural center for a reversing cubic with slope $slope",
+  ({ slope, center }) => {
+    const s = localBurst();
+    const z = linearRamp(1);
+    const [first, last] = z.maxCurve.m_Curve;
+    Object.assign(first, { value: -1, outSlope: Math.fround(slope) });
+    Object.assign(last, { value: 3, inSlope: 0 });
+    s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(curveIntegral(z, 0.09, 0)).toBeLessThan(0);
+    expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(center, 5);
+  },
+);

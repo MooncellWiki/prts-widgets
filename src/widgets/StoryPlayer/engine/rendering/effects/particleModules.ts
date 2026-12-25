@@ -12,11 +12,14 @@ export interface Color {
   a: number;
 }
 
+// Torappu v1 writes non-finite floats as JSON strings.
+type Slope = number | "Infinity" | "-Infinity" | "NaN";
+
 interface Keyframe {
   time: number;
   value: number;
-  inSlope: number;
-  outSlope: number;
+  inSlope: Slope;
+  outSlope: Slope;
   weightedMode: number;
 }
 
@@ -82,6 +85,7 @@ export interface ParticleSystem {
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
   UVModule?: SheetTiming & {
     mode?: number;
+    uvChannelMask?: number;
     tilesX: number;
     tilesY: number;
     cycles: number;
@@ -157,6 +161,39 @@ export interface ParticleSystem {
     rotationAmount: Curve;
     sizeAmount: Curve;
   };
+}
+
+// ParticleSystemReadOnlyState::Transfer (0xAE62E0) and UVModule::Transfer
+// (0xF12960) clamp serialized fields before playback. Keep the manifest intact.
+export function readParticleSystem(source: ParticleSystem): ParticleSystem {
+  const system = {
+    ...source,
+    lengthInSec: Math.max(f32(0.05), Math.min(100000, source.lengthInSec)),
+    simulationSpeed: Math.max(0, Math.min(100, source.simulationSpeed)),
+  };
+  const uv = source.UVModule;
+  if (!uv) return system;
+  // The supported billboard shaders read UV0. PrepareForRender (0xABB770)
+  // and the quad jobs (0xED0B10) leave that channel alone unless bit 0 is set.
+  if (((uv.uvChannelMask ?? -1) & 1) === 0) {
+    delete system.UVModule;
+    return system;
+  }
+  const timing = (n: number) => Math.max(f32(0.0001), Math.min(100000, n));
+  const sheet = {
+    ...uv,
+    tilesX: Math.max(1, uv.tilesX),
+    tilesY: Math.max(1, uv.tilesY),
+    cycles: timing(uv.cycles),
+  };
+  if (sheet.timeMode === 2) sheet.fps = timing(sheet.fps);
+  if (sheet.timeMode === 1 && sheet.speedRange)
+    sheet.speedRange = {
+      x: Math.max(0, sheet.speedRange.x),
+      y: Math.max(0, sheet.speedRange.y),
+    };
+  system.UVModule = sheet;
+  return system;
 }
 
 const modules = new Set<string>([
@@ -438,14 +475,28 @@ export function repeats(mode: number | undefined) {
   return mode === 0 || mode === 1;
 }
 
+// Hermite coefficients use at least 0.0001f, without moving either key.
+export function hermiteSpan(left: Keyframe, right: Keyframe) {
+  return Math.max(f32(1e-4), right.time - left.time);
+}
+
+// 0x48A9C0 checks positive infinity first, even on a mixed-sign step.
+export function stepValue(a: Keyframe, b: Keyframe) {
+  if (Number.isFinite(a.outSlope) && Number.isFinite(b.inSlope)) return;
+  const outgoing = Number(a.outSlope),
+    incoming = Number(b.inSlope);
+  if (outgoing === Infinity || incoming === Infinity) return a.value;
+  return outgoing === -Infinity || incoming === -Infinity ? b.value : a.value;
+}
+
 function interpolate(a: Keyframe, b: Keyframe, elapsed: number) {
-  if (!Number.isFinite(a.outSlope) || !Number.isFinite(b.inSlope))
-    return a.value;
-  const span = Math.max(1e-4, b.time - a.time);
+  const held = stepValue(a, b);
+  if (held !== undefined) return held;
+  const span = hermiteSpan(a, b);
   const u = elapsed / span;
   return (
     mix(a.value, b.value, u * u * (3 - 2 * u)) +
-    span * u * (1 - u) * ((1 - u) * a.outSlope - u * b.inSlope)
+    span * u * (1 - u) * ((1 - u) * Number(a.outSlope) - u * Number(b.inSlope))
   );
 }
 
@@ -474,19 +525,22 @@ function evaluate(curve: AnimationCurve, t: number, optimized: boolean) {
     const offset = elapsed - Math.floor(elapsed / period) * period;
     t = first.time + (offset > span ? period - offset : offset);
   }
-  if (t <= first.time) return first.value;
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];
-    if (t > b.time) continue;
-    // A stepped segment holds its left value only up to the next key.
-    if (t === b.time) return b.value;
+    // At a key, the following segment determines which endpoint is held.
+    if (t >= b.time) continue;
     return interpolate(a, b, t - a.time);
   }
   return last.value;
 }
 
 const f32 = Math.fround;
+
+// Lifetime modules multiply by 0.01f before comparing with float key times.
+export function normalizedAge(agePercent: number) {
+  return f32(agePercent * f32(0.01));
+}
 
 export function colorByte(value: number) {
   return Math.round(f32(Math.min(1, Math.max(0, value)) * 255));
@@ -541,7 +595,7 @@ function prepareGradient(gradient: Gradient) {
     };
   });
   return (agePercent: number, out: Color) => {
-    const t = f32(agePercent * f32(0.01));
+    const t = normalizedAge(agePercent);
     let i = 0;
     while (i + 1 < keys.length && t >= keys[i + 1].time) i++;
     const left = keys[i];

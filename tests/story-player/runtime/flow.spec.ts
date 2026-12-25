@@ -901,6 +901,51 @@ describe("StoryRuntime", () => {
     expect(clear).toHaveBeenCalledWith("background", 5, 0);
   });
 
+  // _ExcuteBgEffect (0x184245440) checks the resolved name for
+  // emptiness before the asset loader strips the extension.
+  it.each(['[BgEffect(name=".prefab",layer=1)]', '[BgEffect(name=".prefab")]'])(
+    "does not clear existing effects for a missing asset in %s",
+    async (line) => {
+      const renderer = new FakeRenderer();
+      const clear = vi.spyOn(renderer, "resetBattleEffects");
+      const show = vi.spyOn(renderer, "showBattleEffect");
+      const warnings: RuntimeWarning[] = [];
+      const context = createContext([line, '[name="A"]ok']);
+      const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
+        onWarning: (warning) => warnings.push(warning),
+      });
+      await runtime.start();
+      expect(clear).not.toHaveBeenCalledWith(
+        "background",
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(show).not.toHaveBeenCalled();
+      expect(warnings).toContainEqual(
+        expect.objectContaining({ type: "unsupported_visual" }),
+      );
+      runtime.destroy();
+    },
+  );
+
+  it("keeps bundle key normalization separate from an explicit empty name", async () => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const context = createContext([
+      '[BgEffect(name="Avg_Rain_02.prefab",layer=1)]',
+      '[BgEffect(name="",layer=1)]',
+      '[name="A"]ok',
+    ]);
+    const url = expect.stringContaining("/background/avg_rain_02.avgfx.tar");
+    expect(collectContextAssetUrls(context)).toContainEqual(url);
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+    await runtime.start();
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ url }));
+    expect(clear).toHaveBeenCalledWith("background", 1, 0);
+    runtime.destroy();
+  });
+
   // PC 2801 level_main_16-16_beg.txt, lines 824 and 833.
   it("preloads and dispatches the background key for $eb_transition", async () => {
     const renderer = new FakeRenderer();

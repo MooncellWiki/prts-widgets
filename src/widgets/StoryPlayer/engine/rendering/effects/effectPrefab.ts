@@ -1,4 +1,5 @@
 import {
+  readParticleSystem,
   unsupportedModule,
   type ParticleSystem,
   type Color,
@@ -103,12 +104,18 @@ const shaders = new Set([
 // Bind GameObject components once. Disabled renderers are common on parents
 // of visible children. An animated GameObject may start inactive.
 export function readEffectPrefab(manifest: Manifest, url: string) {
-  const { root, key, objects } = manifest;
+  const { root, key } = manifest;
   if (
     manifest.schemaVersion !== 1 ||
     !new URL(url).pathname.endsWith(`/${key}.avgfx.tar`)
   )
     throw new Error(`Unexpected manifest for ${url}`);
+  // Normalize each system once so renderer and AVGEffectItem share its identity.
+  const objects = manifest.objects.map((entry) =>
+    entry.type === "ParticleSystem"
+      ? { ...entry, data: readParticleSystem(entry.data as ParticleSystem) }
+      : entry,
+  );
   function read<T>(ref: Ref, type: string): T {
     const entry = objects[ref.$ref];
     if (

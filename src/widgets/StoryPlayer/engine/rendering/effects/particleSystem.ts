@@ -4,6 +4,7 @@ import {
   emitsOverTime,
   linearVelocity,
   mix,
+  normalizedAge,
   prepareLifetimeColor,
   sample,
   sampleColor,
@@ -291,7 +292,7 @@ function integrate(
 ) {
   const { baseVelocity, forceZ, random } = particle;
   const { position, velocity } = particle;
-  const t = particle.agePercent / 100;
+  const t = normalizedAge(particle.agePercent);
   const noise = system.NoiseModule;
   const limit = system.ClampVelocityModule;
   const frequency = noise ? Math.max(noise.frequency, 1e-6) : 1;
@@ -357,7 +358,7 @@ function updateSize(
   size: NonNullable<ParticleSystem["SizeModule"]>,
   particle: State,
 ) {
-  const t = particle.agePercent / 100;
+  const t = normalizedAge(particle.agePercent);
   const { curve, separateAxes, y } = size;
   // SizeModule::Update (0xB07BC0) clamps after curve interpolation.
   const xFactor = Math.max(0, sample(curve, t, particle.random.size));
@@ -391,7 +392,7 @@ function sheetProgress(
     const count = uv.animationType === 1 ? uv.tilesX : uv.tilesX * uv.tilesY;
     const age =
       inverseLifetime > 0
-        ? f32(f32(agePercent * f32(0.01)) / inverseLifetime)
+        ? f32(normalizedAge(agePercent) / inverseLifetime)
         : 0;
     return f32(age * f32(uv.fps / count));
   }
@@ -413,7 +414,7 @@ function sheetProgress(
     uv.startFrame.minMaxState === 0
   )
     return f32(uv.frameOverTime.scalar * uv.cycles);
-  const t = f32(f32(agePercent * f32(0.01)) * uv.cycles);
+  const t = f32(normalizedAge(agePercent) * uv.cycles);
   return sample(uv.frameOverTime, t - Math.floor(t), particle.random.frame);
 }
 
@@ -426,16 +427,25 @@ function updateFrame(
     sample(uv.startFrame, 0, random.startFrame) + sheetProgress(uv, particle),
   );
   const { tilesX, tilesY } = uv;
-  const progress = frame - Math.floor(frame);
+  let progress = f32(frame - Math.floor(frame));
   if (uv.animationType === 1) {
     // UpdateSingleRow2Tpl (0xF2F930). Billboard renderers have no meshes,
     // so Mesh Index selects the first row regardless of the saved rowIndex.
+    const height = f32(f32(1 / (tilesX * tilesY)) * tilesX);
     let row = 0;
-    if (uv.rowMode === 0) row = Math.max(0, Math.min(tilesY - 1, uv.rowIndex));
-    else if (uv.rowMode === 1)
-      row = Math.min(tilesY - 1, Math.floor(random.row * tilesY));
-    particle.frame = row * tilesX + Math.floor(progress * tilesX);
-  } else particle.frame = Math.floor(progress * tilesX * tilesY);
+    if (uv.rowMode === 0) {
+      // The fixed row goes through normalized coordinates first. For a
+      // 5 by 5 sheet, row 1 rounds just below 1 and selects row 0.
+      const index = Math.max(0, Math.min(tilesY - 1, uv.rowIndex));
+      row = Math.floor(f32(f32(index * height) * tilesY));
+    } else if (uv.rowMode === 1)
+      row = Math.min(tilesY - 1, Math.floor(f32(random.row * tilesY)));
+    const bottom = f32(row * height);
+    const span = f32(f32(bottom + height) - bottom);
+    progress = f32(bottom + f32(span * progress));
+  }
+  // The quad job (0xEA8E10) multiplies in float before the floor (0xED0B10).
+  particle.frame = Math.floor(f32(progress * (tilesX * tilesY)));
 }
 
 // KillParticles (0xAC0550) scans four slots at a time, highest index first.
@@ -476,6 +486,7 @@ export function createParticleSystem(
   const { rateOverTime, m_Bursts } = system.EmissionModule;
   const burst = m_Bursts[0];
   const duration = f32(system.lengthInSec);
+  const inverseDuration = f32(1 / duration);
   const linear = linearVelocity(system);
   const sheet = system.UVModule && {
     ...system.UVModule,
@@ -621,6 +632,9 @@ export function createParticleSystem(
     continuous: number,
     spacing: number,
   ) {
+    // StartParticles (0xAD5A00) multiplies by the reciprocal. This is
+    // separate from EmitOverTime's division and the procedural path.
+    const initialPhase = f32(systemTime * inverseDuration);
     // AddNewParticles (0xAC66A0) reserves whole SIMD groups. StartModules
     // checks all rate lanes for expiry, even if capacity clipped the count.
     const lanes = Math.max(born, Math.min(continuous, Math.ceil(born / 4) * 4));
@@ -633,7 +647,7 @@ export function createParticleSystem(
           : birthFraction;
       const dt = f32(active * fraction);
       const birthPhase = Math.max(0, f32((systemTime - dt) / duration));
-      const p = createParticle(frame.space, phase, birthPhase);
+      const p = createParticle(frame.space, initialPhase, birthPhase);
       integrate(system, p, frame, phase, dt, scroll);
       if (emitterVelocity) {
         const rewind = (active * (rest + fraction)) / system.simulationSpeed;
