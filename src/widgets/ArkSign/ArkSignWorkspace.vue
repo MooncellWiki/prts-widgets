@@ -107,7 +107,7 @@ let scaleTimer = 0;
 
 const liveMessage = ref("");
 
-// ── 导出结果 ──
+// ── 导出结果（按本次导出做快照，避免导出后响应式状态变化污染弹窗信息） ──
 const generating = ref(false);
 const resultOpen = ref(false);
 const resultUrl = ref("");
@@ -115,6 +115,8 @@ const resultBlob = ref<Blob | null>(null);
 const resultPixelWidth = ref(0);
 const resultPixelHeight = ref(0);
 const resultDisplayWidth = ref(1000);
+const resultFilename = ref("arksign.png");
+const resultAlt = ref("");
 
 function revokeResultUrl() {
   if (resultUrl.value.startsWith("blob:")) {
@@ -134,7 +136,7 @@ const bannerFit = ref(1);
 
 const narrow = computed(() => width.value < 640);
 const cols = computed(() =>
-  Math.max(2, Math.floor((width.value - 12) / (narrow.value ? 158 : 168))),
+  narrow.value ? 2 : Math.max(2, Math.floor((width.value - 12) / 168)),
 );
 
 function checkSignOverflow() {
@@ -236,11 +238,17 @@ function onScaleInput() {
   }, 1200);
 }
 
-// ── 图像容错（与设计稿一致：取不到的图藏掉只留底色，换回有效图时恢复） ──
+// ── 图像容错：默认服装头像优先回退 MediaWiki 同图，失败后再隐藏只留底色 ──
 function onImgError(e: Event) {
-  if (e.target instanceof HTMLImageElement) {
-    e.target.style.visibility = "hidden";
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement)) return;
+  const fallback = img.dataset.fallback;
+  if (fallback) {
+    delete img.dataset.fallback;
+    img.src = fallback;
+    return;
   }
+  img.style.visibility = "hidden";
 }
 
 function onImgLoad(e: Event) {
@@ -250,7 +258,7 @@ function onImgLoad(e: Event) {
 }
 
 // ── 导入 / 重新导入 / 切换角色 ──
-function applyPlayerData(
+function buildPlayerSnapshot(
   role: BindingListItem,
   playerInfo: Awaited<ReturnType<typeof getPlayerInfo>>,
   nextSelected: string[],
@@ -259,18 +267,32 @@ function applyPlayerData(
   for (const c of playerInfo.chars) {
     nextData[c.charId] = c;
   }
-  selectUid.value = role.uid;
-  doctorInfo.value = {
-    nickName: playerInfo.nickName,
-    level: playerInfo.level,
-    avatar: playerInfo.avatar,
-    server: role.channelMasterId,
+  return {
+    uid: role.uid,
+    doctorInfo: {
+      nickName: playerInfo.nickName,
+      level: playerInfo.level,
+      avatar: playerInfo.avatar,
+      server: role.channelMasterId,
+    } satisfies DoctorInfo,
+    chars: playerInfo.chars,
+    charData: nextData,
+    charInfoMap: playerInfo.charInfoMap,
+    equipmentInfoMap: playerInfo.equipmentInfoMap,
+    selected: nextSelected,
   };
-  chars.value = playerInfo.chars;
-  charData.value = nextData;
-  charInfoMap.value = playerInfo.charInfoMap;
-  equipmentInfoMap.value = playerInfo.equipmentInfoMap;
-  selected.value = nextSelected;
+}
+
+function commitPlayerSnapshot(
+  snapshot: ReturnType<typeof buildPlayerSnapshot>,
+) {
+  selectUid.value = snapshot.uid;
+  doctorInfo.value = snapshot.doctorInfo;
+  chars.value = snapshot.chars;
+  charData.value = snapshot.charData;
+  charInfoMap.value = snapshot.charInfoMap;
+  equipmentInfoMap.value = snapshot.equipmentInfoMap;
+  selected.value = snapshot.selected;
 }
 
 function focusActiveImportInput() {
@@ -279,7 +301,7 @@ function focusActiveImportInput() {
 }
 
 async function handleImportSubmit() {
-  if (importLoading.value) return;
+  if (importLoading.value || generating.value) return;
   const isReimport = ready.value;
   importError.value = "";
 
@@ -320,9 +342,11 @@ async function handleImportSubmit() {
           )
         : [];
 
+    // 先在局部变量中组装完整快照，全部成功后再原子提交响应式状态
+    const snapshot = buildPlayerSnapshot(target, playerInfo, nextSelected);
     activeCred.value = creds;
     bindingList.value = binding.bindingList;
-    applyPlayerData(target, playerInfo, nextSelected);
+    commitPlayerSnapshot(snapshot);
     ready.value = true;
     credInput.value = "";
     importError.value = "";
@@ -352,6 +376,7 @@ async function handleImportSubmit() {
 }
 
 function openRedo() {
+  if (generating.value || switchingRole.value) return;
   credInput.value = "";
   importError.value = "";
   redoOpen.value = true;
@@ -362,20 +387,29 @@ function openRedo() {
 
 watch(redoOpen, (open) => {
   if (!open) {
-    // 取消、✕、Esc 或导入成功后关闭：若仍在请求中则丢弃过期回调
+    // 取消、✕、Esc 或导入成功后关闭：若仍在请求中则丢弃过期回调，并清空凭证输入
     if (importLoading.value) {
       importSeq++;
       importLoading.value = false;
     }
+    credInput.value = "";
     importError.value = "";
   }
 });
 
 async function handleChangeUid(value: SelectValue | null | undefined) {
-  if (!value || typeof value !== "string" || value === selectUid.value) return;
+  if (
+    !value ||
+    typeof value !== "string" ||
+    value === selectUid.value ||
+    generating.value ||
+    switchingRole.value
+  ) {
+    return;
+  }
   const creds = activeCred.value;
   const role = bindingList.value.find((b) => b.uid === value);
-  if (!creds || !role || switchingRole.value) return;
+  if (!creds || !role) return;
 
   switchingRole.value = true;
   try {
@@ -385,7 +419,8 @@ async function handleChangeUid(value: SelectValue | null | undefined) {
       creds.cred,
       role.uid,
     );
-    applyPlayerData(role, playerInfo, []);
+    const snapshot = buildPlayerSnapshot(role, playerInfo, []);
+    commitPlayerSnapshot(snapshot);
   } catch (err) {
     toast.error(
       err instanceof Error ? err.message : "切换角色失败，请重新导入凭证。",
@@ -405,6 +440,7 @@ function nameOf(charId: string) {
 }
 
 function toggleSelected(charId: string) {
+  if (generating.value) return;
   const list = [...selected.value];
   const at = list.indexOf(charId);
   if (at < 0) {
@@ -425,6 +461,7 @@ function moveSelected({
   charId: string;
   toIndex: number;
 }) {
+  if (generating.value) return;
   const list = [...selected.value];
   const at = list.indexOf(charId);
   if (at < 0 || toIndex < 0 || toIndex >= list.length || toIndex === at) return;
@@ -435,10 +472,12 @@ function moveSelected({
 }
 
 function reorderSelected(nextSelected: string[]) {
+  if (generating.value) return;
   selected.value = nextSelected;
 }
 
 function clearSelected() {
+  if (generating.value) return;
   selected.value = [];
   announce("已清空");
 }
@@ -453,6 +492,59 @@ function onBannerReordered({
   announce(`${nameOf(charId)}移到第 ${toIndex + 1} 位`);
 }
 
+/** 读取 PNG IHDR 头的真实宽高（字节 16..23），校验实际导出尺寸 */
+async function readPngDimensions(
+  blob: Blob,
+): Promise<{ width: number; height: number } | null> {
+  if (blob.size < 24) return null;
+  try {
+    const header =
+      typeof blob.arrayBuffer === "function"
+        ? await blob.slice(0, 24).arrayBuffer()
+        : await new Response(blob.slice(0, 24)).arrayBuffer();
+    if (header.byteLength < 24) return null;
+    const view = new DataView(header);
+    // PNG magic: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      view.getUint32(0) !== 0x89504e47 ||
+      view.getUint32(4) !== 0x0d0a1a0a ||
+      view.getUint32(12) !== 0x49484452
+    ) {
+      return null;
+    }
+    const w = view.getUint32(16);
+    const h = view.getUint32(20);
+    return w > 0 && h > 0 ? { width: w, height: h } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 若 snapdom 默认 fetch 因防盗链失败，对显式标记 no-referrer 的图片按无来源重试内联 */
+async function inlineNoReferrerFallback(info: {
+  src?: string;
+  element?: HTMLImageElement;
+}): Promise<string> {
+  if (!info.src || info.element?.referrerPolicy !== "no-referrer") return "";
+  try {
+    const resp = await fetch(info.src, {
+      referrerPolicy: "no-referrer",
+      mode: "cors",
+    });
+    if (!resp.ok) return "";
+    const blob = await resp.blob();
+    return await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () =>
+        resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return "";
+  }
+}
+
 // ── 生成图片（截 .charSignInner 本身，按 dpr: 1 保证输出像素与提示一致） ──
 async function generateImage() {
   if (generating.value || !selected.value.length) return;
@@ -463,26 +555,51 @@ async function generateImage() {
   }
 
   generating.value = true;
-  const currentBannerWidth = el.offsetWidth || bannerWidth.value;
-  const currentScale = imgScale.value;
 
   try {
+    // 结束横幅子树里进行中的增删/排序过渡，避免截到半透明或缩放中间帧
+    if (typeof el.getAnimations === "function") {
+      for (const anim of el.getAnimations({ subtree: true })) {
+        try {
+          anim.finish();
+        } catch {
+          // 忽略已结束或不可 finish 的动画
+        }
+      }
+      await nextTick();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+      await nextTick();
+    }
+
+    measureLayout();
+    const currentBannerWidth = el.offsetWidth || bannerWidth.value;
+    const currentScale = imgScale.value;
+    const snapshotFilename = downloadFilename.value;
+    const snapshotAlt = bannerAriaLabel.value;
+
     const capture = await snapdom(el, {
       scale: currentScale,
       dpr: 1,
+      fallbackURL: inlineNoReferrerFallback,
     });
     const blob = await capture.toBlob({
       format: "png",
       dpr: 1,
     });
+    const actualSize = await readPngDimensions(blob);
 
     revokeResultUrl();
     const url = URL.createObjectURL(blob);
     resultBlob.value = blob;
     resultUrl.value = url;
     resultDisplayWidth.value = currentBannerWidth;
-    resultPixelWidth.value = currentBannerWidth * currentScale;
-    resultPixelHeight.value = 300 * currentScale;
+    resultPixelWidth.value =
+      actualSize?.width ?? currentBannerWidth * currentScale;
+    resultPixelHeight.value = actualSize?.height ?? 300 * currentScale;
+    resultFilename.value = snapshotFilename;
+    resultAlt.value = snapshotAlt;
     resultOpen.value = true;
   } catch (err) {
     toast.error(
@@ -539,8 +656,9 @@ async function generateImage() {
               :char-info-map="charInfoMap"
               :equipment-info-map="equipmentInfoMap"
               :show-info="showInfo"
-              :draggable="ready"
+              :draggable="ready && !generating"
               @reordered="onBannerReordered"
+              @layout-changed="measureLayout"
             />
           </div>
         </div>
@@ -564,13 +682,13 @@ async function generateImage() {
               :id="uidId"
               :model-value="selectUid"
               :options="roleOptions"
-              :disabled="switchingRole"
+              :disabled="switchingRole || generating"
               @update:model-value="handleChangeUid"
             />
             <AkButton
               class="as-again"
               icon="refresh"
-              :disabled="switchingRole"
+              :disabled="switchingRole || generating"
               @click="openRedo"
             >
               重新导入
@@ -594,6 +712,7 @@ async function generateImage() {
                   :min="1"
                   :max="5"
                   :step="1"
+                  :disabled="generating"
                   label="清晰度"
                   :format-value="formatScaleValue"
                   :style="{ '--as-p': (imgScale - 1) / 4 }"
@@ -608,8 +727,9 @@ async function generateImage() {
               variant="primary"
               :disabled="!selected.length"
               :loading="generating"
+              :aria-disabled="generating || undefined"
               :label="generating ? '正在生成图片' : undefined"
-              :data-ak-tip="sizeTip || undefined"
+              :data-ak-tip="!generating && sizeTip ? sizeTip : undefined"
               :aria-describedby="sizeTip ? sizeId : undefined"
               @click="generateImage"
             >
@@ -626,6 +746,7 @@ async function generateImage() {
               :id="signId"
               v-model="customSign"
               autocomplete="off"
+              :readonly="generating"
               placeholder="建议不要超过两行"
               :aria-describedby="signOver ? signHelpId : undefined"
             />
@@ -646,6 +767,7 @@ async function generateImage() {
               v-for="item in SHOW_ITEMS"
               :key="item.key"
               v-model="showInfo[item.key]"
+              :disabled="generating"
             >
               {{ item.label }}
             </AkChip>
@@ -662,6 +784,7 @@ async function generateImage() {
       :char-data="charData"
       :char-info-map="charInfoMap"
       :live-message="liveMessage"
+      :disabled="generating"
       @toggle="toggleSelected"
       @move="moveSelected"
       @reorder="reorderSelected"
@@ -678,8 +801,8 @@ async function generateImage() {
       :pixel-width="resultPixelWidth"
       :pixel-height="resultPixelHeight"
       :display-width="resultDisplayWidth"
-      :filename="downloadFilename"
-      :alt="bannerAriaLabel"
+      :filename="resultFilename"
+      :alt="resultAlt"
     />
   </div>
 </template>

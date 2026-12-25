@@ -22,7 +22,12 @@ import {
 import { isClient } from "@vueuse/core";
 import { VueDraggable, type SortableEvent } from "vue-draggable-plus";
 
-import { charAvatar, professionBadge, professionLine } from "./getUrl";
+import {
+  charAvatar,
+  charAvatarFallback,
+  professionBadge,
+  professionLine,
+} from "./getUrl";
 import {
   DEFAULT_SORT_KEY,
   ELITE_LABELS,
@@ -35,13 +40,17 @@ import {
 
 import type { Char, CharInfo, ProfessionKey, SortKey } from "./types";
 
-const props = defineProps<{
-  chars: Char[];
-  charData: Record<string, Char>;
-  charInfoMap: Record<string, CharInfo>;
-  selected: string[];
-  liveMessage: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    chars: Char[];
+    charData: Record<string, Char>;
+    charInfoMap: Record<string, CharInfo>;
+    selected: string[];
+    liveMessage: string;
+    disabled?: boolean;
+  }>(),
+  { disabled: false },
+);
 
 const emit = defineEmits<{
   toggle: [charId: string];
@@ -165,6 +174,7 @@ function focusSearch() {
 }
 
 function toggleChar(charId: string) {
+  if (props.disabled) return;
   const adding = !props.selected.includes(charId);
   emit("toggle", charId);
   if (adding) {
@@ -176,6 +186,7 @@ function toggleChar(charId: string) {
 }
 
 function onTrayKeydown(e: KeyboardEvent, charId: string, index: number) {
+  if (props.disabled) return;
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     e.preventDefault();
     const nextIdx = index + (e.key === "ArrowLeft" ? -1 : 1);
@@ -184,7 +195,11 @@ function onTrayKeydown(e: KeyboardEvent, charId: string, index: number) {
       nextTick(() => {
         const buttons =
           trayEl()?.querySelectorAll<HTMLButtonElement>(".as-tray__op");
-        buttons?.[nextIdx]?.focus();
+        const target = buttons?.[nextIdx];
+        if (target) {
+          target.focus();
+          target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        }
       });
     }
   } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -195,8 +210,12 @@ function onTrayKeydown(e: KeyboardEvent, charId: string, index: number) {
         trayEl()?.querySelectorAll<HTMLButtonElement>(".as-tray__op");
       const target =
         buttons?.[Math.min(index, (buttons?.length ?? 0) - 1)] ?? null;
-      if (target) target.focus();
-      else focusSearch();
+      if (target) {
+        target.focus();
+        target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      } else {
+        focusSearch();
+      }
     });
   }
 }
@@ -208,13 +227,14 @@ function onTrayDragStart() {
 function onTrayDragEnd(event: SortableEvent) {
   setDocDragging(false);
   const { oldIndex, newIndex } = event;
+  const draggedId = (event.item as HTMLElement | undefined)?.dataset.id;
   if (
     typeof oldIndex === "number" &&
     typeof newIndex === "number" &&
     oldIndex !== newIndex
   ) {
     nextTick(() => {
-      const charId = props.selected[newIndex];
+      const charId = draggedId ?? props.selected[newIndex];
       if (charId)
         emit("announce", `${nameOf(charId)}移到第 ${newIndex + 1} 位`);
     });
@@ -222,6 +242,7 @@ function onTrayDragEnd(event: SortableEvent) {
 }
 
 function clearAll() {
+  if (props.disabled) return;
   emit("clear");
 }
 
@@ -249,6 +270,7 @@ const trayHint = computed(() => {
         tag="ol"
         class="as-tray__list"
         aria-label="已选干员，按横幅上的顺序"
+        :disabled="disabled"
         :animation="prefersReducedMotion ? 0 : 200"
         :delay="250"
         :delay-on-touch-only="true"
@@ -270,6 +292,7 @@ const trayHint = computed(() => {
           <button
             type="button"
             class="as-tray__op"
+            :disabled="disabled"
             :aria-describedby="keysId"
             :title="nameOf(charId)"
             :aria-label="`${nameOf(charId)}，第 ${i + 1} 位，共 ${selected.length} 位`"
@@ -278,6 +301,12 @@ const trayHint = computed(() => {
             <img
               v-if="charData[charId]"
               :src="charAvatar(charData[charId].skinId)"
+              :data-fallback="
+                charAvatarFallback(
+                  charData[charId].skinId,
+                  charInfoMap[charId]?.name,
+                )
+              "
               alt=""
               draggable="false"
             />
@@ -286,6 +315,7 @@ const trayHint = computed(() => {
             type="button"
             class="as-tray__x"
             tabindex="-1"
+            :disabled="disabled"
             :aria-label="`移除${nameOf(charId)}`"
             @click="toggleChar(charId)"
           >
@@ -293,7 +323,11 @@ const trayHint = computed(() => {
           </button>
         </li>
       </VueDraggable>
-      <AkButton v-if="selected.length" size="sm" @click="clearAll"
+      <AkButton
+        v-if="selected.length"
+        size="sm"
+        :disabled="disabled"
+        @click="clearAll"
         >清空</AkButton
       >
       <span v-if="trayHint" class="as-tray__hint">{{ trayHint }}</span>
@@ -349,6 +383,7 @@ const trayHint = computed(() => {
         <button
           type="button"
           class="as-op"
+          :disabled="disabled"
           :aria-pressed="pickedOrder.has(c.charId)"
           @click="toggleChar(c.charId)"
         >
@@ -358,6 +393,9 @@ const trayHint = computed(() => {
           >
             <img
               :src="charAvatar(c.skinId)"
+              :data-fallback="
+                charAvatarFallback(c.skinId, charInfoMap[c.charId].name)
+              "
               alt=""
               width="48"
               height="48"
@@ -455,7 +493,7 @@ const trayHint = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.as-tray__list {
+.as-pick .as-tray__list {
   display: flex;
   flex: 0 1 auto;
   gap: 6px;
@@ -491,6 +529,15 @@ const trayHint = computed(() => {
     width: 100%;
     height: 100%;
     pointer-events: none;
+  }
+
+  &:focus {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 1px;
+  }
+
+  &:focus:not(:focus-visible) {
+    outline: none;
   }
 
   &:focus-visible {
@@ -591,6 +638,16 @@ const trayHint = computed(() => {
       color: var(--ak-accent-fg);
     }
 
+    &:focus {
+      z-index: 1;
+      outline: 2px solid var(--ak-focus);
+      outline-offset: 2px;
+    }
+
+    &:focus:not(:focus-visible) {
+      outline: none;
+    }
+
     &:focus-visible {
       z-index: 1;
       outline: 2px solid var(--ak-focus);
@@ -618,7 +675,7 @@ const trayHint = computed(() => {
   }
 }
 
-.as-list {
+.as-pick .as-list {
   display: grid;
   grid-template-columns: repeat(var(--as-cols, 6), minmax(0, 1fr));
   gap: 2px;
@@ -636,9 +693,23 @@ const trayHint = computed(() => {
   min-height: 56px;
   padding: 4px 4px 4px 6px;
   cursor: pointer;
+  scroll-margin-top: 68px;
+
+  .skin-arknights & {
+    scroll-margin-top: calc(var(--ak-header-h) + 68px);
+  }
 
   &:hover {
     background: var(--ak-bg-hover);
+  }
+
+  &:focus {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: -2px;
+  }
+
+  &:focus:not(:focus-visible) {
+    outline: none;
   }
 
   &:focus-visible {
@@ -766,7 +837,7 @@ const trayHint = computed(() => {
     min-width: 0;
   }
 
-  .as-list {
+  .as-pick .as-list {
     padding: 4px;
   }
 }

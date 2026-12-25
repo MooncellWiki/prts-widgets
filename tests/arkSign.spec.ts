@@ -66,6 +66,19 @@ function makeChar(partial: Partial<Char> & { charId: string }): Char {
   };
 }
 
+/** 构造带有效 PNG 魔数与 IHDR 宽高的最小 Blob */
+function makePngBlob(width: number, height: number): Blob {
+  const buf = new ArrayBuffer(24);
+  const view = new DataView(buf);
+  view.setUint32(0, 0x89504e47);
+  view.setUint32(4, 0x0d0a1a0a);
+  view.setUint32(8, 13);
+  view.setUint32(12, 0x49484452); // IHDR
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return new Blob([buf], { type: "image/png" });
+}
+
 const CHAR_INFOS: Record<string, CharInfo> = {
   char_1028_texas2: {
     id: "char_1028_texas2",
@@ -216,20 +229,13 @@ function stubSklandFetch(
   return fetchMock;
 }
 
-async function flush() {
-  for (let i = 0; i < 4; i++) {
-    await new Promise((r) => setTimeout(r, 10));
-    await nextTick();
-  }
-}
-
 describe("ArkSign skland helpers", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it("parses valid credentials with optional quotes/whitespace and rejects malformed inputs", () => {
+  it("parses valid credentials and rejects malformed or null/undefined values", () => {
     expect(parseCred("  'abc123 , def456'  ")).toEqual({
       cred: "abc123",
       secret: "def456",
@@ -239,7 +245,16 @@ describe("ArkSign skland helpers", () => {
       secret: "secretB",
     });
 
-    for (const bad of ["", "no_comma", ",only_secret", "only_cred,", "a,b,c"]) {
+    for (const bad of [
+      "",
+      "no_comma",
+      ",only_secret",
+      "only_cred,",
+      "a,b,c",
+      "null,null",
+      "undefined,secret",
+      "cred,NULL",
+    ]) {
       let caught: unknown;
       try {
         parseCred(bad);
@@ -254,7 +269,8 @@ describe("ArkSign skland helpers", () => {
     }
   });
 
-  it("maps Skland API failures to denied / unbound / network error codes", async () => {
+  it("maps Skland API failures cleanly across denied, unbound, service, and network", async () => {
+    // 401 -> denied
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => jsonResponse({ code: 10001 }, 401)),
@@ -264,6 +280,36 @@ describe("ArkSign skland helpers", () => {
       message: SKLAND_ERROR_MESSAGES.denied,
     });
 
+    // 503 / 429 -> service (not falsely reported as expired cred)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ code: 500 }, 503)),
+    );
+    await expect(getPlayerBinding("", "sec", "cred")).rejects.toMatchObject({
+      code: "service",
+      message: SKLAND_ERROR_MESSAGES.service,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ code: 429 }, 429)),
+    );
+    await expect(
+      getPlayerInfo("uid=1", "sec", "cred", "1"),
+    ).rejects.toMatchObject({
+      code: "service",
+    });
+
+    // code: 0 without data.list -> service (not unbound)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ code: 0, data: {} })),
+    );
+    await expect(getPlayerBinding("", "sec", "cred")).rejects.toMatchObject({
+      code: "service",
+    });
+
+    // code: 0 with empty arknights binding -> unbound
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
@@ -278,6 +324,23 @@ describe("ArkSign skland helpers", () => {
       message: SKLAND_ERROR_MESSAGES.unbound,
     });
 
+    // code: 0 with status but missing chars -> service
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          code: 0,
+          data: { status: { name: "博士", level: 120 }, charInfoMap: {} },
+        }),
+      ),
+    );
+    await expect(
+      getPlayerInfo("uid=1", "sec", "cred", "1"),
+    ).rejects.toMatchObject({
+      code: "service",
+    });
+
+    // Network failure -> network
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
@@ -290,6 +353,33 @@ describe("ArkSign skland helpers", () => {
       code: "network",
       message: SKLAND_ERROR_MESSAGES.network,
     });
+  });
+
+  it("normalizes missing skills and equipmentInfoMap on player info", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          code: 0,
+          data: {
+            status: { uid: "1", name: "博士", level: 50 },
+            chars: [
+              {
+                charId: "char_122_beagle",
+                defaultSkillId: "missing",
+                defaultEquipId: "missing_eq",
+              },
+            ],
+            charInfoMap: { char_122_beagle: CHAR_INFOS.char_122_beagle },
+          },
+        }),
+      ),
+    );
+    const info = await getPlayerInfo("uid=1", "sec", "cred", "1");
+    expect(info.equipmentInfoMap).toEqual({});
+    expect(info.chars[0].skills).toEqual([]);
+    expect(info.chars[0].skinId).toBe("char_122_beagle#1");
+    expect(info.avatar).toEqual({ type: "ICON", id: "avatar_def_01" });
   });
 
   it("prefers official role by default, keeps current role on re-import, and filters kept selection in order", () => {
@@ -336,7 +426,7 @@ describe("ArkSign UI", () => {
     document.body.append(host);
     app = createApp(ArkSign);
     app.mount(host);
-    await flush();
+    await nextTick();
     return host;
   }
 
@@ -345,7 +435,7 @@ describe("ArkSign UI", () => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  async function submitCred(
+  function triggerSubmit(
     host: HTMLElement,
     value: string,
     formSelector = ".as-work .as-import",
@@ -356,7 +446,13 @@ describe("ArkSign UI", () => {
     form.dispatchEvent(
       new Event("submit", { bubbles: true, cancelable: true }),
     );
-    await flush();
+  }
+
+  async function submitAndWaitReady(host: HTMLElement, value: string) {
+    triggerSubmit(host, value);
+    await vi.waitFor(() => {
+      expect(host.querySelector(".as-pick")).not.toBeNull();
+    });
   }
 
   it("renders sample banner and inline import form before import, and validates cred errors keeping input", async () => {
@@ -371,35 +467,42 @@ describe("ArkSign UI", () => {
     expect(host.querySelector(".as-pick")).toBeNull();
     expect(host.querySelector(".as-work .as-import")).not.toBeNull();
 
-    // Format error keeps user input and shows alert
-    await submitCred(host, "bad_without_comma");
     const input = host.querySelector<HTMLInputElement>(
       ".as-work .as-import input",
     )!;
     const alert = host.querySelector<HTMLElement>(
       ".as-work .as-import [role='alert']",
     )!;
+
+    // Format error keeps user input and shows alert
+    triggerSubmit(host, "bad_without_comma");
+    await vi.waitFor(() => {
+      expect(alert.textContent?.trim()).toBe(SKLAND_ERROR_MESSAGES.format);
+    });
     expect(input.value).toBe("bad_without_comma");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(alert.hidden).toBe(false);
-    expect(alert.textContent?.trim()).toBe(SKLAND_ERROR_MESSAGES.format);
 
     // Denied error
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => jsonResponse({ code: 10001 }, 401)),
     );
-    await submitCred(host, "cred1,sec1");
+    triggerSubmit(host, "cred1,sec1");
+    await vi.waitFor(() => {
+      expect(alert.textContent?.trim()).toBe(SKLAND_ERROR_MESSAGES.denied);
+    });
     expect(input.value).toBe("cred1,sec1");
-    expect(alert.textContent?.trim()).toBe(SKLAND_ERROR_MESSAGES.denied);
 
     // Unbound error
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => jsonResponse({ code: 0, data: { list: [] } })),
     );
-    await submitCred(host, "cred1,sec1");
-    expect(alert.textContent?.trim()).toBe(SKLAND_ERROR_MESSAGES.unbound);
+    triggerSubmit(host, "cred1,sec1");
+    await vi.waitFor(() => {
+      expect(alert.textContent?.trim()).toBe(SKLAND_ERROR_MESSAGES.unbound);
+    });
 
     // Copy command & open help dialog
     const writeText = vi.fn(async () => {});
@@ -407,18 +510,15 @@ describe("ArkSign UI", () => {
       configurable: true,
       value: { writeText },
     });
-    const copyBtn = [
-      ...host.querySelectorAll<HTMLButtonElement>(".as-cmd button"),
-    ][0];
-    copyBtn.click();
-    await flush();
-    expect(writeText).toHaveBeenCalledWith(
-      "localStorage.getItem('SK_OAUTH_CRED_KEY')+','+localStorage.getItem('SK_TOKEN_CACHE_KEY')",
-    );
+    host.querySelector<HTMLButtonElement>(".as-cmd button")!.click();
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        "localStorage.getItem('SK_OAUTH_CRED_KEY')+','+localStorage.getItem('SK_TOKEN_CACHE_KEY')",
+      );
+    });
 
-    const helpBtn = host.querySelector<HTMLButtonElement>(".as-more")!;
-    helpBtn.click();
-    await flush();
+    host.querySelector<HTMLButtonElement>(".as-more")!.click();
+    await nextTick();
     const helpDialog =
       host.querySelector<HTMLDialogElement>(".as-help-dialog")!;
     expect(helpDialog.hasAttribute("open")).toBe(true);
@@ -432,12 +532,10 @@ describe("ArkSign UI", () => {
     });
 
     const host = await mountWidget();
-    await submitCred(host, "cred_ok,secret_ok");
+    await submitAndWaitReady(host, "cred_ok,secret_ok");
 
-    // Workbench ready, sample tag gone, default scale 2x, 0 picked
     expect(host.querySelector(".as-view__tag")).toBeNull();
     expect(host.querySelector(".as-work .as-import")).toBeNull();
-    expect(host.querySelector(".as-pick")).not.toBeNull();
     expect(host.querySelector(".as-row__note")?.textContent).toBe("4 名干员");
     expect(host.querySelector(".as-scale__n")?.textContent).toBe("2×");
     expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 0");
@@ -450,7 +548,6 @@ describe("ArkSign UI", () => {
     ].find((b) => b.textContent?.includes("生成图片"))!;
     expect(makeBtn.disabled).toBe(true);
 
-    // Role select options format
     const roleSelect =
       host.querySelector<HTMLSelectElement>(".as-work select")!;
     expect([...roleSelect.options].map((o) => o.textContent)).toEqual([
@@ -458,7 +555,6 @@ describe("ArkSign UI", () => {
       "B服博士#2002 · B服",
     ]);
 
-    // Default order: level desc (texas2 E2 90, logos E2 80, myrtle E2 60, beagle E1 55)
     const opNames = () =>
       [...host.querySelectorAll(".as-op__name")].map((el) =>
         el.textContent?.trim(),
@@ -475,13 +571,13 @@ describe("ArkSign UI", () => {
       "精一 55 级",
     ]);
 
-    // Click two operators: they stay in place with ordinal badges 1 & 2
+    // Rapid back-to-back clicks keep both operators in place with ordinal badges
     const opButtons = () => [
       ...host.querySelectorAll<HTMLButtonElement>(".as-op"),
     ];
     opButtons()[2].click(); // 桃金娘
     opButtons()[0].click(); // 缄默德克萨斯
-    await flush();
+    await nextTick();
 
     expect(opNames()).toEqual(["缄默德克萨斯", "逻各斯", "桃金娘", "米格鲁"]);
     expect(opButtons()[2].getAttribute("aria-pressed")).toBe("true");
@@ -494,7 +590,7 @@ describe("ArkSign UI", () => {
     expect(makeBtn.disabled).toBe(false);
     expect(makeBtn.dataset.akTip).toMatch(/^尺寸：\d+ × 600$/);
 
-    // Keyboard reorder in tray: ArrowLeft moves second item (缄默德克萨斯) to index 0
+    // Keyboard reorder in tray: ArrowLeft moves second item to index 0 and scrolls into view
     const trayOps = () => [
       ...host.querySelectorAll<HTMLButtonElement>(".as-tray__op"),
     ];
@@ -502,7 +598,7 @@ describe("ArkSign UI", () => {
     trayOps()[1].dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
     );
-    await flush();
+    await nextTick();
     expect(
       [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
         el.getAttribute("data-id"),
@@ -515,66 +611,63 @@ describe("ArkSign UI", () => {
     trayOps()[0].dispatchEvent(
       new KeyboardEvent("keydown", { key: "Delete", bubbles: true }),
     );
-    await flush();
-    expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 1");
-    expect(
-      [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
-        el.getAttribute("data-id"),
-      ),
-    ).toEqual(["char_151_myrtle"]);
+    await vi.waitFor(() => {
+      expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 1");
+      expect(
+        [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
+          el.getAttribute("data-id"),
+        ),
+      ).toEqual(["char_151_myrtle"]);
+    });
 
-    // Sort by favorPercent -> reading updates to 信赖 %
+    // Sort by favorPercent -> 信赖 %
     const sortSelect =
       host.querySelector<HTMLSelectElement>(".as-sort select")!;
     sortSelect.value = "favorPercent";
     sortSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush();
+    await nextTick();
     expect(opVals()[0]).toBe("信赖 200%");
 
     // Toggle sort direction to asc
     const dirBtn = host.querySelector<HTMLButtonElement>(".as-sort button")!;
     expect(dirBtn.textContent?.trim()).toBe("降序");
     dirBtn.click();
-    await flush();
+    await nextTick();
     expect(dirBtn.textContent?.trim()).toBe("升序");
     expect(opNames()[0]).toBe("米格鲁");
 
-    // Sort by potentialRank -> reading updates to 潜能 N
+    // Sort by potentialRank -> 潜能 N
     sortSelect.value = "potentialRank";
     sortSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush();
-    expect(opVals()[0]).toBe("潜能 2"); // logos potentialRank=1 -> 潜能 2
+    await nextTick();
+    expect(opVals()[0]).toBe("潜能 2");
 
-    // Sort by gainTime -> reading updates to YYYY-MM-DD
+    // Sort by gainTime -> YYYY-MM-DD
     sortSelect.value = "gainTime";
     sortSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush();
+    await nextTick();
     expect(opVals()[0]).toBe("2020-05-01");
 
     // Profession filter & search highlight & empty reset
     const profButtons = [
       ...host.querySelectorAll<HTMLButtonElement>(".as-profs button"),
     ];
-    const tankBtn = profButtons.find(
-      (b) => b.getAttribute("aria-label") === "重装",
-    )!;
-    tankBtn.click();
-    await flush();
+    profButtons.find((b) => b.getAttribute("aria-label") === "重装")!.click();
+    await nextTick();
     expect(opNames()).toEqual(["米格鲁"]);
 
     const searchInput = host.querySelector<HTMLInputElement>(
       ".as-filter input[type='search']",
     )!;
     setInputValue(searchInput, "格鲁");
-    await flush();
+    await nextTick();
     expect(host.querySelector(".as-op__name mark")?.textContent).toBe("格鲁");
 
-    // Unmatched search -> empty state + reset
     setInputValue(searchInput, "不存在的干员");
-    await flush();
+    await nextTick();
     expect(host.querySelector(".as-pick .ak-empty")).not.toBeNull();
     host.querySelector<HTMLButtonElement>(".as-pick .ak-empty button")!.click();
-    await flush();
+    await nextTick();
     expect(opNames()).toHaveLength(4);
 
     // Rarity filter: 一至三星 (value "0")
@@ -583,7 +676,7 @@ describe("ArkSign UI", () => {
     )!;
     raritySelect.value = "0";
     raritySelect.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush();
+    await nextTick();
     expect(opNames()).toEqual(["米格鲁"]);
 
     // Display chips toggle banner visibility
@@ -593,15 +686,15 @@ describe("ArkSign UI", () => {
     expect(chips).toHaveLength(7);
     const profChip = chips.find((c) => c.textContent?.trim() === "职业")!;
     profChip.click();
-    await flush();
+    await nextTick();
     expect(profChip.getAttribute("aria-pressed")).toBe("false");
-    const profIcon = host.querySelector<HTMLElement>(
-      ".charSignItem .professionIcon",
-    )!;
-    expect(profIcon.style.display).toBe("none");
+    expect(
+      host.querySelector<HTMLElement>(".charSignItem .professionIcon")!.style
+        .display,
+    ).toBe("none");
   });
 
-  it("keeps role, selection order, and custom sign on re-import; clears when switching role or when role disappears", async () => {
+  it("keeps role, selection order, and sign on re-import; preserves workbench atomically on malformed response or failed role switch", async () => {
     const player2Initial = makePlayerInfo(
       "2002",
       "B服博士#2002",
@@ -611,7 +704,12 @@ describe("ArkSign UI", () => {
       makeChar({ charId: "char_4133_logos", level: 90, evolvePhase: 2 }),
     ]);
 
-    let phase: "initial" | "reimport-same" | "reimport-gone" = "initial";
+    let phase:
+      | "initial"
+      | "malformed-reimport"
+      | "reimport-same"
+      | "reimport-gone"
+      | "switch-fail" = "initial";
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -635,6 +733,16 @@ describe("ArkSign UI", () => {
           });
         }
         const uid = new URL(url).searchParams.get("uid");
+        if (phase === "malformed-reimport") {
+          // code: 0 with status but missing chars — must not corrupt existing state
+          return jsonResponse({
+            code: 0,
+            data: { status: { name: "坏响应", level: 1 }, charInfoMap: {} },
+          });
+        }
+        if (phase === "switch-fail") {
+          return jsonResponse({ code: 500 }, 503);
+        }
         if (uid === "1001") {
           return jsonResponse({
             code: 0,
@@ -652,14 +760,13 @@ describe("ArkSign UI", () => {
     );
 
     const host = await mountWidget();
-    await submitCred(host, "cred1,sec1");
+    await submitAndWaitReady(host, "cred1,sec1");
 
-    // Edit custom sign
     const signInput = host.querySelector<HTMLInputElement>(
       ".as-work input[placeholder='建议不要超过两行']",
     )!;
     setInputValue(signInput, "我的自定义签名");
-    await flush();
+    await nextTick();
     expect(host.querySelector(".SignText")?.textContent?.trim()).toBe(
       "我的自定义签名",
     );
@@ -669,40 +776,76 @@ describe("ArkSign UI", () => {
       host.querySelector<HTMLSelectElement>(".as-work select")!;
     roleSelect.value = "2002";
     roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    await flush();
-    expect(host.querySelector(".codeNameTextInner")?.textContent?.trim()).toBe(
-      "B服博士#2002",
-    );
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector(".codeNameTextInner")?.textContent?.trim(),
+      ).toBe("B服博士#2002");
+    });
     expect(host.querySelector(".SignText")?.textContent?.trim()).toBe(
       "我的自定义签名",
     );
 
     // Pick both operators in order: myrtle then logos
     const ops = [...host.querySelectorAll<HTMLButtonElement>(".as-op")];
-    const myrtleBtn = ops.find((b) => b.textContent?.includes("桃金娘"))!;
-    const logosBtn = ops.find((b) => b.textContent?.includes("逻各斯"))!;
-    myrtleBtn.click();
-    logosBtn.click();
-    await flush();
+    ops.find((b) => b.textContent?.includes("桃金娘"))!.click();
+    ops.find((b) => b.textContent?.includes("逻各斯"))!.click();
+    await nextTick();
     expect(
       [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
         el.getAttribute("data-id"),
       ),
     ).toEqual(["char_151_myrtle", "char_4133_logos"]);
 
-    // Re-import while Bilibili role still exists (myrtle removed in updated data, logos leveled to 90)
-    phase = "reimport-same";
+    // Malformed re-import must show readable Chinese error and preserve existing workbench atomically
+    phase = "malformed-reimport";
     host.querySelector<HTMLButtonElement>(".as-again")!.click();
-    await flush();
-    expect(
-      host.querySelector<HTMLDialogElement>(".as-redo")?.hasAttribute("open"),
-    ).toBe(true);
-    await submitCred(host, "cred2,sec2", ".as-redo .as-import");
+    await nextTick();
+    triggerSubmit(host, "cred_bad,sec_bad", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector(".as-redo [role='alert']")?.textContent?.trim(),
+      ).toBe(SKLAND_ERROR_MESSAGES.service);
+    });
+    expect(roleSelect.value).toBe("2002");
+    expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 2");
 
-    // Stayed on Bilibili role, kept logos (updated to 90), dropped missing myrtle, kept sign
+    // Closing dialog clears credInput
+    const cancelBtn = [
+      ...host.querySelectorAll<HTMLButtonElement>(".as-redo button"),
+    ].find((b) => b.textContent?.trim() === "取消")!;
+    cancelBtn.click();
+    await nextTick();
     expect(
       host.querySelector<HTMLDialogElement>(".as-redo")?.hasAttribute("open"),
     ).toBe(false);
+
+    // Failed manual role switch keeps current role & selection intact
+    phase = "switch-fail";
+    roleSelect.value = "1001";
+    roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(host.querySelector(".ak-toasts")?.textContent).toContain(
+        SKLAND_ERROR_MESSAGES.service,
+      );
+    });
+    expect(host.querySelector(".codeNameTextInner")?.textContent?.trim()).toBe(
+      "B服博士#2002",
+    );
+    expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 2");
+
+    // Re-import while Bilibili role still exists (myrtle removed, logos leveled to 90)
+    phase = "reimport-same";
+    host.querySelector<HTMLButtonElement>(".as-again")!.click();
+    await nextTick();
+    expect(host.querySelector<HTMLInputElement>(".as-redo input")?.value).toBe(
+      "",
+    );
+    triggerSubmit(host, "cred2,sec2", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector<HTMLDialogElement>(".as-redo")?.hasAttribute("open"),
+      ).toBe(false);
+    });
     expect(roleSelect.value).toBe("2002");
     expect(host.querySelector(".SignText")?.textContent?.trim()).toBe(
       "我的自定义签名",
@@ -719,12 +862,14 @@ describe("ArkSign UI", () => {
       "练度已更新，保留了 1 名已选干员",
     );
 
-    // Re-import when current role (2002) is no longer bound -> falls back to default (1001) & clears selection
+    // Re-import when current role disappears -> falls back to official & clears selection
     phase = "reimport-gone";
     host.querySelector<HTMLButtonElement>(".as-again")!.click();
-    await flush();
-    await submitCred(host, "cred3,sec3", ".as-redo .as-import");
-    expect(roleSelect.value).toBe("1001");
+    await nextTick();
+    triggerSubmit(host, "cred3,sec3", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(roleSelect.value).toBe("1001");
+    });
     expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 0");
     expect(host.querySelector(".SignText")?.textContent?.trim()).toBe(
       "我的自定义签名",
@@ -734,13 +879,20 @@ describe("ArkSign UI", () => {
     );
   });
 
-  it("captures .charSignInner with dpr: 1 and supports copying and downloading PNG in result dialog", async () => {
-    stubSklandFetch([BINDING_OFFICIAL], {
+  it("locks controls during capture, removes tooltip while loading, reads real PNG IHDR dimensions, and downloads/copies cleanly", async () => {
+    stubSklandFetch([BINDING_OFFICIAL, BINDING_BILI], {
       "1001": makePlayerInfo("1001", "官服博士#1001", PLAYER_1_CHARS),
+      "2002": makePlayerInfo("2002", "B服博士#2002", PLAYER_2_CHARS),
     });
 
-    const pngBlob = new Blob(["fake-png"], { type: "image/png" });
-    toBlobMock.mockResolvedValue(pngBlob);
+    let resolveBlob!: (b: Blob) => void;
+    toBlobMock.mockImplementation(
+      () =>
+        new Promise<Blob>((resolve) => {
+          resolveBlob = resolve;
+        }),
+    );
+
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-png");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
 
@@ -758,55 +910,136 @@ describe("ArkSign UI", () => {
     vi.stubGlobal("ClipboardItem", FakeClipboardItem);
 
     const host = await mountWidget();
-    await submitCred(host, "cred1,sec1");
+    await submitAndWaitReady(host, "cred1,sec1");
 
     // Pick 1 operator and set clarity to 3x
     host.querySelector<HTMLButtonElement>(".as-op")!.click();
     const slider = host.querySelector<HTMLInputElement>(".ak-slider")!;
     slider.value = "3";
     slider.dispatchEvent(new Event("input", { bubbles: true }));
-    await flush();
+    await nextTick();
     expect(host.querySelector(".as-scale__n")?.textContent).toBe("3×");
 
-    // Click generate image
+    const bannerEl = host.querySelector<HTMLElement>(".charSignInner")!;
+    const finishSpy = vi.fn();
+    bannerEl.getAnimations = vi.fn(
+      () => [{ finish: finishSpy }] as unknown as Animation[],
+    );
+
     const makeBtn = [
       ...host.querySelectorAll<HTMLButtonElement>(".as-work button"),
     ].find((b) => b.textContent?.includes("生成图片"))!;
     makeBtn.click();
-    await flush();
 
-    const bannerEl = host.querySelector(".charSignInner");
-    expect(snapdomMock).toHaveBeenCalledWith(bannerEl, { scale: 3, dpr: 1 });
+    // While generating: animations flushed, controls locked, tooltip removed so spinner renders
+    await vi.waitFor(() => {
+      expect(snapdomMock).toHaveBeenCalledTimes(1);
+    });
+    expect(finishSpy).toHaveBeenCalledTimes(1);
+    expect(makeBtn.dataset.akTip).toBeUndefined();
+    expect(
+      host.querySelector<HTMLSelectElement>(".as-work select")!.disabled,
+    ).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>(".as-again")!.disabled).toBe(
+      true,
+    );
+    expect(slider.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>(".as-op")!.disabled).toBe(
+      true,
+    );
+    expect(
+      host.querySelector<HTMLButtonElement>(".as-work .ak-chip")!.disabled,
+    ).toBe(true);
+
+    expect(snapdomMock).toHaveBeenCalledWith(
+      bannerEl,
+      expect.objectContaining({ scale: 3, dpr: 1 }),
+    );
     expect(toBlobMock).toHaveBeenCalledWith({ format: "png", dpr: 1 });
 
-    // Result dialog opened with PNG preview and copy/download actions
-    const dialogs = [...host.querySelectorAll<HTMLDialogElement>("dialog")];
-    const resultDialog = dialogs.find((d) =>
-      d.textContent?.includes("图片已生成"),
-    )!;
-    expect(resultDialog.hasAttribute("open")).toBe(true);
+    // Resolve with real PNG IHDR (1350 x 900)
+    resolveBlob(makePngBlob(1350, 900));
+
+    const resultDialog = [
+      ...host.querySelectorAll<HTMLDialogElement>("dialog"),
+    ].find((d) => d.textContent?.includes("图片已生成"))!;
+    await vi.waitFor(() => {
+      expect(resultDialog.hasAttribute("open")).toBe(true);
+    });
+
     expect(
       resultDialog.querySelector<HTMLImageElement>(".as-result__img")?.src,
     ).toBe("blob:mock-png");
-    expect(
-      resultDialog.querySelector(".as-result__note")?.textContent,
-    ).toContain("× 900");
+    expect(resultDialog.querySelector(".as-result__note")?.textContent).toBe(
+      "尺寸：1350 × 900",
+    );
 
+    // Copy image
     const copyImgBtn = [
       ...resultDialog.querySelectorAll<HTMLButtonElement>("button"),
     ].find((b) => b.textContent?.includes("复制图片"))!;
     copyImgBtn.click();
-    await flush();
+    await vi.waitFor(() => {
+      expect(copyImgBtn.textContent?.trim()).toBe("已复制");
+    });
     expect(writeMock).toHaveBeenCalledTimes(1);
-    expect(copyImgBtn.textContent?.trim()).toBe("已复制");
+
+    // Download PNG triggers anchor click with expected filename
+    const anchorClick = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    const createdLinks: HTMLAnchorElement[] = [];
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const el = origCreate(tag);
+      if (tag === "a") createdLinks.push(el as HTMLAnchorElement);
+      return el;
+    }) as typeof document.createElement);
+
+    const downloadBtn = [
+      ...resultDialog.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((b) => b.textContent?.includes("下载 PNG"))!;
+    downloadBtn.click();
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+    expect(createdLinks[0]?.download).toBe("arksign-官服博士#1001.png");
+    expect(createdLinks[0]?.href).toBe("blob:mock-png");
+
+    // Clipboard failure shows inline warning alert
+    writeMock.mockRejectedValueOnce(new Error("blocked"));
+    copyImgBtn.click();
+    await vi.waitFor(() => {
+      expect(
+        resultDialog.querySelector("[role='alert']")?.textContent,
+      ).toContain("没能复制图片");
+    });
   });
 
-  it("handles narrow layout width, tray remove/clear, sign overflow warning, and clipboard fallback", async () => {
+  it("enforces 2 columns across narrow widths (< 640px), handles tray remove/clear, sign overflow, and avatar fallback", async () => {
     stubSklandFetch([BINDING_OFFICIAL], {
-      "1001": makePlayerInfo("1001", "官服博士#1001", PLAYER_1_CHARS),
+      "1001": makePlayerInfo(
+        "1001",
+        "官服博士#1001",
+        [
+          ...PLAYER_1_CHARS,
+          makeChar({
+            charId: "char_4064_mlynar",
+            skinId: "char_4064_mlynar@epoque#28",
+            level: 80,
+            evolvePhase: 2,
+          }),
+        ],
+        {
+          ...CHAR_INFOS,
+          char_4064_mlynar: {
+            id: "char_4064_mlynar",
+            name: "玛恩纳",
+            rarity: 5,
+            profession: "WARRIOR",
+          },
+        },
+      ),
     });
 
-    // Clipboard failure fallback selects the command text
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
@@ -822,42 +1055,60 @@ describe("ArkSign UI", () => {
 
     const host = await mountWidget();
     const asRoot = host.querySelector<HTMLElement>(".as")!;
+    // 550px is < 640px (previously produced 3 cols); must now enforce 2 cols
     Object.defineProperty(asRoot, "clientWidth", {
       configurable: true,
-      get: () => 375,
+      get: () => 550,
     });
     window.dispatchEvent(new Event("resize"));
-    await flush();
+    await nextTick();
 
     // Clipboard fallback
     host.querySelector<HTMLButtonElement>(".as-cmd button")!.click();
-    await flush();
-    expect(selectAllChildren).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(selectAllChildren).toHaveBeenCalledTimes(1);
+    });
     expect(host.querySelector(".ak-toasts")?.textContent).toContain(
       "没能复制，命令已选中，请手动复制",
     );
 
-    // Import and verify narrow class & cols = 2
-    await submitCred(host, "cred1,sec1");
+    await submitAndWaitReady(host, "cred1,sec1");
     expect(asRoot.classList.contains("as--narrow")).toBe(true);
     expect(asRoot.style.getPropertyValue("--as-cols")).toBe("2");
+
+    // Default outfit avatar falls back to media once, then hides on second error;
+    // @ skin avatar hides immediately without falling back to default outfit
+    const texasImg = host.querySelector<HTMLImageElement>(
+      '.as-list li[data-id="char_1028_texas2"] .as-op__avatar > img',
+    )!;
+    texasImg.dispatchEvent(new Event("error"));
+    expect(decodeURI(texasImg.src)).toContain("头像_缄默德克萨斯_2.png");
+    expect(texasImg.style.visibility).toBe("");
+    texasImg.dispatchEvent(new Event("error"));
+    expect(texasImg.style.visibility).toBe("hidden");
+
+    const mlynarImg = host.querySelector<HTMLImageElement>(
+      '.as-list li[data-id="char_4064_mlynar"] .as-op__avatar > img',
+    )!;
+    mlynarImg.dispatchEvent(new Event("error"));
+    expect(mlynarImg.style.visibility).toBe("hidden");
 
     // Pick 2, remove 1 via tray X, clear remaining via 清空
     const ops = [...host.querySelectorAll<HTMLButtonElement>(".as-op")];
     ops[0].click();
     ops[1].click();
-    await flush();
+    await nextTick();
     expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 2");
 
     host.querySelector<HTMLButtonElement>(".as-tray__x")!.click();
-    await flush();
+    await nextTick();
     expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 1");
 
     const clearBtn = [
       ...host.querySelectorAll<HTMLButtonElement>(".as-tray button"),
     ].find((b) => b.textContent?.trim() === "清空")!;
     clearBtn.click();
-    await flush();
+    await nextTick();
     expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 0");
 
     // Sign overflow detection (offsetTop + offsetHeight > 300)
@@ -874,11 +1125,10 @@ describe("ArkSign UI", () => {
       ".as-work input[placeholder='建议不要超过两行']",
     )!;
     setInputValue(signInput, "非常长的签名内容导致超出了横幅下边缘");
-    await flush();
-    const signHelp = host.querySelector<HTMLElement>(
-      ".as-work .ak-help.is-over",
-    );
-    expect(signHelp?.textContent?.trim()).toBe("太长了，横幅上显示不全");
+    await nextTick();
+    expect(
+      host.querySelector(".as-work .ak-help.is-over")?.textContent?.trim(),
+    ).toBe("太长了，横幅上显示不全");
   });
 
   it("ignores stale re-import response when dialog is canceled mid-request", async () => {
@@ -920,31 +1170,26 @@ describe("ArkSign UI", () => {
     );
 
     const host = await mountWidget();
-    await submitCred(host, "cred1,sec1");
+    await submitAndWaitReady(host, "cred1,sec1");
     host.querySelector<HTMLButtonElement>(".as-op")!.click();
-    await flush();
+    await nextTick();
 
     // Open re-import dialog and start submitting
     host.querySelector<HTMLButtonElement>(".as-again")!.click();
-    await flush();
-    const redoForm = host.querySelector<HTMLFormElement>(
-      ".as-redo .as-import",
-    )!;
-    const redoInput = redoForm.querySelector<HTMLInputElement>("input")!;
-    setInputValue(redoInput, "cred2,sec2");
-    redoForm.dispatchEvent(
-      new Event("submit", { bubbles: true, cancelable: true }),
-    );
-    await flush();
+    await nextTick();
+    triggerSubmit(host, "cred2,sec2", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(resolveBinding).toBeTypeOf("function");
+    });
 
     // Cancel while request is still in-flight
     const cancelBtn = [
-      ...redoForm.querySelectorAll<HTMLButtonElement>("button"),
+      ...host.querySelectorAll<HTMLButtonElement>(".as-redo button"),
     ].find((b) => b.textContent?.trim() === "取消")!;
     cancelBtn.click();
-    await flush();
+    await nextTick();
 
-    // Resolve stale binding with different role — should be ignored
+    // Resolve stale binding with different role — must be ignored
     resolveBinding(
       jsonResponse({
         code: 0,
@@ -959,7 +1204,8 @@ describe("ArkSign UI", () => {
         },
       }),
     );
-    await flush();
+    await new Promise((r) => setTimeout(r, 20));
+    await nextTick();
 
     expect(host.querySelector(".codeNameTextInner")?.textContent?.trim()).toBe(
       "官服博士#1001",

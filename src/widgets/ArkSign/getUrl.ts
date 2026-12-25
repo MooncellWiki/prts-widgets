@@ -17,6 +17,16 @@ export function charAvatar(skinId: string) {
   return `${TORAPPU_ENDPOINT}/assets/char_avatar/${skinFile(normalized)}.png`;
 }
 
+/**
+ * 干员默认服装头像的 MediaWiki 回退地址：
+ * 仅用于非时装（不含 @）且已知中文名的情况，避免时装缺图时静默替换成默认立绘。
+ */
+export function charAvatarFallback(skinId: string, name?: string) {
+  if (!name || skinId.includes("@")) return undefined;
+  const stage = skinId.endsWith("#2") ? "_2" : "";
+  return media(`头像_${name}${stage}.png`);
+}
+
 export function docAvatar(id: string) {
   return `${TORAPPU_ENDPOINT}/assets/player_avatar/${id}.png`;
 }

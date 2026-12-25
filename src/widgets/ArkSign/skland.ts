@@ -4,7 +4,10 @@ import type {
   BindingListItem,
   Char,
   CharInfo,
+  DoctorAvatar,
+  EquipInfo,
   PlayerBindingResp,
+  PlayerInfo,
   PlayerInfoResp,
 } from "./types";
 
@@ -12,7 +15,8 @@ const HOST = "https://zonai.skland.com";
 const DID =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:109.0) Gecko/20100101 Firefox/118.0";
 
-export type SklandErrorCode = "format" | "denied" | "unbound" | "network";
+export type SklandErrorCode =
+  "format" | "denied" | "unbound" | "service" | "network";
 
 export const SKLAND_ERROR_MESSAGES: Record<SklandErrorCode, string> = {
   format: "格式不对：应该是中间带一个逗号的一长串字符，逗号前后两段都要复制。",
@@ -20,6 +24,7 @@ export const SKLAND_ERROR_MESSAGES: Record<SklandErrorCode, string> = {
     "森空岛没有接受这份凭证，可能已经过期。退出森空岛重新登录，再取一次。",
   unbound:
     "这个森空岛账号没有绑定《明日方舟》角色。先在森空岛里绑定，再重新导入。",
+  service: "森空岛服务暂时异常，请稍后再试。",
   network: "暂时连不上森空岛，请检查网络后再试。",
 };
 
@@ -38,11 +43,19 @@ export interface SklandCredentials {
   secret: string;
 }
 
+const INVALID_CRED_TOKENS = new Set(["null", "undefined"]);
+
 /** 清理控制台输出可能带的引号与空白，并校验为 `cred,secret` 两段 */
 export function parseCred(raw: string): SklandCredentials {
   const cleaned = raw.replaceAll(/\s+/g, "").replaceAll(/["']/g, "");
   const parts = cleaned.split(",");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+  if (
+    parts.length !== 2 ||
+    !parts[0] ||
+    !parts[1] ||
+    INVALID_CRED_TOKENS.has(parts[0].toLowerCase()) ||
+    INVALID_CRED_TOKENS.has(parts[1].toLowerCase())
+  ) {
     throw new SklandError("format");
   }
   return { cred: parts[0], secret: parts[1] };
@@ -78,6 +91,49 @@ export function filterKeptSelection(
 ): string[] {
   const owned = new Set(chars.map((c) => c.charId));
   return selected.filter((id) => owned.has(id) && Boolean(charInfoMap[id]));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeChar(raw: unknown): Char | null {
+  if (!isRecord(raw) || typeof raw.charId !== "string" || !raw.charId) {
+    return null;
+  }
+  const skills = Array.isArray(raw.skills)
+    ? raw.skills
+        .filter(
+          (s): s is { id: string; specializeLevel: number } =>
+            isRecord(s) && typeof s.id === "string",
+        )
+        .map((s) => ({
+          id: s.id,
+          specializeLevel:
+            typeof s.specializeLevel === "number" ? s.specializeLevel : 0,
+        }))
+    : [];
+  const evolve = raw.evolvePhase;
+  const evolvePhase: 0 | 1 | 2 = evolve === 1 || evolve === 2 ? evolve : 0;
+  const pot = typeof raw.potentialRank === "number" ? raw.potentialRank : 0;
+  const potentialRank = Math.min(5, Math.max(0, pot)) as 0 | 1 | 2 | 3 | 4 | 5;
+
+  return {
+    charId: raw.charId,
+    skinId: typeof raw.skinId === "string" ? raw.skinId : `${raw.charId}#1`,
+    level: typeof raw.level === "number" ? raw.level : 1,
+    evolvePhase,
+    potentialRank,
+    mainSkillLvl: typeof raw.mainSkillLvl === "number" ? raw.mainSkillLvl : 1,
+    skills,
+    equip: Array.isArray(raw.equip) ? (raw.equip as Char["equip"]) : undefined,
+    favorPercent: typeof raw.favorPercent === "number" ? raw.favorPercent : 0,
+    defaultSkillId:
+      typeof raw.defaultSkillId === "string" ? raw.defaultSkillId : "",
+    gainTime: typeof raw.gainTime === "number" ? raw.gainTime : 0,
+    defaultEquipId:
+      typeof raw.defaultEquipId === "string" ? raw.defaultEquipId : "",
+  };
 }
 
 async function hmacSHA256Hex(message: string, secret: string) {
@@ -142,21 +198,36 @@ async function requestSkland<T extends { code: number }>(
     throw new SklandError("network");
   }
 
-  let json: T | undefined;
-  try {
-    json = (await resp.json()) as T;
-  } catch {
-    if (resp.status === 401 || resp.status === 403) {
-      throw new SklandError("denied");
-    }
-    throw new SklandError("network");
+  if (resp.status === 429 || resp.status >= 500) {
+    throw new SklandError("service");
   }
-
-  if (resp.status === 401 || resp.status === 403 || json.code !== 0) {
+  if (resp.status === 401 || resp.status === 403) {
     throw new SklandError("denied");
   }
 
-  return json;
+  let json: unknown;
+  try {
+    json = await resp.json();
+  } catch {
+    throw new SklandError("service");
+  }
+
+  if (!isRecord(json) || typeof json.code !== "number") {
+    throw new SklandError("service");
+  }
+
+  if (json.code !== 0) {
+    if (json.code >= 500 && json.code < 600) {
+      throw new SklandError("service");
+    }
+    throw new SklandError("denied");
+  }
+
+  if (!resp.ok) {
+    throw new SklandError("service");
+  }
+
+  return json as T;
 }
 
 export async function getPlayerBinding(
@@ -170,9 +241,22 @@ export async function getPlayerBinding(
     secret,
     cred,
   );
-  const list = json.data?.list ?? [];
-  const bindingList =
-    list.find((v) => v.appCode === "arknights")?.bindingList ?? [];
+  const list = json.data?.list;
+  if (!Array.isArray(list)) {
+    throw new SklandError("service");
+  }
+  const akApp = list.find((v) => isRecord(v) && v.appCode === "arknights");
+  const rawBindings = akApp?.bindingList;
+  if (akApp && !Array.isArray(rawBindings)) {
+    throw new SklandError("service");
+  }
+  const bindingList = (rawBindings ?? []).filter(
+    (b): b is BindingListItem =>
+      isRecord(b) &&
+      typeof b.uid === "string" &&
+      b.uid.length > 0 &&
+      typeof b.nickName === "string",
+  );
   if (bindingList.length === 0) {
     throw new SklandError("unbound");
   }
@@ -197,17 +281,35 @@ export async function getPlayerInfo(
     secret,
     cred,
   );
-  if (!json.data) {
-    throw new SklandError("denied");
+  const data = json.data as Partial<PlayerInfo> | undefined;
+  if (
+    !isRecord(data) ||
+    !isRecord(data.status) ||
+    typeof data.status.name !== "string" ||
+    !Array.isArray(data.chars) ||
+    !isRecord(data.charInfoMap)
+  ) {
+    throw new SklandError("service");
   }
-  const {
-    charInfoMap,
-    equipmentInfoMap,
-    chars,
-    status: { name: nickName, avatar, level },
-  } = json.data;
+
+  const chars = data.chars
+    .map(normalizeChar)
+    .filter((c): c is Char => c !== null);
+  const charInfoMap = data.charInfoMap as Record<string, CharInfo>;
+  const equipmentInfoMap = isRecord(data.equipmentInfoMap)
+    ? (data.equipmentInfoMap as Record<string, EquipInfo>)
+    : {};
+  const rawAvatar = isRecord(data.status.avatar)
+    ? data.status.avatar
+    : undefined;
+  const avatar: DoctorAvatar = {
+    type: typeof rawAvatar?.type === "string" ? rawAvatar.type : "ICON",
+    id: typeof rawAvatar?.id === "string" ? rawAvatar.id : "avatar_def_01",
+  };
+  const level = typeof data.status.level === "number" ? data.status.level : 1;
+
   return {
-    nickName,
+    nickName: data.status.name,
     avatar,
     level,
     uid,

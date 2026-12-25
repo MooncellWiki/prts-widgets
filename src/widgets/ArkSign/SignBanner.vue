@@ -34,6 +34,7 @@ const selected = defineModel<string[]>("selected", { required: true });
 
 const emit = defineEmits<{
   reordered: [payload: { charId: string; toIndex: number }];
+  layoutChanged: [];
 }>();
 
 const bannerEl = useTemplateRef<HTMLElement>("bannerEl");
@@ -62,17 +63,18 @@ function onDragStart() {
 function onDragEnd(event: SortableEvent) {
   setDocDragging(false);
   const { oldIndex, newIndex } = event;
+  const draggedId = (event.item as HTMLElement | undefined)?.dataset.id;
   nextTick(() => {
     dragging.value = false;
+    if (
+      typeof oldIndex === "number" &&
+      typeof newIndex === "number" &&
+      oldIndex !== newIndex
+    ) {
+      const charId = draggedId ?? selected.value[newIndex];
+      if (charId) emit("reordered", { charId, toIndex: newIndex });
+    }
   });
-  if (
-    typeof oldIndex === "number" &&
-    typeof newIndex === "number" &&
-    oldIndex !== newIndex
-  ) {
-    const charId = selected.value[newIndex];
-    if (charId) emit("reordered", { charId, toIndex: newIndex });
-  }
 }
 
 onBeforeUnmount(() => {
@@ -96,13 +98,13 @@ const bannerAriaLabel = computed(() => {
 });
 
 function findSkill(char: Char) {
-  if (!char.defaultSkillId) return undefined;
+  if (!char.defaultSkillId || !Array.isArray(char.skills)) return undefined;
   return char.skills.find((s) => s.id === char.defaultSkillId);
 }
 
 function findEquip(char: Char) {
   if (!char.defaultEquipId) return undefined;
-  return props.equipmentInfoMap[char.defaultEquipId];
+  return props.equipmentInfoMap?.[char.defaultEquipId];
 }
 
 function equipImgSrc(char: Char) {
@@ -209,6 +211,8 @@ function equipImgStyle(char: Char) {
           tag="div"
           :name="!dragging && !prefersReducedMotion ? 'fade' : undefined"
           class="signContainer-inner"
+          @after-enter="emit('layoutChanged')"
+          @after-leave="emit('layoutChanged')"
         >
           <div
             v-for="charId in selected"
@@ -344,15 +348,17 @@ function equipImgStyle(char: Char) {
 </template>
 
 <style scoped lang="css">
-/* 撤掉外围的 border-box 和皮肤的 img 限宽，回到横幅原来的盒模型 */
-.charSignInner,
-.charSignInner *,
-.charSignInner *::before,
-.charSignInner *::after {
+/* 撤掉外围的 border-box 和皮肤的 img 限宽，回到横幅原来的盒模型。
+ * 用 .charSignInner.charSignInner（0,3,0）确保压过外围 .as *（0,2,0），
+ * 同时保留后面同特指度的局部 border-box 声明（如 .avatar、.bottomWrapper、.SignText）。 */
+.charSignInner.charSignInner,
+.charSignInner.charSignInner *,
+.charSignInner.charSignInner *::before,
+.charSignInner.charSignInner *::after {
   box-sizing: content-box;
 }
 
-.charSignInner img {
+.charSignInner.charSignInner img {
   max-width: initial;
 }
 
@@ -400,7 +406,7 @@ function equipImgStyle(char: Char) {
     transform: scale(0.01) translate(30px, 0);
   }
 
-  .fade-leave-active {
+  .charSignInner .charSignItem.fade-leave-active {
     position: absolute;
   }
 }

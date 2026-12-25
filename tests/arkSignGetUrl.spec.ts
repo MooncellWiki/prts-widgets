@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   charAvatar,
+  charAvatarFallback,
   equip,
   portrait,
   professionBadge,
@@ -40,6 +41,19 @@ describe("ArkSign getUrl", () => {
     expect(portrait("char_4064_mlynar@epoque#28")).toBe(
       "https://torappu.prts.wiki/assets/char_portrait/char_4064_mlynar_epoque%2328.png",
     );
+  });
+
+  it("returns MediaWiki fallback only for default outfits and never for @ skins", () => {
+    expect(charAvatarFallback("char_1028_texas2#1", "缄默德克萨斯")).toContain(
+      "头像_缄默德克萨斯.png",
+    );
+    expect(charAvatarFallback("char_1028_texas2#2", "缄默德克萨斯")).toContain(
+      "头像_缄默德克萨斯_2.png",
+    );
+    expect(
+      charAvatarFallback("char_4064_mlynar@epoque#28", "玛恩纳"),
+    ).toBeUndefined();
+    expect(charAvatarFallback("char_1028_texas2#1")).toBeUndefined();
   });
 
   it("resolves doctor avatar for ICON, operator skin, and empty fallback", () => {

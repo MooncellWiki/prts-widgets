@@ -100,6 +100,7 @@ onBeforeUnmount(() => {
           type="submit"
           variant="primary"
           :loading="loading"
+          :aria-disabled="loading || undefined"
           :label="loading ? '正在导入' : undefined"
         >
           导入数据
