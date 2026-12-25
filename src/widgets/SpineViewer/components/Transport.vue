@@ -231,11 +231,11 @@ function onSeekInput(e: Event) {
         </AkButtonGroup>
       </div>
     </div>
-    <p v-if="transparent" class="sv__note">
+    <div v-if="transparent" class="sv__note">
       <AkIcon name="warn" />
       透明底 GIF
       可能存在以下问题：边缘锯齿，半透明的光效会变实或消失，推荐使用其他格式导出
-    </p>
+    </div>
   </div>
 </template>
 
@@ -257,7 +257,7 @@ function onSeekInput(e: Event) {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 8px 14px 0;
+  padding: var(--ak-space-2) 14px 0;
 }
 
 .sv__timeline {
@@ -374,8 +374,8 @@ function onSeekInput(e: Event) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  padding: 8px 14px 10px;
+  gap: var(--ak-space-2) var(--ak-space-4);
+  padding: var(--ak-space-2) 14px 10px;
 
   > .ak-btn-group {
     flex: none;
@@ -389,7 +389,7 @@ function onSeekInput(e: Event) {
 .sv__speed {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
   white-space: nowrap;
@@ -399,7 +399,7 @@ function onSeekInput(e: Event) {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
 }
 
 // 背景选了透明时的 GIF 提示：贴在导出按钮下面，警示色
