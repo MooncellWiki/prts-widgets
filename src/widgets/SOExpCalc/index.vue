@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import { AkScope } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
+
+import { useHostTheme } from "@/utils/useHostTheme";
 
 import SOECButton from "./SOECButton.vue";
 import SOExpCalc from "./SOExpCalc.vue";
@@ -13,6 +16,7 @@ const props = defineProps<{
   opid: string;
 }>();
 
+const theme = useHostTheme();
 const {
   data: expMap,
   status,
@@ -23,12 +27,24 @@ const failed = computed(() => status.value === "error" && !isLoading.value);
 </script>
 
 <template>
-  <SOExpCalc v-if="expMap" :exp-map="expMap" />
-  <SOECButton v-else-if="failed" @click="refetch()">
-    特勤经验计算（读取失败，点此重试）
-  </SOECButton>
   <!-- 不是特勤干员（expMap 为 null）时什么都不出 -->
-  <SOECButton v-else-if="expMap === undefined" class="cursor-wait!">
-    特勤经验计算（读取中…）
-  </SOECButton>
+  <AkScope
+    v-if="expMap !== null"
+    class="soec-scope ak-not-prose"
+    :theme="theme"
+    data-no-toggle
+  >
+    <SOExpCalc v-if="expMap" :exp-map="expMap" />
+    <SOECButton v-else-if="failed" @click="refetch()">
+      特勤经验计算（读取失败，点此重试）
+    </SOECButton>
+    <SOECButton v-else disabled>特勤经验计算（读取中…）</SOECButton>
+  </AkScope>
 </template>
+
+<style scoped>
+/* 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底 */
+.soec-scope.ak-scope[data-theme] {
+  background-color: transparent;
+}
+</style>
