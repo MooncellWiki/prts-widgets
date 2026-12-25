@@ -83,6 +83,9 @@
 .mp-notes > li {
   gap: var(--ak-space-1) var(--ak-space-3);
 }
+.mp-notes > li > .mp-notes__detail {
+  margin-top: 0;
+}
 .mp-ops__title {
   gap: var(--ak-space-2);
 }
@@ -174,6 +177,43 @@
   letter-spacing: var(--ak-tracking-caps);
 }
 
+.mp-res-force__title {
+  letter-spacing: var(--ak-tracking-caps);
+}
+/* 时间戳用正文字体和等宽数字，Bender 只留给时钟、倒计时 */
+.mp-notes__meta {
+  font-family: var(--ak-font-body);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+.mp-res-force__text b {
+  font-family: inherit;
+}
+/* 「主要」点不了，字不用青色；浅色下对比度只有 2.9:1 */
+.mp-site__domains .ak-tag--accent-soft {
+  --_fg: var(--ak-fg);
+}
+
+/* 图标只用设计系统的 14 / 18 / 24 / 32 / 48 这几档 */
+.mp-ops__cta .ak-icon {
+  width: var(--ak-icon-md);
+  height: var(--ak-icon-md);
+}
+.mp-brand .ak-icon {
+  width: var(--ak-icon-sm);
+  height: var(--ak-icon-sm);
+}
+/* 微信、支付宝是字体图标，字号跟着图标框走 */
+.mp-brand .ak-icon.fab {
+  font-size: var(--ak-icon-sm);
+}
+@container mp-hero (max-width: 639px) {
+  .mp-hero__nav .ak-icon {
+    width: var(--ak-icon-sm);
+    height: var(--ak-icon-sm);
+  }
+}
+
 /* ── 4. 模块：近期新增的空面板不出，家具按卡宽自动排成几列 ── */
 #mp-recent {
   container: mp-recent / inline-size;
@@ -227,6 +267,11 @@
     white-space: nowrap;
     text-indent: -2px;
   }
+  /* 四个字刚好 48px，差零点几像素就会被省略成「作战…」 */
+  .mp-res .mp-res__name {
+    max-width: none;
+    overflow: visible;
+  }
 }
 @container mp-today (max-width: 767px) {
   .mp-res-group {
@@ -244,6 +289,17 @@
     top: calc(var(--mp-pad) - var(--ak-space-2));
     height: 40px;
     padding: 0;
+  }
+}
+/* 640 宽的平板：给 UTC+8 以外的读者多放一枚「UTC+8」时，时间条也排在一行里 */
+@media (min-width: 640px) {
+  @container mp-today (max-width: 767px) {
+    .mp-hud {
+      column-gap: var(--ak-space-3);
+    }
+    .mp-cd {
+      padding-left: var(--ak-space-3);
+    }
   }
 }
 @media (max-width: 639px) {
@@ -271,6 +327,9 @@
   .mp-week {
     margin-top: 0;
   }
+  .mp-support .ak-btn {
+    min-height: 36px;
+  }
   .mp-ops__group {
     width: 100%;
   }
@@ -290,4 +349,38 @@
     padding: var(--ak-space-1) var(--ak-space-2);
   }
 }
+/* ── 6. Windows 高对比度模式：系统会抹掉底色，开放日、今日开放和轮播指示条改用系统色 ── */
+@media (forced-colors: active) {
+  .mp-res.is-open::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .mp-week__table td {
+    outline: 1px solid GrayText;
+    outline-offset: -1px;
+  }
+  .mp-week__table td.on:is(.on, .today, .force):is(.on, .today, .force),
+  .mp-week__table tr td.mp-week__always.mp-week__always {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .mp-week__table .mp-week__head th.today {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .mp-hero__dot::before {
+    forced-color-adjust: none;
+    background: Canvas;
+    box-shadow: 0 0 0 1px CanvasText;
+  }
+  .mp-hero__dot[aria-current="true"]::before {
+    background: Highlight;
+  }
+  .mp .mp-i {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+}
+
 /* ═══ 首页统一样式 结束 ═══ */

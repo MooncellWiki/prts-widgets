@@ -1,5 +1,5 @@
 diff --git a/preview/_src/pages/home.html b/preview/_src/pages/home.html
-index 027a3f0..3b2526f 100644
+index 027a3f0..e71e26d 100644
 --- a/preview/_src/pages/home.html
 +++ b/preview/_src/pages/home.html
 @@ -36,10 +36,26 @@ cats: 首页
@@ -30,6 +30,15 @@ index 027a3f0..3b2526f 100644
  .mp-section > .ak-heading { margin-top: 0; }
  .mp-section .ak-heading__aside :is(a, .mp-a) { font-weight: 600; }
  .mp-section .ak-heading__aside .ak-chevrons.mp-a:hover::after { transform: translateX(3px); }   /* decor/chevrons.css 的悬停右移只认 a.ak-chevrons */
+@@ -133,7 +149,7 @@ cats: 首页
+ /* Hero 窄于 640px（手机 / 窄窗口）：箭头小一号；指示条的白条、间隔、边距、投影按旧轮播缩到这个宽度时的样子收（图只有 110–200px 高） */
+ @container mp-hero (max-width: 639px) {
+   .mp-hero__nav { width: 32px; height: 52px; margin-top: -26px; }
+-  .mp-hero__nav .ak-icon { width: 20px; height: 20px; }
++  .mp-hero__nav .ak-icon { width: var(--ak-icon-sm); height: var(--ak-icon-sm); }
+   .mp-hero__pager { right: 10px; bottom: 2px; max-width: calc(100% - 20px); }
+   .mp-hero__dot::before, .mp-hero__dot::after { left: 2px; right: 2px; height: 3px; }
+   .mp-hero__dot::before { box-shadow: 0 2px 4px #000; }
 @@ -151,12 +167,12 @@ cats: 首页
  @media (prefers-color-scheme: dark) {
    :root:not([data-theme="light"]):not(.skin-theme-clientpref-day):not([data-theme="dark"]):not(.skin-theme-clientpref-night) .mp-nav { --mp-nav-bg: var(--ak-bg-inset); --mp-nav-fg: var(--ak-gray-200); --mp-nav-icon: .85; }
@@ -113,7 +122,7 @@ index 027a3f0..3b2526f 100644
  .mp-week__table td.mp-week__always { background: var(--ak-accent-muted); }
  /* 特别开放（游戏 stage_table.forceOpenTable：一段时间内 9 个资源关全开，通常周年庆 / 大版本；新人 / 回归的 7 天全开是玩家各自的状态，wiki 不管）。
   *  游戏的视觉是一整套「黄 S」：资源收集页顶上的周条、每张区卡的七个小点、区卡上一条黄底 + 斜纹 + S 圆标的「特别开放」横条（zone_group_holder：img_week_force_open / head_bar）——
-@@ -225,9 +241,9 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+@@ -225,12 +241,12 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
   *  格子的淡黄：亮色半透明黄压白面是浅黄，暗色半透明黄压深面会发闷成橄榄（tokens.css 的告诫），所以暗色下底更淡、黄交给文字。 */
  .mp-today { --mp-force-muted: rgba(255,216,0,.38); --mp-force-muted-fg: var(--ak-fg); }
  :root[data-theme="dark"] .mp-today, html.skin-theme-clientpref-night .mp-today { --mp-force-muted: rgba(255,216,0,.14); --mp-force-muted-fg: var(--ak-yellow-500); }
@@ -121,11 +130,16 @@ index 027a3f0..3b2526f 100644
 +.mp-res-force { display: flex; align-items: center; gap: var(--ak-space-2); padding: var(--ak-space-2) var(--mp-pad) var(--ak-space-2) var(--ak-space-5); background: var(--ak-accent-2); color: var(--ak-accent-2-fg); font-size: var(--ak-fs-sm); line-height: 1.3; }
  .mp-res-force[hidden] { display: none; }
 -.mp-res-force__s { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ak-accent-2-fg); color: var(--ak-accent-2); font: 800 11px/18px var(--ak-font-display); text-align: center; }   /* 游戏 head_bar 上的 S 圆标（Special）；黑圆黄字 = 系统的黑白反转，不做游戏那种同色深一档 */
+-.mp-res-force__title { flex: none; white-space: nowrap; font-weight: 800; letter-spacing: .08em; }   /* 窄屏只让说明在自己那一栏里折行，「特别开放」不被 flex 挤成两行 */
 +.mp-res-force__s { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ak-accent-2-fg); color: var(--ak-accent-2); font: 800 var(--ak-fs-overline)/18px var(--ak-font-display); text-align: center; }   /* 游戏 head_bar 上的 S 圆标（Special）；黑圆黄字 = 系统的黑白反转，不做游戏那种同色深一档 */
- .mp-res-force__title { flex: none; white-space: nowrap; font-weight: 800; letter-spacing: .08em; }   /* 窄屏只让说明在自己那一栏里折行，「特别开放」不被 flex 挤成两行 */
++.mp-res-force__title { flex: none; white-space: nowrap; font-weight: 800; letter-spacing: var(--ak-tracking-caps); }   /* 窄屏只让说明在自己那一栏里折行，「特别开放」不被 flex 挤成两行 */
  .mp-res-force__text { min-width: 0; }
- .mp-res-force__text b { white-space: nowrap; font-family: var(--ak-font-label); font-variant-numeric: tabular-nums; }   /* 「10月20日 03:59」整块换行，不在日期和时刻之间断 */
-@@ -240,9 +256,9 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+-.mp-res-force__text b { white-space: nowrap; font-family: var(--ak-font-label); font-variant-numeric: tabular-nums; }   /* 「10月20日 03:59」整块换行，不在日期和时刻之间断 */
++.mp-res-force__text b { white-space: nowrap; font-variant-numeric: tabular-nums; }   /* 「10月20日 03:59」整块换行，不在日期和时刻之间断 */
+ .mp-res.is-open.is-force::before { background: var(--ak-accent-2); }
+ .mp-res.is-open.is-force:hover { border-color: var(--ak-accent-2); }
+ .mp-week__table td.force { background: var(--mp-force-muted); color: var(--mp-force-muted-fg); }
+@@ -240,134 +256,170 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
  /* 补充说明：卡底通栏，一条一行，带图标与可选时限；没有就整段不输出（模板 #if）。周常刷新不在这里——它是固定项，在时间条上。
   *  进行中的网页活动也在这里、排在小编的条目前面：「网页活动 + 名称（链接）」+ 结束时间，与小编的条目同一个格式（地球图标区分）。
   *  （曾在 Hero 下单列一块「Web Event」红标签列表：名称 / 起止 / 倒计时 / ›，和轮播一起占首屏，并进来。） */
@@ -137,7 +151,14 @@ index 027a3f0..3b2526f 100644
  .mp-notes > li:first-child { border-top: 0; padding-top: 0; }
  .mp-notes > li:last-child { padding-bottom: 0; }
  .mp-notes .ak-icon { width: 18px; height: 18px; color: var(--ak-fg-muted); }
-@@ -254,43 +270,53 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+-.mp-notes__meta { font: 600 var(--ak-fs-xs)/1 var(--ak-font-label); letter-spacing: .04em; color: var(--ak-fg-muted); white-space: nowrap; }
+-.mp-notes__meta b { color: var(--ak-fg); }
++.mp-notes__meta { font: 600 var(--ak-fs-xs)/1 var(--ak-font-body); font-variant-numeric: tabular-nums; color: var(--ak-fg-muted); white-space: nowrap; }
++.mp-notes__meta b { color: var(--ak-fg); }   /* 时间戳用正文字体 + 等宽数字（foundations/typography：Bender 只给时钟、倒计时这类独立读数） */
++.mp-notes > li > .mp-notes__detail { margin-top: 0; }   /* 微件给可展开的条目加的详情行（设计稿里没有）：行距已由上面的 gap 给，不再往上提 */
+ .mp-notes a { color: var(--ak-link); }
+ .mp-notes a:hover { color: var(--ak-link-hover); text-decoration: underline; text-underline-offset: 3px; }
+ @media (max-width: 639px) { .mp-notes > li { grid-template-columns: 18px minmax(0, 1fr); } .mp-notes__meta { grid-column: 2; white-space: normal; } }
  
  /* ── 5. 亮点干员：五组 88px 干员卡（ak-op-card--sm），纯头像——不出名字栏（同旧版首页）：名字是头像的 alt，悬停看链接的 title（MW 的内链自带） ── */
  .mp-ops { display: flex; flex-wrap: wrap; gap: var(--ak-space-5) var(--ak-space-8); }   /* 各组流式排一行、放不下折行（同现网）。若想每组一行 + 左侧标签列：.mp-ops{display:grid} .mp-ops__group{display:grid;grid-template-columns:128px 1fr} */
@@ -161,7 +182,8 @@ index 027a3f0..3b2526f 100644
 +.mp-ops__cta { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ak-space-1); width: var(--mp-op-min); box-sizing: border-box; padding: var(--ak-space-1); background: var(--ak-accent); color: var(--ak-accent-fg); text-decoration: none; text-align: center; position: relative; overflow: hidden; isolation: isolate; }
  .mp-ops__cta::after { content: ""; position: absolute; inset: 0; z-index: -1; background-image: radial-gradient(rgba(0,0,0,.35) 1.2px, transparent 1.4px); background-size: 6px 6px; -webkit-mask-image: linear-gradient(0deg, #000, transparent 60%); mask-image: linear-gradient(0deg, #000, transparent 60%); }
  .mp-ops__cta:hover { background: var(--ak-accent-hover); color: var(--ak-accent-fg); text-decoration: none; }
- .mp-ops__cta .ak-icon { width: 22px; height: 22px; }
+-.mp-ops__cta .ak-icon { width: 22px; height: 22px; }
++.mp-ops__cta .ak-icon { width: var(--ak-icon-md); height: var(--ak-icon-md); }   /* 图标只用 14 / 18 / 24 / 32 / 48 这几档（foundations/icons） */
  .mp-ops__cta b { font-size: var(--ak-fs-xs); line-height: 1.2; }
 -.mp-ops__cta small { font: 700 max(9px, var(--ak-fs-cjk-min))/1 var(--ak-font-label); letter-spacing: .12em; text-transform: uppercase; opacity: .75; }
 +.mp-ops__cta small { font: 700 var(--ak-fs-xs)/1 var(--ak-font-label); letter-spacing: var(--ak-tracking-caps); text-transform: uppercase; opacity: .75; }
@@ -207,7 +229,13 @@ index 027a3f0..3b2526f 100644
  
  /* ── 7. 网站信息 ── */
  /* 第三方品牌按钮（B站充电 / 微信打赏 / 支付宝打赏）：品牌识别用系统自己的句式——左侧 4px 品牌色条 + 品牌色 logo + 正文色文字（色条 = 身份，
-@@ -303,69 +329,71 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+  *  与「色条 + 细框」的面板 / 消息同一语言；文字对比度不赌品牌色，亮暗都稳），悬停整块反转成品牌色实底。品牌色只出现在它自己的按钮上，不进设计令牌。
+  *  现网是整块粉 / 整块青的实底：白字压 B 站粉只有 2.7:1，三块实底也会抢过整页的黑白青。 */
+ .mp-brand { --_bg: var(--ak-bg-surface); --_fg: var(--ak-fg); --_bd: var(--ak-border-strong); border-left-width: 4px; border-image: linear-gradient(to right, var(--_brand) 4px, var(--_bd) 4px) 1 1 1 4; padding-left: 10px; }
+-.mp-brand .ak-icon { width: 16px; height: 16px; color: var(--_brand); flex: none; }
++.mp-brand .ak-icon { width: 18px; height: 18px; color: var(--_brand); flex: none; }
+ .mp-brand:hover { --_bg: var(--_brand); --_fg: #fff; --_bd: var(--_brand); border-image-source: linear-gradient(to right, var(--_brand) 4px, var(--_brand) 4px); }
+ .mp-brand:hover .ak-icon { color: #fff; }
  .mp-brand--bilibili { --_brand: #FB7299; }   /* bilibili 粉 */
  .mp-brand--wechat { --_brand: #07C160; }     /* 微信支付绿 */
  .mp-brand--alipay { --_brand: #1677FF; }     /* 支付宝蓝 */
@@ -223,6 +251,7 @@ index 027a3f0..3b2526f 100644
 -.mp-site__links > li + li { margin-top: 6px; }
 -.mp-site__links a { display: inline-flex; align-items: center; gap: 6px; }
 +.mp-site__domains .ak-tag { margin-left: var(--ak-space-2); }
++.mp-site__domains .ak-tag--accent-soft { --_fg: var(--ak-fg); }   /* 「主要」点不了，字不用青色；浅色下 10px 的强调蓝压淡蓝底只有 2.9:1 */
 +.mp-site__links { margin-top: var(--ak-space-2); }
 +.mp-site__links > li + li { margin-top: var(--ak-space-2); }
 +.mp-site__links a { display: inline-flex; align-items: center; gap: var(--ak-space-2); }
@@ -231,18 +260,26 @@ index 027a3f0..3b2526f 100644
  /* ── 8. 响应式 ── */
 +/* 窗口断点只有两个：639（手机）和 1119（侧栏收成抽屉），同皮肤骨架。块里怎么排看块自己有多宽（容器查询、按格宽自动排列），不看窗口：
 + *  1120 的窗口带侧栏，正文列只有 872px，比 960 的窗口（912px）还窄，按窗口宽度切会切错 */
++/* 640 宽的平板：UTC+8 以外的读者多一枚「UTC+8」，周常倒计时又长的时候差几像素会折到第二行；竖线两侧收一档就放得下 */
++@media (min-width: 640px) {
++  @container mp-today (max-width: 767px) {
++    .mp-hud { column-gap: var(--ak-space-3); }
++    .mp-cd { padding-left: var(--ak-space-3); }
++  }
++}
  @media (max-width: 1119px) {
 -  .mp-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 -  .mp-site { grid-template-columns: 1fr 1fr; }
 +  .mp-nav__zh:lang(en) { font-size: var(--ak-fs-sm); }   /* 六列时一格最窄 ~92px，18px 的 Operations 放不下 */
++}
++/* 窄于 360 的手机：排期表一列只有 20～23px，12px 的「今天」会折成两行；不折行，两边各探出 2px（邻格是空的） */
++@container mp-today (max-width: 319px) {
++  .mp-week__table thead th.today { white-space: nowrap; text-indent: -2px; }
++  .mp-res .mp-res__name { max-width: none; overflow: visible; }   /* 四个字刚好 48px，差零点几像素就会被省略成「作战…」 */
  }
 -@media (max-width: 959px) {
 -  .mp-recent { grid-template-columns: 1fr; }
 -  .mp-week__body { grid-template-columns: 1fr; }   /* 未来七天两张表上下叠 */
-+/* 窄于 360 的手机：排期表一列只有 20～23px，12px 的「今天」会折成两行；不折行，两边各探出 2px（邻格是空的） */
-+@container mp-today (max-width: 319px) {
-+  .mp-week__table thead th.today { white-space: nowrap; text-indent: -2px; }
-+}
 +/* 今日信息窄于 768px：标题 + 5 格 + 开关排不进一行（要 ~760px）。组标题挪到格子上面，开关跟第一个组标题同一行 */
 +@container mp-today (max-width: 767px) {
 +  .mp-res-group { grid-template-columns: minmax(0, 1fr); }
@@ -288,6 +325,7 @@ index 027a3f0..3b2526f 100644
 -  .mp-site { grid-template-columns: 1fr; }
 +  .mp-res-group { grid-template-columns: minmax(0, 1fr); }   /* 这两条与上面的容器查询重复，留给不支持容器查询的旧浏览器 */
 +  .mp-today__res > .mp-res-group:first-child .mp-res-row { margin-right: 0; }
++  .mp-support .ak-btn { min-height: 36px; }   /* 触控目标：小号按钮只给桌面 */
 +  /* 亮点干员：88px 的头像在 328px 宽里一行只放 3 个、右边空一截；改成一行等分，360–390 宽的手机一行 4 个，320 一行 3 个 */
 +  .mp-ops__group { width: 100%; }
 +  .mp-ops__row { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--mp-op-min), 1fr)); }
@@ -307,9 +345,24 @@ index 027a3f0..3b2526f 100644
 -  .mp-res { padding-inline: 0; }
    .mp-res__name { font-size: max(11px, var(--ak-fs-cjk-min)); }
  }
++
++/* ── 9. 强制色模式（Windows 高对比度）── */
++/* 系统抹掉底色和阴影，只靠底色表达的状态要改用系统色，同 forced-colors.css 的做法：开放日、今日开放的顶条、轮播指示条 */
++@media (forced-colors: active) {
++  .mp-res.is-open::before { forced-color-adjust: none; background: Highlight; }
++  .mp-week__table td { outline: 1px solid GrayText; outline-offset: -1px; }
++  .mp-week__table td.on:is(.on, .today, .force):is(.on, .today, .force),
++  .mp-week__table tr td.mp-week__always.mp-week__always { forced-color-adjust: none; background: Highlight; color: HighlightText; }
++  .mp-week__table thead th.today { text-decoration: underline; text-underline-offset: 4px; }
++  .mp-hero__dot::before { forced-color-adjust: none; background: Canvas; box-shadow: 0 0 0 1px CanvasText; }
++  .mp-hero__dot[aria-current="true"]::before { background: Highlight; }
++  .mp .mp-i { forced-color-adjust: none; background-color: CanvasText; }   /* 微件里的图标是遮罩，颜色来自底色 */
++}
  </style>
+ -->
+ <div class="mp ak-not-prose">   <!-- 整个首页是拼出来的 UI 不是文章：标 ak-not-prose，正文排版（标题色条 / 列表符 / 链接色含 :visited）一律不进来；要像正文链接的地方见 .mp-link -->
 diff --git a/site/patterns/home.md b/site/patterns/home.md
-index 44519f4..1d08917 100644
+index 44519f4..7664eb3 100644
 --- a/site/patterns/home.md
 +++ b/site/patterns/home.md
 @@ -33,6 +33,25 @@ title: 首页设计稿
@@ -318,7 +371,7 @@ index 44519f4..1d08917 100644
  
 +### 首页的边距与模块配置
 +
-+首页的边距和模块列数集中在样式开头的 `.mp { … }`，各区块只引用这些变量。边距一律取自 `--ak-space-*`，字号直接写 `--ak-fs-*`，不再出现裸 `px`。
++首页的边距和模块列数集中在样式开头的 `.mp { … }`，各区块只引用这些变量。边距一律取自 `--ak-space-*`，字号直接写 `--ak-fs-*`，界面图标只用 `--ak-icon-*` 那几档尺寸（14 / 18 / 24 / 32 / 48），间距和字号不再出现裸 `px`。
 +
 +| 变量 | 默认 | ≤ 639px | 控制什么 |
 +|---|---|---|---|
@@ -353,14 +406,24 @@ index 44519f4..1d08917 100644
 -- **今日开放**：物资筹备（5 关）与芯片搜索（4 关）各占一行，左侧为组名，每关为一枚 36px 高的小格（图标 + 名称，不写关卡码）：
 +- **今日开放**：物资筹备（5 关）与芯片搜索（4 关）各占一行，左侧为组名（面板窄于 768px 时组名移到格子上方，格子得到整行宽度），每关为一枚 36px 高的小格（图标 + 名称，不写关卡码）：
    - 今日开放的关卡顶部带 2px 青色强调条；未开放的关卡呈斜纹与灰度，并由脚本挪到本行末尾（同步更新 DOM 顺序，保证 Tab 焦点与视觉一致）。
-   - 移动端改为竖排等宽小格（图标在上、名称在下），视口窄于 360px 时字号最低降至 `max(11px, var(--ak-fs-cjk-min))`。
+-  - 移动端改为竖排等宽小格（图标在上、名称在下），视口窄于 360px 时字号最低降至 `max(11px, var(--ak-fs-cjk-min))`。
++  - 移动端改为竖排等宽小格（图标在上、名称在下），视口窄于 360px 时字号最低降至 `max(11px, var(--ak-fs-cjk-min))`；面板窄于 320px 时名称不做省略，四个字始终显示完整。
    - 屏幕阅读器通过格子内置的 `sr-only` 文字读取开放状态，不在外部重复播报。
 -- **未来七天排期**：采用原生 `<details class="mp-week">` 默认折叠，展开按钮固定在桌面端资源格区右上角（与第一行等高，开合时不引起下方跳动），移动端回到格子下方。展开后展示两张「关卡 × 日期」排期表（< 960px 上下堆叠）：
 +- **未来七天排期**：采用原生 `<details class="mp-week">` 默认折叠，展开按钮固定在资源格区右上角（与第一行等高，开合时不引起下方跳动）；面板窄于 768px 时与第一组组名同一行。展开后展示两张「关卡 × 日期」排期表（放不下两张 `--mp-week-min` 时上下堆叠）：
    - **从今天起滚动排 7 天**（按游戏凌晨 04:00 切日计算），首列表头加粗显示「今天」并配青色底线，其余列显示周几。
    - 开放日使用淡青底（`--ak-accent-muted`），**今日开放**是每行唯一的实底高亮；全周开放的关卡（作战记录）整行合并显示「常时开放」。
    - 考虑到页面解析缓存，脚本在加载后按服务器当日重写表头，并逐格重算 `on` / `today` / `force` 状态。
-@@ -115,17 +135,19 @@ Wikitext 无法直接给 `<a>` 添加 CSS 类，因此入口格、资源卡、
+@@ -103,7 +123,7 @@ Wikitext 无法直接给 `<a>` 添加 CSS 类，因此入口格、资源卡、
+   - 时间条下方插入通栏黄色通知条（左缘 `.ak-stripe-edge` 斜纹 + 黑圆 S 标 + 截止时间）；
+   - 区间内的今日小格顶条与未来七天对应日期格子自动变黄（按滚动七天逐日计算，过期自动消失）；暗色主题下降低淡黄底色饱和度并将高亮交给文字，避免深底显得浑浊；
+   - 预览页右上角附带「演示：特别开放周」开关方便测试，生产模板不输出（新人或回归玩家个人的 7 天全开不在 Wiki 展示）。
+-- **补充说明**：通栏排在面板底部，每条一行、右侧可附截止时间，无内容时整段不输出。优先展示进行中的网页活动（来自人工维护的 `首页/网页活动`，过期自动隐藏），其后展示编辑维护的临时提醒（维护、卡池预告等）。
++- **补充说明**：通栏排在面板底部，每条一行、右侧可附截止时间，无内容时整段不输出。截止时间用正文字体加等宽数字，Bender 只留给时间条里的时钟与日期。优先展示进行中的网页活动（来自人工维护的 `首页/网页活动`，过期自动隐藏），其后展示编辑维护的临时提醒（维护、卡池预告等）。
+ 
+ ::: details 数据源与游戏逻辑对应
+ - 「常时开放」对应游戏数据中的 `weekly_7`（`daysOfWeek` 覆盖全部七天）。
+@@ -115,18 +135,24 @@ Wikitext 无法直接给 `<a>` 添加 CSS 类，因此入口格、资源卡、
  - 五组流式排布的 `.ak-op-card--sm`（生日 / 新增 / 凭证兑换 / 时装 / 模组），采用**纯头像样式**不显示底部名字栏；干员名称放在图片 `alt` 与链接 `title`（`[[干员名|…]]` 自动携带）中。
  - 左上角贴角放置游戏同款职业小图标（`assets/profession/icon_*.png`）。
  - **凭证兑换**：高级凭证兑换标注黄底「兑」小方块，中坚兑换标注中坚蓝 `#06587f` 底黄字「兑」小方块（紧凑粗体、2px 内边距），组尾附青色「中坚甄选」入口格。
@@ -377,7 +440,13 @@ index 44519f4..1d08917 100644
  ## 网站信息
  
 -- 三张并排的 `.ak-card`。
-+- 三张并排的 `.ak-card`（640px 以上三列，移动端一列）。
- - 「关注 & 支持」中的三枚第三方品牌按钮（B 站充电 / 微信打赏 / 支付宝打赏）采用系统统一的克制句式：左侧 4px 品牌色条 + 品牌色图标 + 正文色文字，悬停时整块反转为品牌色实底。品牌色仅限于对应按钮内部，不纳入全局设计变量，同时保证常态下的文字对比度。
+-- 「关注 & 支持」中的三枚第三方品牌按钮（B 站充电 / 微信打赏 / 支付宝打赏）采用系统统一的克制句式：左侧 4px 品牌色条 + 品牌色图标 + 正文色文字，悬停时整块反转为品牌色实底。品牌色仅限于对应按钮内部，不纳入全局设计变量，同时保证常态下的文字对比度。
++- 三张并排的 `.ak-card`（640px 以上三列，移动端一列）。域名后的「主要」标签不可点击，文字用正文色，不用表示链接的青色。
++- 「关注 & 支持」中的三枚第三方品牌按钮（B 站充电 / 微信打赏 / 支付宝打赏）采用系统统一的克制句式：左侧 4px 品牌色条 + 品牌色图标 + 正文色文字，悬停时整块反转为品牌色实底。品牌色仅限于对应按钮内部，不纳入全局设计变量，同时保证常态下的文字对比度。移动端（≤ 639px）按钮高度不低于 36px。
++
++## 强制色模式
++
++Windows 高对比度模式会抹掉底色和阴影，只靠底色表达的状态改用系统色（做法同皮肤的 `forced-colors.css`）：今日开放的顶条、「未来七天」的开放日与「常时开放」用 `Highlight`，「今天」改用下划线，轮播指示条补描边。
  
  ## 双语标签
+ 
