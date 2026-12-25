@@ -21,7 +21,7 @@ import { AkButton } from "@mooncellwiki/prts-design-vue";
     content: "";
     width: 7px;
     height: 7px;
-    border: 2px solid var(--ak-yellow-500);
+    border: 2px solid var(--ak-accent-2);
     transform: rotate(45deg);
   }
 }

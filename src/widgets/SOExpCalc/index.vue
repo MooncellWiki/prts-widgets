@@ -47,4 +47,15 @@ const failed = computed(() => status.value === "error" && !isLoading.value);
 .soec-scope.ak-scope[data-theme] {
   background-color: transparent;
 }
+
+/* 手机上对话框撑满屏幕，边框要算在宽度里，不然右边框会落到屏幕外 */
+.soec-scope :deep(.ak-dialog) {
+  box-sizing: border-box;
+}
+
+/* Vector、Minerva 给正文里的 h2 指定了衬线体，会盖过对话框标题自己的字体和行高 */
+.soec-scope :deep(.ak-dialog__title) {
+  font-family: var(--ak-font-body);
+  line-height: var(--ak-lh-body);
+}
 </style>

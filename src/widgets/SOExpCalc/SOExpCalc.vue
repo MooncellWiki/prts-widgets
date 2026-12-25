@@ -10,7 +10,11 @@ import {
   AkTag,
   type DataTableColumn,
 } from "@mooncellwiki/prts-design-vue";
-import { TransitionPresets, useTransition } from "@vueuse/core";
+import {
+  TransitionPresets,
+  usePreferredReducedMotion,
+  useTransition,
+} from "@vueuse/core";
 
 import ElitePicker from "./ElitePicker.vue";
 import LevelInput from "./LevelInput.vue";
@@ -64,10 +68,15 @@ const isInvalid = computed(() => {
 const isStartMax = computed(
   () => selectLevel.value.start.level === selectLevel.value.maxLevel,
 );
-/** 结果数字滚到新值 */
+/** 结果数字滚到新值；系统开了「减弱动效」时直接跳过去 */
+const reducedMotion = usePreferredReducedMotion();
 const shownExp = useTransition(
   () => (isInvalid.value ? 0 : Math.max(calcExp.value, 0)),
-  { duration: 500, transition: TransitionPresets.easeOutCubic },
+  {
+    duration: 500,
+    transition: TransitionPresets.easeOutCubic,
+    disabled: computed(() => reducedMotion.value === "reduce"),
+  },
 );
 //---
 const showSOETModal = ref(false);
@@ -299,6 +308,7 @@ const tableData = computed(() =>
 
   &__hint {
     margin: var(--ak-space-2) 0 0;
+    padding: 0;
     color: var(--ak-fg-muted);
     font-size: var(--ak-fs-xs);
   }
@@ -311,7 +321,7 @@ const tableData = computed(() =>
     gap: var(--ak-space-1);
     min-height: 88px;
     padding: var(--ak-space-3) var(--ak-space-4);
-    border-top: 2px solid var(--ak-yellow-500);
+    border-top: 2px solid var(--ak-accent-2);
     background: var(--ak-bg-surface-2);
     text-align: center;
   }
@@ -358,7 +368,9 @@ const tableData = computed(() =>
   }
 }
 
+// Vector、Minerva 在手机宽度把正文里的表格改成 display: block，列就撑不满对话框；Minerva 还加了下外边距
 .soec-table {
-  margin-top: var(--ak-space-3);
+  display: table;
+  margin: var(--ak-space-3) 0 0;
 }
 </style>

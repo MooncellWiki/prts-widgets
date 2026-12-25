@@ -1,49 +1,40 @@
 <script setup lang="ts">
-import { AkRadioButton, AkRadioGroup } from "@mooncellwiki/prts-design-vue";
+import { AkPhaseTabs } from "@mooncellwiki/prts-design-vue";
 
 import { getImagePath } from "@/utils/utils";
 
-import { eliteStr } from "./consts";
+import { eliteImages } from "./consts";
 
 /** 精英化等级：计算器和经验全表各放一份，选的是同一个值 */
 const elite = defineModel<number>({ required: true });
+const icons = eliteImages.map((name) => getImagePath(name));
 </script>
 
 <template>
-  <AkRadioGroup v-model="elite" class="soec-elite" label="精英化等级">
-    <AkRadioButton
-      v-for="(item, index) in eliteStr"
-      :key="index"
-      :value="index"
-    >
-      <img :src="getImagePath(item.imageName)" alt="" loading="lazy" />
-      {{ item.label }}
-    </AkRadioButton>
-  </AkRadioGroup>
+  <AkPhaseTabs
+    v-model="elite"
+    class="soec-elite"
+    :icons="icons"
+    label="精英化等级"
+  />
 </template>
 
 <style scoped lang="scss">
+// 设计系统的阶段选择器是给属性表配的小号，这里是计算器的第一步，加高到和旁边的按钮一样
 .soec-elite {
-  max-width: 100%;
-
-  img {
-    width: 24px;
-    height: 24px;
-    object-fit: contain;
-    // 白色线稿：亮色下反相；选中项是主色实底，跟着按钮文字的颜色走
-    filter: var(--ak-glyph-filter);
-  }
-
-  :deep(.is-active) img {
-    filter: var(--ak-glyph-filter-inverse);
+  :deep(button) {
+    justify-content: center;
+    min-width: 64px;
+    min-height: 28px;
+    padding-block: 0;
   }
 
   @media (max-width: 639px) {
     display: flex;
 
-    :deep(.ak-btn) {
+    :deep(button) {
       flex: 1;
-      padding: 0 var(--ak-space-2);
+      min-height: 36px;
     }
   }
 }
