@@ -46,13 +46,13 @@ function goToLink(link: string) {
   <AkCard :class="cardClass">
     <template #header>
       <div
-        class="flex items-center justify-between m-0! <lg:flex-row p-2.5! <lg:p-1!"
+        class="flex items-center justify-between m-0! <sm:flex-row p-2.5! <sm:p-1!"
         :style="{
           background: groupData.background || 'black',
         }"
       >
         <h3
-          class="m-0 p-0 px-1 pr-2 color-white mt-0! <lg:text-size-sm <lg:p-0! <lg:px-1!"
+          class="m-0 p-0 px-1 pr-2 color-white mt-0! <sm:text-size-sm <sm:p-0! <sm:px-1!"
         >
           <span :style="groupData.textStyle || { color: 'white' }">
             <span v-if="groupData.customText" v-html="groupData.customText" />
@@ -79,7 +79,7 @@ function goToLink(link: string) {
                   `mdi-chevron-up-circle${showTrimed ? '' : '-outline'}`,
                 ]"
               />
-              <span class="<lg:hidden"> 切换镀层</span>
+              <span class="<sm:hidden"> 切换镀层</span>
             </AkButton>
           </div>
           <div v-if="groupData.bindEvent.length <= 2" class="ml-1 inline-block">
@@ -92,7 +92,7 @@ function goToLink(link: string) {
                   @click="goToLink(groupData.bindEvent[1])"
                 >
                   <span class="mdi mdi-flag-variant" />
-                  <span class="<lg:hidden"> 前往活动</span>
+                  <span class="<sm:hidden"> 前往活动</span>
                 </AkButton>
               </template>
               <b>前往活动页：</b>{{ groupData.bindEvent[0] }}
@@ -107,7 +107,7 @@ function goToLink(link: string) {
             >
               <AkButton variant="contrast" size="sm" class="gap-1">
                 <span class="mdi mdi-flag-variant" />
-                <span class="<lg:hidden"> 前往活动</span>
+                <span class="<sm:hidden"> 前往活动</span>
               </AkButton>
             </AkDropdown>
           </div>
@@ -117,10 +117,10 @@ function goToLink(link: string) {
     <div
       v-if="groupData.deprecateType && showDeprecateBadge"
       :class="[
-        'hidden <lg:block!',
+        'hidden <sm:block!',
         'w-100% px-2 py-0.5 color-white font-bold text-size-xs!',
         'bg-orange-5',
-        '<lg:p-0',
+        '<sm:p-0',
       ]"
     >
       <span class="mdi mdi-vanish" />
@@ -130,7 +130,7 @@ function goToLink(link: string) {
       <div
         v-if="groupData.deprecateType && showDeprecateBadge"
         :class="[
-          'pos-absolute z-1 <lg:hidden',
+          'pos-absolute z-1 <sm:hidden',
           'w-[calc(100%-1rem)] px-2 py-0.5 color-white font-bold ak-fs-sm',
           'bg-orange-5 bg-opacity-80',
         ]"
@@ -145,7 +145,7 @@ function goToLink(link: string) {
       />
     </div>
     <div
-      class="ak-fs-sm whitespace-pre-wrap p-1 text-center line-height-1.4em italic <lg:text-xs"
+      class="ak-fs-sm whitespace-pre-wrap p-1 text-center line-height-1.4em italic <sm:text-xs"
       :style="{
         background: `linear-gradient(180deg, ${groupData.color}5c, transparent)`,
       }"

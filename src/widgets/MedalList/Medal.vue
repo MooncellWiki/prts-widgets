@@ -228,7 +228,7 @@ const showTrimed = ref(false);
   border-radius: 999px;
   background: #2f2f2f;
   color: #fff;
-  font-size: 12px;
+  font-size: var(--ak-fs-xs);
   line-height: 1.4em;
   text-align: center;
   box-sizing: border-box;

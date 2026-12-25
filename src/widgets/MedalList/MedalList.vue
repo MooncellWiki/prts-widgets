@@ -441,9 +441,7 @@ watch(hiddenCatUnlocked, (unlocked) => {
         <div v-if="cate.name !== HIDDEN_CATEGORY_NAME || hiddenCatUnlocked">
           <div v-if="cateNums[cate.name].medal > 0">
             <div v-if="!!cate.subCategory._only">
-              <div
-                class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
-              >
+              <div class="mdl-cards">
                 <MedalComponent
                   v-for="medalId in cate.subCategory._only.medal"
                   :key="medalId"
@@ -456,9 +454,7 @@ watch(hiddenCatUnlocked, (unlocked) => {
                   class="h-auto w-full"
                 />
               </div>
-              <div
-                class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
-              >
+              <div class="mdl-cards">
                 <MedalGroupComponent
                   v-for="medalGroupId in cate.subCategory._only.medalGroup"
                   :key="medalGroupId"
@@ -507,9 +503,7 @@ watch(hiddenCatUnlocked, (unlocked) => {
                       {{ subcate.desc }}
                     </div>
                   </template>
-                  <div
-                    class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
-                  >
+                  <div class="mdl-cards">
                     <MedalComponent
                       v-for="medalId in subcate.medal"
                       :key="medalId"
@@ -522,9 +516,7 @@ watch(hiddenCatUnlocked, (unlocked) => {
                       class="h-auto w-full"
                     />
                   </div>
-                  <div
-                    class="grid grid-cols-2 justify-stretch gap-1 <lg:grid-cols-1"
-                  >
+                  <div class="mdl-cards">
                     <MedalGroupComponent
                       v-for="medalGroupId in subcate.medalGroup"
                       :key="medalGroupId"
@@ -579,6 +571,16 @@ watch(hiddenCatUnlocked, (unlocked) => {
 
 .pog-icon {
   filter: brightness(0);
+}
+
+// 每张卡至少 400px，放得下就两列，最多两列（列宽不小于一半）；看卡片区自己的宽度，不看视口
+.mdl-cards {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(400px, 50% - var(--ak-space-1))), 1fr)
+  );
+  gap: var(--ak-space-1);
 }
 
 .medal-list :deep(> .ak-card__body) {

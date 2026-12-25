@@ -148,7 +148,7 @@ const openDialog = ref(false);
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--ak-space-1);
   cursor: pointer;
 }
 

@@ -216,7 +216,7 @@ a {
   padding-top: 7px;
 }
 
-@media screen and (max-width: 640px) {
+@media (max-width: 639px) {
   .medal-showcase :deep(> .ak-card__body) {
     padding: 3px;
   }

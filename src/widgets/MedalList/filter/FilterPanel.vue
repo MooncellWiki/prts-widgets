@@ -100,7 +100,8 @@ const selected = (filter: MedalFilterDef, value: string) =>
     display: flex;
     align-items: baseline;
     gap: 10px;
-    padding: 12px var(--ak-space-4) 8px var(--ak-space-3);
+    padding: var(--ak-space-3) var(--ak-space-4) var(--ak-space-2)
+      var(--ak-space-3);
     border-left: var(--ak-bar-w) solid transparent;
     font-weight: 600;
     font-size: var(--ak-fs-sm);
@@ -142,7 +143,7 @@ const selected = (filter: MedalFilterDef, value: string) =>
     align-items: center;
     gap: 6px;
     min-width: 0;
-    padding: 8px var(--ak-space-3) 8px 0;
+    padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2) 0;
 
     .ak-chip:focus-visible {
       outline: 2px solid var(--ak-focus);
@@ -156,13 +157,14 @@ const selected = (filter: MedalFilterDef, value: string) =>
 
     &__label {
       align-items: center;
-      gap: 4px 12px;
-      padding: 8px var(--ak-space-3) 0 8px;
+      gap: var(--ak-space-1) var(--ak-space-3);
+      padding: var(--ak-space-2) var(--ak-space-3) 0 var(--ak-space-2);
       white-space: normal;
     }
 
     &__opts {
-      padding: 8px var(--ak-space-3) 10px calc(8px + var(--ak-bar-w));
+      padding: var(--ak-space-2) var(--ak-space-3) 10px
+        calc(var(--ak-space-2) + var(--ak-bar-w));
     }
 
     // 青条接着往下画满一行
