@@ -1,21 +1,11 @@
-import { mix, sample, type Curve } from "./particleModules";
+import {
+  mix,
+  sample,
+  usesOptimizedCurves,
+  type Curve,
+} from "./particleModules";
 
 type Keys = Curve["maxCurve"]["m_Curve"];
-
-// BuildOptimized (0xAC7A80 -> 0x490B00) has two polynomial slots.
-// A jump on the last step or a clamped tail needs the generic path.
-function canOptimize(keys: Keys) {
-  if (keys.length > 3 || keys.some((key) => key.weightedMode)) return false;
-  if (keys.length === 1) return true;
-  const last = keys[keys.length - 1];
-  const prev = keys[keys.length - 2];
-  return (
-    Math.abs(keys[0].time) <= 1e-4 &&
-    Math.abs(last.time - 1) <= 1e-4 &&
-    (Math.abs(last.value - prev.value) <= 1e-9 ||
-      (Number.isFinite(prev.outSlope) && Number.isFinite(last.inSlope)))
-  );
-}
 
 // The Hermite polynomial used by sample(), in segment coordinates [0, 1].
 function segment(left: Keys[number], right: Keys[number]) {
@@ -76,16 +66,13 @@ export function curveRange(curve: Curve, integrate = false) {
 
   // FindMinMaxIntegrated (0xACC7E0) selects one representation for both
   // curves. Only the generic bounds extend the last segment to 1.01f.
-  const optimized =
-    integrate &&
-    canOptimize(curve.maxCurve.m_Curve) &&
-    (minMaxState !== 2 || canOptimize(curve.minCurve.m_Curve));
+  const optimized = integrate && usesOptimizedCurves(curve);
   const end = optimized ? 1 : Math.fround(1.01);
   let min = Infinity,
     max = -Infinity;
   function include(value: number) {
-    min = Math.min(min, value * scalar);
-    max = Math.max(max, value * scalar);
+    min = Math.min(min, value);
+    max = Math.max(max, value);
   }
 
   function visit({ m_Curve: keys }: Curve["maxCurve"]) {
@@ -147,8 +134,11 @@ export function curveRange(curve: Curve, integrate = false) {
         }
         area = integral(limit);
       } else {
+        // FindMinMax (0xAC7B10) visits each polynomial's own endpoints.
+        // A step's new value belongs to the following segment, if any.
+        include(left.value);
         for (const x of turns) include(value(x));
-        include(right.value);
+        include(value(1));
       }
     }
     if (integrate && !optimized && last.time !== 1)
@@ -156,5 +146,7 @@ export function curveRange(curve: Curve, integrate = false) {
   }
   visit(curve.maxCurve);
   if (minMaxState === 2) visit(curve.minCurve);
-  return [min, max] as const;
+  // 0xACC4B0 preserves the slot order after applying a negative scalar.
+  if (integrate && scalar < 0) return [max * scalar, min * scalar] as const;
+  return [min * scalar, max * scalar] as const;
 }

@@ -3239,3 +3239,284 @@ it("starts a stepped emission rate on its interior key", () => {
   });
   expect(counts).toEqual([0, 1, 2]);
 });
+
+// PC 2801 MinMaxCurve::BuildCurves (0xAC7A80) optimizes two keys at 0
+// and 1. EmitOverTime samples the optimized tail at exactly 1 on wrap.
+it.each([
+  { path: "optimized", times: [0, 1], expected: [1, 3, 4, 6] },
+  {
+    path: "optimized with a short tail",
+    times: [0, Math.fround(0.99999)],
+    expected: [1, 3, 4, 6],
+  },
+  { path: "generic", times: [0, 0.25, 0.75, 1], expected: [1, 1, 2, 2] },
+])("samples a looping rate ($path)", ({ times, expected }) => {
+  const s = localBurst();
+  s.looping = true;
+  s.lengthInSec = 1 / 16;
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.m_Bursts = [];
+  const rate = linearRamp(64);
+  const key = rate.maxCurve.m_Curve[0];
+  rate.maxCurve.m_Curve = times.map((time) => ({ ...key, time, value: time }));
+  rate.maxCurve.m_PostInfinity = 1;
+  s.EmissionModule.rateOverTime = rate;
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  const counts = Array.from({ length: 4 }, () => {
+    system.advanceTime(1 / 32);
+    return system.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual(expected);
+});
+
+// 0xACBFE0 limits the slot lookup to 0.99999f, while the selected
+// polynomial still sees the full time. Equal key times use a 1e-4 span.
+it.each([
+  { split: 1, expected: 0.25 },
+  { split: Math.fround(0.99999), expected: 0.27105504 },
+])(
+  "selects the native polynomial at a late split of $split",
+  ({ split, expected }) => {
+    const c = linearRamp(1);
+    const keys = c.maxCurve.m_Curve;
+    keys[0].outSlope = keys[1].inSlope = 0;
+    keys.splice(1, 0, { ...keys[0], time: split, value: 0.25, inSlope: 0 });
+    expect(sample(c, 1)).toBeCloseTo(expected, 6);
+  },
+);
+
+// 0xACBFE0 and 0xAC0020 share the optimization flag for the two curves.
+it("wraps both rate curves if the lower curve needs the generic path", () => {
+  const { maxCurve } = linearRamp(1);
+  maxCurve.m_PostInfinity = 1;
+  const minCurve = { ...maxCurve };
+  const pair: Curve = { ...linearRamp(1), minMaxState: 2, minCurve, maxCurve };
+  expect(sample(pair, 1, 0.5)).toBe(1);
+  minCurve.m_Curve = [0, 0.25, 0.75, 1].map((time) => ({
+    ...maxCurve.m_Curve[0],
+    time,
+    value: time,
+  }));
+  expect(sample(pair, 1, 0.5)).toBe(0);
+});
+
+// ComputePrewarmStartParameters (0xAC8CC0) takes the upper bound from
+// FindMinMax (0xACC4B0). A stepped polynomial ends at its left value.
+it("excludes a terminal lifetime jump from the prewarm span", () => {
+  const s = prewarmed(constant(16), 4);
+  const life = linearRamp(1);
+  const [a, b] = life.maxCurve.m_Curve;
+  Object.assign(a, { value: 0.25, inSlope: 0, outSlope: Infinity });
+  b.inSlope = b.outSlope = 0;
+  s.InitialModule.startLifetime = life;
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect.soft(curveRange(life)).toEqual([0.25, 0.25]);
+  const system = burst(s);
+  expect.soft(system.particles.filter((p) => p.alive)).toHaveLength(3);
+  system.advanceTime(0.016);
+  const live = system.particles.filter((p) => p.alive);
+  expect(live.map((p) => Math.round(p.agePercent * 10))).toEqual([
+    814, 564, 314, 64,
+  ]);
+});
+
+it("includes the new value when a lifetime jump starts another segment", () => {
+  const life = linearRamp(1);
+  const [a, b] = life.maxCurve.m_Curve;
+  Object.assign(a, { value: 0.25, inSlope: 0, outSlope: Infinity });
+  Object.assign(b, { value: 0.5, inSlope: 0, outSlope: 0 });
+  life.maxCurve.m_Curve.splice(1, 0, { ...b, time: 0.5, value: 1 });
+  expect(curveRange(life)).toEqual([0.25, 1]);
+});
+
+// MinMaxCurve::FindMinMax (0xACC4B0) scales the two slots after finding
+// the extrema. CalculateProceduralBounds (0xF0BF90) uses them differently.
+it("keeps the two speed slots in native order for a negative multiplier", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = linearRamp(-4);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    m_Position: vec(0, 0, 5),
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2.75, 5);
+});
+
+// Invoke (UnityPlayer 0x355560, 0x3583D0) compares double scaled time to
+// the registration time plus the float delay. Created on frame one.
+it.each([
+  { delay: 0.2, ms: 50, firstVisibleFrame: 6 },
+  { delay: 1, ms: 1000 / 60, firstVisibleFrame: 61 },
+])(
+  "reveals FxDelay at the scaled-time deadline for $delay s",
+  ({ delay, ms, firstVisibleFrame }) => {
+    const advance = drawTimedEffect(localBurst(), {
+      kind: "background",
+      nodeDelay: delay,
+    });
+    for (let i = 1; i < firstVisibleFrame; i++) expect(advance(ms)).toBe(0);
+    expect(advance(ms)).toBe(1);
+  },
+);
+
+// $eb_sunlight_l uses a 3 s TWEEN and a 1000-particle limit. Use a
+// higher rate here to make the cap observable on the 900 ms tick.
+it("truncates the single-precision SmoothStep cap on the 900 ms tick", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.rateOverTime = constant(500);
+  s.EmissionModule.m_Bursts = [];
+  const advance = drawTimedEffect(s, { kind: "background", fadeMs: 3000 });
+  expect(advance(16)).toBe(0);
+  for (let i = 0; i < 8; i++) advance(100);
+  expect(advance(100)).toBe(215);
+});
+
+// UVModule::Transfer (0xF12960) validates the two scalars separately
+// via 0x1CEF90, before UpdateSheetTpl<0> adds and wraps them.
+it.each([
+  { start: 1, frame: 0, expected: 7 },
+  { start: 0, frame: 1, expected: 7 },
+  { start: -0.25, frame: 0, expected: 0 },
+  { start: 1, frame: 0.5, expected: 3 },
+  { start: 0.5, frame: 0.5, expected: 0 },
+  { start: Math.fround(0.9999), frame: 0, expected: 7 },
+])(
+  "validates frame $frame and start $start before wrapping the sheet",
+  ({ start, frame, expected }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      cycles: 1,
+      startFrame: constant(start),
+      frameOverTime: constant(frame),
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+function randomLifetimeColor(mode: number): ParticleSystem["ColorModule"] {
+  const black = { r: 0, g: 0, b: 0, a: 0 };
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  const ramp = (key0: typeof white, key1: typeof white) => ({
+    m_Mode: 0,
+    m_NumAlphaKeys: 2,
+    m_NumColorKeys: 2,
+    ctime0: 0,
+    ctime1: 65535,
+    atime0: 0,
+    atime1: 65535,
+    key0,
+    key1,
+  });
+  if (mode === 2)
+    return { gradient: { minMaxState: 2, minColor: black, maxColor: white } };
+  if (mode === 3)
+    return {
+      gradient: {
+        minMaxState: 3,
+        minGradient: ramp(black, black),
+        maxGradient: ramp(white, white),
+      },
+    };
+  return { gradient: { minMaxState: 4, maxGradient: ramp(black, white) } };
+}
+
+// ColorModule::Update (0xAF2BC0) uses 0x591BC05C in the RandN seed.
+// For two gradients 0xAECE10 truncates the random weight to a byte.
+it.each([
+  { mode: 2, seed: 2986698944, byte: 82 },
+  { mode: 2, seed: 42, byte: 134 },
+  { mode: 3, seed: 42, byte: 132 },
+  { mode: 4, seed: 42, byte: 134 },
+])("samples ColorModule mode $mode with seed $seed", ({ mode, seed, byte }) => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValueOnce(0)
+    .mockReturnValue(seed / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  s.ColorModule = randomLifetimeColor(mode);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  for (let i = 0; i < 2; i++) {
+    system.advanceTime(0.016);
+    const { r, g, b, a } = system.particles[0].color;
+    expect([r, g, b, a]).toEqual(Array(4).fill(byte / 255));
+  }
+});
+
+// ColorModule::Update (0xAEDB60) packs the sampled color, then multiplies
+// it into the start Color32 with an integer round-to-nearest.
+it("quantizes a constant lifetime tint before multiplying start color", () => {
+  const s = localBurst();
+  const start = { r: 127 / 255, g: 1, b: 1, a: 1 };
+  const tint = { r: 0.5, g: 0.25, b: 0.75, a: 0.8 };
+  s.InitialModule.startColor = {
+    minMaxState: 0,
+    minColor: start,
+    maxColor: start,
+  };
+  s.ColorModule = {
+    gradient: { minMaxState: 0, minColor: tint, maxColor: tint },
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const { r, g, b, a } = system.particles[0].color;
+  expect([r, g, b, a]).toEqual([64, 64, 191, 204].map((c) => c / 255));
+});
+
+// PC 2801 background/avg_shuihua_01, shuihua. Isolate its ColorModule
+// with a white start color and a fixed particle seed.
+it("mixes the two optimized shuihua ramps at 75 percent lifetime", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValueOnce(0)
+    .mockReturnValue(42 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const alpha = {
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 4,
+    atime0: 0,
+    atime1: 12058,
+    atime2: 39321,
+    atime3: 65535,
+    key2: { r: 0, g: 0, b: 0, a: 1 },
+    key3: { r: 0, g: 0, b: 0, a: 0 },
+  };
+  s.ColorModule = {
+    gradient: {
+      minMaxState: 3,
+      minGradient: {
+        ...alpha,
+        ctime0: 0,
+        ctime1: 65535,
+        key0: { r: 1, g: 1, b: 1, a: 0 },
+        key1: { r: 1, g: 1, b: 1, a: 1 },
+      },
+      maxGradient: {
+        ...alpha,
+        ctime0: 7550,
+        ctime1: 48024,
+        key0: { r: 0.654411792755127, g: 0.9284989237785339, b: 1, a: 0 },
+        key1: { r: 0.15441179275512695, g: 0.7900607585906982, b: 1, a: 1 },
+      },
+    },
+  };
+  const system = burst(s);
+  system.advanceTime(0.016);
+  for (let i = 0; i < 24; i++) system.advanceTime(1 / 32);
+  const p = system.particles[0];
+  expect(p.agePercent).toBe(75);
+  const { r, g, b, a } = p.color;
+  expect([r, g, b, a]).toEqual([143, 227, 255, 159].map((c) => c / 255));
+});

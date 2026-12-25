@@ -4,7 +4,7 @@ import {
   emitsOverTime,
   linearVelocity,
   mix,
-  prepareGradient,
+  prepareLifetimeColor,
   sample,
   sampleColor,
   type Color,
@@ -368,6 +368,17 @@ function updateSize(
   particle.sizeY = particle.startSizeY * yFactor;
 }
 
+// UVModule::Transfer (0xF12960, 0x1CEF90) bounds each serialized scalar.
+// The later sum of start frame and animated progress can still wrap.
+function sheetCurve(curve: Curve): Curve {
+  const clamp = (n: number) => Math.max(0, Math.min(f32(0.9999), n));
+  return {
+    ...curve,
+    scalar: clamp(curve.scalar),
+    minScalar: clamp(curve.minScalar),
+  };
+}
+
 // UVModule::Update (0xF40C90) dispatches to lifetime, speed or FPS timing.
 function sheetProgress(
   uv: NonNullable<ParticleSystem["UVModule"]>,
@@ -466,11 +477,15 @@ export function createParticleSystem(
   const burst = m_Bursts[0];
   const duration = f32(system.lengthInSec);
   const linear = linearVelocity(system);
+  const sheet = system.UVModule && {
+    ...system.UVModule,
+    startFrame: sheetCurve(system.UVModule.startFrame),
+    frameOverTime: system.UVModule.timeMode
+      ? system.UVModule.frameOverTime
+      : sheetCurve(system.UVModule.frameOverTime),
+  };
   const gradient = system.ColorModule?.gradient;
-  const updateColor =
-    gradient?.minMaxState === 1
-      ? prepareGradient(gradient.maxGradient)
-      : undefined;
+  const updateColor = gradient && prepareLifetimeColor(gradient);
   const noiseOrigin = noiseOffset(Math.floor(Math.random() * 0x100000000));
   const shapeRotation =
     system.ShapeModule && euler(system.ShapeModule.m_Rotation);
@@ -636,15 +651,8 @@ export function createParticleSystem(
     for (let i = 0; i < liveCount; i++) {
       const p = particles[i];
       if (system.SizeModule) updateSize(system.SizeModule, p);
-      if (system.UVModule) updateFrame(system.UVModule, p);
-      if (updateColor) updateColor(p.agePercent, p.startColor, p.color);
-      else if (gradient) {
-        const c = sampleColor(gradient, p.agePercent / 100, p.random.color);
-        p.color.r = c.r * p.startColor.r;
-        p.color.g = c.g * p.startColor.g;
-        p.color.b = c.b * p.startColor.b;
-        p.color.a = c.a * p.startColor.a;
-      }
+      if (sheet) updateFrame(sheet, p);
+      updateColor?.(p.agePercent, p.random.color, p.startColor, p.color);
     }
   }
 

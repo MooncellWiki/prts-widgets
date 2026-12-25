@@ -17,22 +17,27 @@ interface EffectInstance {
   asset: LoadedEffect;
   elapsedSeconds: number;
   lifetimeSeconds?: number;
-  fade?: { elapsedMs: number; durationMs: number; hiding: boolean };
+  fade?: { elapsedMs: number; durationSeconds: number; hiding: boolean };
   root?: Container;
   advance?: ReturnType<typeof instantiateEffect>;
 }
 
-// AVGEffectItem.Update (2801 VA 0x184301C60) uses TweenUtils.SmoothStep.
+const f32 = Math.fround;
+
+// SmoothStep.GetValue (0x186AAEEE0) rounds each multiplication to float.
 function smoothStep(t: number) {
-  return t >= 1 ? 1 : t * t * (3 - 2 * t);
+  if (t >= 1) return 1;
+  const cubic = f32(f32(-2 * t * t) * t);
+  const quadratic = f32(f32(3 * t) * t);
+  return f32(cubic + quadratic);
 }
 
 // _TryGenEffect (0x1842472D0) uses MathUtil.Equals (0x186A42730) in
 // seconds. A zero prefab duration suppresses the destruction sequence.
 function battleLifetimeSeconds(prefabMs: number, overrideMs: number) {
-  const prefab = Math.fround(prefabMs / 1000);
+  const prefab = f32(prefabMs / 1000);
   if (isZeroFloat(prefab)) return;
-  const override = Math.fround(overrideMs / 1000);
+  const override = f32(overrideMs / 1000);
   return isZeroFloat(override) || isZeroFloat(prefab - override)
     ? prefab
     : override;
@@ -41,6 +46,8 @@ function battleLifetimeSeconds(prefabMs: number, overrideMs: number) {
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
 export class BattleEffectView {
   private readonly instances = new Set<EffectInstance>();
+  // DelayedCallManager (0x3583D0) compares absolute double scaled times.
+  private scaledTime = 0;
   // Delayed spawns and effects finishing HideEffect do not occupy a layer.
   private readonly backgrounds = new Map<number, EffectInstance>();
 
@@ -80,7 +87,7 @@ export class BattleEffectView {
       if (asset.fadeType === 2 && input.fadeMs > 0)
         instance.fade = {
           elapsedMs: 0,
-          durationMs: input.fadeMs,
+          durationSeconds: f32(input.fadeMs / 1000),
           hiding: false,
         };
     } else {
@@ -92,7 +99,13 @@ export class BattleEffectView {
 
     const root = new Container({ eventMode: "none" });
     root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
-    const advance = instantiateEffect(input, asset, root, this.warn);
+    const advance = instantiateEffect(
+      input,
+      asset,
+      root,
+      this.warn,
+      this.scaledTime,
+    );
     instance.root = root;
     this.layers.battleEffects.addChild(root);
     // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).
@@ -109,17 +122,15 @@ export class BattleEffectView {
   advanceTime(deltaMs: number): void {
     // PC 2801 TimeManager::Update (0x465860) caps Time.deltaTime before
     // DOTween and BeginUpdateAll. ScaledStopwatch keeps the raw elapsed ms.
-    const seconds = Math.fround(
-      Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000,
-    );
+    const delta = Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000;
+    this.scaledTime += delta;
+    const seconds = f32(delta);
     for (const instance of this.instances) {
       // TweenManager.Update (0x18452B750) adds float seconds before comparing
       // to the interval. Counting down in ms can cross a frame early or late.
-      instance.elapsedSeconds = Math.fround(instance.elapsedSeconds + seconds);
+      instance.elapsedSeconds = f32(instance.elapsedSeconds + seconds);
       if (!instance.advance) {
-        if (
-          instance.elapsedSeconds < Math.fround(instance.input.delayMs / 1000)
-        )
+        if (instance.elapsedSeconds < f32(instance.input.delayMs / 1000))
           continue;
         const advance = this.activate(instance);
         if (!advance) {
@@ -145,16 +156,23 @@ export class BattleEffectView {
       const fade = instance.fade;
       let capacity = 1;
       if (fade) {
-        if (fade.hiding && fade.elapsedMs >= fade.durationMs) {
+        // ScaledStopwatch.TotalSeconds (0x186A89B70) narrows only when read.
+        const t = f32(f32(fade.elapsedMs / 1000) / fade.durationSeconds);
+        if (fade.hiding && t >= 1) {
           this.remove(instance);
           continue;
         }
-        const progress = smoothStep(fade.elapsedMs / fade.durationMs);
-        capacity = fade.hiding ? 1 - progress : progress;
+        const progress = smoothStep(t);
+        capacity = fade.hiding ? f32(1 - progress) : progress;
       }
       // Script Update precedes ParticleSystem::BeginUpdateAll (0xAC76F0).
       // An emitter that just joined the manager receives the entire frame.
-      instance.advance(seconds, capacity, instance.elapsedSeconds);
+      instance.advance(
+        seconds,
+        capacity,
+        instance.elapsedSeconds,
+        this.scaledTime,
+      );
     }
   }
 
@@ -172,7 +190,11 @@ export class BattleEffectView {
     if (fade <= 0 || "unsupported" in asset || asset.fadeType === undefined)
       this.remove(instance);
     else if (asset.fadeType === 2)
-      instance.fade = { elapsedMs: 0, durationMs: fade, hiding: true };
+      instance.fade = {
+        elapsedMs: 0,
+        durationSeconds: f32(fade / 1000),
+        hiding: true,
+      };
   }
   // PC 2801 _ClearAllBgEffect (0x184244FF0) keeps delayed spawns.
   clear(kind?: BattleEffectInput["kind"], layer = -1, fade = 0) {

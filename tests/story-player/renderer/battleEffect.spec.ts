@@ -614,3 +614,26 @@ it("skips timed destruction when the root duration compares equal to zero", asyn
     layers.world.destroy({ children: true });
   }
 });
+
+// ScaledStopwatch.TotalSeconds (0x186A89B70) converts the accumulated
+// milliseconds to float seconds before SmoothStep checks the deadline.
+it("finishes a 0.1 s TWEEN hide on the 100 ms tick", async () => {
+  await loadEffect(undefined, { fadeType: 2 });
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  try {
+    view.show({ ...input, kind: "background", fade: true, fadeMs: 1000 });
+    view.advanceTime(16);
+    view.advanceTime(1000);
+    const [old] = layers.battleEffects.children;
+    view.clear("background", input.layer, Math.fround(0.1) * 1000);
+    view.advanceTime(99);
+    expect(old.destroyed).toBe(false);
+    view.advanceTime(1);
+    expect(old.destroyed).toBe(true);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});

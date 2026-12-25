@@ -390,16 +390,44 @@ export function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+// BuildOptimized (0xAC7A80 -> 0x490B00) has two polynomial slots.
+// A jump on the last step or a clamped tail needs the generic path.
+function canOptimize(keys: Keyframe[]) {
+  if (!keys.length || keys.length > 3 || keys.some((key) => key.weightedMode))
+    return false;
+  if (keys.length === 1) return true;
+  const last = keys[keys.length - 1];
+  const prev = keys[keys.length - 2];
+  return (
+    Math.abs(keys[0].time) <= 1e-4 &&
+    Math.abs(last.time - 1) <= 1e-4 &&
+    (Math.abs(last.value - prev.value) <= 1e-9 ||
+      (Number.isFinite(prev.outSlope) && Number.isFinite(last.inSlope)))
+  );
+}
+
+export function usesOptimizedCurves(curve: Curve) {
+  return (
+    canOptimize(curve.maxCurve.m_Curve) &&
+    (curve.minMaxState !== 2 || canOptimize(curve.minCurve.m_Curve))
+  );
+}
+
 /** Sample a constant, a Hermite curve, or a range between two of either. */
 export function sample(curve: Curve, t = 0, random?: number): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
     return mix(curve.minScalar, curve.scalar, random ?? Math.random());
-  const max = evaluate(curve.maxCurve, t);
+  const optimized = usesOptimizedCurves(curve);
+  const max = evaluate(curve.maxCurve, t, optimized);
   return (
     curve.scalar *
     (curve.minMaxState === 2
-      ? mix(evaluate(curve.minCurve, t), max, random ?? Math.random())
+      ? mix(
+          evaluate(curve.minCurve, t, optimized),
+          max,
+          random ?? Math.random(),
+        )
       : max)
   );
 }
@@ -410,11 +438,30 @@ export function repeats(mode: number | undefined) {
   return mode === 0 || mode === 1;
 }
 
-function evaluate(curve: AnimationCurve, t: number) {
+function interpolate(a: Keyframe, b: Keyframe, elapsed: number) {
+  if (!Number.isFinite(a.outSlope) || !Number.isFinite(b.inSlope))
+    return a.value;
+  const span = Math.max(1e-4, b.time - a.time);
+  const u = elapsed / span;
+  return (
+    mix(a.value, b.value, u * u * (3 - 2 * u)) +
+    span * u * (1 - u) * ((1 - u) * a.outSlope - u * b.inSlope)
+  );
+}
+
+function evaluate(curve: AnimationCurve, t: number, optimized: boolean) {
   const keys = curve.m_Curve;
-  if (!keys.length) return 0;
+  if (keys.length < 2) return keys[0]?.value ?? 0;
   const first = keys[0],
     last = keys[keys.length - 1];
+  // 0xACBFE0 caps only the slot lookup at 0.99999f. The polynomial
+  // still sees the full time, including the end of a looping interval.
+  if (optimized) {
+    const middle = keys[1];
+    return keys.length === 3 && Math.min(t, f32(0.99999)) >= middle.time
+      ? interpolate(middle, last, t - middle.time)
+      : interpolate(first, middle, t);
+  }
   // AnimationCurveTpl<float>::Evaluate (0x48BE80) wraps over the authored
   // interval. Loop maps the last key back to the first, PingPong reverses.
   if (t < first.time || t >= last.time) {
@@ -434,14 +481,7 @@ function evaluate(curve: AnimationCurve, t: number) {
     if (t > b.time) continue;
     // A stepped segment holds its left value only up to the next key.
     if (t === b.time) return b.value;
-    if (!Number.isFinite(a.outSlope) || !Number.isFinite(b.inSlope))
-      return a.value;
-    const span = b.time - a.time;
-    const u = (t - a.time) / span;
-    return (
-      mix(a.value, b.value, u * u * (3 - 2 * u)) +
-      span * u * (1 - u) * ((1 - u) * a.outSlope - u * b.inSlope)
-    );
+    return interpolate(a, b, t - a.time);
   }
   return last.value;
 }
@@ -471,16 +511,14 @@ function channel(gradient: Gradient, name: keyof Color, time: number): number {
   return gradient[`key${count - 1}`][name];
 }
 
-// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor
-// of 256. ColorModule::Update (0xAF2BC0) then multiplies by the start Color32.
-function tint(start: number, a: number, b: number, weight: number) {
-  const value = a + (((b - a) * weight + 128) >> 8);
-  return Math.round(start * value) / 255;
+// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor of 256.
+function mixByte(a: number, b: number, weight: number) {
+  return a + (((b - a) * weight + 128) >> 8);
 }
 
 // Gradient::InitializeOptimized (0x482DC0). Compile once per system so all
 // four channels share a segment and a single byte weight on each update.
-export function prepareGradient(gradient: Gradient) {
+function prepareGradient(gradient: Gradient) {
   const times = new Set<number>();
   // 2801 uses a float reciprocal for RGB times and division for alpha.
   for (let i = 0; i < gradient.m_NumColorKeys; i++)
@@ -502,7 +540,7 @@ export function prepareGradient(gradient: Gradient) {
       a: colorByte(channel(gradient, "a", tick)),
     };
   });
-  return (agePercent: number, start: Color, out: Color) => {
+  return (agePercent: number, out: Color) => {
     const t = f32(agePercent * f32(0.01));
     let i = 0;
     while (i + 1 < keys.length && t >= keys[i + 1].time) i++;
@@ -510,10 +548,45 @@ export function prepareGradient(gradient: Gradient) {
     const right = keys[i + 1] ?? left;
     const delta = f32(Math.max(0, t - left.time));
     const weight = Math.trunc(f32(f32(delta * right.inverseSpan) * 255));
-    out.r = tint(start.r, left.r, right.r, weight);
-    out.g = tint(start.g, left.g, right.g, weight);
-    out.b = tint(start.b, left.b, right.b, weight);
-    out.a = tint(start.a, left.a, right.a, weight);
+    out.r = mixByte(left.r, right.r, weight);
+    out.g = mixByte(left.g, right.g, weight);
+    out.b = mixByte(left.b, right.b, weight);
+    out.a = mixByte(left.a, right.a, weight);
+  };
+}
+
+// ColorModule::Update (0xAF2BC0) packs the sampled tint as Color32 before
+// multiplying it by the particle's initial color. Reuse the output as scratch.
+export function prepareLifetimeColor(g: ColorCurve) {
+  const high =
+    g.minMaxState === 1 || g.minMaxState === 3
+      ? prepareGradient(g.maxGradient)
+      : undefined;
+  const low = g.minMaxState === 3 ? prepareGradient(g.minGradient) : undefined;
+  const lower = { r: 0, g: 0, b: 0, a: 0 };
+  return (age: number, random: number, start: Color, out: Color) => {
+    if (high) {
+      high(age, out);
+      if (low) {
+        // 0xAECE10 evaluates both optimized gradients before the byte lerp.
+        low(age, lower);
+        const w = Math.trunc(f32(random * 255));
+        out.r = mixByte(lower.r, out.r, w);
+        out.g = mixByte(lower.g, out.g, w);
+        out.b = mixByte(lower.b, out.b, w);
+        out.a = mixByte(lower.a, out.a, w);
+      }
+    } else {
+      const c = sampleColor(g, age / 100, random);
+      out.r = colorByte(c.r);
+      out.g = colorByte(c.g);
+      out.b = colorByte(c.b);
+      out.a = colorByte(c.a);
+    }
+    out.r = Math.round(start.r * out.r) / 255;
+    out.g = Math.round(start.g * out.g) / 255;
+    out.b = Math.round(start.b * out.b) / 255;
+    out.a = Math.round(start.a * out.a) / 255;
   };
 }
 

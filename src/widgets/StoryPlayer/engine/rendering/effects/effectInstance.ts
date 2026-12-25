@@ -32,7 +32,7 @@ function updateVisibility(
   if (active) {
     // FxDelay.OnEnable (2801 VA 0x1805D9570) schedules Invoke from this
     // frame's clock, even if the parent's callback was overdue (RVA 0x355560).
-    if (node.visibleAt === Infinity) node.visibleAt = time + delay;
+    if (node.visibleAt === Infinity) node.visibleAt = time + Math.fround(delay);
   } else if (time >= node.visibleAt) {
     // A parent toggle cannot cancel a pending _DelayFunc (0x1805D96B0).
     // If it fires while hidden, the next enable starts a fresh wait.
@@ -46,6 +46,7 @@ export function instantiateEffect(
   asset: EffectAsset,
   instanceRoot: Container,
   warn?: (message: string) => void,
+  createdAt = 0,
 ) {
   const placement = world({
     position: vec(input.x, input.y),
@@ -66,7 +67,7 @@ export function instantiateEffect(
       visible: false,
       path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",
     };
-    updateVisibility(node, parent, n.delay, 0);
+    updateVisibility(node, parent, n.delay, createdAt);
     nodes.push(node);
   }
   asset.nodes.forEach((n, i) => {
@@ -155,11 +156,17 @@ export function instantiateEffect(
     }
   });
   let time = 0;
-  return (seconds: number, capacity = 1, sinceSpawn?: number) => {
+  return (
+    seconds: number,
+    capacity = 1,
+    sinceSpawn?: number,
+    scaledTime?: number,
+  ) => {
     time += seconds;
     // The animator and particle manager receive the full frame. DOLocalMove
-    // and FxDelay.Invoke start at the clock when the effect was created.
+    // uses DOTween's float elapsed time. Invoke uses the scaled frame clock.
     const elapsed = sinceSpawn ?? time;
+    const now = scaledTime ?? createdAt + elapsed;
     // Both commands use DOLocalMove with the default DOTween ease. Move
     // the emitter itself so that world-space particles keep their positions.
     const move = input.move;
@@ -179,7 +186,7 @@ export function instantiateEffect(
       const node = nodes[i],
         n = asset.nodes[i],
         parent = nodes[n.parent];
-      updateVisibility(node, parent, n.delay, elapsed);
+      updateVisibility(node, parent, n.delay, now);
       node.world = parent ? world(node.local, parent.world) : placement;
     }
     for (const draw of draws) draw(time, seconds, capacity);

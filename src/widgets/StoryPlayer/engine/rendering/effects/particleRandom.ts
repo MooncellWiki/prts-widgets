@@ -34,6 +34,7 @@ export function lifetimeSamples(seed: number) {
     size: unit(first(seed + 0x8d2c8431)),
     noise: unit(first(seed + 0x3edcba94)),
     limit: unit(first(seed + 0x13371337)),
-    color: unit(first(seed + 0xf3857f6f)),
+    // ColorModule::Update uses the vector at RVA 0x187BD70.
+    color: unit(first(seed + 0x591bc05c)),
   };
 }
