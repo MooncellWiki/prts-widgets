@@ -1,7 +1,7 @@
 /* layout:begin template-modules 高调用量模板排版 */
 /* 来源：MooncellWiki/prts-widgets 仓库 docs/wiki/templates/，每条规则对应哪个模板、怎么回退见该目录的 README.md。
    贴在 MediaWiki:Arknights.css，只影响 Arknights 皮肤，不改模板源码。
-   只管间距、宽度、字号、圆角和窄屏排版，不管颜色（暗色由各模板的 theme 段负责）。
+   管间距、宽度、字号、圆角和窄屏排版；颜色只改对比度不够的几处（第 9 段），暗色仍由各模板的 theme 段负责。
    多数模板把宽度、字号写在行内 style 里，所以按行内写法匹配，并用 !important 盖过去。 */
 
 /* 0. 模块配置：要整体调整，只改这一段。
@@ -28,7 +28,13 @@
     [style*="max-width:800px"],
     [style*="max-width:1000px"],
     .multi-relic-table
-  ):not([style*="float"], td *, :where(.ak-not-prose, .mp) *),
+  ):not([style*="float"], td *, :where(.ak-not-prose, .mp) *) {
+  box-sizing: border-box;
+  width: var(--prts-module-w) !important;
+  max-width: 100% !important;
+  margin: var(--prts-module-gap) 0;
+}
+/* 关卡模组任务没有自己的类，靠前面的标题认。单独一条：不支持 :has() 的旧浏览器只丢这一条 */
 .skin-arknights
   .mw-parser-output
   .mw-heading:has(> #模组任务)
@@ -105,12 +111,17 @@
   [style*="font-size:10pt"] {
   font-size: var(--ak-fs-sm) !important;
 }
+/* 装置技能：技能名用的 <big> 是 16.8px */
+.skin-arknights .mw-parser-output table.wikitable.logo > * > tr > td > big {
+  font-size: var(--ak-fs-h4);
+}
 /* IngameStory（关卡内剧情）：原来整表 line-height:40px，长句折行后行距过大 */
 .skin-arknights .mw-parser-output .ingame-story-table {
   line-height: var(--ak-lh-body) !important;
 }
 
-/* 4. 小标签：设计系统统一直角。掉落标签、技能类型、收藏品/角标、家具信息的交互标记、装置天赋名 */
+/* 4. 小标签和图标外框：设计系统统一直角，不用发光和投影（阴影只留给浮层） */
+/* 掉落标签、技能类型、收藏品/角标、家具信息的交互标记、装置天赋名 */
 .skin-arknights
   .mw-parser-output
   :is(
@@ -120,11 +131,48 @@
   ) {
   border-radius: var(--ak-radius) !important;
 }
+/* 技能类型：尺寸同 .ak-sp（20px 高、12px 粗体），颜色本来就一致 */
 .skin-arknights
   .mw-parser-output
   [style*="margin-left:5px;padding-left:5px;padding-right:5px"] {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
   margin-left: var(--ak-space-1) !important;
+  padding: 0 var(--ak-space-2) !important;
+  font-size: var(--ak-fs-xs);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+/* 收藏品/角标、家具信息的交互标记：去掉四周的发光 */
+.skin-arknights
+  .mw-parser-output
+  .mc-tooltips
+  > span[style*="border-radius:"][style*="box-shadow:"] {
   padding-inline: var(--ak-space-1) !important;
+  box-shadow: none !important;
+}
+/* 关卡装置、装置技能的技能图标和编队单位的头像：去掉投影；图标在手机上不再被挤小 */
+.skin-arknights
+  .mw-parser-output
+  [style*="display:inline-block"][style*="box-shadow: 1px 1px 5px"] {
+  box-shadow: none !important;
+}
+.skin-arknights
+  .mw-parser-output
+  [style*="box-shadow: 1px 1px 5px"]
+  .mw-file-element {
+  max-width: none;
+}
+/* 剧情跳转：四向投影换成 1px 边框，暗色下也看得清边界 */
+.skin-arknights
+  .mw-parser-output
+  div[style*="width: 174px"][style*="height:50px"]
+  > div[style*="box-shadow:"] {
+  box-shadow: 0 0 0 1px var(--ak-border-strong) !important;
 }
 
 /* 5. 敌方情报：16 列表头不再一字一行，放不下时在表内横滑 */
@@ -168,6 +216,19 @@
   > tr
   > td:nth-child(2) {
   background: var(--ak-bg-surface);
+}
+/* 一行一个敌人，鼠标所在行加底色，十几列横着对得上 */
+.skin-arknights .mw-parser-output .stage-enemy-table > tbody > tr:hover > td {
+  background-color: var(--ak-bg-hover);
+}
+.skin-arknights
+  .mw-parser-output
+  .stage-enemy-table
+  > tbody
+  > tr:hover
+  > td:nth-child(2) {
+  background: linear-gradient(var(--ak-bg-hover), var(--ak-bg-hover))
+    var(--ak-bg-surface);
 }
 /* 整表标题和折叠按钮靠左：原来居中、靠右，窄屏上落在屏幕外，只剩一条空的深色条 */
 .skin-arknights .mw-parser-output .stage-enemy-table > * > tr:first-child > th {
@@ -225,6 +286,13 @@
 }
 .skin-arknights .mw-parser-output .tl-idnav > [style*="right:12px"] {
   grid-column: 3;
+}
+/* 键盘焦点框画在里侧：这一条和剧情跳转的外框都有 overflow: hidden，画在外侧会被裁掉 */
+.skin-arknights
+  .mw-parser-output
+  :is(.tl-idnav, div[style*="width: 174px"][style*="height:50px"])
+  a:focus-visible {
+  outline-offset: -2px;
 }
 
 /* 7. 平板及以下：表头左右内边距减到 4px，两个字的表头不再竖排 */
@@ -306,12 +374,141 @@
   .skin-arknights .mw-parser-output .navbox .navbox-list li {
     overflow-wrap: anywhere;
   }
+  /* 分组套到第三层时（保全派驻、剿灭作战），三列名字占掉大半屏宽，关卡名被挤到 48px 一字一行：
+     第二层起，名字挪到列表上面 */
+  .skin-arknights
+    .mw-parser-output
+    .navbox-subgroup
+    .navbox-subgroup
+    > tbody
+    > tr
+    > :is(.navbox-group, .navbox-list) {
+    display: block;
+    box-sizing: border-box;
+    width: auto !important;
+    text-align: left;
+  }
   /* 道具、敌人的上一个 / 下一个原来在手机上整条隐藏 */
   .skin-arknights .mw-parser-output .tl-idnav.nomobile {
     display: grid !important;
   }
   .skin-arknights .mw-parser-output .tl-idnav > div {
     line-height: var(--ak-space-10);
+  }
+  /* 表里的折叠、切换按钮只有 18–24px 高。上下各扩 8px 可点范围，不改排版 */
+  .skin-arknights
+    .mw-parser-output
+    table.wikitable
+    :is(
+      .mw-collapsible-toggle,
+      [class*="mw-customtoggle-"]:not(tr, th, td, [style*="background"])
+    ) {
+    margin-block: calc(-1 * var(--ak-space-2));
+    padding-block: var(--ak-space-2);
+  }
+}
+
+/* 9. 对比度：文字和底色都写死在模板里、低于 4.5:1 的几处 */
+/* 道具信息的稀有度标题：白字压在黄绿、浅紫、黄、天蓝底上只有 1.5–2.4:1，换深字；灰底换深一档 */
+.skin-arknights
+  .mw-parser-output
+  .itemInfo
+  > *
+  > tr
+  > td[style*="background-color:#"] {
+  color: var(--ak-gray-900) !important;
+}
+.skin-arknights
+  .mw-parser-output
+  .itemInfo
+  > *
+  > tr
+  > td[style*="background-color:Grey"] {
+  background-color: var(--ak-gray-500) !important;
+  color: var(--ak-gray-0) !important;
+}
+/* 收藏品/common 稀有级的标题：白字压在青底上 2.1:1 */
+.skin-arknights
+  .mw-parser-output
+  .multi-relic-name-head[style*="#2ac5c9"]
+  :is(span, b) {
+  color: var(--ak-gray-900);
+}
+/* 家具信息的交互标记、收藏品/角标里的浅绿一枚：白字压在浅底上，靠黑色光晕才看得清 */
+.skin-arknights
+  .mw-parser-output
+  .mc-tooltips
+  > span:is([style*="#f2c966"], [style*="#51f6b9"]) {
+  color: var(--ak-gray-900) !important;
+  text-shadow: none !important;
+}
+/* 敌人信息/common2 的能力栏：白字 3.4:1，里面的橙字和灰底亮度相同，几乎看不见 */
+.skin-arknights .mw-parser-output .enemy-info-common td[style*="#8c8c8c"] {
+  background: var(--ak-gray-800) !important;
+}
+.skin-arknights .mw-parser-output .enemy-info-common span[style*="#8c8c8c"] {
+  background: var(--ak-gray-500) !important; /* 切换原文版本 */
+}
+/* 突袭关卡信息：暗红底上的「附加条件」，用站点暗色主题里已有的浅红 */
+.skin-arknights .mw-parser-output td[style*="background-color:#540003"] {
+  --prts-alert-text: #ff9d9d;
+}
+/* 关卡装置的「初始 / 消耗」技力：绿字压在白底上 2.1:1，改成技力芯片 .ak-sp-cost 的荧光绿底深字 */
+.skin-arknights
+  .mw-parser-output
+  table.wikitable
+  > *
+  > tr
+  > td
+  > span[style="color:#8EC31F;"] {
+  padding: 2px var(--ak-space-2);
+  background: var(--ak-lime-400);
+  color: var(--ak-gray-900) !important;
+  font-size: var(--ak-fs-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 收藏品/common/主题的「展开」：旧版链接蓝换成皮肤的链接色 */
+.skin-arknights
+  .mw-parser-output
+  .wikitable.multi-relic-table
+  .multi-relic-collapse-toggle {
+  color: var(--ak-link);
+}
+/* 掉落标签「首次掉落」：白字压在天蓝底上 2.4:1。优先级故意写低，暗色仍用模板自己的配色 */
+.skin-arknights .drop-label-首次掉落 {
+  color: var(--ak-gray-900) !important;
+}
+
+/* 10. 打印和高对比度模式 */
+@media print {
+  /* 敌方情报：纸上不能横滑，放开换行让 16 列都印出来 */
+  .skin-arknights .mw-parser-output .stage-enemy-table-scroll {
+    overflow: visible;
+  }
+  .skin-arknights .mw-parser-output .stage-enemy-table > * > tr > :is(th, td) {
+    position: static;
+    white-space: normal;
+  }
+  .skin-arknights .mw-parser-output .stage-enemy-table th.headerSort::after {
+    content: none;
+  }
+  .skin-arknights .mw-parser-output .tl-idnav {
+    display: none !important;
+  }
+}
+/* Windows 高对比度会抹掉底色，给只靠底色区分的小标签补一圈轮廓（做法同皮肤的 .ak-tag） */
+@media (forced-colors: active) {
+  .skin-arknights
+    .mw-parser-output
+    :is(
+      .drop-label,
+      .tl-idnav,
+      [style*="margin-left:5px;padding-left:5px;padding-right:5px"]
+    ) {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
   }
 }
 /* layout:end template-modules */
