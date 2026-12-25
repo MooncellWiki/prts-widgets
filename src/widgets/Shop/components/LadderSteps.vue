@@ -41,28 +41,24 @@ withDefaults(
 </template>
 
 <style scoped>
+/* 行内的「兑换阶梯表」和弹出层里宽度差很多：按自己的宽度排，一般四列，窄到放不下时三列 */
 .ladder-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(max(80px, 22%), 1fr));
   align-items: stretch;
-  gap: 0.3em;
-}
-
-@media (max-width: 640px) {
-  .ladder-steps {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+  gap: var(--ak-space-1);
 }
 
 .ladder-steps-icon {
   display: inline-flex;
   align-items: flex-start;
-  padding: 0 0.4em;
+  padding: 0 var(--ak-space-1);
   line-height: 1;
 }
 
 .ladder-steps-order {
   margin-right: 2px;
+  font-size: var(--ak-fs-xs);
   line-height: 1;
 }
 </style>
