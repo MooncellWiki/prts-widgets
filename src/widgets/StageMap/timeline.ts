@@ -156,7 +156,8 @@ export function availableDifficulties(
   const masks = new Set(level.runes?.map((r) => r.difficultyMask));
   const out: Difficulty[] = ["NORMAL"];
   if (masks.has("FOUR_STAR")) out.push("FOUR_STAR");
-  if (masks.has("SIX_STAR")) out.push("SIX_STAR");
+  if (masks.has("SIX_STAR") || Object.keys(level.optionalRunes ?? {}).length)
+    out.push("SIX_STAR");
   return out;
 }
 

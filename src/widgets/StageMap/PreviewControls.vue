@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useTemplateRef } from "vue";
+import { computed, useTemplateRef } from "vue";
 
 import {
   AkButton,
@@ -11,8 +11,14 @@ import {
 import { REPLAY_RATES } from "./replay";
 import { useStageMap } from "./store";
 
-const { replay, state } = useStageMap();
+const { replay, state, cost } = useStageMap();
 const { frame, maxFrame, playing, rate } = replay;
+const costLabel = computed(() => {
+  if (replay.scope.value !== "main")
+    return "分支的触发时间未知，无法推算部署费用";
+  if (!cost.value) return "关卡缺少部署费用数据";
+  return `部署费用 ${cost.value.value} / ${cost.value.maxCost}（仅计开局费用和自然回复）`;
+});
 const rates = REPLAY_RATES.map((value) => ({ value, label: `${value} 倍` }));
 const FPS = 30;
 const seconds = (f: number) => (f / FPS).toFixed(2);
@@ -27,13 +33,16 @@ function jump() {
 
 <template>
   <section class="sm-replay" aria-label="敌人和光标预览控制">
-    <div class="sm-replay__row">
+    <div class="sm-replay__transport">
       <AkButton size="sm" :disabled="!maxFrame" @click="replay.togglePlay()">
         {{ playing ? "暂停" : "播放" }}
       </AkButton>
       <span class="sm-replay__clock">
-        {{ replay.scope.value !== "main" ? "触发后" : "时间" }}
-        <b>{{ seconds(frame) }}</b> / {{ seconds(maxFrame) }} 秒 · F{{ frame }}
+        <span>{{ replay.scope.value !== "main" ? "触发后" : "时间" }}</span>
+        <span class="sm-replay__duration">
+          <b>{{ seconds(frame) }}</b> / {{ seconds(maxFrame) }} 秒
+        </span>
+        <span class="sm-replay__frame">F{{ frame }}</span>
       </span>
       <input
         class="sm-replay__slider"
@@ -47,6 +56,31 @@ function jump() {
         :aria-valuetext="`${seconds(frame)} 秒 · F${frame}`"
         @input="replay.seek(($event.target as HTMLInputElement).valueAsNumber)"
       />
+      <span
+        class="sm-replay__cost"
+        role="img"
+        tabindex="0"
+        :aria-label="costLabel"
+        :data-tip="costLabel"
+      >
+        <img class="sm-cost-icon" src="./assets/sprite_cost.png" alt="" />
+        <b>{{ cost?.value ?? "—" }}</b>
+        <span class="sm-cost-track">
+          <img
+            v-if="cost && cost.value >= cost.maxCost"
+            class="sm-cost-max"
+            src="./assets/sprite_cost_max_icon.png"
+            alt=""
+          />
+          <span
+            v-else
+            class="sm-cost-fill"
+            :style="{
+              clipPath: `inset(0 ${(1 - (cost?.progress ?? 0)) * 100}% 0 0)`,
+            }"
+          />
+        </span>
+      </span>
     </div>
     <div class="sm-replay__row">
       <label v-if="replay.scopes.value.length > 1">
@@ -102,15 +136,12 @@ function jump() {
         <AkRadioButton value="sampled">模拟轨迹</AkRadioButton>
       </AkRadioGroup>
     </div>
-    <p class="sm-replay__note">
-      实心点表示移动中的敌人，停驻时显示红色空心环和剩余秒数。菱形为路线光标（地面为黄，空中为蓝）。<br />
-      无阻挡路线预估；随机候选非同时出场；分支按触发计时，主波次不含事件分支阻塞或演出清场。
-    </p>
   </section>
 </template>
 
 <style scoped lang="scss">
 .sm-replay {
+  container-type: inline-size;
   display: grid;
   gap: var(--ak-space-2);
   padding-top: var(--ak-space-3);
@@ -132,15 +163,89 @@ function jump() {
   column-gap: var(--ak-space-3);
 }
 
-.sm-replay__slider {
-  flex: 1 1 8rem;
+.sm-replay__transport {
+  display: grid;
+  grid-template-columns: 4em 18em minmax(0, 1fr) 5.2em;
+  align-items: center;
+  column-gap: var(--ak-space-3);
   min-width: 0;
-  max-width: 100%;
+}
+
+.sm-replay__slider {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
   accent-color: var(--ak-accent);
 }
 
 .sm-replay__clock {
+  display: flex;
+  gap: var(--ak-space-2);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sm-replay__frame {
+  color: var(--ak-fg-secondary);
+}
+
+// 时钟与费用占用预留宽度，进度条只随容器缩放。
+@container (max-width: 560px) {
+  .sm-replay__transport {
+    grid-template-columns: 4em minmax(0, 1fr) 5.2em;
+    gap: var(--ak-space-2);
+  }
+  .sm-replay__slider {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .sm-replay__clock {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0 var(--ak-space-2);
+    font-size: var(--ak-fs-xs);
+  }
+  .sm-replay__duration {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+.sm-replay__cost {
+  display: grid;
+  grid-template-columns: 1.55em 1fr;
+  align-items: center;
+  gap: 0 var(--ak-space-1);
+  color: white;
+  cursor: help;
+  b {
+    line-height: 1;
+    text-align: right;
+    font-family: Bender, sans-serif;
+    font-size: 1.75em;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.sm-cost-icon {
+  width: 100%;
+}
+.sm-cost-track {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-column: 1 / -1;
+  height: 0.8em;
+  align-items: center;
+  background: url("./assets/sprite_cost_slider_back.png") center / 100% auto
+    no-repeat;
+}
+.sm-cost-fill {
+  height: 100%;
+  background: url("./assets/sprite_cost_slider_fill.png") center / 100% auto
+    no-repeat;
+}
+.sm-cost-max {
+  height: 1.35em;
+  justify-self: center;
 }
 
 .sm-replay__seconds {
@@ -155,11 +260,5 @@ function jump() {
 .sm-replay :focus-visible {
   outline: 2px solid var(--ak-focus);
   outline-offset: 2px;
-}
-
-.sm-replay__note {
-  margin: 0;
-  color: var(--ak-fg-secondary);
-  font-size: var(--ak-fs-xs);
 }
 </style>

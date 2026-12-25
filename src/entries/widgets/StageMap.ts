@@ -58,6 +58,7 @@ if (roots.length > 0) {
         const { level, mapPreviewId } = await levelResult;
         const app = createApp(StageMap, {
           level,
+          levelId,
           mapPreviewId,
           enemyDb: db,
           enemyPrefabs: prefabs,

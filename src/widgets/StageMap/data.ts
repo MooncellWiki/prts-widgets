@@ -4,6 +4,8 @@ import { normalizeTrapInfo, type TrapInfoMap } from "./devices";
 import { normalizeEnemyPrefabs, type EnemyPrefabMap } from "./enemies";
 import { normalizeTileInfo, type TileInfoMap } from "./tiles";
 
+import type { RuneData } from "./level";
+
 /** torappu 上的解包数据：gamedata/latest 下的路径全小写 */
 export const gamedata = (path: string) =>
   new URL(`/gamedata/latest/${path}`, TORAPPU_ENDPOINT);
@@ -20,6 +22,80 @@ export async function fetchJson<T>(url: URL): Promise<T> {
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} ${url}`);
   return resp.json();
+}
+
+export interface MatrixRune {
+  runeId: string;
+  sortId: number;
+  score: number;
+  essential: boolean;
+  exclusiveGroupId: string | null;
+  packedRune: {
+    description: string;
+    runes: Pick<RuneData, "key" | "blackboard">[];
+  };
+}
+
+type MatrixStage = { runes: Record<string, MatrixRune> };
+type Season = { stages: Record<string, MatrixStage> };
+interface CrisisTable {
+  recalRuneData: { seasons: Record<string, Season> };
+}
+
+// 全息的必选项可能改变默认出兵，挂载时就要加载。只共享原始配置，各地图独立选择。
+let seasons: Promise<Season[]> | undefined;
+export async function fetchMatrixRunes(stageId: string) {
+  seasons ??= fetchJson<CrisisTable>(gamedata("excel/crisis_v2_table.json"))
+    .then((table) => Object.values(table.recalRuneData.seasons))
+    .catch((error) => {
+      seasons = undefined;
+      throw error;
+    });
+  for (const season of await seasons) {
+    const stage = season.stages[stageId];
+    if (stage && Object.keys(stage.runes).length)
+      return Object.values(stage.runes);
+  }
+  seasons = undefined;
+  throw new Error(`未找到全息关卡 ${stageId}`);
+}
+
+interface StageTable {
+  stages: Record<
+    string,
+    {
+      advancedRuneIdList1?: string[] | null;
+      advancedRuneIdList2?: string[] | null;
+    }
+  >;
+  sixStarRuneData: Record<string, { runeKey: string; runeDesc: string }>;
+}
+
+// 假设效果已在关卡文件中。仅在首次展开沙盘时取文案，不长期保留完整的关卡表。
+let sandboxLabels: Promise<Map<string, Record<string, string>>> | undefined;
+export async function fetchSandboxLabels(stageId: string) {
+  sandboxLabels ??= fetchJson<StageTable>(gamedata("excel/stage_table.json"))
+    .then(({ stages, sixStarRuneData }) => {
+      const labels = new Map<string, Record<string, string>>();
+      for (const [id, stage] of Object.entries(stages)) {
+        if (!stage.advancedRuneIdList1 && !stage.advancedRuneIdList2) continue;
+        const ids = [
+          ...(stage.advancedRuneIdList1 ?? []),
+          ...(stage.advancedRuneIdList2 ?? []),
+        ];
+        const entries = ids.map((key) => sixStarRuneData[key]).filter(Boolean);
+        labels.set(
+          id,
+          Object.fromEntries(entries.map((r) => [r.runeKey, r.runeDesc])),
+        );
+      }
+      return labels;
+    })
+    .catch((error) => {
+      sandboxLabels = undefined;
+      throw error;
+    });
+  return (await sandboxLabels).get(`${stageId}#s`);
 }
 
 /**

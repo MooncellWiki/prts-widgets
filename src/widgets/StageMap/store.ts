@@ -8,6 +8,7 @@ import {
   type InjectionKey,
 } from "vue";
 
+import { createCostClock } from "./cost";
 import { fetchCharacterNames } from "./data";
 import {
   deviceIcon,
@@ -39,6 +40,7 @@ import { PathGrid } from "./pathfinding";
 import { drawSpawns } from "./randomSpawns";
 import { createReplay, routeKey, scopeKey, type ReplayActor } from "./replay";
 import { gridOf, RoutePlanner, type RoutePath, type Steering } from "./routes";
+import { createRuneChoices } from "./runes";
 import {
   availableDifficulties,
   buildTimeline,
@@ -62,6 +64,7 @@ export function createStageMap(
   level: LevelData,
   options: {
     stageId?: string;
+    levelId?: string;
     random?: () => number;
     enemyDb?: Promise<EnemyDatabase>;
     enemyPrefabs?: Promise<EnemyPrefabMap>;
@@ -90,7 +93,11 @@ export function createStageMap(
     preferred && difficulties.includes(preferred) ? preferred : difficulties[0],
   );
 
-  const phases = computed(() => mapPhases(level, board, difficulty.value));
+  const runes = createRuneChoices(level, difficulty, stageId, options.levelId);
+  const { effectiveLevel } = runes;
+  const phases = computed(() =>
+    mapPhases(effectiveLevel.value, board, difficulty.value),
+  );
   // -1 为全图。没有出兵行的阶段也允许手动取景，正常情况由表中选项或回放进度决定。
   const manualPhase = ref<number | null>(null);
   const isManualPhase = computed(
@@ -139,7 +146,7 @@ export function createStageMap(
   const pins = reactive(new Map<string, number>());
   const selections = computed(() => new Map([...draws.value, ...pins]));
   const placementRunes = computed(() =>
-    (level.runes ?? []).filter(
+    (effectiveLevel.value.runes ?? []).filter(
       (r) =>
         r.key === "level_predefine_tokens_random_spawn_on_tile" &&
         runeApplies(r, difficulty.value),
@@ -187,7 +194,7 @@ export function createStageMap(
     bornDelay,
   };
   const timeline = computed(() =>
-    buildTimeline(level, difficulty.value, timingOptions),
+    buildTimeline(effectiveLevel.value, difficulty.value, timingOptions),
   );
   function choose(id: string, index: number | null) {
     if (index === null) pins.delete(id);
@@ -377,7 +384,7 @@ export function createStageMap(
     }
   }
   const step = (delta: number) => select(state.selected + delta);
-  watch(selections, () => {
+  watch([selections, effectiveLevel], () => {
     state.hover = null;
     state.focusedRoute = null;
   });
@@ -510,7 +517,7 @@ export function createStageMap(
     const enemyFrames = new Map<SpawnOrigin["fragment"], number[][]>();
     let lastSpawn: number | undefined;
     let lastCountedSpawn: number | undefined;
-    const data = buildTimeline(level, difficulty.value, {
+    const data = buildTimeline(effectiveLevel.value, difficulty.value, {
       onWaveStart: (frame) => waveFrames.push(frame),
       onOpera: (key, frame) => {
         if (isCameraMove(key)) cameraFrames.push(frame);
@@ -616,6 +623,15 @@ export function createStageMap(
           ? pathOf(event)?.stops[index]?.at
           : undefined,
     },
+  );
+  const naturalCost = computed(() =>
+    createCostClock(level, difficulty.value, runes.activeRunes.value),
+  );
+  // 分支时钟从触发帧起算，无法确定对应的全局费用。
+  const cost = computed(() =>
+    replay.scope.value === "main"
+      ? (naturalCost.value?.(replay.frame.value) ?? null)
+      : null,
   );
   watch(
     () => state.difficulty,
@@ -1002,6 +1018,7 @@ export function createStageMap(
     branchStart,
     mapSeed,
     difficulties,
+    runes,
     state,
     timeline,
     draws,
@@ -1021,6 +1038,7 @@ export function createStageMap(
     boardRoutes,
     spawnFrames,
     isNotCounted,
+    cost,
     replay,
     tokens,
     tileInfoMap,
