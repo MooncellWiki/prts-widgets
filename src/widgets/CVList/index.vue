@@ -70,7 +70,9 @@ watch(
         v-else-if="status === 'error' && !isLoading"
         title="配音数据读取失败"
       >
-        <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+        <template #extra>
+          <AkButton @click="refetch()">重新读取</AkButton>
+        </template>
       </AkEmpty>
       <div v-else class="cv-loading" aria-busy="true">
         <AkSkeleton width="40%" :height="36" />

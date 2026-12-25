@@ -36,9 +36,7 @@ const sortedVoiceData = computed(() => {
 
 <template>
   <section v-for="item in sortedVoiceData" :key="item.cvName" class="cv-row">
-    <h2 class="cv-name">
-      <span :id="item.cvName" class="mw-headline">{{ item.cvName }}</span>
-    </h2>
+    <h2 :id="item.cvName" class="cv-name">{{ item.cvName }}</h2>
     <div class="cv-avatars">
       <a
         v-for="voice in item.voices"
@@ -84,18 +82,16 @@ const sortedVoiceData = computed(() => {
 }
 
 .cv-name {
+  // 写全外观：Vector / Minerva 给正文里的 h2 指定了衬线字和内边距
   margin: 0;
-  // 写全字体：旧皮肤给 h2 指定了衬线字
+  padding: 0;
   font: 700 var(--ak-fs-body) / var(--ak-lh-tight) var(--ak-font-body);
   overflow-wrap: anywhere;
+  scroll-margin-top: var(--ak-space-4);
 
   // 页眉吸顶只有 Arknights 皮肤有：从 #语言：声优 跳过来时让出页眉
-  > .mw-headline {
-    scroll-margin-top: var(--ak-space-4);
-
-    .skin-arknights & {
-      scroll-margin-top: calc(var(--ak-header-h) + var(--ak-space-4));
-    }
+  .skin-arknights & {
+    scroll-margin-top: calc(var(--ak-header-h) + var(--ak-space-4));
   }
 }
 
@@ -112,6 +108,9 @@ const sortedVoiceData = computed(() => {
 
 .cv-avatar {
   box-sizing: border-box;
+  border-radius: 0;
+  // 头像还没取到时浏览器会画 alt（干员名）；.ak-avatar 的字号是给缩写用的 32px，名字放不下
+  font: 400 var(--ak-fs-xs) / var(--ak-lh-tight) var(--ak-font-body);
   transition: border-color var(--ak-dur-fast);
 
   &:hover {
