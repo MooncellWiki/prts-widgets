@@ -99,7 +99,7 @@ const advancedCount = computed(() =>
   align-items: center;
   gap: 6px;
   margin-left: 10px;
-  padding-left: 16px;
+  padding-left: var(--ak-space-4);
   border-left: 1px solid var(--ak-border);
 
   &__label {
@@ -150,11 +150,6 @@ const advancedCount = computed(() =>
 
   &.has-active {
     border-left-color: var(--ak-accent);
-  }
-
-  .ak-en {
-    font-size: 10px;
-    color: var(--ak-fg-subtle);
   }
 
   // 右端的开合记号：收起 ＋ / 展开 −，同 .ak-panel--collapsible（不用朝右的箭头——整行右端一个 › 读起来像「进下一页」）

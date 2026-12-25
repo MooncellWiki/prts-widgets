@@ -153,7 +153,7 @@ const ariaSort = (key: SortKey) =>
     position: sticky;
     top: 0;
     z-index: 2;
-    padding: 9px 8px;
+    padding: 9px var(--ak-space-2);
     white-space: nowrap;
     letter-spacing: 0;
     text-transform: none;
@@ -174,7 +174,7 @@ const ariaSort = (key: SortKey) =>
 
   td {
     border-bottom: 0;
-    padding: 8px 8px 5px;
+    padding: var(--ak-space-2) var(--ak-space-2) 5px;
     vertical-align: top;
     line-height: 1.4;
   }
@@ -217,7 +217,7 @@ const ariaSort = (key: SortKey) =>
     border-top: 1px solid var(--ak-border);
 
     > tr:last-child > td {
-      padding-top: 4px;
+      padding-top: var(--ak-space-1);
       padding-bottom: 9px;
     }
 
@@ -239,7 +239,7 @@ const ariaSort = (key: SortKey) =>
     }
 
     th.ol-c-name {
-      padding: 8px 8px 9px;
+      padding: var(--ak-space-2) var(--ak-space-2) 9px;
       vertical-align: top;
       font-weight: 400;
       text-align: left;
@@ -254,7 +254,7 @@ const ariaSort = (key: SortKey) =>
 }
 
 .ol-c-tags .ak-tags {
-  gap: 4px;
+  gap: var(--ak-space-1);
 }
 
 .ol-sub {

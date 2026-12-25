@@ -85,6 +85,7 @@ const { pageList, sortStat, hiddenOnly } = storeToRefs(store);
 
   // 名字显示全：放不下就折行，不截断（同一行的卡片等高，短名字下面留白）
   :deep(.ak-op-card) {
+    border-radius: 0; // Minerva 给正文链接加了 2px 圆角
     display: flex;
     flex-direction: column;
   }

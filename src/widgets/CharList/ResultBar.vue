@@ -66,23 +66,19 @@ const link = () => `${location.origin}/w/CHAR${location.hash}`;
             label="关于干员计数"
           />
         </template>
-        <p class="ol-help">
+        <div>
           本站的干员计数记录的是<b>所有单个个体干员</b>的数量，也即<a
             class="ol-link"
             :href="wikiLink('阿米娅')"
             >阿米娅</a
           >的不同升变将分别计 1 名干员。
-        </p>
+        </div>
       </AkPopover>
     </template>
   </ListResultBar>
 </template>
 
 <style scoped lang="scss">
-.ol-help {
-  margin: 0;
-}
-
 // 根节点是 ak-not-prose，链接默认继承文字色：照正文链接自己上色
 .ol-link {
   color: var(--ak-link);

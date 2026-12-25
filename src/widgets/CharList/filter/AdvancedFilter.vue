@@ -76,9 +76,9 @@ const noneFound = (tab: string, filters: FilterState[]) => {
           :find="needle(tab.id)"
         />
       </FilterRows>
-      <p v-if="noneFound(tab.id, tab.filters)" class="ol-adv__none">
+      <div v-if="noneFound(tab.id, tab.filters)" class="ol-adv__none">
         没有叫这个的选项。
-      </p>
+      </div>
     </AkTabPane>
   </AkTabs>
 </template>
@@ -102,7 +102,7 @@ const noneFound = (tab: string, filters: FilterState[]) => {
     // 页签上的已选数
     .ak-tab small {
       min-width: 16px;
-      padding: 2px 4px;
+      padding: 2px var(--ak-space-1);
       font-size: 10px;
       text-align: center;
       letter-spacing: 0;
@@ -121,7 +121,7 @@ const noneFound = (tab: string, filters: FilterState[]) => {
 
     .ak-tab {
       margin: 0;
-      padding: 8px var(--ak-space-3) 8px
+      padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2)
         calc(var(--ak-space-3) - 3px + var(--ak-bar-w) - 1px);
       align-items: center;
       font-family: inherit;
@@ -129,10 +129,10 @@ const noneFound = (tab: string, filters: FilterState[]) => {
   }
 
   .ol--narrow & > :deep(.ak-tabs) {
-    padding: 0 4px;
+    padding: 0 var(--ak-space-1);
 
     .ak-tab {
-      padding: 8px 10px;
+      padding: var(--ak-space-2) 10px;
     }
   }
 
@@ -170,7 +170,8 @@ const noneFound = (tab: string, filters: FilterState[]) => {
 }
 
 .ol-adv__none {
-  margin: 4px var(--ak-space-3) 10px calc(var(--ak-space-3) + var(--ak-bar-w));
+  margin: var(--ak-space-1) var(--ak-space-3) 10px
+    calc(var(--ak-space-3) + var(--ak-bar-w));
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
 }
