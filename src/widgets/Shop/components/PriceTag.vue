@@ -34,8 +34,7 @@ const style = computed(
     <span class="price-tag-value">
       <del v-if="origin !== undefined" class="price-tag-origin">{{
         origin
-      }}</del
-      >{{ value }}
+      }}</del>{{ value }}
     </span>
   </span>
 </template>
@@ -44,9 +43,11 @@ const style = computed(
 .price-tag {
   position: relative;
   display: inline-block;
-  padding-right: 5px;
-  background: #595959;
-  border-left: 5px solid;
+  padding-right: var(--ak-space-2);
+  border-left: var(--ak-bar-w) solid;
+  background: var(--ak-gray-600);
+  font-size: var(--ak-fs-sm);
+  line-height: 1.7;
 }
 
 .price-tag-icon {
@@ -56,21 +57,22 @@ const style = computed(
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 25px;
+  width: 28px;
   height: 100%;
   line-height: 1;
 }
 
 .price-tag-value {
   display: inline-block;
-  padding-left: 25px;
-  color: #fff;
-  font-weight: bold;
+  padding-left: 28px;
+  color: var(--ak-gray-0);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .price-tag-origin {
-  margin-right: 0.3em;
-  color: #bbb;
+  margin-right: var(--ak-space-1);
+  color: var(--ak-gray-300);
   font-weight: normal;
 }
 </style>

@@ -21,26 +21,28 @@ const href = computed(() =>
 
 <template>
   <a class="skin-portrait" :href="href" :title="skinName">
-    <img
-      v-if="entry?.series"
-      class="skin-portrait-logo"
-      :src="wikiImage(`Skin brand ${entry.series}.png`)"
-      alt=""
-      loading="lazy"
-    />
-    <img
-      class="skin-portrait-image"
-      :src="
-        wikiImage(
-          entry
-            ? `半身像_${entry.charName}_skin${entry.skinIndex}.png`
-            : '无图片占位符.png',
-        )
-      "
-      :alt="skinName"
-      loading="lazy"
-    />
-    <span v-if="entry?.tag" class="skin-portrait-tag">{{ entry.tag }}</span>
+    <span class="skin-portrait-stage">
+      <img
+        v-if="entry?.series"
+        class="skin-portrait-logo"
+        :src="wikiImage(`Skin brand ${entry.series}.png`)"
+        alt=""
+        loading="lazy"
+      />
+      <img
+        class="skin-portrait-image"
+        :src="
+          wikiImage(
+            entry
+              ? `半身像_${entry.charName}_skin${entry.skinIndex}.png`
+              : '无图片占位符.png',
+          )
+        "
+        :alt="skinName"
+        loading="lazy"
+      />
+      <span v-if="entry?.tag" class="skin-portrait-tag">{{ entry.tag }}</span>
+    </span>
     <span class="skin-portrait-footer">
       <span class="skin-portrait-name">{{ skinName }}</span>
       <span class="skin-portrait-meta">
@@ -50,82 +52,85 @@ const href = computed(() =>
   </a>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+// 宽度跟着格子走，半身像原图 180 × 360，按 1 : 2 占位
 .skin-portrait {
-  position: relative;
   display: block;
-  width: 120px;
-  height: 276px;
+  box-sizing: border-box;
+  width: 100%;
   overflow: hidden;
-  background: #fff;
-  box-shadow: 0 3px 6px #0005;
-  transition: transform 0.2s ease;
+  border: 1px solid var(--ak-border);
+  background: var(--ak-bg-surface);
+  color: var(--ak-fg);
+  text-decoration: none;
+  transition:
+    transform var(--ak-dur-normal) var(--ak-ease),
+    border-color var(--ak-dur-normal);
+
+  &:hover {
+    border-color: var(--ak-accent);
+    transform: translateY(-3px);
+  }
 }
 
-.skin-portrait:hover {
-  transform: scale(1.04);
+.skin-portrait-stage {
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 2;
+  overflow: hidden;
 }
 
 .skin-portrait-logo {
   position: absolute;
-  top: 10px;
-  left: -16px;
-  width: 100px;
+  top: 4%;
+  left: -13%;
+  width: 83%;
   opacity: 0.15;
-  filter: invert(1);
+  filter: var(--ak-glyph-filter);
 }
 
 .skin-portrait-image {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 120px;
-  height: 240px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   object-position: bottom;
 }
 
 .skin-portrait-tag {
   position: absolute;
-  top: 5px;
+  top: 0;
   right: 0;
-  padding: 0 6px;
-  background: #0224ff;
-  color: #fff;
-  font-size: 12px;
+  padding: 0 var(--ak-space-2);
+  background: var(--ak-accent);
+  color: var(--ak-accent-fg);
+  font-size: var(--ak-fs-xs);
   line-height: 20px;
 }
 
 .skin-portrait-footer {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  height: 36px;
-  padding: 0 4px;
-  background: #fff;
-  text-align: left;
+  display: block;
+  padding: var(--ak-space-1) var(--ak-space-2);
+  border-top: 1px solid var(--ak-border);
+}
+
+.skin-portrait-name,
+.skin-portrait-meta {
+  display: block;
+  overflow: hidden;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .skin-portrait-name {
-  overflow: hidden;
-  color: #313131;
-  font-size: 13px;
-  font-weight: bold;
-  line-height: 16px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  font-size: var(--ak-fs-sm);
+  font-weight: 700;
 }
 
 .skin-portrait-meta {
-  overflow: hidden;
-  color: #9d9d9d;
-  font-size: 10px;
-  line-height: 13px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  color: var(--ak-fg-muted);
+  font-size: max(10px, var(--ak-fs-cjk-min));
 }
 </style>

@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useTemplateRef } from "vue";
 
+import {
+  AkMessage,
+  AkScope,
+  AkSpinner,
+  AkTag,
+} from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 
-import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import PriceTag from "./components/PriceTag.vue";
 import SkinPortrait from "./components/SkinPortrait.vue";
 import { skinGalleryQuery, skinShopQuery } from "./data";
 import { formatCstTime } from "./utils";
 
-const { isDark } = useTheme();
+const theme = useHostTheme();
+const { narrow } = useWidgetLayout(useTemplateRef<HTMLElement>("root"));
 
 const nowSeconds = Date.now() / 1000;
 const { data: shop, error } = useQuery(skinShopQuery);
@@ -23,85 +31,110 @@ const goods = computed(() =>
 </script>
 
 <template>
-  <div class="skin-shop" :class="{ 'prts-widget-dark': isDark }">
-    <div v-if="error" class="skin-shop-status">
-      时装商店数据加载失败：{{ error.message }}
-    </div>
-    <div v-else-if="!goods" class="skin-shop-status">正在加载时装商店…</div>
-    <div v-else-if="goods.length === 0" class="skin-shop-status">
-      时装商店当前没有在售时装
-    </div>
-    <div v-else class="skin-shop-list">
-      <div v-for="good in goods" :key="good.goodId" class="skin-shop-item">
-        <SkinPortrait
-          :skin-name="good.skinName.trim()"
-          :entry="gallery?.get(good.skinName.trim())"
-        />
-        <PriceTag
-          currency="源石"
-          :value="good.price"
-          :origin="good.originPrice > good.price ? good.originPrice : undefined"
-        />
-        <div class="skin-shop-time">
-          <span
-            v-if="good.startDateTime > nowSeconds"
-            class="skin-shop-upcoming"
-          >
-            即将上架
-          </span>
-          <div>开始 {{ formatCstTime(good.startDateTime) }}</div>
-          <div>结束 {{ formatCstTime(good.endDateTime) || "—" }}</div>
+  <AkScope class="skin-shop ak-not-prose" :theme="theme">
+    <div ref="root" :class="{ 'skin-shop--narrow': narrow }">
+      <AkMessage v-if="error" class="skin-shop-error" variant="danger">
+        时装商店数据加载失败：{{ error.message }}
+      </AkMessage>
+      <AkSpinner v-else-if="!goods" description="正在加载时装商店…" />
+      <div v-else-if="goods.length === 0" class="skin-shop-status">
+        时装商店当前没有在售时装
+      </div>
+      <div v-else class="skin-shop-list">
+        <div v-for="good in goods" :key="good.goodId" class="skin-shop-item">
+          <SkinPortrait
+            :skin-name="good.skinName.trim()"
+            :entry="gallery?.get(good.skinName.trim())"
+          />
+          <PriceTag
+            currency="源石"
+            :value="good.price"
+            :origin="
+              good.originPrice > good.price ? good.originPrice : undefined
+            "
+          />
+          <div class="skin-shop-time">
+            <AkTag
+              v-if="good.startDateTime > nowSeconds"
+              variant="accent"
+              size="sm"
+            >
+              即将上架
+            </AkTag>
+            <div>
+              <span>开始</span>
+              <span>{{ formatCstTime(good.startDateTime) }}</span>
+            </div>
+            <div>
+              <span>结束</span>
+              <span>{{ formatCstTime(good.endDateTime) || "—" }}</span>
+            </div>
+          </div>
         </div>
       </div>
+      <div v-if="goods && shop?.updatedAt" class="skin-shop-updated">
+        商店数据更新于 {{ formatCstTime(shop.updatedAt.getTime() / 1000) }}
+      </div>
     </div>
-    <div v-if="goods && shop?.updatedAt" class="skin-shop-updated">
-      商店数据更新于 {{ formatCstTime(shop.updatedAt.getTime() / 1000) }}
-    </div>
-  </div>
+  </AkScope>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+// 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
+.skin-shop.ak-scope[data-theme] {
+  background-color: transparent;
+}
+
+.skin-shop-error {
+  margin: 0;
+}
+
 .skin-shop-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1em 0.8em;
+  display: grid;
+  // 124px 刚好放得下一行「开始 2026-01-01 16:00」
+  grid-template-columns: repeat(auto-fill, 124px);
+  gap: var(--ak-space-5) var(--ak-space-3);
+
+  // 手机排布：按宽度均分，一排放得下三件
+  .skin-shop--narrow & {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: var(--ak-space-4) var(--ak-space-3);
+  }
 }
 
 .skin-shop-item {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.4em;
-  min-width: 120px;
+  gap: var(--ak-space-2);
+  min-width: 0;
 }
 
 .skin-shop-time {
-  color: #54595d;
-  font-size: 12px;
-  line-height: 1.4;
+  color: var(--ak-fg-secondary);
+  font-size: var(--ak-fs-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
   text-align: center;
-  white-space: nowrap;
-}
 
-.skin-shop-upcoming {
-  padding: 0 4px;
-  background: #0098dc;
-  color: #fff;
+  // 格子窄时在「开始」后面断开，日期和时间不拆成两行
+  span {
+    display: inline-block;
+    white-space: nowrap;
+
+    + span {
+      margin-left: var(--ak-space-1);
+    }
+  }
 }
 
 .skin-shop-status,
 .skin-shop-updated {
-  color: #72777d;
-  font-size: 0.9em;
+  color: var(--ak-fg-muted);
+  font-size: var(--ak-fs-sm);
 }
 
 .skin-shop-updated {
-  margin-top: 0.6em;
-}
-
-:global(.prts-widget-dark .skin-shop-time),
-:global(.prts-widget-dark .skin-shop-status),
-:global(.prts-widget-dark .skin-shop-updated) {
-  color: #a2a9b1;
+  margin-top: var(--ak-space-3);
 }
 </style>

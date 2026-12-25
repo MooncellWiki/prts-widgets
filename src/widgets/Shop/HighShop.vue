@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useTemplateRef } from "vue";
 
 import {
+  AkMessage,
   AkPopover,
   AkScope,
+  AkSpinner,
   AkTabPane,
   AkTabs,
   AkTooltip,
@@ -11,6 +13,7 @@ import {
 import { useQuery } from "@pinia/colada";
 
 import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import ContractIcon from "./components/ContractIcon.vue";
 import ItemIcon from "./components/ItemIcon.vue";
@@ -43,6 +46,7 @@ const KERNEL_BG = "linear-gradient(135deg, #095c85, #0000 70%)";
 const KERNEL_SELECT_BG = "linear-gradient(135deg, #019bdb, #0af9ff 70%)";
 
 const theme = useHostTheme();
+const { narrow } = useWidgetLayout(useTemplateRef("root"));
 
 const { data: shop, error } = useQuery(highShopQuery);
 const view = computed(() => shop.value?.view);
@@ -114,11 +118,15 @@ const hasReedition = computed(
 </script>
 
 <template>
-  <AkScope class="high-shop" :theme="theme">
-    <div v-if="error" class="high-shop-status">
+  <AkScope
+    ref="root"
+    :class="['high-shop', { 'high-shop--narrow': narrow }]"
+    :theme="theme"
+  >
+    <AkMessage v-if="error" class="high-shop-error" variant="danger">
       高级凭证区数据加载失败：{{ error.message }}
-    </div>
-    <div v-else-if="!view" class="high-shop-status">正在加载高级凭证区……</div>
+    </AkMessage>
+    <AkSpinner v-else-if="!view" description="正在加载高级凭证区……" />
     <template v-else>
       <table class="wikitable high-shop-table">
         <tbody>
@@ -274,6 +282,7 @@ const hasReedition = computed(
               <button
                 type="button"
                 class="reedition-toggle"
+                :aria-expanded="expanded"
                 @click="expanded = !expanded"
               >
                 [{{ expanded ? "折叠" : "展开" }}]
@@ -489,6 +498,11 @@ const hasReedition = computed(
 
 .high-shop-subtable .high-shop-cell-left {
   text-align: left;
+
+  > .shop-list,
+  > .ladder-steps {
+    margin-top: var(--ak-space-1);
+  }
 }
 
 /* 挂在表格类下：Arknights 皮肤的 .wikitable > tbody > tr:hover > td 悬停底色（0,2,3）
@@ -523,6 +537,10 @@ const hasReedition = computed(
   color: #fff;
   text-align: left;
   background: linear-gradient(45deg, #0af9ff, #019bdb);
+
+  .high-shop--narrow & {
+    padding-right: var(--ak-space-3);
+  }
 }
 
 .high-shop-table .reedition-banner {
@@ -535,29 +553,34 @@ const hasReedition = computed(
 .kernel-select-link {
   position: absolute;
   top: 50%;
-  right: 1%;
-  padding: 0.2em 0.8em 0.2em 1em;
-  background: #0086c2;
-  border: 1px solid #fff9;
-  border-radius: 15px;
-  box-shadow: 0 2px 4px #0000005a;
+  right: var(--ak-space-2);
+  padding: 2px var(--ak-space-3);
+  background: var(--ak-blue-600);
+  border: 1px solid rgb(255 255 255 / 60%);
   color: #fff !important;
+  font-size: var(--ak-fs-sm);
   transform: translateY(-50%);
+
+  // 手机排布：放到说明下面，不和它挤一行
+  .high-shop--narrow & {
+    position: static;
+    display: table;
+    margin-top: var(--ak-space-1);
+    transform: none;
+  }
 }
 
 .shop-list {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: stretch;
-  gap: 0.3em;
-}
+  gap: var(--ak-space-1);
 
-@media (max-width: 640px) {
-  .shop-list {
+  .high-shop--narrow & {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .shop-list--compact-mobile {
+  .high-shop--narrow &--compact-mobile {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -578,8 +601,8 @@ const hasReedition = computed(
 }
 
 .ladder-badge {
-  color: #0098dc;
-  font-size: 1.6em;
+  color: var(--ak-blue-500);
+  font-size: 1.4em;
 }
 
 .high-shop-countdown {
@@ -602,14 +625,17 @@ const hasReedition = computed(
 .reedition-skin-name {
   display: inline-block;
   width: 50px;
-  font-size: 12px;
+  font-size: var(--ak-fs-xs);
   line-height: 1.2;
   word-break: break-all;
 }
 
-.high-shop-status,
+.high-shop-error {
+  margin: 0;
+}
+
 .high-shop-updated {
-  color: var(--ak-fg-muted, #72777d);
-  font-size: 0.9em;
+  color: var(--ak-fg-muted);
+  font-size: var(--ak-fs-sm);
 }
 </style>

@@ -14,7 +14,7 @@ withDefaults(
   }>(),
   {
     background: "transparent",
-    priceColor: "#f0f002",
+    priceColor: "var(--ak-yellow-500)",
   },
 );
 </script>
@@ -29,7 +29,7 @@ withDefaults(
         <LadderPillar />&nbsp;阶梯商品
       </div>
       <template v-else-if="stock !== undefined">
-        <div :class="['shopitem-info-stock', { 'opacity-40': stock < 0 }]">
+        <div :class="['shopitem-info-stock', { 'is-unlimited': stock < 0 }]">
           <span class="mdi mdi-package-variant-closed" />&nbsp;{{
             stock < 0 ? "∞" : stock
           }}
@@ -55,15 +55,13 @@ withDefaults(
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
-  border: 1px solid var(--ak-border, lightgrey);
-  border-radius: 3px;
-  box-shadow: #0001 0px 3px 4px;
+  border: 1px solid var(--ak-border);
   overflow: hidden;
 }
 
 .shopitem-icon {
   width: 100%;
-  padding: 0.3em 0;
+  padding: var(--ak-space-1) 0;
   text-align: center;
   line-height: 0;
 }
@@ -73,21 +71,27 @@ withDefaults(
   flex-wrap: wrap;
   align-items: stretch;
   justify-content: space-evenly;
-  column-gap: 0.25em;
+  column-gap: var(--ak-space-1);
   width: 100%;
-  background: #616161;
-  color: #fff;
+  background: var(--ak-gray-500);
+  color: var(--ak-gray-0);
+  font-size: var(--ak-fs-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .shopitem-info.progress {
-  background: #0098dc;
+  background: var(--ak-blue-500);
 }
 
 .shopitem-info-stock,
 .shopitem-info-price,
 .shopitem-info-progress {
-  margin: 0.1em 0;
+  margin: 2px 0;
   white-space: nowrap;
+}
+
+.shopitem-info-stock.is-unlimited {
+  opacity: 0.4;
 }
 
 .shopitem-info-progress {
@@ -96,7 +100,7 @@ withDefaults(
 }
 
 .shopitem-info-divider {
-  width: 0.1em;
-  background: #fff5;
+  width: 1px;
+  background: rgb(255 255 255 / 33%);
 }
 </style>

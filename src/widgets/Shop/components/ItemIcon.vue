@@ -26,7 +26,10 @@ const src = computed(() =>
 </script>
 
 <template>
-  <span class="item-icon" :style="{ width: `${size}px`, height: `${size}px` }">
+  <span
+    class="item-icon"
+    :style="{ width: `${size}px`, height: `${size}px`, '--_s': `${size}px` }"
+  >
     <component
       :is="link ? 'a' : 'span'"
       :href="link ? wikiLink(name) : undefined"
@@ -41,7 +44,8 @@ const src = computed(() =>
         @error="failed = true"
       />
     </component>
-    <span v-if="count !== undefined || $slots.default" class="item-icon-count">
+    <!-- 角标用设计系统道具框的那一枚（.ak-item__count），大小按 --_s 算 -->
+    <span v-if="count !== undefined || $slots.default" class="ak-item__count">
       <slot>{{ count }}</slot>
     </span>
   </span>
@@ -53,33 +57,5 @@ const src = computed(() =>
   display: inline-block;
   line-height: 0;
   vertical-align: middle;
-}
-
-/* 同 模板:物品数量角标/styles.css；在 AkScope 内随 PRTS Design 令牌切明暗，外部沿用 .prts-widget-dark */
-.item-icon-count {
-  --item-count-fg: var(--ak-fg, #000);
-  --item-count-halo: var(--ak-bg-surface, #fff);
-  position: absolute;
-  right: 2px;
-  bottom: -3px;
-  color: var(--item-count-fg);
-  font-size: 10pt;
-  font-weight: bold;
-  line-height: 1.1;
-  white-space: nowrap;
-  text-shadow:
-    -1px -1px 0 var(--item-count-halo),
-    1px -1px 0 var(--item-count-halo),
-    -1px 1px 0 var(--item-count-halo),
-    1px 1px 0 var(--item-count-halo),
-    -2px -2px 4px var(--item-count-halo),
-    2px -2px 4px var(--item-count-halo),
-    -2px 2px 4px var(--item-count-halo),
-    2px 2px 4px var(--item-count-halo);
-}
-
-:global(.prts-widget-dark .item-icon-count) {
-  --item-count-fg: #f1f3f5;
-  --item-count-halo: #111418;
 }
 </style>

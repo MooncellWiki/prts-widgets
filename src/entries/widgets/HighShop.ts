@@ -1,4 +1,3 @@
-import "virtual:uno.css";
 import { createApp } from "vue";
 
 import { createStores, pagePinia } from "@/utils/pinia";
