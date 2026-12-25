@@ -353,9 +353,9 @@ const { tip, handlers: tipHandlers } = useHoverTip(
                 v-show="!canChoose || panel === 'table'"
                 :visible="!canChoose || panel === 'table'"
               />
-              <p v-if="store.enemiesFailed.value" class="sm-note">
+              <div v-if="store.enemiesFailed.value" class="sm-note">
                 敌人数据读取失败，表里只有敌人编号。
-              </p>
+              </div>
             </div>
           </div>
         </div>

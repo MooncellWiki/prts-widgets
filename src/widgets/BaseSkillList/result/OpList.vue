@@ -40,7 +40,7 @@ const ok = (h: Holding) => stepPass(h, query.value);
       </div>
       <template v-for="(chain, si) in c.slots" :key="si">
         <div v-if="chain.length > 0" class="rs-slot">
-          <p class="rs-slot__label">技能 {{ si + 1 }}</p>
+          <div class="rs-slot__label">技能 {{ si + 1 }}</div>
           <div
             v-for="h in chain"
             :key="h.step"
@@ -58,7 +58,7 @@ const ok = (h: Holding) => stepPass(h, query.value);
               />
               <RoomTag :room="h.buff.room" />
             </div>
-            <p
+            <div
               class="rs-step__desc"
               v-html="renderRichText(h.buff.desc, source.terms, query.needle)"
             />

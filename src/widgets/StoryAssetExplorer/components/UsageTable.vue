@@ -216,6 +216,8 @@ function splitPath(path: string): [dir: string, name: string] {
 }
 
 .sae-usage__table {
+  display: table; // Minerva 在窄屏把正文表格改成 display: block，这里照表格排
+  margin: 0;
   min-width: 480px;
 
   td {

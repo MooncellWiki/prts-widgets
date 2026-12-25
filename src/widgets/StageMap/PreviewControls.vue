@@ -102,10 +102,10 @@ function jump() {
         <AkRadioButton value="sampled">模拟轨迹</AkRadioButton>
       </AkRadioGroup>
     </div>
-    <p class="sm-replay__note">
+    <div class="sm-replay__note">
       实心点表示移动中的敌人，停驻时显示红色空心环和剩余秒数。菱形为路线光标（地面为黄，空中为蓝）。<br />
       无阻挡路线预估；随机候选非同时出场；分支按触发计时，主波次不含事件分支阻塞或演出清场。
-    </p>
+    </div>
   </section>
 </template>
 

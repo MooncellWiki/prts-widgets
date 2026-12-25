@@ -47,6 +47,7 @@ const { pageList } = storeToRefs(useItemListStore());
   gap: 6px;
   min-width: 0;
   padding: 10px var(--ak-space-1) var(--ak-space-2);
+  border-radius: 0; // Minerva 给正文链接加了 2px 圆角
   color: var(--ak-fg-secondary);
   text-decoration: none;
 

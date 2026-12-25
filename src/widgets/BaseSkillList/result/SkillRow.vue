@@ -96,15 +96,15 @@ onMounted(() => {
           效率 {{ buff.eff }}
         </span>
       </div>
-      <p v-if="chain.length > 0" class="rs-chain">
+      <div v-if="chain.length > 0" class="rs-chain">
         <template v-for="(c, i) in chain" :key="i">
           <template v-if="i > 0">；</template>{{ c.text
           }}<b v-if="c.name">{{ c.name }}</b
           >{{ c.after }}
         </template>
-      </p>
-      <p class="rs-desc" v-html="descHtml" />
-      <p v-if="noteHtml" ref="note" class="rs-note" v-html="noteHtml" />
+      </div>
+      <div class="rs-desc" v-html="descHtml" />
+      <div v-if="noteHtml" ref="note" class="rs-note" v-html="noteHtml" />
     </div>
     <div class="rs-holders" @error.capture="onImageError">
       <HolderCard

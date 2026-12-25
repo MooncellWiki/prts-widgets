@@ -76,9 +76,9 @@ const noneFound = (tab: string, filters: FilterState[]) => {
           :find="needle(tab.id)"
         />
       </FilterRows>
-      <p v-if="noneFound(tab.id, tab.filters)" class="ol-adv__none">
+      <div v-if="noneFound(tab.id, tab.filters)" class="ol-adv__none">
         没有叫这个的选项。
-      </p>
+      </div>
     </AkTabPane>
   </AkTabs>
 </template>

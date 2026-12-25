@@ -231,11 +231,11 @@ function onSeekInput(e: Event) {
         </AkButtonGroup>
       </div>
     </div>
-    <p v-if="transparent" class="sv__note">
+    <div v-if="transparent" class="sv__note">
       <AkIcon name="warn" />
       透明底 GIF
       可能存在以下问题：边缘锯齿，半透明的光效会变实或消失，推荐使用其他格式导出
-    </p>
+    </div>
   </div>
 </template>
 

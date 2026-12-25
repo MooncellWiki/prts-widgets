@@ -114,15 +114,15 @@ const tipItem = computed(() =>
         :style="{ left: `${tip.left}px`, top: `${tip.top}px` }"
       >
         <b class="il-tip__name">{{ tipItem.name }}</b>
-        <p v-if="tipItem.usage" v-html="tipItem.usageHtml" />
-        <p
+        <div v-if="tipItem.usage" v-html="tipItem.usageHtml" />
+        <div
           v-if="tipItem.description"
           class="il-tip__desc"
           v-html="tipItem.descriptionHtml"
         />
-        <p v-if="tipItem.obtain.length > 0" class="il-tip__obtain">
+        <div v-if="tipItem.obtain.length > 0" class="il-tip__obtain">
           <span>获取途径</span>{{ tipItem.obtain.join("、") }}
-        </p>
+        </div>
       </div>
     </AkToastProvider>
   </AkScope>
@@ -164,10 +164,6 @@ const tipItem = computed(() =>
   padding: var(--ak-space-2) var(--ak-space-3);
   line-height: 1.55;
   pointer-events: none;
-
-  p {
-    margin: 0;
-  }
 }
 
 .il-tip__name {

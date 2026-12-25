@@ -638,7 +638,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   align-items: baseline;
   gap: var(--ak-space-2);
   margin: 0 0 var(--ak-space-2);
-  padding-left: var(--ak-space-2);
+  padding: 0 0 0 var(--ak-space-2);
   border-left: var(--ak-bar-w, 3px) solid var(--ak-accent);
   font-size: var(--ak-fs-body);
   font-weight: 700;
@@ -773,6 +773,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 // 对话框本身（AkDialog 的根是 <dialog>，scoped 样式够不着它的子元素布局）：正文高一些、作容器给上面的 @container 用
 dialog.sae-detail {
   // 设计系统的 --lg 只写了 max-width: 900px，手机上会比视口宽出两道边框
+  box-sizing: border-box;
   max-width: min(900px, calc(100vw - 16px));
 
   .ak-dialog__body {

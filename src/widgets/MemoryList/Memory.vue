@@ -147,6 +147,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 }
 
 .ml-memory__avatar-img {
+  display: block; // 行内图片下面会多出一截基线空隙，高低还随皮肤变
   margin: 2px;
   cursor: pointer;
 }
@@ -229,7 +230,6 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   align-items: center;
   justify-content: center;
   cursor: help;
-  border-radius: 3px;
   background: linear-gradient(0deg, #ffffff38, transparent);
 }
 
@@ -259,6 +259,10 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   justify-content: center;
   flex-basis: 16.6667%;
   min-width: 4.5em;
+
+  img {
+    display: block;
+  }
 }
 
 // 奖章弹出卡：AkPopover 自己给表面 / 顶边主色条，这里只排图、名、说明
@@ -325,12 +329,10 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
     box-shadow: var(--ak-shadow-md);
   }
 
-  // 内容区窄：整体收 8% 左右；干员名用的是固定 rem 字号，按同一比例单独收
+  // 内容区窄：头像那一列只有 85px，干员名收一档
   &.ml-card--narrow {
-    font-size: min(95%, var(--ak-fs-sm));
-
     .ml-memory__char {
-      font-size: min(95%, var(--ak-fs-sm));
+      font-size: var(--ak-fs-xs);
     }
   }
 }

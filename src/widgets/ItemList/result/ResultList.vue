@@ -49,8 +49,8 @@ const { pageList } = storeToRefs(useItemListStore());
             { 'is-blank': !item.usage && !item.description },
           ]"
         >
-          <p v-if="item.usage" class="il-usage" v-html="item.usageHtml" />
-          <p
+          <div v-if="item.usage" class="il-usage" v-html="item.usageHtml" />
+          <div
             v-if="item.description"
             class="il-desc"
             v-html="item.descriptionHtml"
@@ -67,6 +67,10 @@ const { pageList } = storeToRefs(useItemListStore());
 
 <style scoped lang="scss">
 .il-table {
+  // Minerva 在窄屏把正文表格改成 display: block、自带上下外边距：这里按自己的来
+  display: table;
+  margin: 0;
+  overflow: visible;
   table-layout: fixed;
   font-size: var(--ak-fs-sm);
 
@@ -114,10 +118,6 @@ const { pageList } = storeToRefs(useItemListStore());
       gap: var(--ak-space-1);
       margin-top: 6px;
     }
-  }
-
-  p {
-    margin: 0;
   }
 
   // 根节点是 ak-not-prose，链接默认继承文字色：模板原文里的站内链接照正文链接上色

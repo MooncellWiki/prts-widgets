@@ -66,6 +66,7 @@ const levelStyle = computed(() =>
 
   flex: none;
   box-sizing: border-box;
+  border-radius: 0; // Minerva 给正文链接加了 2px 圆角
 
   .rs--compact & {
     --_w: 56px;

@@ -104,10 +104,12 @@ const rows = computed(() =>
         >已指定 {{ pins.size }} / {{ rows.length }}</span
       >
     </div>
-    <p v-if="rows.length">
+    <div v-if="rows.length" class="sm-choices__note">
       每组抽一项，手动指定后保留。百分比为基础占比，局内事件可能改变结果。仅选择主波次，不触发召唤。
-    </p>
-    <p v-if="canShufflePositions">装置位置按关卡指定地块抽取，可单独重排。</p>
+    </div>
+    <div v-if="canShufflePositions" class="sm-choices__note">
+      装置位置按关卡指定地块抽取，可单独重排。
+    </div>
     <div class="sm-choices-list">
       <template v-for="(row, i) in rows" :key="row.id">
         <h4
@@ -157,11 +159,10 @@ const rows = computed(() =>
   min-height: 0;
   gap: var(--ak-space-2);
   font-size: var(--ak-fs-xs);
-  p {
-    margin: 0;
-    color: var(--ak-fg-muted);
-    line-height: 1.55;
-  }
+}
+.sm-choices__note {
+  color: var(--ak-fg-muted);
+  line-height: 1.55;
 }
 .sm-choice-tools {
   display: flex;

@@ -471,6 +471,7 @@ function locate() {
 .sn-ep {
   display: flex;
   align-items: center;
+  border-radius: 0; /* Minerva 给正文链接加了 2px 圆角 */
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0 var(--ak-space-2);
