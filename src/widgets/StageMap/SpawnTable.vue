@@ -309,6 +309,10 @@ const sections = computed(() => {
 }
 
 .sm-table {
+  // Minerva 在窄屏把正文表格改成 display: block + 自己滚动，表头吸顶会失效
+  display: table;
+  margin: 0;
+  overflow: visible;
   border: 0;
   font-variant-numeric: tabular-nums;
 
