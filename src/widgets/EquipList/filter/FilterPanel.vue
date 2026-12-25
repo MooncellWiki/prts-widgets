@@ -127,7 +127,7 @@ const onToggle = (id: OperatorFilterId, value: string) =>
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
   width: 100%;
   min-height: 40px;
   background: var(--ak-bg-surface-2);

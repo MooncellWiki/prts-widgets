@@ -107,7 +107,7 @@ const toggleShow = (c: CharEquips) => {
   position: absolute;
   bottom: -8%;
   left: 0;
-  font-size: 18px;
+  font-size: var(--ak-fs-body-lg);
   font-weight: 900;
 }
 

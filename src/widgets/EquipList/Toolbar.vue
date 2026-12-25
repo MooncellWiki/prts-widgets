@@ -143,7 +143,7 @@ const flipSort = () => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: var(--ak-space-2) var(--ak-space-4);
   margin: 0 0 var(--ak-space-3);
   padding: 10px var(--ak-space-3);
   background: var(--ak-bg-surface-2);
@@ -177,7 +177,7 @@ const flipSort = () => {
 
 .ep-sort {
   > label {
-    margin-right: 8px;
+    margin-right: var(--ak-space-2);
   }
 
   > .ak-btn {

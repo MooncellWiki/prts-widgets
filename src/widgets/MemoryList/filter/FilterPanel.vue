@@ -97,7 +97,8 @@ function clear() {
     display: flex;
     align-items: baseline;
     gap: 10px;
-    padding: 12px var(--ak-space-4) 8px var(--ak-space-3);
+    padding: var(--ak-space-3) var(--ak-space-4) var(--ak-space-2)
+      var(--ak-space-3);
     border-left: var(--ak-bar-w) solid transparent;
     font-weight: 600;
     font-size: var(--ak-fs-sm);
@@ -138,7 +139,7 @@ function clear() {
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding: 8px var(--ak-space-3) 8px 0;
+    padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2) 0;
     min-width: 0;
 
     :deep(.ak-chip) {
@@ -148,15 +149,16 @@ function clear() {
   }
 
   // 窄排布：标签在上、选项在下
-  @media (max-width: 639px) {
+  .ml--narrow & {
     grid-template-columns: minmax(0, 1fr);
 
     &__label {
-      padding: 8px var(--ak-space-3) 0 8px;
+      padding: var(--ak-space-2) var(--ak-space-3) 0 var(--ak-space-2);
     }
 
     &__opts {
-      padding: 8px var(--ak-space-3) 10px calc(8px + var(--ak-bar-w));
+      padding: var(--ak-space-2) var(--ak-space-3) 10px
+        calc(var(--ak-space-2) + var(--ak-bar-w));
     }
 
     // 青条接着往下画满一行
@@ -172,7 +174,7 @@ function clear() {
 }
 
 .ml-chip--rarity {
-  gap: 4px;
+  gap: var(--ak-space-1);
 }
 
 // 同干员一览的稀有度星：CSS 裁出五角星，未选中取稀有度色，选中后跟文字色
