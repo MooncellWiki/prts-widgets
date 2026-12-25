@@ -87,6 +87,7 @@ const name = computed(() => {
   gap: var(--ak-space-2);
   height: 100%;
   padding: 3px 2px 3px 6px;
+  border-radius: 0; // Minerva 给正文链接加了 2px 圆角
 
   &,
   &:visited,

@@ -145,9 +145,9 @@ function widen() {
         </div>
       </template>
 
-      <p v-else-if="operators.length === 0" class="dm-none">
+      <div v-else-if="operators.length === 0" class="dm-none">
         没有干员需要这件道具。
-      </p>
+      </div>
 
       <template v-else>
         <div class="dm-head">
