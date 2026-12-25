@@ -1,35 +1,24 @@
 <script setup lang="ts">
-import { NConfigProvider, NMessageProvider, NModalProvider } from "naive-ui";
+import { AkScope, AkToastProvider } from "@mooncellwiki/prts-design-vue";
 
-import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
 
 import arksignInner from "./index.vue";
 
-const { theme, themeOverrides, isDark } = useTheme({
-  common: {
-    primaryColor: "#22bbff",
-    primaryColorHover: "#91ddff",
-    primaryColorPressed: "#91ddff",
-  },
-});
+const scopeTheme = useHostTheme();
 </script>
 
 <template>
-  <NConfigProvider
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-    preflight-style-disabled
-  >
-    <NMessageProvider>
-      <NModalProvider>
-        <div :class="isDark && 'prts-widget-dark'">
-          <arksignInner />
-        </div>
-      </NModalProvider>
-    </NMessageProvider>
-  </NConfigProvider>
+  <AkScope class="as ak-not-prose" :theme="scopeTheme">
+    <AkToastProvider>
+      <arksignInner />
+    </AkToastProvider>
+  </AkScope>
 </template>
 
-<style scoped>
-@import "@/styles/dark-mode.scss";
+<style scoped lang="scss">
+// 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
+.as.ak-scope[data-theme] {
+  background-color: transparent;
+}
 </style>
