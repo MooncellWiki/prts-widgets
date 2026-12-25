@@ -80,6 +80,7 @@ const tip = computed(() => {
   display: flex;
   flex-direction: column;
   width: var(--_size);
+  border-radius: 0; // Minerva 给正文链接加了 2px 圆角
   text-decoration: none;
   color: var(--ak-fg);
 

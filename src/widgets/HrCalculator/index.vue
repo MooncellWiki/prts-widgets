@@ -3,10 +3,11 @@ import { computed, provide, useTemplateRef } from "vue";
 
 import { AkScope, AkToastProvider } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { isClient, useElementSize } from "@vueuse/core";
+import { isClient } from "@vueuse/core";
 
 import { useHostTheme } from "@/utils/useHostTheme";
 import { useHoverTip } from "@/utils/useHoverTip";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import ResultView from "./ResultView.vue";
 import TagPanel from "./TagPanel.vue";
@@ -36,11 +37,7 @@ const theme = useHostTheme();
 /* 排布看根节点自己的宽度，不看视口（侧栏收起 / 展开都会改变它）：< 760 组合的标签挪到干员上面，< 640 是手机排布 */
 const root = useTemplateRef<HTMLElement>("root");
 // 挂载前（含外壳预渲染）是 +∞：先按最宽的排布出
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
+const { width, narrow } = useWidgetLayout(root);
 
 const { tip, handlers: tipHandlers } = useHoverTip(
   useTemplateRef<HTMLElement>("bubble"),
@@ -55,7 +52,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
         ref="root"
         :class="[
           'hr-root',
-          { 'hr--compact': width < 760, 'hr--narrow': width < 640 },
+          { 'hr--compact': width < 760, 'hr--narrow': narrow },
         ]"
         v-on="tipHandlers"
       >

@@ -40,7 +40,7 @@ const ok = (h: Holding) => stepPass(h, query.value);
       </div>
       <template v-for="(chain, si) in c.slots" :key="si">
         <div v-if="chain.length > 0" class="rs-slot">
-          <p class="rs-slot__label">技能 {{ si + 1 }}</p>
+          <div class="rs-slot__label">技能 {{ si + 1 }}</div>
           <div
             v-for="h in chain"
             :key="h.step"
@@ -58,7 +58,7 @@ const ok = (h: Holding) => stepPass(h, query.value);
               />
               <RoomTag :room="h.buff.room" />
             </div>
-            <p
+            <div
               class="rs-step__desc"
               v-html="renderRichText(h.buff.desc, source.terms, query.needle)"
             />
@@ -89,8 +89,8 @@ const ok = (h: Holding) => stepPass(h, query.value);
   &__head {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 8px var(--ak-space-3);
+    gap: var(--ak-space-3);
+    padding: var(--ak-space-2) var(--ak-space-3);
     border-bottom: 1px solid var(--ak-border);
   }
 
@@ -116,7 +116,7 @@ const ok = (h: Holding) => stepPass(h, query.value);
 }
 
 .rs-slot {
-  padding: 8px var(--ak-space-3) 10px;
+  padding: var(--ak-space-2) var(--ak-space-3) 10px;
 
   & + & {
     border-top: 1px solid var(--ak-border);
@@ -151,7 +151,7 @@ const ok = (h: Holding) => stepPass(h, query.value);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 8px;
+    gap: var(--ak-space-1) var(--ak-space-2);
     min-height: 28px;
 
     .ak-elite {

@@ -55,7 +55,7 @@ const kinds = (enemy: Enemy) =>
         </div>
       </dl>
       <!-- abilityHtml 是 convertAbility 转义后重新拼的，不是数据原文 -->
-      <p
+      <div
         v-if="enemy.abilityHtml"
         class="el-ability"
         v-html="enemy.abilityHtml"
@@ -75,7 +75,7 @@ const kinds = (enemy: Enemy) =>
 
 .el-card {
   align-content: start;
-  gap: 8px 12px;
+  gap: var(--ak-space-2) var(--ak-space-3);
   min-width: 0;
 
   &__id {
@@ -111,8 +111,8 @@ const kinds = (enemy: Enemy) =>
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 4px;
-      padding: 5px 8px;
+      gap: var(--ak-space-1);
+      padding: 5px var(--ak-space-2);
       background: var(--ak-bg-surface);
 
       &.is-sorted {
@@ -135,11 +135,6 @@ const kinds = (enemy: Enemy) =>
       line-height: 1;
     }
   }
-
-  p {
-    grid-column: 1 / -1;
-    margin: 0;
-  }
 }
 
 .el-sub {
@@ -147,6 +142,7 @@ const kinds = (enemy: Enemy) =>
 }
 
 .el-ability {
+  grid-column: 1 / -1;
   @include mixins.ability;
 }
 </style>
