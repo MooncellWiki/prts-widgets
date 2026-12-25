@@ -218,7 +218,7 @@ describe("小部件的 Pinia Colada 查询", () => {
     ["HrCalculator", "ak-spinner"],
     ["BaseSkillList", "ak-spinner"],
     ["MemoryList", "ak-spinner"],
-    ["GachaSimulatorV2", "n-spin"],
+    ["GachaSimulatorV2", "ak-spin-container"],
   ])("外壳预渲染不取数，停在加载中（%s）", async (name, loading) => {
     const count = stubFetch({});
     const shell = await renderShell(name);
@@ -305,9 +305,10 @@ describe("小部件的 Pinia Colada 查询", () => {
       { gachaPoolId: "NORM_1", gachaBannerFile: "" },
       newPinia(),
     );
-    expect(host.querySelector(".n-spin-container [inert]")).not.toBeNull();
+    expect(host.querySelector(".ak-spin-container [inert]")).not.toBeNull();
     await settle();
-    expect(host.textContent).toContain("卡池数据读取失败，点击重试");
+    expect(host.textContent).toContain("卡池数据读取失败");
+    expect(host.querySelector("button")?.textContent).toContain("重新读取");
     expect(host.querySelector("[inert]")).toBeNull();
   });
 });

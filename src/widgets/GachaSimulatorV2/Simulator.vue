@@ -2,16 +2,15 @@
 import { computed, ref, toRaw } from "vue";
 
 import {
-  NButton,
-  NCollapse,
-  NCollapseItem,
-  NConfigProvider,
-  NLayout,
-} from "naive-ui";
+  AkButton,
+  AkCollapse,
+  AkCollapseItem,
+  AkPanel,
+  AkStat,
+  AkStatRow,
+} from "@mooncellwiki/prts-design-vue";
 
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { getNaiveUILocale } from "@/utils/i18n";
-import { useTheme } from "@/utils/theme";
 import { getImagePath } from "@/utils/utils";
 
 import ImageLoading from "./components/ImageLoading.vue";
@@ -33,8 +32,6 @@ import type {
   GachaUpChar,
 } from "./types";
 
-const { locale, dateLocale } = getNaiveUILocale();
-const { theme, themeOverrides, isDark } = useTheme();
 const props = defineProps<{
   gachaPoolId: string;
   gachaBannerFile: string;
@@ -43,6 +40,7 @@ const props = defineProps<{
   newbeeClientPool?: NewbeeGachaPoolClientData;
 }>();
 
+const displayStars = [5, 4, 3, 2];
 const showOperatorSelector = ref(false);
 
 const rarityPickCharDict = props.gachaClientPool?.dynMeta?.rarityPickCharDict;
@@ -177,12 +175,13 @@ const onImageClicked = (rarity: number, charId: string) => {
   gachaExecutor.upCharInfo = getSelectedUpCharInfo();
 };
 
-const onCollapseItemHeaderClicked = (data: {
-  name: number;
-  expanded: boolean;
-  event: MouseEvent;
-}) => {
-  overrideExpandedNames.value[data.name] = data.expanded;
+/** 用户手动开合过的星级记进 overrideExpandedNames，之后不再跟着寻访结果自动展开 / 收起 */
+const onExpandedChange = (names: (string | number)[]) => {
+  for (const star of displayStars) {
+    const expanded = names.includes(star);
+    if (expanded !== expandedNames.value.includes(star))
+      overrideExpandedNames.value[star] = expanded;
+  }
 };
 
 const isCharIdSelected = (rarity: number, charId: string) => {
@@ -192,215 +191,294 @@ const isCharIdSelected = (rarity: number, charId: string) => {
   );
 };
 
+const formatNumber = (value: number) => value.toLocaleString("en-US");
+
 const bannerImageURL = props.gachaBannerFile
   ? getImagePath(props.gachaBannerFile)
   : "";
-const displayStars = [5, 4, 3, 2];
 </script>
 
 <template>
-  <NConfigProvider
-    preflight-style-disabled
-    inline-theme-disabled
-    :locale="locale"
-    :date-locale="dateLocale"
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-  >
-    <NLayout
-      :class="['gacha-simulator-v2 antialiased', isDark && 'prts-widget-dark']"
-    >
-      <div class="mx-2 my-4 flex flex-col gap-y-3">
-        <img
-          v-if="bannerImageURL"
-          class="max-w-[800px]"
-          :src="bannerImageURL"
-        />
+  <div class="gacha-sim">
+    <img
+      v-if="bannerImageURL"
+      class="gacha-banner"
+      :src="bannerImageURL"
+      alt="卡池横幅"
+    />
+    <div v-show="showPortaits" class="gacha-strip">
+      <ImageLoading
+        v-for="(char, i) in portraitResult"
+        :key="i"
+        class="gacha-strip__char ak-r-avatar"
+        :data-rarity="char.rarity + 1"
+        :src="char.portraitURL"
+        :alt="char.charId"
+      />
+    </div>
+
+    <div class="gacha-actions">
+      <AkButton
+        :disabled="buttonDisabled"
+        @click="
+          () => {
+            portraitResult = [];
+            doGachaOne();
+          }
+        "
+      >
+        寻访1次
+      </AkButton>
+      <AkButton
+        variant="primary"
+        :disabled="buttonDisabled"
+        @click="
+          () => {
+            portraitResult = [];
+            doGachaTen();
+          }
+        "
+      >
+        寻访10次
+      </AkButton>
+      <AkButton variant="danger" icon="trash" @click="clearResults()">
+        清空结果
+      </AkButton>
+      <AkButton
+        v-if="hasRarityPickCharDict"
+        variant="outline"
+        :aria-expanded="showOperatorSelector"
+        @click="showOperatorSelector = !showOperatorSelector"
+      >
+        {{ showOperatorSelector ? "关闭干员 UP 选择" : "展开干员 UP 选择" }}
+      </AkButton>
+    </div>
+
+    <div v-show="showOperatorSelector" class="gacha-up">
+      <AkPanel
+        v-for="(charIds, rarity) in rarityPickCharDict"
+        :key="rarity"
+        :title="`${rarityStringToNumber(rarity) + 1}星角色 UP 选择`"
+      >
         <div
-          v-show="showPortaits"
-          :class="[
-            'grid grid-cols-10 <md:grid-cols-5 <md:grid-rows-2 gap-1',
-            'p-1 max-w-[800px] overflow-hidden',
-            'justify-center items-center',
-            'bg-gray-700 select-none',
-          ]"
+          class="gacha-up__list"
+          role="group"
+          :aria-label="`${rarityStringToNumber(rarity) + 1}星角色`"
         >
-          <ImageLoading
-            v-for="(char, i) in portraitResult"
+          <button
+            v-for="(charId, i) in charIds"
             :key="i"
-            :class="[
-              `rarity-${char.rarity} rarity-${char.rarity}-shadow max-w-full min-h-[75px] max-h-[150px]`,
-              portraitResult.length === 1 && 'col-start-5',
-            ]"
-            :src="char.portraitURL"
-          />
-        </div>
-        <div class="flex gap-x-2">
-          <NButton
-            :disabled="buttonDisabled"
-            @click="
-              () => {
-                portraitResult = [];
-                doGachaOne();
-              }
+            type="button"
+            class="gacha-up__char"
+            :aria-pressed="
+              !!isCharIdSelected(rarityStringToNumber(rarity), charId)
             "
+            @click="onImageClicked(rarityStringToNumber(rarity), charId)"
           >
-            寻访1次
-          </NButton>
-          <NButton
-            :disabled="buttonDisabled"
-            @click="
-              () => {
-                portraitResult = [];
-                doGachaTen();
-              }
-            "
-          >
-            寻访10次
-          </NButton>
-          <NButton type="error" @click="clearResults()">清空结果</NButton>
-          <NButton
-            v-if="hasRarityPickCharDict"
-            type="info"
-            @click="showOperatorSelector = !showOperatorSelector"
-          >
-            {{ showOperatorSelector ? "关闭干员 UP 选择" : "展开干员 UP 选择" }}
-          </NButton>
+            <img :src="getPortraitURL(charId).toString()" :alt="charId" />
+          </button>
         </div>
-        <div v-show="showOperatorSelector">
-          <div v-for="(charIds, rarity) in rarityPickCharDict" :key="rarity">
-            <h2>{{ rarityStringToNumber(rarity) + 1 }}星角色 UP 选择</h2>
-            <div class="flex flex-wrap gap-2">
-              <img
-                v-for="(charId, i) in charIds"
-                :key="i"
-                :class="
-                  isCharIdSelected(rarityStringToNumber(rarity), charId) &&
-                  'outline-2 outline-cyan-500 outline-solid'
-                "
-                width="75"
-                :src="getPortraitURL(charId).toString()"
-                @click="
-                  () => onImageClicked(rarityStringToNumber(rarity), charId)
-                "
-              />
+      </AkPanel>
+    </div>
+
+    <div>
+      <AkStatRow>
+        <AkStat label="累计寻访次数" :value="formatNumber(counter)" />
+        <AkStat
+          label="使用的合成玉"
+          :value="formatNumber(counter * pricePerTime)"
+        />
+        <AkStat
+          label="折合源石"
+          :value="formatNumber(Math.ceil((counter * pricePerTime) / 180))"
+        />
+        <AkStat label="连续未寻访出 6★" :value="non6StarCount" />
+      </AkStatRow>
+      <p v-if="guarantee5Avail !== 0" class="gacha-note">
+        前 10 次寻访内必得 5★ 以上干员
+      </p>
+    </div>
+
+    <!-- 还没寻访过时没有结果可看，不让展开 -->
+    <div
+      :class="['gacha-results', { 'is-disabled': counter === 0 }]"
+      :inert="counter === 0 || undefined"
+    >
+      <AkCollapse
+        :model-value="expandedNames"
+        @update:model-value="onExpandedChange"
+      >
+        <AkCollapseItem
+          v-for="star in displayStars"
+          :key="star"
+          :title="`获得的${star + 1}★干员`"
+          :name="star"
+        >
+          <div class="gacha-got">
+            <div
+              v-for="result in Object.values(results).filter(
+                (result) => result.rarity === star,
+              )"
+              :key="result.charId"
+              class="gacha-got__char ak-r-avatar"
+              :data-rarity="result.rarity + 1"
+            >
+              <img :src="result.avatarURL" :alt="result.charId" />
+              <span v-if="result.count > 1" class="gacha-got__count">
+                {{ result.count }}
+              </span>
             </div>
           </div>
-        </div>
-        <div class="flex flex-col gap-y-1">
-          <span>
-            累计寻访次数：{{ counter }}（使用的合成玉：{{
-              counter * pricePerTime
-            }}
-            / 源石：{{ Math.ceil((counter * pricePerTime) / 180) }}）
-          </span>
-          <span>连续未寻访出 6★ 干员次数:{{ non6StarCount }}</span>
-          <span v-if="guarantee5Avail !== 0"
-            >前 10 次寻访内必得 5★ 以上干员</span
-          >
-        </div>
-        <NCollapse
-          display-directive="show"
-          :expanded-names="expandedNames"
-          :on-item-header-click="onCollapseItemHeaderClicked"
-        >
-          <NCollapseItem
-            v-for="(star, i) in displayStars"
-            :key="i"
-            class="select-none"
-            :title="`获得的${star + 1}★干员`"
-            :name="star"
-            :disabled="counter === 0"
-          >
-            <div class="flex flex-wrap gap-1">
-              <div
-                v-for="(result, j) in Object.values(results).filter(
-                  (result) => result.rarity === star,
-                )"
-                :key="j"
-                class="relative"
-              >
-                <div>
-                  <img
-                    :class="`rarity-${result.rarity}`"
-                    :src="result.avatarURL"
-                    width="75"
-                  />
-                </div>
-                <span
-                  v-if="result.count > 1"
-                  class="text-shadow-base absolute right-0.5 text-lg color-black font-bold -bottom-1"
-                >
-                  {{ result.count }}
-                </span>
-              </div>
-            </div>
-          </NCollapseItem>
-        </NCollapse>
-      </div>
-    </NLayout>
-  </NConfigProvider>
+        </AkCollapseItem>
+      </AkCollapse>
+    </div>
+  </div>
 </template>
 
-<style scoped>
-@import "@/styles/dark-mode.scss";
-.text-shadow-base {
-  text-shadow:
-    -1px -1px 0 #ffffff,
-    1px -1px 0 #ffffff,
-    -1px 1px 0 #ffffff,
-    1px 1px 0 #ffffff,
-    -1px -1px 0 #ffffff,
-    1px -1px 0 #ffffff,
-    -1px 1px 0 #ffffff,
-    1px 1px 0 #ffffff,
-    -1px -1px 0 #ffffff,
-    1px -1px 0 #ffffff,
-    -1px 1px 0 #ffffff,
-    1px 1px 0 #ffffff,
-    -1px -1px 0 #ffffff,
-    1px -1px 0 #ffffff,
-    -1px 1px 0 #ffffff,
-    1px 1px 0 #ffffff,
-    -1px -1px 0 #ffffff,
-    1px -1px 0 #ffffff,
-    -1px 1px 0 #ffffff,
-    1px 1px 0 #ffffff,
-    -2px -2px 4px #ffffff,
-    2px -2px 4px #ffffff,
-    -2px 2px 4px #ffffff,
-    2px 2px 4px #ffffff;
+<style scoped lang="scss">
+// 卡池横幅与寻访结果同宽，左右边对齐
+$stage: 800px;
+
+.gacha-sim {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ak-space-4);
 }
 
-/*6星干员背景样式*/
-.rarity-5 {
-  background-image: linear-gradient(32deg, #eee2b8 22%, #ffa573 100%);
+.gacha-banner {
+  display: block;
+  max-width: min(100%, $stage);
+  height: auto;
 }
 
-.rarity-5-shadow {
-  box-shadow: 0 0 20px orange;
+// 一次寻访的半身像：一排十位、居中；手机排布折成两排五位
+.gacha-strip {
+  --cols: 10;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ak-space-1);
+  width: 100%;
+  max-width: $stage;
+  padding: var(--ak-space-1);
+  border: 1px solid var(--ak-border);
+  background: var(--ak-bg-inset);
+  user-select: none;
+
+  .gacha--narrow & {
+    --cols: 5;
+  }
+
+  &__char {
+    flex: 0 0 calc((100% - (var(--cols) - 1) * var(--ak-space-1)) / var(--cols));
+    min-width: 0;
+  }
 }
 
-/*5星干员背景样式*/
-.rarity-4 {
-  background-image: linear-gradient(180deg, #f1e3ad 0%, #e6e5e2 100%);
+.gacha-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ak-space-2);
+
+  .gacha--narrow & > * {
+    flex: 1 1 calc(50% - var(--ak-space-2));
+  }
 }
 
-.rarity-4-shadow {
-  box-shadow: 0 0 20px gold;
+.gacha-up {
+  > :last-child {
+    margin-bottom: 0;
+  }
+
+  &__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(60px, 72px));
+    gap: var(--ak-space-2);
+  }
+
+  &__char {
+    all: unset;
+    display: block;
+    position: relative;
+    aspect-ratio: 1 / 2;
+    background: var(--ak-bg-inset);
+    cursor: pointer;
+
+    > img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    &:hover {
+      background: var(--ak-bg-surface-3);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--ak-focus);
+      outline-offset: 2px;
+    }
+
+    // 选中：主色内描边 + 左上角三角角标，同设计系统的卡片
+    &[aria-pressed="true"]::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border: 2px solid var(--ak-accent);
+      background: linear-gradient(135deg, var(--ak-accent) 10px, transparent 0);
+    }
+  }
 }
 
-/*4星干员背景样式*/
-.rarity-3 {
-  background-image: linear-gradient(180deg, #a99db4 0%, #d3d3d3 58%);
+.gacha-note {
+  margin: var(--ak-space-2) 0 0;
+  padding: 0;
+  font-size: var(--ak-fs-sm);
+  color: var(--ak-fg-muted);
 }
 
-.rarity-3-shadow {
-  box-shadow: 0 0 20px #c6b3d1;
+.gacha-results {
+  user-select: none;
+
+  &.is-disabled {
+    opacity: 0.45;
+  }
+
+  :deep(.ak-details:last-child) {
+    margin-bottom: 0;
+  }
 }
 
-/*3星干员背景样式*/
-.rarity-2 {
-  background-color: grey;
+.gacha-got {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(60px, 72px));
+  gap: var(--ak-space-2);
+
+  &__char {
+    position: relative;
+    aspect-ratio: 1;
+
+    > img {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  }
+
+  // 重复获得的次数：垫半透明黑底贴右下角，同设计系统干员卡的角标
+  &__count {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    padding: 2px var(--ak-space-1);
+    background: rgb(0 0 0 / 60%);
+    color: var(--ak-gray-0);
+    font-size: var(--ak-fs-sm);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
 }
 </style>
