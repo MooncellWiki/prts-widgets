@@ -4,6 +4,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import {
   AkButton,
   AkCheckbox,
+  AkCheckboxGroup,
   AkDialog,
   AkEmpty,
   AkField,
@@ -66,6 +67,11 @@ const selectSort = ref("level");
 const customSign = ref("签名内容，建议不超过两行");
 const imgScale = ref<number | null>(1);
 const credStr = ref(""); //森空岛凭据input
+// 导入失败要照着改凭证或重试，所以写在对应的输入框下面；轻提示几秒就没了，不适合放这类内容
+const credError = ref("");
+const uidError = ref("");
+const importing = ref(false);
+const generating = ref(false);
 const bindingList = ref<BindingListItem[]>([]); //绑定列表
 const bindingListOptions = computed(() => {
   return bindingList.value.map((item) => ({
@@ -80,15 +86,6 @@ const charInfoMap = ref<PlayerInfo["charInfoMap"]>({}); //干员信息map
 const equipmentInfoMap = ref<PlayerInfo["equipmentInfoMap"]>({}); //模组map
 const charSignInner = useTemplateRef("charSignInner");
 const resultImgHtml = ref(""); //截图Dom
-const showInfo = ref({
-  profession: true,
-  rarity: true,
-  equip: true,
-  skill: true,
-  level: true,
-  potential: true,
-  elite: true,
-});
 const showInfoOptions = [
   { key: "profession", label: "职业" },
   { key: "rarity", label: "星级" },
@@ -97,7 +94,10 @@ const showInfoOptions = [
   { key: "level", label: "等级" },
   { key: "equip", label: "模组" },
   { key: "skill", label: "技能" },
-] as const;
+];
+const showInfo = ref<(string | number)[]>(
+  showInfoOptions.map((item) => item.key),
+);
 const charList = ref<Char[]>([]);
 const imported = computed(() => Object.keys(charData.value).length > 0);
 function order() {
@@ -199,6 +199,9 @@ function getCredAndSecret(text: string) {
   return { cred, secret };
 }
 async function importSKLandOperatorData() {
+  credError.value = "";
+  uidError.value = "";
+  importing.value = true;
   try {
     const { cred, secret } = getCredAndSecret(credStr.value);
     if (cred === undefined || secret === undefined) {
@@ -231,11 +234,14 @@ async function importSKLandOperatorData() {
     doctorInfo.value.level = playerInfo.level;
     clearSelected();
     console.log(playerInfo);
-  } catch (error: any) {
-    message.error(error.message);
+  } catch (error) {
+    credError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    importing.value = false;
   }
 }
 async function importSKLandOperatorDataByUid(uid: string) {
+  uidError.value = "";
   try {
     const { cred, secret } = getCredAndSecret(credStr.value);
     const playerInfo = await getPlayerInfo(`uid=${uid}`, secret, cred, uid);
@@ -252,7 +258,7 @@ async function importSKLandOperatorDataByUid(uid: string) {
     doctorInfo.value.level = playerInfo.level;
     clearSelected();
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error));
+    uidError.value = error instanceof Error ? error.message : String(error);
   }
 }
 function handleChangeUid(value: unknown) {
@@ -271,6 +277,10 @@ function selectChar(charId: string) {
     selected.value.splice(index, 1);
   }
 }
+function resetFilter() {
+  selectFilterProfession.value = "all";
+  selectFilterRarity.value = "all";
+}
 function clearSelected() {
   selected.value = [];
   order();
@@ -284,12 +294,20 @@ async function GenerateImg() {
     return;
   }
   console.log("开始截图", el.clientWidth, el.clientHeight);
-  const result = await snapdom(el as HTMLElement, {
-    scale: imgScale.value ?? 1,
-  });
-  const imgResult = await result.toPng();
-  resultImgHtml.value = imgResult.outerHTML;
-  showImgResult.value = true;
+  generating.value = true;
+  try {
+    const result = await snapdom(el as HTMLElement, {
+      scale: imgScale.value ?? 1,
+    });
+    const imgResult = await result.toPng();
+    resultImgHtml.value = imgResult.outerHTML;
+    showImgResult.value = true;
+  } catch (error) {
+    console.error(error);
+    message.error("图片生成失败，请重试");
+  } finally {
+    generating.value = false;
+  }
 }
 function calcSkillRankShow(skills: Char["skills"], skillId: string) {
   const index = skills.findIndex((e) => e.id === skillId);
@@ -414,7 +432,7 @@ function calcServerColor(id: string) {
                 />
                 <div class="mask"></div>
                 <div class="skillWrapper">
-                  <div v-show="showInfo.equip" class="skillIcon">
+                  <div v-show="showInfo.includes('equip')" class="skillIcon">
                     <div class="equipBg">
                       <img
                         crossorigin="anonymous"
@@ -429,7 +447,7 @@ function calcServerColor(id: string) {
                       />
                     </div>
                   </div>
-                  <div v-show="showInfo.skill" class="skillIcon">
+                  <div v-show="showInfo.includes('skill')" class="skillIcon">
                     <template v-if="charData[charId].defaultSkillId">
                       <img
                         class="skillRank"
@@ -466,19 +484,19 @@ function calcServerColor(id: string) {
                 <div class="bottomWrapper">
                   <div>
                     <img
-                      v-show="showInfo.potential"
+                      v-show="showInfo.includes('potential')"
                       :src="potential(charData[charId].potentialRank)"
                       alt=""
                     />
                   </div>
                   <div>
-                    <div v-show="showInfo.level" class="level">
+                    <div v-show="showInfo.includes('level')" class="level">
                       <br />{{ charData[charId].level }}
                     </div>
                   </div>
                 </div>
                 <div class="eliteWrapper">
-                  <div v-show="showInfo.elite" class="eliteInner">
+                  <div v-show="showInfo.includes('elite')" class="eliteInner">
                     <img
                       :src="elite(charData[charId].evolvePhase)"
                       width="100%"
@@ -488,12 +506,12 @@ function calcServerColor(id: string) {
                 </div>
                 <div class="topWrapper">
                   <img
-                    v-show="showInfo.profession"
+                    v-show="showInfo.includes('profession')"
                     class="professionIcon"
                     :src="profession(charInfoMap[charId].profession)"
                   />
                   <img
-                    v-show="showInfo.rarity"
+                    v-show="showInfo.includes('rarity')"
                     class="rarityIcon"
                     :src="starWhite(charInfoMap[charId].rarity)"
                   />
@@ -505,7 +523,7 @@ function calcServerColor(id: string) {
       </div>
     </div>
     <div class="as-panels">
-      <AkPanel title="数据获取">
+      <AkPanel title="数据获取" title-tag="h2">
         <template #header-extra>
           <AkButton
             variant="link"
@@ -516,21 +534,27 @@ function calcServerColor(id: string) {
             如何获取森空岛凭证
           </AkButton>
         </template>
-        <AkField label="森空岛凭证">
-          <template #default="{ id }">
-            <div class="as-inline">
-              <AkInput
-                :id="id"
-                v-model="credStr"
-                placeholder="请输入您的森空岛凭证"
-              />
-              <AkButton variant="primary" @click="importSKLandOperatorData">
-                导入数据
-              </AkButton>
-            </div>
-          </template>
+        <AkField
+          label="森空岛凭证"
+          :feedback="credError"
+          :validation-status="credError ? 'error' : undefined"
+        >
+          <div class="as-inline">
+            <AkInput v-model="credStr" placeholder="请输入您的森空岛凭证" />
+            <AkButton
+              variant="primary"
+              :loading="importing"
+              @click="importSKLandOperatorData"
+            >
+              导入数据
+            </AkButton>
+          </div>
         </AkField>
-        <AkField label="选择游戏角色">
+        <AkField
+          label="选择游戏角色"
+          :feedback="uidError"
+          :validation-status="uidError ? 'error' : undefined"
+        >
           <AkSelect
             :model-value="selectUid"
             :options="bindingListOptions"
@@ -542,33 +566,30 @@ function calcServerColor(id: string) {
         <AkField label="选择图片质量">
           <div class="as-inline">
             <AkInputNumber v-model="imgScale" :min="1" :max="5" />
-            <AkButton @click="GenerateImg">生成图片</AkButton>
+            <AkButton :loading="generating" @click="GenerateImg">
+              生成图片
+            </AkButton>
           </div>
         </AkField>
       </AkPanel>
-      <AkPanel title="信息展示">
+      <AkPanel title="信息展示" title-tag="h2">
         <AkField label="自定义签名">
           <AkInput v-model="customSign" placeholder="建议不要超过两行" />
         </AkField>
-        <div class="ak-field">
-          <span id="as-show-label" class="ak-label">自定义信息展示</span>
-          <div
-            class="ak-check-group"
-            role="group"
-            aria-labelledby="as-show-label"
-          >
+        <AkField label="自定义信息展示">
+          <AkCheckboxGroup v-model="showInfo">
             <AkCheckbox
               v-for="item in showInfoOptions"
               :key="item.key"
-              v-model="showInfo[item.key]"
+              :value="item.key"
             >
               {{ item.label }}
             </AkCheckbox>
-          </div>
-        </div>
+          </AkCheckboxGroup>
+        </AkField>
       </AkPanel>
     </div>
-    <AkPanel title="干员列表">
+    <AkPanel title="干员列表" title-tag="h2">
       <template v-if="selected.length > 0" #header-extra>
         <AkButton variant="danger" size="sm" @click="clearSelected">
           清空已选
@@ -600,7 +621,11 @@ function calcServerColor(id: string) {
           v-if="charList.length === 0"
           title="没有符合条件的干员"
           description="换个职业或星级试试"
-        />
+        >
+          <template #extra>
+            <AkButton @click="resetFilter">清除筛选</AkButton>
+          </template>
+        </AkEmpty>
         <div v-else class="charListWrapper">
           <div
             v-for="item in charList"
@@ -667,6 +692,8 @@ function calcServerColor(id: string) {
 img {
   max-width: initial;
   /*干掉移动前端 */
+  // 签名图按基线对齐排的；Minerva 给正文图片设了 middle，精英化图标会往下掉
+  vertical-align: baseline;
 }
 /*
  * 结果图是 v-html 插进来的，拿不到 scoped 的 data-v 属性，必须用 :deep 才选得中。
@@ -700,6 +727,12 @@ img {
   > .ak-message,
   .ak-panel {
     margin: 0;
+  }
+
+  // Vector / Minerva 给正文里的 h2 指定了衬线字和行高，标题栏要跟小部件一致
+  :deep(.ak-panel__title) {
+    font-family: inherit;
+    line-height: inherit;
   }
 }
 
@@ -761,7 +794,7 @@ img {
 .fade-move,
 .fade-enter-active,
 .fade-leave-active {
-  transition: all 0.5s cubic-bezier(0.55, 0, 0.1, 1);
+  transition: all var(--ak-dur-slow) var(--ak-ease);
 }
 
 .fade-enter-from,
@@ -796,7 +829,7 @@ img {
   cursor: pointer;
 
   &:focus-visible {
-    outline: 2px solid var(--ak-accent);
+    outline: 2px solid var(--ak-focus);
     outline-offset: 2px;
   }
 }

@@ -54,9 +54,7 @@ async function textCopy() {
         :model-value="commandValue"
       />
       <div class="sk-copy">
-        <AkButton variant="outline" size="sm" @click="textCopy">
-          复制命令
-        </AkButton>
+        <AkButton variant="outline" @click="textCopy">复制命令</AkButton>
         <span role="status">{{ copyResult }}</span>
       </div>
       <img
