@@ -10,12 +10,13 @@ import {
   AkTabs,
   AkToastProvider,
 } from "@mooncellwiki/prts-design-vue";
-import { isClient, useElementSize, useEventListener } from "@vueuse/core";
+import { isClient, useEventListener } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
 import ListPager from "@/components/list/ListPager.vue";
 import { useHostTheme } from "@/utils/useHostTheme";
 import { useHoverTip } from "@/utils/useHoverTip";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import ResourceDetail from "./components/ResourceDetail.vue";
 import ResultBar from "./components/ResultBar.vue";
@@ -61,12 +62,7 @@ const theme = useHostTheme();
 
 /* 排布看结果区自己的宽度，不看视口：< 640 是手机排布 */
 const root = useTemplateRef<HTMLElement>("root");
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
-const narrow = computed(() => width.value < 640);
+const { narrow } = useWidgetLayout(root);
 
 const activeType = computed({
   get: () => state.type,

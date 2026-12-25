@@ -79,7 +79,7 @@ const link = () => store.shareLink();
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: 8px;
+  margin-left: var(--ak-space-2);
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
   white-space: nowrap;
