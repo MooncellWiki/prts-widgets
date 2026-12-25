@@ -66,7 +66,7 @@ const showAddons = computed(
 .ol-addons {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
   font-size: var(--ak-fs-xs);
   white-space: nowrap;
 

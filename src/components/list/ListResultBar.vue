@@ -125,7 +125,7 @@ async function copyLink() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--ak-space-2) var(--ak-space-3);
   margin: 0 0 var(--ak-space-3);
   min-height: 32px;
 
@@ -133,7 +133,7 @@ async function copyLink() {
     flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--ak-space-1);
   }
 
   &__count {
@@ -167,7 +167,7 @@ async function copyLink() {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--ak-space-2);
     margin-left: auto;
 
     .ak-select {
