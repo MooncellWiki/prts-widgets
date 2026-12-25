@@ -126,7 +126,10 @@ const theme = useHostTheme();
             </AkTooltip>
           </div>
           <div v-if="spoiler && spoilerManualUnlocked">
-            <AkButton size="sm" @click="spoilerManualUnlocked = false"
+            <AkButton
+              size="sm"
+              aria-label="重新加密"
+              @click="spoilerManualUnlocked = false"
               ><span class="mdi mdi-lock-open-variant"
             /></AkButton>
           </div>

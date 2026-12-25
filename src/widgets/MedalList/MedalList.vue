@@ -335,6 +335,8 @@ watch(hiddenCatUnlocked, (unlocked) => {
                   size="sm"
                   variant="ghost"
                   class="px-1"
+                  aria-label="绝版标志"
+                  :aria-pressed="showDeprecateBadge"
                   @click="toggleDeprecateBadge()"
                 >
                   <span
@@ -355,7 +357,12 @@ watch(hiddenCatUnlocked, (unlocked) => {
               trigger="hover"
             >
               <template #trigger>
-                <AkButton size="sm" variant="ghost" class="px-1">
+                <AkButton
+                  size="sm"
+                  variant="ghost"
+                  class="px-1"
+                  aria-label="蚀刻章统计"
+                >
                   <span class="mdi mdi-chart-bar text-2xl" />
                 </AkButton>
               </template>
@@ -487,7 +494,7 @@ watch(hiddenCatUnlocked, (unlocked) => {
                   class="subcategory-container"
                 >
                   <template #header>
-                    <h4 class="m-0">
+                    <h4 class="subcategory-title">
                       {{
                         `${subcate.name} (${formatMedalCounts(
                           subCateNums[cate.name][subcate.name],
@@ -581,6 +588,11 @@ watch(hiddenCatUnlocked, (unlocked) => {
     minmax(min(100%, max(400px, 50% - var(--ak-space-1))), 1fr)
   );
   gap: var(--ak-space-1);
+
+  // 单章和套组各占一个网格，中间留同样的缝
+  &:not(:empty) + &:not(:empty) {
+    margin-top: var(--ak-space-1);
+  }
 }
 
 .medal-list :deep(> .ak-card__body) {
@@ -598,6 +610,13 @@ watch(hiddenCatUnlocked, (unlocked) => {
 
 .subcategory-container {
   margin-bottom: 0;
+}
+
+// 别的皮肤给正文 h4 的外边距、内边距和行高在这里清掉
+.subcategory-title {
+  margin: 0;
+  padding: 0;
+  line-height: inherit;
 }
 
 .subcategory-container :deep(> .ak-panel__head) {
