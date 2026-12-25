@@ -45,9 +45,11 @@ const href = computed(() =>
     </span>
     <span class="skin-portrait-footer">
       <span class="skin-portrait-name">{{ skinName }}</span>
-      <span class="skin-portrait-meta">
-        {{ entry ? `${entry.charName} · ${entry.series}` : "未收录时装" }}
-      </span>
+      <template v-if="entry">
+        <span class="skin-portrait-meta">{{ entry.charName }}</span>
+        <span class="skin-portrait-meta">{{ entry.series }}</span>
+      </template>
+      <span v-else class="skin-portrait-meta">未收录时装</span>
     </span>
   </a>
 </template>
