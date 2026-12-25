@@ -17,7 +17,7 @@ defineProps<{ parts: DemandPart[] }>();
 .demand-part {
   white-space: nowrap;
 
-  .demand--three-up .demand-op & {
+  .demand--narrow .demand-op & {
     white-space: normal;
   }
 
@@ -25,6 +25,12 @@ defineProps<{ parts: DemandPart[] }>();
     color: var(--ak-fg-secondary);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+  }
+}
+
+@media print {
+  .demand-part {
+    white-space: normal;
   }
 }
 </style>

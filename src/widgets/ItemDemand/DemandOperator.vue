@@ -30,7 +30,7 @@ const name = computed(() => {
 </script>
 
 <template>
-  <a class="demand-op" :href="operator.href">
+  <a class="demand-op" :href="operator.href" :data-char-id="operator.charId">
     <!-- 图片的 error 由根组件统一回退，所以走默认插槽，不用 AkAvatar 的 src -->
     <AkAvatar
       class="demand-op__avatar ak-r-avatar"
@@ -82,6 +82,12 @@ const name = computed(() => {
   padding: 3px 2px 3px 6px;
   color: var(--ak-fg);
   text-decoration: none;
+  // 键盘逐个走时，别停在吸顶的档首或吸底的按钮后面。
+  scroll-margin-block: 32px 48px;
+
+  .skin-arknights & {
+    scroll-margin-block: calc(var(--ak-header-h) + 32px) 48px;
+  }
 
   &:visited,
   &:hover,

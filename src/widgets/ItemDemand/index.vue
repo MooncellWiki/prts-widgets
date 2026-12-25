@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import {
   computed,
+  onMounted,
+  onScopeDispose,
+  reactive,
   ref,
   useTemplateRef,
+  watch,
   type ComponentPublicInstance,
 } from "vue";
 
@@ -17,7 +21,7 @@ import {
   AkTabs,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { isClient, useElementSize, useEventListener } from "@vueuse/core";
+import { isClient, useEventListener, useResizeObserver } from "@vueuse/core";
 
 import { onImageError } from "@/utils/charImage";
 import { useHostTheme } from "@/utils/useHostTheme";
@@ -66,6 +70,28 @@ const tabs = computed(() =>
 );
 const tiers = computed(() => groupTiers(matches.value, use.value));
 const shown = computed(() => sum(tiers.value.map((t) => t.operators.length)));
+const loading = computed(
+  () => !data.value && (status.value !== "error" || isLoading.value),
+);
+
+// 手动展开的长档（按每人用量记）；切用途时收起，换道具时重置全部筛选。
+const expandedTiers = reactive(new Set<number>());
+watch(
+  () => props.item,
+  () => {
+    use.value = "total";
+    rarity.value = 0;
+    search.value = "";
+    expandedTiers.clear();
+  },
+);
+watch(use, () => {
+  expandedTiers.clear();
+});
+function setTierOpen(count: number, open: boolean) {
+  if (open) expandedTiers.add(count);
+  else expandedTiers.delete(count);
+}
 
 const filtered = computed(() => use.value !== "total" || rarity.value > 0);
 const searchBox = useTemplateRef<ComponentPublicInstance>("searchBox");
@@ -78,18 +104,30 @@ function reset() {
   searchBox.value?.$el.querySelector("input")?.focus();
 }
 
-// 构建目标里有不认 container query 的浏览器，按组件自己的宽度算列数。
+// 构建目标里有不认 container query 的浏览器，按组件自己的内容宽度算列数（与设计稿 clientWidth 一致）。
 const root = useTemplateRef<ComponentPublicInstance>("root");
-const { width } = useElementSize(
-  root,
-  { width: 980, height: 0 },
-  { box: "border-box" },
-);
-// 没有 ResizeObserver 时，useElementSize 只在挂载时测量。
-if (isClient && !("ResizeObserver" in window)) {
-  useEventListener("resize", () => {
-    if (root.value) width.value = root.value.$el.offsetWidth;
+const width = ref(980);
+function measureWidth() {
+  const el = root.value?.$el as HTMLElement | undefined;
+  if (!el) return;
+  const measured = el.clientWidth || el.offsetWidth;
+  if (measured > 0) width.value = measured;
+}
+onMounted(measureWidth);
+if (isClient && typeof window.ResizeObserver === "function") {
+  let frame = 0;
+  useResizeObserver(root, (entries) => {
+    const el = root.value?.$el as HTMLElement | undefined;
+    const measured = el?.clientWidth || entries[0]?.contentRect.width || 0;
+    if (measured <= 0 || measured === width.value) return;
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      width.value = measured;
+    });
   });
+  onScopeDispose(() => cancelAnimationFrame(frame));
+} else if (isClient) {
+  useEventListener("resize", measureWidth);
 }
 const narrow = computed(() => width.value < 560);
 const columns = computed(() => {
@@ -109,21 +147,23 @@ const columns = computed(() => {
     }"
     :style="{ '--demand-columns': columns }"
     :theme="theme"
-    :aria-busy="!data && status !== 'error'"
+    :aria-busy="loading"
     data-no-toggle
     @error.capture="onImageError"
   >
     <AkEmpty
       v-if="status === 'error' && !isLoading"
-      icon="warn"
+      :icon="false"
       title="干员需求加载失败"
       role="alert"
     >
-      <AkButton variant="link" @click="refetch()">重新加载</AkButton>
+      <template #extra>
+        <AkButton size="sm" @click="refetch()">重新加载</AkButton>
+      </template>
     </AkEmpty>
     <template v-else-if="!data">
       <span class="ak-sr-only" role="status">正在读取干员需求</span>
-      <div v-for="i in 6" :key="i" class="demand-skeleton">
+      <div v-for="i in 6" :key="i" class="demand-skeleton" aria-hidden="true">
         <AkSkeleton :width="32" :height="18" />
         <AkSkeleton :height="48" />
       </div>
@@ -154,6 +194,7 @@ const columns = computed(() => {
             size="sm"
             label="搜索干员"
             placeholder="搜索干员"
+            autocomplete="off"
           />
         </div>
         <span class="ak-sr-only" role="status">{{ shown }} 名干员</span>
@@ -165,16 +206,24 @@ const columns = computed(() => {
         :use="use"
         :columns="columns"
         :keyword="keyword"
+        :open="expandedTiers.has(tier.count)"
+        @update:open="(open) => setTierOpen(tier.count, open)"
       />
-      <AkEmpty v-if="!tiers.length" icon="search" title="没有匹配的干员">
-        {{
+      <AkEmpty
+        v-if="!tiers.length"
+        :icon="false"
+        title="没有匹配的干员"
+        :description="
           filtered
-            ? "当前只在所选用途和星级里查找。"
+            ? '当前只在所选用途和星级里查找。'
             : `这里只列需要${item}的干员。`
-        }}
-        <AkButton variant="link" @click="reset">
-          {{ filtered ? "在全部干员里查找" : "清空搜索" }}
-        </AkButton>
+        "
+      >
+        <template #extra>
+          <AkButton variant="link" @click="reset">
+            {{ filtered ? "在全部干员里查找" : "清空搜索" }}
+          </AkButton>
+        </template>
       </AkEmpty>
     </template>
   </AkScope>
@@ -187,6 +236,28 @@ const columns = computed(() => {
 
   :deep(.ak-empty) {
     border: 0;
+    padding-block: var(--ak-space-8);
+    font-size: var(--ak-fs-sm);
+  }
+
+  :deep(.ak-empty > .ak-fs-xs) {
+    font-size: inherit;
+  }
+
+  :deep(.ak-empty > .ak-mt-2) {
+    margin-top: 0;
+  }
+}
+
+@media print {
+  .item-demand.ak-scope {
+    --ak-fg: #000;
+    --ak-fg-secondary: #333;
+    --ak-fg-muted: #555;
+    --ak-bg-surface: #fff;
+    --ak-bg-surface-2: #f5f5f5;
+    --ak-border: #d2d2d2;
+    --ak-border-subtle: #e8eaeb;
   }
 }
 
