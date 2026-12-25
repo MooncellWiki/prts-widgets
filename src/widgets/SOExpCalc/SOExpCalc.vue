@@ -1,32 +1,24 @@
 <script setup lang="ts">
-import { computed, h, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import {
-  darkTheme,
-  NAvatar,
-  NButton,
-  NCard,
-  NConfigProvider,
-  NDataTable,
-  NFlex,
-  NModal,
-  NNumberAnimation,
-  NRadioButton,
-  NRadioGroup,
-  NTooltip,
-  type DataTableColumns,
-} from "naive-ui";
+  AkButton,
+  AkDataTable,
+  AkDialog,
+  AkIcon,
+  AkMessage,
+  AkTag,
+  type DataTableColumn,
+} from "@mooncellwiki/prts-design-vue";
+import {
+  TransitionPresets,
+  usePreferredReducedMotion,
+  useTransition,
+} from "@vueuse/core";
 
-import { getNaiveUILocale } from "@/utils/i18n";
-import { useTheme } from "@/utils/theme";
-import { getImagePath } from "@/utils/utils";
-
+import ElitePicker from "./ElitePicker.vue";
 import LevelInput from "./LevelInput.vue";
 import SOECButton from "./SOECButton.vue";
-import { eliteStr } from "./consts";
-
-const i18nConfig = getNaiveUILocale();
-const { isDark } = useTheme();
 
 const props = defineProps<{
   expMap: number[][];
@@ -73,54 +65,32 @@ const isInvalid = computed(() => {
     selectLevel.value.target.exp == null
   );
 });
+const isStartMax = computed(
+  () => selectLevel.value.start.level === selectLevel.value.maxLevel,
+);
+/** 结果数字滚到新值；系统开了「减弱动效」时直接跳过去 */
+const reducedMotion = usePreferredReducedMotion();
+const shownExp = useTransition(
+  () => (isInvalid.value ? 0 : Math.max(calcExp.value, 0)),
+  {
+    duration: 500,
+    transition: TransitionPresets.easeOutCubic,
+    disabled: computed(() => reducedMotion.value === "reduce"),
+  },
+);
 //---
 const showSOETModal = ref(false);
-const SOETColumns: DataTableColumns<{
-  level: number;
-  exp: string;
-  totalexp: number;
-}> = [
-  {
-    key: "level",
-    align: "center",
-    sorter: "default",
-    title() {
-      return h("b", "Lv.");
-    },
-  },
+type ExpRow = { level: number; exp: string; totalexp: number };
+const SOETColumns: DataTableColumn<ExpRow>[] = [
+  { key: "level", title: "Lv.", num: true, sorter: true },
   {
     key: "exp",
-    align: "center",
-    render(row: { exp: string; totalexp: number }) {
-      return row.exp === "-1" ? "——" : row.exp;
-    },
-    title() {
-      return h("b", "升级所需经验");
-    },
+    title: "升级所需经验",
+    num: true,
+    render: (row) => (row.exp === "-1" ? "——" : row.exp),
   },
-  {
-    key: "totalexp",
-    align: "center",
-    title() {
-      return h("b", "累计经验");
-    },
-  },
+  { key: "totalexp", title: "累计经验", num: true },
 ];
-//--
-const screenWidth = ref(document.body.clientWidth);
-const resizeObserver = new ResizeObserver(() => {
-  screenWidth.value = document.body.clientWidth;
-});
-resizeObserver.observe(document.body);
-onUnmounted(() => {
-  resizeObserver.disconnect();
-});
-const isMobile = computed(() => {
-  return screenWidth.value < 500;
-});
-const getRandomTime = () => {
-  return Math.random() * 0.5 + 0.8;
-};
 
 const eliteChange = () => {
   selectLevel.value.maxLevel = getMaxLevel();
@@ -176,105 +146,44 @@ const tableData = computed(() =>
 </script>
 
 <template>
-  <NConfigProvider
-    preflight-style-disabled
-    :theme="darkTheme"
-    :class="isDark && 'prts-widget-dark'"
-    :locale="i18nConfig.locale"
-    :date-locale="i18nConfig.dateLocale"
-    :theme-overrides="{
-      common: {
-        borderRadius: '0',
-        primaryColor: '#f5d003',
-        primaryColorHover: '#c4a917',
-        primaryColorPressed: '#817015',
-        primaryColorSuppl: '#c4a917',
-      },
-      Card: {
-        paddingMedium: '0',
-      },
-      Input: {
-        paddingLarge: '0.1em',
-        fontSizeLarge: '2em',
-      },
-      DataTable: {
-        lineHeight: '0.5em',
-        thColorModal: '#2A2711',
-        thColorHoverModal: '#827622',
-      },
-    }"
-  >
-    <SOECButton @click="showSOECModal = true" />
-    <NModal
-      v-model:show="showSOECModal"
-      class="h-full max-w-[800px] w-full bg-black"
-      preset="card"
-      size="small"
-      :bordered="false"
-      :block-scroll="false"
-    >
-      <template #header>
-        <i class="mdi mdi-rhombus-outline"></i>
-        特勤经验计算
-      </template>
-      <template #header-extra>
-        <NTooltip placement="bottom-end" trigger="hover">
-          <template #trigger>
-            <NButton size="tiny" color="#f5d003" @click="showSOETModal = true">
-              <i class="mdi mdi-stairs-box"></i>&nbsp;查看完整升级表
-            </NButton>
-          </template>
-          <i class="mdi mdi-alert"></i
-          >&nbsp;<b>注意：</b>特勤干员经验阶梯与普通干员不同。
-          <br />请勿将特勤干员的经验阶梯与普通干员的经验阶梯混淆。
-        </NTooltip>
-      </template>
-      <NFlex vertical align="center">
-        <span class="font-size-lg font-bold">选择精英化等级</span>
-        <NRadioGroup
-          v-model:value="selectedElite"
-          name="elite"
-          :default-value="0"
-          type="warning"
-          @update:value="eliteChange"
+  <SOECButton @click="showSOECModal = true" />
+
+  <AkDialog v-model="showSOECModal" title="特勤经验计算" size="lg">
+    <div class="soec">
+      <div class="soec__elite">
+        <span class="soec__label">选择精英化等级</span>
+        <ElitePicker
+          v-model="selectedElite"
+          @update:model-value="eliteChange"
+        />
+        <AkButton
+          class="soec__table"
+          size="sm"
+          icon="table"
+          @click="showSOETModal = true"
         >
-          <NRadioButton
-            v-for="(item, index) in eliteStr"
-            :key="index"
-            :value="index"
-            :default-checked="index === 0"
-          >
-            <NFlex :size="6">
-              <NAvatar
-                color="#0000"
-                object-fit="scale-down"
-                :size="35"
-                :src="getImagePath(item.imageName)"
-                :class="selectedElite === index ? 'filter-invert' : ''"
-              />
-              {{ item.label }}
-            </NFlex>
-          </NRadioButton>
-        </NRadioGroup>
-        <br />
-        <span class="font-size-lg font-bold">设置起始及目标等级·经验</span>
-        <NFlex align="center" :wrap="false" :size="isMobile ? 0 : 'medium'">
+          查看完整升级表
+        </AkButton>
+      </div>
+
+      <div>
+        <div class="soec__label">设置起始及目标等级·经验</div>
+        <div class="soec__levels">
           <LevelInput
             v-model:level="selectLevel.start.level"
             v-model:exp="selectLevel.start.exp"
+            title="起始"
             :level-max-exp="getLevelMaxExp(selectLevel.start.level)"
             :max-level="selectLevel.maxLevel"
-            :selected-elite="selectedElite"
             @update:level="levelChange('start')"
             @update:exp="() => expInputChange('start')"
           >
-            <NButton
+            <AkButton
               v-if="selectedElite !== 2"
-              size="tiny"
-              strong
-              secondary
-              type="primary"
-              class="w-14em"
+              size="sm"
+              variant="outline"
+              icon="up"
+              block
               @click="
                 () => {
                   selectedElite++;
@@ -282,42 +191,30 @@ const tableData = computed(() =>
                 }
               "
             >
-              <i class="mdi mdi-chevron-up-box"></i>&nbsp;晋升
-            </NButton>
-            <span v-else> [ ---% ]</span></LevelInput
-          >
-          <i class="mdi mdi-arrow-right mb-18 font-size-2.5em"></i>
-
+              晋升
+            </AkButton>
+          </LevelInput>
+          <AkIcon class="soec__arrow" name="chevron-right" />
           <LevelInput
             v-model:level="selectLevel.target.level"
             v-model:exp="selectLevel.target.exp"
+            title="目标"
             :max-level="selectLevel.maxLevel"
             :level-max-exp="getLevelMaxExp(selectLevel.target.level)"
-            :selected-elite="selectedElite"
             @update:level="levelChange('target')"
             @update:exp="() => expInputChange('target')"
           />
-        </NFlex>
-        <br />
-        <span>
-          <i class="mdi mdi-information-variant-circle"></i>
-          可以使用键盘的上下键来调整等级和经验值。
-        </span>
-        <NCard class="text-center">
-          <div
-            :class="[
-              'from-[#ab983400] to-[#ab983433] bg-gradient-to-b pt-0.5em',
-              {
-                'from-[#fc646400] to-[#fc646433]':
-                  selectedElite !== 2 &&
-                  selectLevel.start.level === selectLevel.maxLevel &&
-                  !isInvalid,
-              },
-            ]"
-          >
+        </div>
+        <p class="soec__hint">可以使用键盘的上下键来调整等级和经验值。</p>
+      </div>
+
+      <div class="soec__result" aria-live="polite">
+        <div v-if="isInvalid" class="soec__verdict">等级或经验值还没填完</div>
+        <template v-else>
+          <div>
             从 Lv.{{ selectLevel.start.level }} [
             {{
-              selectLevel.start.level === selectLevel.maxLevel
+              isStartMax
                 ? "MAX"
                 : `${selectLevel.start.exp} / ${getLevelMaxExp(selectLevel.start.level)}`
             }}
@@ -327,166 +224,153 @@ const tableData = computed(() =>
                 ? "MAX"
                 : `${selectLevel.target.exp} / ${getLevelMaxExp(selectLevel.target.level)}`
             }}
-            ]，需要经验值<br />
-            <div v-if="isInvalid">
-              <div class="font-size-1.5em">
-                <i
-                  :style="{ '--speed': `${getRandomTime()}s` }"
-                  class="mdi mdi-help-circle mdi-spin"
-                ></i>
-                <i
-                  :style="{ '--speed': `${getRandomTime()}s` }"
-                  class="mdi mdi-spin mdi-help-circle-outline"
-                ></i>
-                <i
-                  :style="{ '--speed': `${getRandomTime()}s` }"
-                  class="mdi mdi-help-circle mdi-spin"
-                ></i>
-                <i
-                  :style="{ '--speed': `${getRandomTime()}s` }"
-                  class="mdi mdi-spin mdi-help-circle-outline"
-                ></i>
-                <i
-                  :style="{ '--speed': `${getRandomTime()}s` }"
-                  class="mdi mdi-help-circle mdi-spin"
-                ></i>
-              </div>
-            </div>
-            <div
-              v-else-if="
-                calcExp >= 0 && selectLevel.start.level !== selectLevel.maxLevel
-              "
-            >
-              <span class="font-size-2em font-bold">
-                <NNumberAnimation
-                  :to="calcExp"
-                  show-separator
-                  :duration="500"
-                />
-              </span>
-              点
-            </div>
-            <div v-else-if="selectLevel.start.level === selectLevel.maxLevel">
-              <span class="font-size-1.5em font-bold"> 等级已满 </span><br />
-              <div
-                v-if="selectedElite !== 2"
-                class="level-max-warn bg-[#ff7070] px-3em color-white font-bold outline-1 outline-white outline"
-              >
-                <i class="mdi mdi-alert"></i>
-                继续获得的经验将被丢弃！
-                <br v-if="isMobile" />
-                请尽快完成干员晋升。
-              </div>
-              <span
-                v-else
-                class="bg-[linear-gradient(to_right,#0000,#f5d003,#0000)] px-5em color-black font-bold"
-              >
-                LEVEL MAX
-              </span>
-            </div>
-            <div v-else-if="calcExp < 0">
-              <span class="font-size-1.5em font-bold"> 已经不用升级了…… </span>
-            </div>
+            ]，需要经验值
           </div>
-        </NCard>
-      </NFlex>
-    </NModal>
-    <NModal
-      v-model:show="showSOETModal"
-      class="h-full max-w-[800px] w-full bg-black"
-      preset="card"
-      size="small"
-      :bordered="false"
-      :block-scroll="false"
-    >
-      <template #header>
-        <i class="mdi mdi-stairs-box"></i>
-        特勤经验全表
-      </template>
-      <NFlex vertical align="center">
-        <div v-if="isMobile" class="text-center">
-          <i class="mdi mdi-alert"></i
-          >&nbsp;<b>注意：</b>特勤干员经验阶梯与普通干员不同。
-          <br />请勿将特勤干员的经验阶梯与普通干员的经验阶梯混淆。
-        </div>
-        <NRadioGroup
-          v-model:value="selectedElite"
-          name="elite"
-          :default-value="0"
-          type="warning"
-          @update:value="eliteChange"
-        >
-          <NRadioButton
-            v-for="(item, index) in eliteStr"
-            :key="index"
-            :value="index"
-            :default-checked="index === 0"
-          >
-            <NFlex :size="6">
-              <NAvatar
-                color="#0000"
-                object-fit="scale-down"
-                :size="35"
-                :src="getImagePath(item.imageName)"
-                :class="selectedElite === index ? 'filter-invert' : ''"
-              />
-              {{ item.label }}
-            </NFlex>
-          </NRadioButton>
-        </NRadioGroup>
-        <NDataTable
-          :columns="SOETColumns"
-          align="center"
-          :single-line="false"
-          :striped="true"
-          :data="tableData"
-          :max-height="500"
-        />
-      </NFlex>
-    </NModal>
-  </NConfigProvider>
+          <template v-if="isStartMax">
+            <div class="soec__verdict">等级已满</div>
+            <AkMessage
+              v-if="selectedElite !== 2"
+              class="soec__warn"
+              variant="danger"
+            >
+              继续获得的经验将被丢弃！请尽快完成干员晋升。
+            </AkMessage>
+            <AkTag v-else variant="yellow" caps>LEVEL MAX</AkTag>
+          </template>
+          <div v-else-if="calcExp >= 0">
+            <span class="soec__number">
+              {{ Math.round(shownExp).toLocaleString("en-US") }}
+            </span>
+            点
+          </div>
+          <div v-else class="soec__verdict">已经不用升级了……</div>
+        </template>
+      </div>
+    </div>
+  </AkDialog>
+
+  <AkDialog v-model="showSOETModal" title="特勤经验全表" size="lg">
+    <AkMessage variant="warning" title="特勤干员经验阶梯与普通干员不同">
+      请勿将特勤干员的经验阶梯与普通干员的经验阶梯混淆。
+    </AkMessage>
+    <ElitePicker v-model="selectedElite" @update:model-value="eliteChange" />
+    <AkDataTable
+      class="soec-table"
+      :columns="SOETColumns"
+      :data="tableData"
+      :row-key="(row) => row.level"
+      striped
+      compact
+      label="特勤经验全表"
+    />
+  </AkDialog>
 </template>
 
-<style scoped>
-@import "@/styles/dark-mode.scss";
-.mdi-spin:before {
-  animation: mdi-spin var(--speed) infinite linear;
+<style scoped lang="scss">
+.soec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ak-space-5);
+  font-size: var(--ak-fs-sm);
+
+  &__label {
+    font-weight: 700;
+  }
+
+  &__elite {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ak-space-2) var(--ak-space-3);
+  }
+
+  &__table {
+    margin-left: auto;
+  }
+
+  &__levels {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--ak-space-3);
+    margin-top: var(--ak-space-2);
+
+    > .soec-level {
+      align-self: stretch;
+    }
+  }
+
+  &__arrow {
+    width: var(--ak-icon-md);
+    height: var(--ak-icon-md);
+    color: var(--ak-fg-muted);
+  }
+
+  &__hint {
+    margin: var(--ak-space-2) 0 0;
+    padding: 0;
+    color: var(--ak-fg-muted);
+    font-size: var(--ak-fs-xs);
+  }
+
+  &__result {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ak-space-1);
+    min-height: 88px;
+    padding: var(--ak-space-3) var(--ak-space-4);
+    border-top: 2px solid var(--ak-accent-2);
+    background: var(--ak-bg-surface-2);
+    text-align: center;
+  }
+
+  &__number {
+    font: 700 var(--ak-fs-h1) / 1.2 var(--ak-font-label);
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__verdict {
+    font-size: var(--ak-fs-body-lg);
+    font-weight: 700;
+  }
+
+  &__warn {
+    margin: var(--ak-space-1) 0 0;
+    text-align: left;
+  }
+
+  // 对话框按视口走，不看小部件自己的宽度：手机上起始、目标上下叠
+  @media (max-width: 639px) {
+    gap: var(--ak-space-4);
+
+    &__elite > :not(.soec__label) {
+      width: 100%;
+    }
+
+    &__levels {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--ak-space-2);
+    }
+
+    &__arrow {
+      justify-self: center;
+      transform: rotate(90deg);
+    }
+
+    // 表单比一屏长：结果贴在对话框底边，改数字时一直看得到
+    &__result {
+      position: sticky;
+      bottom: calc(-1 * var(--ak-space-4));
+      margin: 0 calc(-1 * var(--ak-space-4)) calc(-1 * var(--ak-space-4));
+    }
+  }
 }
 
-@keyframes lv-warn {
-  0% {
-    background: #ff7070;
-  }
-
-  50% {
-    background: #e71111;
-  }
-
-  100% {
-    background: #ff7070;
-  }
-}
-
-@keyframes lv-warn-outline {
-  0% {
-    outline-offset: 0;
-    outline-color: #fffc;
-  }
-
-  20% {
-    outline-offset: 10px;
-    outline-color: #fff0;
-  }
-
-  100% {
-    outline-offset: 10px;
-    outline-color: #fff0;
-  }
-}
-
-.level-max-warn {
-  animation:
-    lv-warn 2s ease-in-out 0s infinite,
-    lv-warn-outline 2s linear infinite;
+// Vector、Minerva 在手机宽度把正文里的表格改成 display: block，列就撑不满对话框；Minerva 还加了下外边距
+.soec-table {
+  display: table;
+  margin: var(--ak-space-3) 0 0;
 }
 </style>

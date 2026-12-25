@@ -241,13 +241,6 @@ describe("小部件的 Pinia Colada 查询", () => {
       host.querySelector(".soec-button")?.textContent?.trim();
 
     it("读取中先出按钮占位，到了换成计算器", async () => {
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          observe() {}
-          disconnect() {}
-        },
-      );
       stubFetch({
         special_operator_table: () => table("char_x", [[100, 200, -1]]),
       });
@@ -268,13 +261,6 @@ describe("小部件的 Pinia Colada 查询", () => {
     });
 
     it("读取失败时按钮改成重试，点了重取", async () => {
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          observe() {}
-          disconnect() {}
-        },
-      );
       let fail = true;
       const count = stubFetch({
         special_operator_table: () =>

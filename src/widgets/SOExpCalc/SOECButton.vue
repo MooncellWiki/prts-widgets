@@ -1,23 +1,28 @@
 <script setup lang="ts">
+import { AkButton } from "@mooncellwiki/prts-design-vue";
+
 /** 「特勤经验计算」那一条按钮：点开计算器；读取中 / 失败时 index.vue 也用它占位 */
 </script>
 
 <template>
-  <div class="soec-button">
-    <i class="mdi mdi-rhombus-outline"></i>
+  <AkButton class="soec-button" variant="contrast" block>
     <slot>特勤经验计算</slot>
-  </div>
+  </AkButton>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+// 与干员页的属性、经验表格同宽
 .soec-button {
-  background: linear-gradient(180deg, black, #ab9834);
-  padding: 0.3em;
-  color: #fff;
-  box-shadow: 0 3px 4px #0000004d;
-  width: calc(100% - 0.6em);
-  max-width: calc(800px - 0.6em);
-  text-align: center;
-  cursor: pointer;
+  box-sizing: border-box;
+  max-width: 800px;
+
+  // 特勤的黄色菱形
+  &::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border: 2px solid var(--ak-accent-2);
+    transform: rotate(45deg);
+  }
 }
 </style>

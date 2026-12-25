@@ -1,88 +1,124 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
-import { NFlex, NInputNumber, NProgress } from "naive-ui";
+import {
+  AkInputNumber,
+  AkPanel,
+  AkProgress,
+} from "@mooncellwiki/prts-design-vue";
 
 const props = defineProps<{
+  /** 「起始」/「目标」 */
+  title: string;
   maxLevel: number;
   levelMaxExp: number;
-  selectedElite: number;
 }>();
 
-const level = defineModel<number>("level", { required: true });
-const exp = defineModel<number>("exp", { required: true });
+// 输入框清空时是 null，照样交给父组件：它靠这个判断「还没填完」（isInvalid）
+const level = defineModel<number | null>("level", { required: true });
+const exp = defineModel<number | null>("exp", { required: true });
 
-const percentage = computed(() => (exp.value / props.levelMaxExp) * 100);
+const percentage = computed(
+  () => ((exp.value ?? 0) / props.levelMaxExp) * 100 || 0,
+);
 
-const handleLevelUpdate = (value: number | null) => {
-  if (value !== null) {
-    level.value = value;
-  }
-};
-
-const handleExpUpdate = (value: number | null) => {
-  if (value !== null) {
-    exp.value = value;
-  }
+/** 经验填满会升一级并归零（父组件的 expInputChange）。原来就是 0 时传给输入框的值没变、它不会刷新，所以先给填的值，下一拍再换成真正的值 */
+const shownExp = ref(exp.value);
+watch(exp, (value) => (shownExp.value = value));
+const handleExpUpdate = async (value: number | null | undefined) => {
+  shownExp.value = value ?? null;
+  exp.value = value ?? null;
+  await nextTick();
+  shownExp.value = exp.value;
 };
 </script>
 
 <template>
-  <NFlex vertical align="center" :size="0">
-    <div>
-      <NProgress
-        type="circle"
-        status="warning"
-        :percentage="percentage"
-        :offset-degree="180"
-        :border-radius="0"
-        :fill-border-radius="0"
-        class="mb-3"
-      >
-        <NFlex vertical align="center" :size="0">
-          <NFlex justify="space-between">
-            <span>LV</span>
-            <span class="font-bold">/ {{ maxLevel }}</span>
-          </NFlex>
-          <NInputNumber
-            v-model:value="level"
-            :min="1"
-            :max="maxLevel"
-            :show-button="false"
-            :keyboard="{ ArrowUp: true, ArrowDown: true }"
-            class="pa-0 text-center"
-            size="large"
-            placeholder="1"
-            @update:value="handleLevelUpdate"
-          />
-        </NFlex>
-      </NProgress>
-    </div>
-    <div v-if="level !== maxLevel" class="text-center">
-      <NInputNumber
-        v-model:value="exp"
-        :min="0"
-        :max="levelMaxExp"
-        class="w-12em text-center"
-        :keyboard="{ ArrowUp: true, ArrowDown: true }"
-        placeholder="1"
-        button-placement="both"
-        :disabled="level === maxLevel"
-        @update:value="handleExpUpdate"
-      >
-        <template #suffix> / {{ levelMaxExp }} </template>
-      </NInputNumber>
-      [
-      {{ ((exp / levelMaxExp) * 100).toFixed(2) }}% ]
-    </div>
-    <div v-else class="text-center">
-      <NInputNumber
-        placeholder="MAX"
-        button-placement="both"
-        :disabled="true"
-        class="w-12em text-center"
+  <AkPanel class="soec-level" :title="title">
+    <div class="soec-level__row">
+      <span>等级</span>
+      <AkInputNumber
+        v-model="level"
+        :min="1"
+        :max="maxLevel"
+        :label="`${title}等级`"
       />
-      <slot>[ ---% ] </slot>
+      <span class="soec-level__max">/ {{ maxLevel }}</span>
     </div>
-  </NFlex>
+    <template v-if="level !== maxLevel">
+      <div class="soec-level__row">
+        <span>经验</span>
+        <AkInputNumber
+          :model-value="shownExp"
+          :min="0"
+          :max="levelMaxExp"
+          :label="`${title}经验`"
+          @update:model-value="handleExpUpdate"
+        />
+        <span class="soec-level__max">/ {{ levelMaxExp }}</span>
+      </div>
+      <AkProgress :percentage="percentage" variant="yellow" label="本级进度">
+        {{ percentage.toFixed(2) }}%
+      </AkProgress>
+    </template>
+    <template v-else>
+      <div class="soec-level__row">
+        <span>经验</span>
+        <AkInputNumber
+          :model-value="null"
+          placeholder="MAX"
+          disabled
+          :label="`${title}经验`"
+        />
+      </div>
+      <slot>
+        <AkProgress :percentage="100" variant="yellow" label="本级进度">
+          MAX
+        </AkProgress>
+      </slot>
+    </template>
+  </AkPanel>
 </template>
+
+<style scoped lang="scss">
+.soec-level {
+  margin: 0;
+
+  :deep(.ak-panel__body) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ak-space-3);
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    gap: var(--ak-space-3);
+    font-size: var(--ak-fs-sm);
+
+    > :first-child {
+      flex: none;
+      color: var(--ak-fg-secondary);
+    }
+
+    :deep(.ak-number) {
+      flex: 1;
+      height: 36px;
+
+      > input {
+        flex: 1;
+        min-width: 0;
+        font-size: var(--ak-fs-body);
+      }
+    }
+  }
+
+  // 两行的上限对齐，输入框等宽
+  &__max {
+    flex: none;
+    min-width: 5em;
+    color: var(--ak-fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+}
+</style>
