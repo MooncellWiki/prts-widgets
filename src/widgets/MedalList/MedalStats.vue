@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import { AkButton, AkCard, AkTooltip } from "@mooncellwiki/prts-design-vue";
-import { NConfigProvider, NNumberAnimation, NStatistic } from "naive-ui";
-
-import { useTheme } from "@/utils/theme";
+import {
+  AkButton,
+  AkCard,
+  AkStat,
+  AkTooltip,
+} from "@mooncellwiki/prts-design-vue";
 
 import type { MedalMetaDataCore } from "./types";
 const props = defineProps<{
@@ -28,7 +30,21 @@ const statsData = computed(() => {
   return result;
 });
 
-const { theme } = useTheme();
+/** 总数和镀层数在点开后并入加密的；各星级的加密蚀刻章点开后单独列在后面 */
+const stats = computed(() => {
+  const all = Object.values(statsData.value);
+  const shown = all.map(({ name, data, indieEncrypt }) => ({
+    label: name,
+    value: data[0] + (showSecret.value && !indieEncrypt ? data[1] : 0),
+  }));
+  if (!showSecret.value) return shown;
+  return [
+    ...shown,
+    ...all
+      .filter(({ indieEncrypt }) => indieEncrypt)
+      .map(({ name, data }) => ({ label: `加密${name}`, value: data[1] })),
+  ];
+});
 </script>
 
 <template>
@@ -52,42 +68,17 @@ const { theme } = useTheme();
         </AkTooltip>
       </div>
     </template>
-    <NConfigProvider preflight-style-disabled :theme="theme">
-      <div class="grid mt-3 gap-4 <lg:grid-cols-2 lg:grid-cols-4">
-        <div v-for="(value, key) in statsData" :key="key">
-          <NStatistic :label="value.name" :tabular-nums="true">
-            <NNumberAnimation
-              :from="showSecret && !value.indieEncrypt ? value.data[0] : 0"
-              :to="
-                value.data[0] +
-                (showSecret && !value.indieEncrypt ? value.data[1] : 0)
-              "
-              show-separator
-              active
-            />
-            <template #suffix>枚</template>
-          </NStatistic>
-        </div>
-        <template v-if="showSecret">
-          <div
-            v-for="(item, index) in Object.values(statsData).filter(
-              (category) => category.indieEncrypt,
-            )"
-            :key="index"
-          >
-            <NStatistic :label="`加密${item.name}`" :tabular-nums="true">
-              <NNumberAnimation
-                active
-                :from="0"
-                :to="item.data[1]"
-                show-separator
-              />
-              <template #suffix>枚</template>
-            </NStatistic>
-          </div>
-        </template>
-      </div>
-    </NConfigProvider>
+    <div class="mdl-stats">
+      <AkStat
+        v-for="{ label, value } in stats"
+        :key="label"
+        class="mdl-stat"
+        :label="label"
+        :value="value.toLocaleString('zh-CN')"
+      >
+        <template #suffix>枚</template>
+      </AkStat>
+    </div>
     <template #footer>
       <p class="my-0">
         <span class="mdi mdi-information-variant-circle" />
@@ -97,4 +88,23 @@ const { theme } = useTheme();
   </AkCard>
 </template>
 
-<style scoped></style>
+<style scoped lang="scss">
+.mdl-stats {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: var(--ak-space-4);
+  margin-top: var(--ak-space-3);
+
+  @media (max-width: 639px) {
+    grid-template-columns: repeat(2, max-content);
+  }
+}
+
+// 已经在弹出卡片里，数字不再各套一层框
+.mdl-stat {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+</style>

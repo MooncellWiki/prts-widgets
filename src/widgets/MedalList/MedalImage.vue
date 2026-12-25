@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 100%;
   height: 100%;
-  padding: 24px 24px 88px;
+  padding: var(--ak-space-6) var(--ak-space-6) 88px;
   box-sizing: border-box;
 }
 
@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 112px);
   object-fit: contain;
-  padding: 20px;
+  padding: var(--ak-space-5);
   background: #2f2f2fdb;
   border-radius: 5px;
   user-select: none;
@@ -399,7 +399,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 6px var(--ak-space-3);
   background: #000000b3;
   border-radius: 5px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);

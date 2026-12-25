@@ -13,7 +13,7 @@ export const HIDDEN_CATEGORY_NAME = "加密奖章";
 
 /** 与 PRTS CSS 断点对齐；多个奖章卡片共用同一个 matchMedia 监听 */
 export const useMedalMobile = createSharedComposable(() =>
-  useMediaQuery("(max-width: 640px)"),
+  useMediaQuery("(max-width: 639px)"),
 );
 
 function normalizeExtraDesc(cate: RawMedalCategory): Array<string> | undefined {
