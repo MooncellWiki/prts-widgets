@@ -191,6 +191,8 @@ const isCharIdSelected = (rarity: number, charId: string) => {
   );
 };
 
+const formatNumber = (value: number) => value.toLocaleString("en-US");
+
 const bannerImageURL = props.gachaBannerFile
   ? getImagePath(props.gachaBannerFile)
   : "";
@@ -198,7 +200,12 @@ const bannerImageURL = props.gachaBannerFile
 
 <template>
   <div class="gacha-sim">
-    <img v-if="bannerImageURL" class="gacha-banner" :src="bannerImageURL" />
+    <img
+      v-if="bannerImageURL"
+      class="gacha-banner"
+      :src="bannerImageURL"
+      alt="卡池横幅"
+    />
     <div v-show="showPortaits" class="gacha-strip">
       <ImageLoading
         v-for="(char, i) in portraitResult"
@@ -234,7 +241,7 @@ const bannerImageURL = props.gachaBannerFile
       >
         寻访10次
       </AkButton>
-      <AkButton variant="ghost" icon="trash" @click="clearResults()">
+      <AkButton variant="danger" icon="trash" @click="clearResults()">
         清空结果
       </AkButton>
       <AkButton
@@ -253,7 +260,11 @@ const bannerImageURL = props.gachaBannerFile
         :key="rarity"
         :title="`${rarityStringToNumber(rarity) + 1}星角色 UP 选择`"
       >
-        <div class="gacha-up__list">
+        <div
+          class="gacha-up__list"
+          role="group"
+          :aria-label="`${rarityStringToNumber(rarity) + 1}星角色`"
+        >
           <button
             v-for="(charId, i) in charIds"
             :key="i"
@@ -272,11 +283,14 @@ const bannerImageURL = props.gachaBannerFile
 
     <div>
       <AkStatRow>
-        <AkStat label="累计寻访次数" :value="counter" />
-        <AkStat label="使用的合成玉" :value="counter * pricePerTime" />
+        <AkStat label="累计寻访次数" :value="formatNumber(counter)" />
+        <AkStat
+          label="使用的合成玉"
+          :value="formatNumber(counter * pricePerTime)"
+        />
         <AkStat
           label="折合源石"
-          :value="Math.ceil((counter * pricePerTime) / 180)"
+          :value="formatNumber(Math.ceil((counter * pricePerTime) / 180))"
         />
         <AkStat label="连续未寻访出 6★" :value="non6StarCount" />
       </AkStatRow>
@@ -348,7 +362,8 @@ $stage: 800px;
   width: 100%;
   max-width: $stage;
   padding: var(--ak-space-1);
-  background: var(--ak-gray-800);
+  border: 1px solid var(--ak-border);
+  background: var(--ak-bg-inset);
   user-select: none;
 
   .gacha--narrow & {
@@ -419,6 +434,7 @@ $stage: 800px;
 
 .gacha-note {
   margin: var(--ak-space-2) 0 0;
+  padding: 0;
   font-size: var(--ak-fs-sm);
   color: var(--ak-fg-muted);
 }

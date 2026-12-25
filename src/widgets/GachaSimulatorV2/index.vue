@@ -44,8 +44,10 @@ const failed = computed(() => status.value === "error" && !isLoading.value);
         :gacha-pool-id="gachaPoolId"
         :gacha-banner-file="gachaBannerFile"
       />
-      <AkEmpty v-else-if="failed" title="卡池数据读取失败">
-        <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+      <AkEmpty v-else-if="failed" title="卡池数据读取失败" icon="warn">
+        <template #extra>
+          <AkButton @click="refetch()">重新读取</AkButton>
+        </template>
       </AkEmpty>
       <AkSpinner v-else description="正在读取卡池数据…">
         <div inert>
