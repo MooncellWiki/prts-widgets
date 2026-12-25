@@ -1,10 +1,16 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useTemplateRef } from "vue";
 
+import {
+  AkButton,
+  AkEmpty,
+  AkScope,
+  AkSpinner,
+} from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { NButton, NConfigProvider, NSpin } from "naive-ui";
 
-import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import Simulator from "./Simulator.vue";
 import { EMPTY_POOLS, gachaPoolQuery } from "./data";
@@ -18,7 +24,8 @@ const props = defineProps<{
   gachaBannerFile: string;
 }>();
 
-const { theme, themeOverrides } = useTheme();
+const theme = useHostTheme();
+const { narrow } = useWidgetLayout(useTemplateRef<HTMLElement>("root"));
 const {
   data: pools,
   status,
@@ -29,30 +36,33 @@ const failed = computed(() => status.value === "error" && !isLoading.value);
 </script>
 
 <template>
-  <Simulator
-    v-if="pools"
-    v-bind="pools"
-    :gacha-pool-id="gachaPoolId"
-    :gacha-banner-file="gachaBannerFile"
-  />
-  <NConfigProvider
-    v-else
-    preflight-style-disabled
-    inline-theme-disabled
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-  >
-    <div v-if="failed" class="mx-2 my-4">
-      <NButton @click="refetch()">卡池数据读取失败，点击重试</NButton>
+  <AkScope class="gacha ak-not-prose" :theme="theme" data-no-toggle>
+    <div ref="root" :class="{ 'gacha--narrow': narrow }">
+      <Simulator
+        v-if="pools"
+        v-bind="pools"
+        :gacha-pool-id="gachaPoolId"
+        :gacha-banner-file="gachaBannerFile"
+      />
+      <AkEmpty v-else-if="failed" title="卡池数据读取失败">
+        <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+      </AkEmpty>
+      <AkSpinner v-else description="正在读取卡池数据…">
+        <div inert>
+          <Simulator
+            v-bind="EMPTY_POOLS"
+            :gacha-pool-id="gachaPoolId"
+            :gacha-banner-file="gachaBannerFile"
+          />
+        </div>
+      </AkSpinner>
     </div>
-    <NSpin v-else description="正在读取卡池数据…">
-      <div inert>
-        <Simulator
-          v-bind="EMPTY_POOLS"
-          :gacha-pool-id="gachaPoolId"
-          :gacha-banner-file="gachaBannerFile"
-        />
-      </div>
-    </NSpin>
-  </NConfigProvider>
+  </AkScope>
 </template>
+
+<style scoped>
+/* 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底 */
+.gacha.ak-scope[data-theme] {
+  background-color: transparent;
+}
+</style>

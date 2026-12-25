@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 
-import { NSpin } from "naive-ui";
+import { AkSpinner } from "@mooncellwiki/prts-design-vue";
 
 const props = defineProps<{
-  class?: any;
   src: string;
   alt?: string;
-  fallback?: string;
 }>();
 
 const isLoading = ref(true);
@@ -26,15 +24,24 @@ watch(
 </script>
 
 <template>
-  <NSpin :show="isLoading" size="large">
-    <img
-      :class="props.class"
-      :src="props.src"
-      :alt="props.alt"
-      :fallback="props.fallback"
-      @load="handleLoad"
-    />
-  </NSpin>
+  <div>
+    <AkSpinner :show="isLoading" variant="bars">
+      <img
+        class="portrait"
+        :src="props.src"
+        :alt="props.alt"
+        @load="handleLoad"
+      />
+    </AkSpinner>
+  </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+/* 半身像原图 180 × 360：先占好位置，图片到了不跳 */
+.portrait {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 2;
+  object-fit: cover;
+}
+</style>
