@@ -1,5 +1,5 @@
 /* ═══ 首页统一样式 开始 ═══
-   贴到 微件:Mpstyle/newskin 里唯一一个 </style> 的前一行。从「开始」删到「结束」就回到改动前。
+   贴到 微件:Mpstyle/newskin 里样式结束标签的前一行。从「开始」删到「结束」就回到改动前。
    只影响新皮肤首页（.mp），旧版首页（.mp-legacy）和其它页面不变。
    prts-design 合入 prts-design-home.patch 并重新生成微件之后，这一段要删掉，不用再贴。 */
 
