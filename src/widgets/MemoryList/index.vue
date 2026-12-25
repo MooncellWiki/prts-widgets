@@ -8,10 +8,10 @@ import {
   AkSpinner,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { useElementSize } from "@vueuse/core";
-import { debounce } from "lodash-es";
+import { useDebounceFn } from "@vueuse/core";
 
 import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import Memory from "./Memory.vue";
 import PagerBar from "./PagerBar.vue";
@@ -37,12 +37,7 @@ const failed = computed(() => status.value === "error" && !isLoading.value);
 /* 排布看内容区自己的宽度，不看视口：窄了分页条另起一行、卡片文字收小 */
 const root = useTemplateRef<HTMLElement>("root");
 // 挂载前（含外壳预渲染）是 +∞：先按最宽的排布出
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
-const narrow = computed(() => width.value < 640);
+const { narrow } = useWidgetLayout(root);
 
 const compareDate = (mmrx: CharMemory, mmry: CharMemory) => {
   const [datex, datey] = [mmrx, mmry].map((mmr) => {
@@ -86,7 +81,7 @@ function _calcMemory() {
     .sort(compareDate);
   pagination.page = 1;
 }
-const calcMemory = debounce(_calcMemory, 300);
+const calcMemory = useDebounceFn(_calcMemory, 300);
 
 const pagination = reactive({
   page: 1,
@@ -138,77 +133,75 @@ watch(data, () => _calcMemory(), { immediate: true });
 
 <template>
   <AkScope class="memory-list ak-not-prose" :theme="scopeTheme" data-no-toggle>
-    <div class="ml-layout">
-      <div ref="root" class="ml-root">
-        <FilterPanel
-          v-model="states"
-          :title="filterRarity.title"
-          :options="filterRarity.options"
-          @update:model-value="calcMemory"
-        />
+    <div ref="root" :class="['ml-root', { 'ml--narrow': narrow }]">
+      <FilterPanel
+        v-model="states"
+        :title="filterRarity.title"
+        :options="filterRarity.options"
+        @update:model-value="calcMemory"
+      />
 
-        <Toolbar
-          :q="searchTerm"
-          :sorting="sorting"
-          :order="order"
-          :disabled="!isLoaded"
-          @update:q="onSearchInput"
-          @update:sorting="onSort"
-          @update:order="onOrder"
-        />
+      <Toolbar
+        :q="searchTerm"
+        :sorting="sorting"
+        :order="order"
+        :disabled="!isLoaded"
+        @update:q="onSearchInput"
+        @update:sorting="onSort"
+        @update:order="onOrder"
+      />
 
-        <ResultBar
-          v-if="isLoaded"
-          :shown="shownMemoryCount"
-          :total="totalMemoryCount"
-        />
+      <ResultBar
+        v-if="isLoaded"
+        :shown="shownMemoryCount"
+        :total="totalMemoryCount"
+      />
 
-        <PagerBar
-          v-if="isLoaded"
-          :page="pagination.page"
-          :page-count="pageCount"
-          :page-size="pagination.pageSize"
-          :page-sizes="pagination.pageSizes"
-          label="分页（顶部）"
-          :narrow="narrow"
-          :select-page="false"
-          @update:page="pagination.page = $event"
-          @update:page-size="onUpdatePageSize"
-        />
+      <PagerBar
+        v-if="isLoaded"
+        :page="pagination.page"
+        :page-count="pageCount"
+        :page-size="pagination.pageSize"
+        :page-sizes="pagination.pageSizes"
+        label="分页（顶部）"
+        :narrow="narrow"
+        :select-page="false"
+        @update:page="pagination.page = $event"
+        @update:page-size="onUpdatePageSize"
+      />
 
-        <AkEmpty v-if="failed" title="密录数据读取失败">
-          <AkButton variant="link" @click="refetch()">重新读取</AkButton>
-        </AkEmpty>
-        <div v-else-if="!data" class="ml-status">
-          <AkSpinner description="正在读取密录数据…" />
-        </div>
-        <AkEmpty
-          v-else-if="shownMemory.length === 0"
-          title="无结果"
-          icon="search"
-        />
-        <div v-else class="ml-result">
-          <Memory
-            v-for="charm in shownMemory"
-            :key="charm.char"
-            :char-memory="charm"
-            :narrow="narrow"
-          >
-          </Memory>
-        </div>
-
-        <PagerBar
-          v-if="isLoaded"
-          :page="pagination.page"
-          :page-count="pageCount"
-          :page-size="pagination.pageSize"
-          :page-sizes="pagination.pageSizes"
-          label="分页（底部）"
-          :narrow="narrow"
-          @update:page="pagination.page = $event"
-          @update:page-size="onUpdatePageSize"
-        />
+      <AkEmpty v-if="failed" title="密录数据读取失败">
+        <AkButton variant="link" @click="refetch()">重新读取</AkButton>
+      </AkEmpty>
+      <div v-else-if="!data" class="ml-status">
+        <AkSpinner description="正在读取密录数据…" />
       </div>
+      <AkEmpty
+        v-else-if="shownMemory.length === 0"
+        title="无结果"
+        icon="search"
+      />
+      <div v-else class="ml-result">
+        <Memory
+          v-for="charm in shownMemory"
+          :key="charm.char"
+          :char-memory="charm"
+          :narrow="narrow"
+        >
+        </Memory>
+      </div>
+
+      <PagerBar
+        v-if="isLoaded"
+        :page="pagination.page"
+        :page-count="pageCount"
+        :page-size="pagination.pageSize"
+        :page-sizes="pagination.pageSizes"
+        label="分页（底部）"
+        :narrow="narrow"
+        @update:page="pagination.page = $event"
+        @update:page-size="onUpdatePageSize"
+      />
     </div>
   </AkScope>
 </template>
@@ -217,29 +210,6 @@ watch(data, () => _calcMemory(), { immediate: true });
 // 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
 .memory-list.ak-scope[data-theme] {
   background-color: transparent;
-}
-
-// 页面容器：mx-auto max-w-3xl p-2 antialiased lg:max-w-[90rem] md:p-4
-.ml-layout {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 48rem;
-  margin-inline: auto;
-  padding: 0.5rem;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-@media (min-width: 768px) {
-  .ml-layout {
-    padding: 1rem;
-  }
-}
-
-@media (min-width: 1024px) {
-  .ml-layout {
-    max-width: 90rem;
-  }
 }
 
 .ml-status {
@@ -253,17 +223,13 @@ watch(data, () => _calcMemory(), { immediate: true });
   min-width: 0;
 }
 
-// 结果区排布同改版前：窄的一列，≥1024 两列（Memory.vue 自己也是 AkScope，卡片宽度写在那边）
+// 每张卡至少 380px，放得下就两列，最多两列（列宽不小于一半）
 .ml-result {
-  display: flex;
-  flex-direction: column;
-  flex-wrap: wrap;
-  width: 100%;
-}
-
-@media (min-width: 1024px) {
-  .ml-result {
-    flex-direction: row;
-  }
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(380px, 50% - var(--ak-space-2))), 1fr)
+  );
+  gap: var(--ak-space-2);
 }
 </style>

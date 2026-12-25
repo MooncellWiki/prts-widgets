@@ -147,6 +147,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 }
 
 .ml-memory__avatar-img {
+  display: block; // 行内图片下面会多出一截基线空隙，高低还随皮肤变
   margin: 2px;
   cursor: pointer;
 }
@@ -171,8 +172,8 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 
 .ml-memory__new {
   width: 100%;
-  margin: 0.25rem 0;
-  background: #fb923c;
+  margin: var(--ak-space-1) 0;
+  background: var(--ak-orange-500);
   color: #fff;
   text-align: center;
 }
@@ -184,20 +185,18 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   padding: 3px 0;
   background: #313131;
   color: #fff;
-  font-size: 0.75rem;
+  font-size: var(--ak-fs-xs);
 }
 
 .ml-memory__levels {
   display: flex;
   flex-wrap: wrap;
-  min-width: 4em;
-  padding: 0 0.25rem;
+  min-width: 9.5em;
+  padding: 0 var(--ak-space-1);
   border-right: 1px solid #fff;
-}
 
-@media (min-width: 768px) {
-  .ml-memory__levels {
-    min-width: 9.5em;
+  .ml-card--narrow & {
+    min-width: 4em;
   }
 }
 
@@ -207,11 +206,11 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 }
 
 .ml-memory__level-icon {
-  padding-right: 0.25rem;
+  padding-right: var(--ak-space-1);
 }
 
 .ml-memory__favor-icon {
-  padding: 0.25rem;
+  padding: var(--ak-space-1);
 }
 
 .ml-memory__strong {
@@ -223,7 +222,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  margin: 0 0.25rem;
+  margin: 0 var(--ak-space-1);
 }
 
 .ml-memory__medal-trigger {
@@ -231,13 +230,12 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   align-items: center;
   justify-content: center;
   cursor: help;
-  border-radius: 3px;
   background: linear-gradient(0deg, #ffffff38, transparent);
 }
 
 .ml-memory__medal-icon {
   color: #fff;
-  font-size: 1rem;
+  font-size: var(--ak-fs-body);
 }
 
 .ml-memory__info {
@@ -248,7 +246,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 .ml-memory__intro-row {
   display: flex;
   flex-wrap: nowrap;
-  padding: 0.5rem 0;
+  padding: var(--ak-space-2) 0;
 }
 
 .ml-memory__intro {
@@ -261,6 +259,10 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   justify-content: center;
   flex-basis: 16.6667%;
   min-width: 4.5em;
+
+  img {
+    display: block;
+  }
 }
 
 // 奖章弹出卡：AkPopover 自己给表面 / 顶边主色条，这里只排图、名、说明
@@ -312,9 +314,8 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: calc(100% - 0.5rem);
-  margin: 0.25rem;
-  padding: 0.5rem;
+  min-width: 0;
+  padding: var(--ak-space-2);
   background: var(--ak-bg-surface);
   border: 1px solid var(--ak-border);
   color: var(--ak-fg);
@@ -328,16 +329,10 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
     box-shadow: var(--ak-shadow-md);
   }
 
-  @media (min-width: 1024px) {
-    width: calc(50% - 0.5rem);
-  }
-
-  // 内容区窄：整体收 8% 左右；干员名用的是固定 rem 字号，按同一比例单独收
+  // 内容区窄：头像那一列只有 85px，干员名收一档
   &.ml-card--narrow {
-    font-size: min(95%, var(--ak-fs-sm));
-
     .ml-memory__char {
-      font-size: min(95%, var(--ak-fs-sm));
+      font-size: var(--ak-fs-xs);
     }
   }
 }
