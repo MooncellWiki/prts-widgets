@@ -7,7 +7,7 @@ import {
   AkEmpty,
   AkHeading,
   AkScope,
-  AkSpinner,
+  AkSkeleton,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 
@@ -55,11 +55,30 @@ const groups = computed(() => {
       <AkEmpty v-if="error" title="时装回廊加载失败" role="alert">
         {{ error.message }}
         <template #extra>
-          <AkButton variant="link" @click="refetch()">重试</AkButton>
+          <AkButton @click="refetch()">重试</AkButton>
         </template>
       </AkEmpty>
-      <div v-else-if="!data" class="sg-loading">
-        <AkSpinner description="正在加载时装回廊…" />
+      <!-- 占位跟真实内容同一个长宽比：宣传图 874×510，时装卡是 1:2 的半身像加三行字 -->
+      <div v-else-if="!data" aria-busy="true">
+        <div v-if="!props.brand" class="sg-brands">
+          <AkSkeleton v-for="i in 12" :key="i" :width="112" :height="36" />
+        </div>
+        <div v-else class="sg-brand-info">
+          <AkSkeleton width="40%" :height="28" />
+          <AkSkeleton text :repeat="3" />
+          <AkSkeleton
+            height="auto"
+            style="margin-top: var(--ak-space-4); aspect-ratio: 874 / 510"
+          />
+        </div>
+        <div v-if="mode !== 'carousel'" class="sg-grid">
+          <AkSkeleton
+            v-for="i in 12"
+            :key="i"
+            height="auto"
+            style="aspect-ratio: 2 / 5"
+          />
+        </div>
       </div>
       <AkEmpty
         v-else-if="props.brand && !brand"
@@ -132,13 +151,6 @@ const groups = computed(() => {
   background-color: transparent;
 }
 
-.sg-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 180px;
-}
-
 .sg-brands {
   display: flex;
   flex-wrap: wrap;
@@ -150,7 +162,6 @@ const groups = computed(() => {
   height: 36px;
 
   .sg--narrow & {
-    height: 32px;
     padding: 0 var(--ak-space-2);
     font-size: var(--ak-fs-xs);
   }
@@ -179,10 +190,18 @@ const groups = computed(() => {
 
 .sg-brand-info__title {
   margin-top: 0;
+
+  // Vector / Minerva 给正文里的 h2 指定了衬线字，Minerva 还让它撑满一行、把英文名挤到最右边
+  :deep(.ak-heading__title) {
+    flex: 0 1 auto;
+    font-family: inherit;
+    line-height: inherit;
+  }
 }
 
 .sg-brand-info__desc {
   margin: 0;
+  padding: 0;
   color: var(--ak-fg-secondary);
   font-size: var(--ak-fs-sm);
   white-space: pre-line;
@@ -195,7 +214,7 @@ const groups = computed(() => {
 // 期号是编号，用拉丁展示字；数字与大写字母等高
 .sg-period__title {
   margin: 0 0 var(--ak-space-3);
-  padding-bottom: var(--ak-space-1);
+  padding: 0 0 var(--ak-space-1);
   border-bottom: 1px solid var(--ak-border);
   font: 700 var(--ak-fs-h3) / var(--ak-lh-tight) var(--ak-font-display);
   font-variant-numeric: lining-nums;

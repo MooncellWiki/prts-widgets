@@ -52,9 +52,7 @@ function tilt(event: PointerEvent) {
         :alt="`${card.charName} · ${card.skinName}`"
         loading="lazy"
       />
-      <span v-if="card.tag" class="sg-card__tag ak-tag ak-tag--sm">{{
-        card.tag
-      }}</span>
+      <span v-if="card.tag" class="sg-card__tag ak-tag">{{ card.tag }}</span>
     </span>
     <span class="sg-card__footer">
       <strong>{{ card.skinName }}</strong>
@@ -73,6 +71,7 @@ function tilt(event: PointerEvent) {
   color: var(--ak-fg);
   background: var(--ak-bg-surface);
   border: 1px solid var(--ak-border);
+  border-radius: 0;
   text-decoration: none;
   transition:
     transform var(--ak-dur-normal) var(--ak-ease),

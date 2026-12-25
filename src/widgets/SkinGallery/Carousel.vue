@@ -48,6 +48,8 @@ function move(delta: number) {
         :key="current.src"
         :src="current.src"
         :alt="current.label"
+        width="874"
+        height="510"
         @error="failed = true"
       />
       <p v-else role="status">宣传图暂时无法加载，请稍后重试。</p>
@@ -77,6 +79,7 @@ function move(delta: number) {
   margin-bottom: var(--ak-space-6);
 }
 
+// 宣传图都是 874×510，<img> 上写了宽高，换图时先按这个比例占位，下面的内容不会跳
 .sg-carousel__image {
   display: grid;
   place-items: center;
