@@ -1,35 +1,26 @@
 <script setup lang="ts">
-import { computed, h, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 
 import {
-  HelpOutlineOutlined,
-  KeyboardArrowDownFilled,
-  KeyboardArrowUpFilled,
-} from "@vicons/material";
+  AkButton,
+  AkCheckbox,
+  AkCheckboxGroup,
+  AkDialog,
+  AkEmpty,
+  AkField,
+  AkInput,
+  AkInputNumber,
+  AkMessage,
+  AkPanel,
+  AkSelect,
+  useToast,
+} from "@mooncellwiki/prts-design-vue";
 import { snapdom } from "@zumer/snapdom";
-import {
-  NAlert,
-  NButton,
-  NCard,
-  NCheckbox,
-  NCollapse,
-  NCollapseItem,
-  NDrawer,
-  NDrawerContent,
-  NEmpty,
-  NIcon,
-  NInput,
-  NInputNumber,
-  NModal,
-  NSelect,
-  useMessage,
-} from "naive-ui";
 import { VueDraggable } from "vue-draggable-plus";
 
 import { STATIC_ENDPOINT } from "@/utils/consts";
-import { isMobileSkin } from "@/utils/utils";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
-import Label from "./Label.vue";
 import howToGetSklandToken from "./Skland.vue";
 import {
   charAvatar,
@@ -50,7 +41,8 @@ import { getPlayerBinding, getPlayerInfo } from "./skland";
 
 import type { BindingListItem, Char, PlayerInfo } from "./types";
 
-const isMobile = isMobileSkin();
+const root = useTemplateRef<HTMLElement>("root");
+const { narrow } = useWidgetLayout(root);
 const doctorInfo = ref<{
   nickName: string;
   level: number;
@@ -65,24 +57,26 @@ const doctorInfo = ref<{
   },
   server: "1",
 });
-const drawerShow = ref(false);
 const modalShow = ref(false);
 const showImgResult = ref(false);
-const showImgResultM = ref(false);
-const message = useMessage();
+const message = useToast();
 const selectFilterProfession = ref("all");
 const selectFilterRarity = ref("all");
 const sortOrder = ref(true);
 const selectSort = ref("level");
 const customSign = ref("签名内容，建议不超过两行");
-const imgScale = ref(1);
+const imgScale = ref<number | null>(1);
 const credStr = ref(""); //森空岛凭据input
+// 导入失败要照着改凭证或重试，所以写在对应的输入框下面；轻提示几秒就没了，不适合放这类内容
+const credError = ref("");
+const uidError = ref("");
+const importing = ref(false);
+const generating = ref(false);
 const bindingList = ref<BindingListItem[]>([]); //绑定列表
 const bindingListOptions = computed(() => {
   return bindingList.value.map((item) => ({
-    label: item.nickName,
+    label: `${item.nickName}（${item.channelName}）`,
     value: item.uid,
-    extraData: item,
   }));
 });
 const selectUid = ref<string>(); //默认uid
@@ -92,16 +86,20 @@ const charInfoMap = ref<PlayerInfo["charInfoMap"]>({}); //干员信息map
 const equipmentInfoMap = ref<PlayerInfo["equipmentInfoMap"]>({}); //模组map
 const charSignInner = useTemplateRef("charSignInner");
 const resultImgHtml = ref(""); //截图Dom
-const showInfo = ref({
-  profession: true,
-  rarity: true,
-  equip: true,
-  skill: true,
-  level: true,
-  potential: true,
-  elite: true,
-});
+const showInfoOptions = [
+  { key: "profession", label: "职业" },
+  { key: "rarity", label: "星级" },
+  { key: "elite", label: "精英" },
+  { key: "potential", label: "潜能" },
+  { key: "level", label: "等级" },
+  { key: "equip", label: "模组" },
+  { key: "skill", label: "技能" },
+];
+const showInfo = ref<(string | number)[]>(
+  showInfoOptions.map((item) => item.key),
+);
 const charList = ref<Char[]>([]);
+const imported = computed(() => Object.keys(charData.value).length > 0);
 function order() {
   const selectedList: Char[] = [];
   const result: Char[] = [];
@@ -201,6 +199,9 @@ function getCredAndSecret(text: string) {
   return { cred, secret };
 }
 async function importSKLandOperatorData() {
+  credError.value = "";
+  uidError.value = "";
+  importing.value = true;
   try {
     const { cred, secret } = getCredAndSecret(credStr.value);
     if (cred === undefined || secret === undefined) {
@@ -233,11 +234,14 @@ async function importSKLandOperatorData() {
     doctorInfo.value.level = playerInfo.level;
     clearSelected();
     console.log(playerInfo);
-  } catch (error: any) {
-    message.error(error.message);
+  } catch (error) {
+    credError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    importing.value = false;
   }
 }
 async function importSKLandOperatorDataByUid(uid: string) {
+  uidError.value = "";
   try {
     const { cred, secret } = getCredAndSecret(credStr.value);
     const playerInfo = await getPlayerInfo(`uid=${uid}`, secret, cred, uid);
@@ -254,38 +258,17 @@ async function importSKLandOperatorDataByUid(uid: string) {
     doctorInfo.value.level = playerInfo.level;
     clearSelected();
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error));
+    uidError.value = error instanceof Error ? error.message : String(error);
   }
 }
-function handleChangeUid(value: string, data: { extraData: BindingListItem }) {
-  const option = data.extraData;
+function handleChangeUid(value: unknown) {
+  const option = bindingList.value.find((item) => item.uid === value);
+  if (!option) return;
+  selectUid.value = option.uid;
   doctorInfo.value.server = option.channelMasterId;
-  importSKLandOperatorDataByUid(value);
+  importSKLandOperatorDataByUid(option.uid);
 }
 
-function renderLabel(data: { extraData: BindingListItem }) {
-  const option = data.extraData;
-
-  let typeColor = {};
-  if (option.channelMasterId === "1") {
-    typeColor = {
-      color: "#ecffe3",
-      borderColor: "#66ccff",
-      textColor: "#23c21a",
-    };
-  } else if (option.channelMasterId === "2") {
-    typeColor = {
-      color: "#ffe7f4",
-      borderColor: "#66ccff",
-      textColor: "#ff69b4",
-    };
-  }
-  return h(Label, {
-    typeColor,
-    nickName: option.nickName,
-    channelName: option.channelName,
-  });
-}
 function selectChar(charId: string) {
   const index = selected.value.indexOf(charId);
   if (index === -1) {
@@ -294,12 +277,16 @@ function selectChar(charId: string) {
     selected.value.splice(index, 1);
   }
 }
+function resetFilter() {
+  selectFilterProfession.value = "all";
+  selectFilterRarity.value = "all";
+}
 function clearSelected() {
   selected.value = [];
   order();
 }
 //截图
-async function GenerateImg(type: string) {
+async function GenerateImg() {
   message.info("图片生成中，请不要关闭或滚动页面~");
   const el = charSignInner.value;
   if (!el) {
@@ -307,15 +294,19 @@ async function GenerateImg(type: string) {
     return;
   }
   console.log("开始截图", el.clientWidth, el.clientHeight);
-  const result = await snapdom(el as HTMLElement, {
-    scale: imgScale.value,
-  });
-  const imgResult = await result.toPng();
-  resultImgHtml.value = imgResult.outerHTML;
-  if (type === "d") {
+  generating.value = true;
+  try {
+    const result = await snapdom(el as HTMLElement, {
+      scale: imgScale.value ?? 1,
+    });
+    const imgResult = await result.toPng();
+    resultImgHtml.value = imgResult.outerHTML;
     showImgResult.value = true;
-  } else if (type === "m") {
-    showImgResultM.value = true;
+  } catch (error) {
+    console.error(error);
+    message.error("图片生成失败，请重试");
+  } finally {
+    generating.value = false;
   }
 }
 function calcSkillRankShow(skills: Char["skills"], skillId: string) {
@@ -355,14 +346,14 @@ function calcServerColor(id: string) {
 </script>
 
 <template>
-  <div>
-    <NAlert title="操作指南" type="info" style="margin-bottom: 1em" closable>
+  <div ref="root" class="as-root" :class="{ 'as--narrow': narrow }">
+    <AkMessage title="操作指南" closable>
       {{
         selected.length > 0
           ? "选择干员后，可以拖拽立绘来进行排序"
           : "导入数据后，在下方干员列表选择喜爱的干员"
       }}
-    </NAlert>
+    </AkMessage>
     <div class="charSign">
       <div id="charSignInner" ref="charSignInner" class="charSignInner">
         <div class="circlePoint">
@@ -441,7 +432,7 @@ function calcServerColor(id: string) {
                 />
                 <div class="mask"></div>
                 <div class="skillWrapper">
-                  <div v-show="showInfo.equip" class="skillIcon">
+                  <div v-show="showInfo.includes('equip')" class="skillIcon">
                     <div class="equipBg">
                       <img
                         crossorigin="anonymous"
@@ -456,7 +447,7 @@ function calcServerColor(id: string) {
                       />
                     </div>
                   </div>
-                  <div v-show="showInfo.skill" class="skillIcon">
+                  <div v-show="showInfo.includes('skill')" class="skillIcon">
                     <template v-if="charData[charId].defaultSkillId">
                       <img
                         class="skillRank"
@@ -493,19 +484,19 @@ function calcServerColor(id: string) {
                 <div class="bottomWrapper">
                   <div>
                     <img
-                      v-show="showInfo.potential"
+                      v-show="showInfo.includes('potential')"
                       :src="potential(charData[charId].potentialRank)"
                       alt=""
                     />
                   </div>
                   <div>
-                    <div v-show="showInfo.level" class="level">
+                    <div v-show="showInfo.includes('level')" class="level">
                       <br />{{ charData[charId].level }}
                     </div>
                   </div>
                 </div>
                 <div class="eliteWrapper">
-                  <div v-show="showInfo.elite" class="eliteInner">
+                  <div v-show="showInfo.includes('elite')" class="eliteInner">
                     <img
                       :src="elite(charData[charId].evolvePhase)"
                       width="100%"
@@ -515,12 +506,12 @@ function calcServerColor(id: string) {
                 </div>
                 <div class="topWrapper">
                   <img
-                    v-show="showInfo.profession"
+                    v-show="showInfo.includes('profession')"
                     class="professionIcon"
                     :src="profession(charInfoMap[charId].profession)"
                   />
                   <img
-                    v-show="showInfo.rarity"
+                    v-show="showInfo.includes('rarity')"
                     class="rarityIcon"
                     :src="starWhite(charInfoMap[charId].rarity)"
                   />
@@ -531,238 +522,122 @@ function calcServerColor(id: string) {
         </div>
       </div>
     </div>
-    <NCard title="数据获取" class="nomobile">
-      <div class="flex flex-wrap items-center">
-        <div class="w-auto">森空岛凭证：</div>
-        <div style="width: 300px">
-          <NInput v-model:value="credStr" placeholder="请输入您的森空岛凭证" />
-        </div>
-        <NButton
-          style="margin-left: 10px"
-          type="primary"
-          @click="importSKLandOperatorData"
-        >
-          导入数据
-        </NButton>
-        <NButton
-          text
-          type="primary"
-          style="margin-left: 10px"
-          @click="modalShow = true"
-        >
-          <template #icon>
-            <NIcon>
-              <HelpOutlineOutlined />
-            </NIcon>
-          </template>
-          如何获取森空岛凭证
-        </NButton>
-      </div>
-      <div class="flex items-center" style="margin-top: 15px">
-        选择游戏角色：
-        <div style="min-width: 200px; margin-left: 10px">
-          <NSelect
-            v-model:value="selectUid"
-            :options="bindingListOptions"
-            :render-label="renderLabel"
-            @update:value="handleChangeUid"
-          />
-        </div>
-      </div>
-      <div class="flex flex-wrap items-center" style="margin-top: 15px">
-        <div style="margin-bottom: 5px">选择图片质量：</div>
-        <div class="flex">
-          <NInputNumber
-            v-model:value="imgScale"
-            button-placement="both"
-            :min="1"
-            :max="5"
-            style="margin-right: 10px"
-          />
-          <NButton type="primary" @click="GenerateImg('d')">生成图片</NButton>
-        </div>
-      </div>
-    </NCard>
-    <NCard v-if="isMobile" title="数据获取">
-      <template #header-extra>
-        <NButton text type="primary" @click="drawerShow = true">
-          <template #icon>
-            <NIcon>
-              <HelpOutlineOutlined />
-            </NIcon>
-          </template>
-          如何获取森空岛凭证
-        </NButton>
-      </template>
-      <div class="flex flex-wrap items-center">
-        <div class="w-full" style="margin-bottom: 5px">森空岛凭证：</div>
-        <div class="w-full flex">
-          <NInput
-            v-model:value="credStr"
-            class="flex-1"
-            placeholder="请输入您的森空岛凭证"
-          />
-          <NButton
-            style="margin-left: 10px"
-            type="primary"
-            @click="importSKLandOperatorData"
-            >导入数据</NButton
+    <div class="as-panels">
+      <AkPanel title="数据获取" title-tag="h2">
+        <template #header-extra>
+          <AkButton
+            variant="link"
+            size="sm"
+            icon="info"
+            @click="modalShow = true"
           >
-        </div>
-      </div>
-      <div class="flex flex-wrap items-center" style="margin-top: 15px">
-        <div class="w-full" style="margin-bottom: 5px">选择游戏角色：</div>
-        <div class="w-full">
-          <NSelect
-            v-model:value="selectUid"
-            :options="bindingListOptions"
-            :render-label="renderLabel"
-            @update:value="handleChangeUid"
-          />
-        </div>
-      </div>
-      <div class="flex flex-wrap items-center" style="margin-top: 15px">
-        <div class="w-full" style="margin-bottom: 5px">选择图片质量：</div>
-        <div class="flex">
-          <NInputNumber
-            v-model:value="imgScale"
-            button-placement="both"
-            :min="1"
-            :max="5"
-            style="margin-right: 10px"
-          />
-          <NButton type="primary" @click="GenerateImg('m')">生成图片</NButton>
-        </div>
-      </div>
-    </NCard>
-    <NCard title="信息展示" style="margin-top: 10px">
-      <NCollapse :default-expanded-names="['1']">
-        <NCollapseItem title="自定义签名" name="1">
-          <div class="w-full flex">
-            <NInput
-              v-model:value="customSign"
-              placeholder="建议不要超过两行"
-              style="margin-right: 10px"
-            />
+            如何获取森空岛凭证
+          </AkButton>
+        </template>
+        <AkField
+          label="森空岛凭证"
+          :feedback="credError"
+          :validation-status="credError ? 'error' : undefined"
+        >
+          <div class="as-inline">
+            <AkInput v-model="credStr" placeholder="请输入您的森空岛凭证" />
+            <AkButton
+              variant="primary"
+              :loading="importing"
+              @click="importSKLandOperatorData"
+            >
+              导入数据
+            </AkButton>
           </div>
-        </NCollapseItem>
-        <NCollapseItem title="自定义信息展示" name="2">
-          <NCheckbox v-model:checked="showInfo.profession" />
-          <span style="margin: 0 20px 0 5px">职业</span>
-          <NCheckbox v-model:checked="showInfo.rarity" />
-          <span style="margin: 0 20px 0 5px">星级</span>
-          <NCheckbox v-model:checked="showInfo.elite" />
-          <span style="margin: 0 20px 0 5px">精英</span>
-          <NCheckbox v-model:checked="showInfo.potential" />
-          <span style="margin: 0 20px 0 5px">潜能</span>
-          <NCheckbox v-model:checked="showInfo.level" />
-          <span style="margin: 0 20px 0 5px">等级</span>
-          <NCheckbox v-model:checked="showInfo.equip" />
-          <span style="margin: 0 20px 0 5px">模组</span>
-          <NCheckbox v-model:checked="showInfo.skill" />
-          <span style="margin: 0 20px 0 5px">技能</span>
-        </NCollapseItem>
-      </NCollapse>
-    </NCard>
-    <NCard title="干员列表" style="margin-top: 10px">
-      <template #header-extra>
-        <NButton
-          v-if="selected.length > 0 && isMobile"
-          style="margin-right: 10px"
-          size="small"
-          type="error"
-          tertiary
-          @click="clearSelected"
-          >清空已选</NButton
+        </AkField>
+        <AkField
+          label="选择游戏角色"
+          :feedback="uidError"
+          :validation-status="uidError ? 'error' : undefined"
         >
-        <NButton
-          v-if="charList.length > 0 && isMobile"
-          secondary
-          size="small"
-          style="margin-right: 10px"
-          @click="sortOrder = !sortOrder"
-        >
-          {{ sortOrder ? "倒序" : "正序" }}
-          <NIcon size="20">
-            <KeyboardArrowDownFilled v-if="!sortOrder" />
-            <KeyboardArrowUpFilled v-else />
-          </NIcon>
-        </NButton>
+          <AkSelect
+            :model-value="selectUid"
+            :options="bindingListOptions"
+            placeholder="导入数据后选择"
+            :disabled="bindingListOptions.length === 0"
+            @update:model-value="handleChangeUid"
+          />
+        </AkField>
+        <AkField label="选择图片质量">
+          <div class="as-inline">
+            <AkInputNumber v-model="imgScale" :min="1" :max="5" />
+            <AkButton :loading="generating" @click="GenerateImg">
+              生成图片
+            </AkButton>
+          </div>
+        </AkField>
+      </AkPanel>
+      <AkPanel title="信息展示" title-tag="h2">
+        <AkField label="自定义签名">
+          <AkInput v-model="customSign" placeholder="建议不要超过两行" />
+        </AkField>
+        <AkField label="自定义信息展示">
+          <AkCheckboxGroup v-model="showInfo">
+            <AkCheckbox
+              v-for="item in showInfoOptions"
+              :key="item.key"
+              :value="item.key"
+            >
+              {{ item.label }}
+            </AkCheckbox>
+          </AkCheckboxGroup>
+        </AkField>
+      </AkPanel>
+    </div>
+    <AkPanel title="干员列表" title-tag="h2">
+      <template v-if="selected.length > 0" #header-extra>
+        <AkButton variant="danger" size="sm" @click="clearSelected">
+          清空已选
+        </AkButton>
       </template>
-      <div
-        v-if="charList.length > 0 && !isMobile"
-        class="flex"
-        style="margin-bottom: 10px"
-      >
-        <div style="width: 120px; margin-right: 10px">
-          <NSelect
-            v-model:value="selectFilterProfession"
+      <AkEmpty
+        v-if="!imported"
+        title="暂无干员"
+        description="导入数据后在这里选择干员"
+      />
+      <template v-else>
+        <div class="as-toolbar">
+          <AkSelect
+            v-model="selectFilterProfession"
+            label="职业"
             :options="filterProfessionList"
           />
-        </div>
-        <div style="width: 120px; margin-right: 10px">
-          <NSelect
-            v-model:value="selectFilterRarity"
+          <AkSelect
+            v-model="selectFilterRarity"
+            label="星级"
             :options="filterRarityList"
           />
+          <AkSelect v-model="selectSort" label="排序依据" :options="sortList" />
+          <AkButton @click="sortOrder = !sortOrder">
+            {{ sortOrder ? "倒序 ↓" : "正序 ↑" }}
+          </AkButton>
         </div>
-        <div style="width: 110px; margin-right: 10px">
-          <NSelect v-model:value="selectSort" :options="sortList" />
-        </div>
-        <NButton
-          style="margin-right: 10px"
-          secondary
-          @click="sortOrder = !sortOrder"
+        <AkEmpty
+          v-if="charList.length === 0"
+          title="没有符合条件的干员"
+          description="换个职业或星级试试"
         >
-          {{ sortOrder ? "倒序排序" : "顺序排序" }}
-          <NIcon size="20">
-            <KeyboardArrowDownFilled v-if="!sortOrder" />
-            <KeyboardArrowUpFilled v-else />
-          </NIcon>
-        </NButton>
-        <NButton
-          v-if="selected.length > 0"
-          type="error"
-          tertiary
-          @click="clearSelected"
-          >清空已选</NButton
-        >
-      </div>
-      <div
-        v-if="charList.length > 0 && isMobile"
-        class="flex flex-wrap justify-around"
-        style="margin-bottom: 10px"
-      >
-        <div style="width: 30%">
-          <NSelect
-            v-model:value="selectFilterProfession"
-            size="small"
-            :options="filterProfessionList"
-          />
-        </div>
-        <div style="width: 30%">
-          <NSelect
-            v-model:value="selectFilterRarity"
-            size="small"
-            :options="filterRarityList"
-          />
-        </div>
-        <div style="width: 30%">
-          <NSelect
-            v-model:value="selectSort"
-            size="small"
-            :options="sortList"
-          />
-        </div>
-      </div>
-      <NEmpty v-if="charList.length === 0" description="NO INFO/"></NEmpty>
-      <div class="flex justify-center">
-        <div class="charListWrapper">
+          <template #extra>
+            <AkButton @click="resetFilter">清除筛选</AkButton>
+          </template>
+        </AkEmpty>
+        <div v-else class="charListWrapper">
           <div
             v-for="item in charList"
             :key="item.charId"
             class="charItem"
+            role="button"
+            tabindex="0"
+            :aria-pressed="selected.includes(item.charId)"
+            :aria-label="charInfoMap[item.charId].name"
             @click="selectChar(item.charId)"
+            @keydown.enter.prevent="selectChar(item.charId)"
+            @keydown.space.prevent="selectChar(item.charId)"
           >
             <img
               :key="item.skinId"
@@ -801,73 +676,106 @@ function calcServerColor(id: string) {
             </div>
           </div>
         </div>
-      </div>
-    </NCard>
-  </div>
-  <NDrawer v-model:show="drawerShow" class="w-full" default-width="100%">
-    <NDrawerContent title="如何获取森空岛凭证" closable>
+      </template>
+    </AkPanel>
+    <AkDialog v-model="modalShow" title="如何获取森空岛凭证" size="lg">
       <howToGetSklandToken />
-    </NDrawerContent>
-  </NDrawer>
-  <NDrawer v-model:show="showImgResultM" style="height: 60%" placement="bottom">
-    <NDrawerContent title="图片可长按保存" closable>
-      <div class="charSign">
-        <div id="imgWrapperM" v-html="resultImgHtml"></div>
-      </div>
-    </NDrawerContent>
-  </NDrawer>
-  <NModal
-    v-model:show="modalShow"
-    class="custom-card"
-    preset="card"
-    style="width: 40%; min-width: 750px"
-    title="如何获取森空岛凭证"
-    :bordered="false"
-  >
-    <howToGetSklandToken />
-  </NModal>
-  <NModal
-    v-model:show="showImgResult"
-    class="custom-card"
-    preset="card"
-    style="width: 60%; min-width: 600px"
-    title="生成结果"
-    :bordered="false"
-    display-directive="show"
-  >
-    <div class="charSign">
-      <div id="imgWrapperD" v-html="resultImgHtml"></div>
-    </div>
-  </NModal>
+    </AkDialog>
+    <AkDialog v-model="showImgResult" title="生成结果" size="lg">
+      <p class="as-result-tip">右键或长按图片即可保存。</p>
+      <div class="as-result" v-html="resultImgHtml"></div>
+    </AkDialog>
+  </div>
 </template>
 
-<style lang="css" scoped>
+<style scoped lang="scss">
 img {
   max-width: initial;
   /*干掉移动前端 */
+  // 签名图按基线对齐排的；Minerva 给正文图片设了 middle，精英化图标会往下掉
+  vertical-align: baseline;
 }
 /*
- * 结果图是 v-html 插进来的，拿不到 scoped 的 data-v 属性，所以这条规则必须
- * 用 :deep 才选得中——之前写成 `#imgWrapperD img` 其实一直没生效。
+ * 结果图是 v-html 插进来的，拿不到 scoped 的 data-v 属性，必须用 :deep 才选得中。
  *
- * 必须生效的原因：snapdom 3 返回的 <img> 自带 `width:Npx; height:300px` 内联
- * 样式，而 arknights 皮肤全局有 `img { max-width: 100% }`。宽度被皮肤夹到容器
- * 宽、高度却被内联样式钉在 300px，图就横向压扁了。这里统一改成等比缩放贴合宽度。
+ * snapdom 3 返回的 <img> 自带 `width:Npx; height:300px` 内联样式，而 arknights
+ * 皮肤全局有 `img { max-width: 100% }`：宽度被夹到容器宽、高度却钉在 300px，图会
+ * 横向压扁。这里统一改成等比缩放贴合宽度。
  */
-#imgWrapperD :deep(img),
-#imgWrapperM :deep(img) {
-  width: auto !important;
-  height: auto !important;
-  max-width: 100% !important;
+.as-result {
+  text-align: center;
+
+  :deep(img) {
+    width: auto !important;
+    height: auto !important;
+    max-width: 100% !important;
+  }
 }
-#imgWrapperD,
-#imgWrapperM {
-  margin: auto;
+
+.as-result-tip {
+  margin: 0 0 var(--ak-space-3);
+  color: var(--ak-fg-muted);
+  font-size: var(--ak-fs-sm);
 }
+
+.as-root {
+  display: grid;
+  // 干员选多了签名图会很宽，只让它自己横向滚动，不撑开小部件
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ak-space-4);
+
+  > .ak-message,
+  .ak-panel {
+    margin: 0;
+  }
+
+  // Vector / Minerva 给正文里的 h2 指定了衬线字和行高，标题栏要跟小部件一致
+  :deep(.ak-panel__title) {
+    font-family: inherit;
+    line-height: inherit;
+  }
+}
+
+.as-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: var(--ak-space-4);
+}
+
+.as-inline {
+  display: flex;
+  gap: var(--ak-space-2);
+
+  .ak-btn {
+    flex: none;
+  }
+}
+
+.as-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ak-space-2);
+  margin-bottom: var(--ak-space-4);
+
+  .ak-select {
+    width: 128px;
+  }
+
+  // 窄屏排成两行两列
+  .as--narrow & {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+
+    .ak-select {
+      width: 100%;
+    }
+  }
+}
+
 .ghost {
   opacity: 0.7;
-  background: #c8ebfb;
-  border: 3px solid #0c93d6;
+  outline: 3px solid var(--ak-accent);
+  outline-offset: -3px;
   box-sizing: border-box;
 }
 
@@ -883,22 +791,10 @@ img {
   flex-wrap: nowrap;
 }
 
-.item {
-  width: 100px;
-  height: 100px;
-  background-color: #c8ebfb;
-  margin: 5px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  cursor: move;
-  border-radius: 10px;
-}
-
 .fade-move,
 .fade-enter-active,
 .fade-leave-active {
-  transition: all 0.5s cubic-bezier(0.55, 0, 0.1, 1);
+  transition: all var(--ak-dur-slow) var(--ak-ease);
 }
 
 .fade-enter-from,
@@ -912,30 +808,30 @@ img {
   position: absolute;
 }
 
-.inputToken {
-  display: flex;
-  justify-content: start;
-  align-items: center;
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-
 .charListWrapper {
-  display: flex;
-  justify-content: center;
-  max-width: 1500px;
-  flex-wrap: wrap;
   --charSize: 10px;
-  font-family: sans-serif;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, calc(var(--charSize) * 10));
+  justify-content: center;
+  gap: var(--ak-space-2);
   user-select: none;
+
+  .as--narrow & {
+    --charSize: 7px;
+  }
 }
 
 .charItem {
   width: calc(var(--charSize) * 10);
   height: calc(var(--charSize) * 20);
   position: relative;
-  margin: calc(var(--charSize) * 0.5);
   background-color: #313131;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 2px;
+  }
 }
 
 .charSignItem {
@@ -994,9 +890,6 @@ img {
 .charItem .name {
   width: 100%;
   height: calc(var(--charSize) * 2.2);
-  display: flex;
-  justify-content: end;
-  align-items: center;
   z-index: 2;
   position: absolute;
   right: 0;
@@ -1004,7 +897,9 @@ img {
   color: #ffffff;
   box-sizing: border-box;
   padding: 0 calc(var(--charSize) * 0.5);
-  font-size: calc(var(--charSize) * 1.4);
+  font-size: max(12px, calc(var(--charSize) * 1.4));
+  line-height: calc(var(--charSize) * 2.2);
+  text-align: right;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1218,41 +1113,43 @@ img {
   width: 100%;
   height: 100%;
   box-sizing: border-box;
-  border: 3px solid #22bbff;
+  border: 3px solid var(--ak-accent);
   position: absolute;
   top: 0;
   left: 0;
-  background-color: rgba(34, 187, 255, 0.3);
   z-index: 3;
   color: #ffffff;
+  font-family: var(--ak-font-label);
   font-size: calc(var(--charSize) * 5);
   line-height: calc(var(--charSize) * 5);
   text-align: right;
   padding: calc(var(--charSize) * 0.5);
-  text-shadow: 0 0 calc(var(--charSize) * 1) rgba(0, 0, 0, 0.8);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 80%);
+
+  // 小卡片上边框细一点，免得压住底部的名字
+  .as--narrow & {
+    border-width: 2px;
+  }
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--ak-accent);
+    opacity: 0.3;
+  }
 }
 
 .charSign {
-  width: 100%;
   --charSize: 10px;
   display: flex;
-  margin-bottom: 10px;
-  overflow-x: scroll;
+  overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 10px;
-}
 
-.charSign::-webkit-scrollbar {
-  height: 15px;
-  background-color: rgba(0, 0, 0, 0.2);
-  border: 2px solid #fff;
-  border-radius: 5px;
-}
-
-.charSign::-webkit-scrollbar-thumb {
-  border-radius: 5px;
-  background-color: #ffffff;
-  border: 2px solid rgba(0, 0, 0, 0.2);
+  .as--narrow & {
+    --charSize: 6px;
+  }
 }
 
 .charSignInner {
@@ -1444,32 +1341,5 @@ img {
 .circlePoint img {
   height: calc(var(--charSize) * 30);
   width: calc(var(--charSize) * 30);
-}
-:deep(.n-card-header__main) {
-  border-left: 5px solid var(--n-color-target);
-  box-sizing: border-box;
-  padding-left: 5px;
-  font-weight: bold !important;
-}
-
-:deep(.n-card-header) {
-  padding: 15px;
-}
-
-:deep(.n-card-content) {
-  padding: 0 5px 15px 5px;
-}
-:deep(.n-input-number .n-input__input-el) {
-  text-align: center;
-}
-@media screen and (max-width: 600px) {
-  /* 当屏幕小于或等于 600px 时应用样式 */
-  .charListWrapper {
-    --charSize: 6px;
-  }
-
-  .charSign {
-    --charSize: 6px;
-  }
 }
 </style>
