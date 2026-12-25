@@ -1,8 +1,12 @@
-import "virtual:uno.css";
 import { createApp } from "vue";
 
 import ISEventCategory from "@/widgets/ISEvents/ISEventCategory.vue";
 import ISEventFramework from "@/widgets/ISEvents/ISEventFramework.vue";
+
+// 样式来自皮肤，见 HrCalculator.ts 的说明；走 RLQ 的原因见 VoiceTable.ts
+const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
+// 场景数据就写在挂载的元素里，先全部读出来，等样式就位再一起挂载
+const mounts: (() => void)[] = [];
 
 // 数据表元素（根层级）
 const eventDataRoot = document.querySelector<HTMLElement>(
@@ -70,14 +74,23 @@ for (const eventEle of Array.from(eventEles)) {
   }
   sceneCategoryData.at(-1)?.push(scenes[0].ename || scenes[0].name || "？？？");
   // create event
-  createApp(ISEventFramework, {
+  const app = createApp(ISEventFramework, {
     sceneData: scenes,
     isTheme,
-  }).mount(eventEle);
+  });
+  mounts.push(() => app.mount(eventEle));
 }
 
-createApp(ISEventCategory, {
+const navApp = createApp(ISEventCategory, {
   eventNameList: sceneCategoryData,
   tabList: sceneCategoryTabList,
   floorList: ["ALL", ...sceneFloorList],
-}).mount(navArea!);
+});
+mounts.push(() => navApp.mount(navArea!));
+
+(window.RLQ = window.RLQ || []).push([
+  STYLE_MODULES,
+  () => {
+    for (const mount of mounts) mount();
+  },
+]);
