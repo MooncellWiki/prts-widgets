@@ -102,6 +102,7 @@ export interface ParticleSystem {
   prewarm: boolean;
   playOnAwake: boolean;
   simulationSpeed: number;
+  useUnscaledTime?: boolean;
   startDelay: Curve;
   moveWithTransform: number;
   emitterVelocityMode: number;
@@ -450,23 +451,26 @@ export function usesOptimizedCurves(curve: Curve) {
   );
 }
 
+// MinMaxCurve::Evaluate (0xACBFE0, 0xACC270). Rounding only the result
+// can move a random frame onto the next row of a texture sheet.
+function mixFloat(low: number, high: number, t: number) {
+  return f32(low + f32(f32(high - low) * t));
+}
+
 /** Sample a constant, a Hermite curve, or a range between two of either. */
 export function sample(curve: Curve, t = 0, random?: number): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
-    return mix(curve.minScalar, curve.scalar, random ?? Math.random());
+    return mixFloat(curve.minScalar, curve.scalar, random ?? Math.random());
   const optimized = usesOptimizedCurves(curve);
-  const max = evaluate(curve.maxCurve, t, optimized);
-  return (
-    curve.scalar *
-    (curve.minMaxState === 2
-      ? mix(
-          evaluate(curve.minCurve, t, optimized),
-          max,
-          random ?? Math.random(),
-        )
-      : max)
-  );
+  const max = evaluate(curve.maxCurve, t, optimized, curve.scalar);
+  return curve.minMaxState === 2
+    ? mixFloat(
+        evaluate(curve.minCurve, t, optimized, curve.scalar),
+        max,
+        random ?? Math.random(),
+      )
+    : max;
 }
 
 // GetPreInfinity / GetPostInfinity (0x48E660 / 0x48E630). The serialized
@@ -489,20 +493,39 @@ export function stepValue(a: Keyframe, b: Keyframe) {
   return outgoing === -Infinity || incoming === -Infinity ? b.value : a.value;
 }
 
-function interpolate(a: Keyframe, b: Keyframe, elapsed: number) {
+// 0x48A9C0 uses time relative to the left key. 0x490B00 scales each coefficient
+// of the optimized polynomial. The generic path scales only the final value.
+// EmitCommon accumulates these samples across frames, including across wraps.
+function interpolate(a: Keyframe, b: Keyframe, elapsed: number, scale = 1) {
   const held = stepValue(a, b);
-  if (held !== undefined) return held;
-  const span = hermiteSpan(a, b);
-  const u = elapsed / span;
-  return (
-    mix(a.value, b.value, u * u * (3 - 2 * u)) +
-    span * u * (1 - u) * ((1 - u) * Number(a.outSlope) - u * Number(b.inSlope))
-  );
+  if (held !== undefined) return f32(held * scale);
+  const span = f32(hermiteSpan(a, b));
+  const inv = f32(1 / span);
+  const inv2 = f32(inv * inv);
+  const delta = f32(b.value - a.value);
+  const slope = Number(a.outSlope);
+  const left = f32(slope * span);
+  const right = f32(Number(b.inSlope) * span);
+  const cubic = f32(f32(f32(right + left) - delta) - delta);
+  const quadratic = f32(f32(f32(f32(3 * delta) - left) - left) - right);
+  const c3 = f32(f32(f32(cubic * inv2) * inv) * scale);
+  const c2 = f32(f32(quadratic * inv2) * scale);
+  const c1 = f32(slope * scale);
+  const c0 = f32(a.value * scale);
+  const x = f32(elapsed);
+  const high = f32(f32(c3 * x) + c2);
+  const low = f32(f32(high * x) + c1);
+  return f32(f32(low * x) + c0);
 }
 
-function evaluate(curve: AnimationCurve, t: number, optimized: boolean) {
+function evaluate(
+  curve: AnimationCurve,
+  t: number,
+  optimized: boolean,
+  scale: number,
+) {
   const keys = curve.m_Curve;
-  if (keys.length < 2) return keys[0]?.value ?? 0;
+  if (keys.length < 2) return f32((keys[0]?.value ?? 0) * scale);
   const first = keys[0],
     last = keys[keys.length - 1];
   // 0xACBFE0 caps only the slot lookup at 0.99999f. The polynomial
@@ -510,8 +533,8 @@ function evaluate(curve: AnimationCurve, t: number, optimized: boolean) {
   if (optimized) {
     const middle = keys[1];
     return keys.length === 3 && Math.min(t, f32(0.99999)) >= middle.time
-      ? interpolate(middle, last, t - middle.time)
-      : interpolate(first, middle, t);
+      ? interpolate(middle, last, t - middle.time, scale)
+      : interpolate(first, middle, t, scale);
   }
   // AnimationCurveTpl<float>::Evaluate (0x48BE80) wraps over the authored
   // interval. Loop maps the last key back to the first, PingPong reverses.
@@ -519,7 +542,8 @@ function evaluate(curve: AnimationCurve, t: number, optimized: boolean) {
     const before = t < first.time;
     const mode = before ? curve.m_PreInfinity : curve.m_PostInfinity;
     const span = last.time - first.time;
-    if (!repeats(mode) || span <= 0) return before ? first.value : last.value;
+    if (!repeats(mode) || span <= 0)
+      return f32((before ? first.value : last.value) * scale);
     const period = mode === 0 ? 2 * span : span;
     const elapsed = t - first.time;
     const offset = elapsed - Math.floor(elapsed / period) * period;
@@ -530,9 +554,9 @@ function evaluate(curve: AnimationCurve, t: number, optimized: boolean) {
       b = keys[i];
     // At a key, the following segment determines which endpoint is held.
     if (t >= b.time) continue;
-    return interpolate(a, b, t - a.time);
+    return f32(interpolate(a, b, t - a.time) * scale);
   }
-  return last.value;
+  return f32(last.value * scale);
 }
 
 const f32 = Math.fround;
@@ -650,7 +674,7 @@ export function sampleColor(g: ColorCurve, t: number, r: number): Color {
       case 1:
         return channel(g.maxGradient, k, t * 65535);
       case 2:
-        return mix(g.minColor[k], g.maxColor[k], r);
+        return mixFloat(g.minColor[k], g.maxColor[k], r);
       case 3:
         return mix(
           channel(g.minGradient, k, t * 65535),

@@ -78,6 +78,7 @@ export interface NodeData {
   local: Pose;
   delay: number;
   clip?: Clip;
+  unscaledAnimation?: boolean;
   draws: {
     renderer: Renderer;
     surface: Surface;
@@ -210,14 +211,21 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
         else if (name !== "ParticleEffect" || s._subFXDelayConfigs?.length)
           throw new UnsupportedEffect(name);
       } else if (type === "Animator") {
-        const a = data as { m_Enabled: boolean; m_Controller: Ref | null };
+        const a = data as {
+          m_Enabled: boolean;
+          m_Controller: Ref | null;
+          m_UpdateMode?: number;
+        };
         if (a.m_Enabled && a.m_Controller) {
           const clips = read<{ m_AnimationClips: Ref[] }>(
             a.m_Controller,
             "AnimatorController",
           ).m_AnimationClips;
           if (clips.length > 1) throw new UnsupportedEffect("Animator states");
-          if (clips.length) node.clip = read<Clip>(clips[0], "AnimationClip");
+          if (clips.length) {
+            node.clip = read<Clip>(clips[0], "AnimationClip");
+            node.unscaledAnimation = a.m_UpdateMode === 2;
+          }
         }
       } else if (type === "MeshRenderer" || type === "ParticleSystemRenderer") {
         const renderer = data as Renderer;

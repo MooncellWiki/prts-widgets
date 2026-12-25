@@ -120,11 +120,12 @@ export class BattleEffectView {
   }
 
   advanceTime(deltaMs: number): void {
-    // PC 2801 TimeManager::Update (0x465860) caps Time.deltaTime before
-    // DOTween and BeginUpdateAll. ScaledStopwatch keeps the raw elapsed ms.
+    // TimeManager::Update (0x465860) caps the scaled delta for DOTween
+    // and Invoke. BeginUpdate (0xAC752A) selects the clock per system.
     const delta = Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000;
     this.scaledTime += delta;
     const seconds = f32(delta);
+    const unscaledSeconds = f32(deltaMs / 1000);
     for (const instance of this.instances) {
       // TweenManager.Update (0x18452B750) adds float seconds before comparing
       // to the interval. Counting down in ms can cross a frame early or late.
@@ -167,12 +168,12 @@ export class BattleEffectView {
       }
       // Script Update precedes ParticleSystem::BeginUpdateAll (0xAC76F0).
       // An emitter that just joined the manager receives the entire frame.
-      instance.advance(
-        seconds,
+      instance.advance(seconds, {
+        unscaledSeconds,
         capacity,
-        instance.elapsedSeconds,
-        this.scaledTime,
-      );
+        sinceSpawn: instance.elapsedSeconds,
+        scaledTime: this.scaledTime,
+      });
     }
   }
 

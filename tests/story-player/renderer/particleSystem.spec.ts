@@ -1742,11 +1742,26 @@ function delayedEmitter({
     },
     root,
   );
-  return (seconds: number) => {
-    advance(seconds);
+  return (seconds: number, unscaledSeconds = seconds) => {
+    advance(seconds, { unscaledSeconds });
     return root.children[0].visible;
   };
 }
+
+// An active Animator runs on unscaled time. Its initially inactive child
+// is skipped by _ProcessTimescale, so startDelay consumes scaled time.
+it("activates a child on the animator clock and retains its particle clock", () => {
+  const advance = delayedEmitter({
+    bladeDelay: 0,
+    startDelay: 0.4,
+    activation: [
+      [0, 0],
+      [0.5, 1],
+    ],
+  });
+  expect(advance(1 / 3, 0.5)).toBe(false);
+  expect(advance(0.125)).toBe(true);
+});
 
 // The 125 ms Invoke callback runs before ParticleSystem::BeginUpdate.
 // Only the system's own startDelay consumes part of that frame's delta.
@@ -2113,6 +2128,32 @@ it.each([
   },
 );
 
+// PC 2801 avg_066_leaves_falling, yezi_z and yezi_z (1).
+it("rounds the random frame product before adding the lower sheet bound", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(8768020 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  s.UVModule = {
+    ...grid(),
+    tilesX: 3,
+    tilesY: 6,
+    cycles: 1,
+    rowMode: 1,
+    frameOverTime: {
+      ...constant(Math.fround(1 / 3)),
+      minMaxState: 3,
+      minScalar: Math.fround(2 / 9),
+    },
+  };
+  const draw = drawParticle(emitter(), bindWeather(s), billboard);
+  draw.advance(0.016);
+  const [u, v] = draw.batch.mesh.geometry.uvs;
+  expect(u).toBeCloseTo(2 / 3, 6);
+  expect(v).toBeCloseTo(5 / 6, 6);
+});
+
 // UVModule::Update (0xF40C90) with the random rows from the 068 CG sheets.
 it.each([
   { node: "leaf_end", tilesY: 3, expected: 8 },
@@ -2202,17 +2243,28 @@ it("spreads time-based births within the step at rain_far's rate", () => {
   expect(positions[1]).toBeCloseTo(0.14, 5);
 });
 
+function curveKey(time: number, value: number, slope = 0) {
+  return { time, value, inSlope: slope, outSlope: slope, weightedMode: 0 };
+}
+
+function keyedCurve(
+  scalar: number,
+  ...keys: Curve["maxCurve"]["m_Curve"]
+): Curve {
+  return { ...constant(scalar), minMaxState: 1, maxCurve: { m_Curve: keys } };
+}
+
 function linearRamp(scalar: number): Curve {
-  return {
-    ...constant(scalar),
-    minMaxState: 1,
-    maxCurve: {
-      m_Curve: [
-        { time: 0, value: 0, inSlope: 1, outSlope: 1, weightedMode: 0 },
-        { time: 1, value: 1, inSlope: 1, outSlope: 1, weightedMode: 0 },
-      ],
-    },
-  };
+  return keyedCurve(scalar, curveKey(0, 0, 1), curveKey(1, 1, 1));
+}
+
+function steppedCurve(time: number): Curve {
+  return keyedCurve(
+    10,
+    { ...curveKey(0, 0), outSlope: Infinity },
+    curveKey(Math.fround(time), 1),
+    curveKey(1, 1),
+  );
 }
 
 it("samples the rate at the end of the emission interval", () => {
@@ -2226,6 +2278,29 @@ it("samples the rate at the end of the emission interval", () => {
   system.advanceTime(1 / 32);
   expect(system.particles).toHaveLength(3);
 });
+
+// EmitOverTime (0xAF19F0) accumulates float samples of the Hermite
+// polynomial. Rounding only its final result changes the birth frame.
+it.each([
+  { duration: 0.125, rate: 20, from: 1, to: 0, frames: 4, fps: 40, count: 0 },
+  { duration: 1, rate: 1000, from: 0, to: 1, frames: 15, fps: 60, count: 14 },
+])(
+  "preserves fractional emission across $frames frames at $fps fps",
+  ({ duration, rate, from, to, frames, fps, count }) => {
+    const s = localBurst();
+    s.lengthInSec = duration;
+    s.InitialModule.maxNumParticles = 32;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = keyedCurve(
+      rate,
+      curveKey(0, from),
+      curveKey(1, to),
+    );
+    const system = burst(bindWeather(s));
+    for (let i = 0; i < frames; i++) system.advanceTime(1 / fps);
+    expect(system.particles).toHaveLength(count);
+  },
+);
 
 it("samples the start speed at each particle's birth time", () => {
   const s = localBurst();
@@ -2242,6 +2317,18 @@ it("samples the start speed at each particle's birth time", () => {
   expect(speeds).toHaveLength(2);
   expect(speeds[0]).toBeCloseTo(0.5, 4);
   expect(speeds[1]).toBeCloseTo(1, 4);
+});
+
+// StartModules (0xAD5320) interpolates normalized interval endpoints.
+it("samples the third rate birth on the 10% speed key at 50 fps", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = steppedCurve(0.1);
+  s.InitialModule.maxNumParticles = 32;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(30);
+  const system = burst(bindWeather(s));
+  for (let i = 0; i < 6; i++) system.advanceTime(0.02);
+  expect(system.particles.map((p) => p.velocity.z)).toEqual([0, 0, 10]);
 });
 
 it("reuses an expired slot for emission in the same step", () => {
@@ -2802,6 +2889,20 @@ it("records a burst before rate births and samples their speed at the same endpo
   for (const p of particles) expect(p.velocity.z).toBeCloseTo(1, 4);
 });
 
+// UpdateProcedural (0xADAD10) reconstructs speed from the record time.
+it("keeps the prewarm speed phase separate from initial size and lifetime", () => {
+  const s = prewarmed(constant(6), 32);
+  s.lengthInSec = 7;
+  s.InitialModule.startLifetime = constant(3);
+  s.InitialModule.startSize = steppedCurve(0.6);
+  s.InitialModule.startSpeed = steppedCurve(0.6);
+  const { particles } = burst(bindWeather(s));
+  expect(particles).toHaveLength(17);
+  expect(particles[0].sizeX).toBe(0);
+  expect(particles[0].velocity.z).toBe(10);
+  expect(particles[0].position.z).toBeCloseTo(28.333303, 4);
+});
+
 // 0xAD5BF0 sees 59 recorded births when the burst and four rate births coincide.
 it("keeps the whole rate group when a procedural burst fills the last slot", () => {
   const s = prewarmed(constant(120), 60);
@@ -2985,27 +3086,44 @@ it("keeps the two three-particle records at the start of sunlight prewarm", () =
   ]);
 });
 
+// avg_snowstorm_01 / chenai_da (2). Keep the five-key rate and the
+// 1.5 s prewarm, fixing lifetime at its upper bound to isolate emission.
+it("keeps the snowstorm birth on frame 2758 at 50 fps", () => {
+  const s = prewarmed(
+    keyedCurve(
+      100,
+      curveKey(0, 0.41147613525390625),
+      curveKey(0.19290891289710999, 0.29547548294067383, -1.5631318092346191),
+      curveKey(0.5047537088394165, 0.28983449935913086),
+      curveKey(0.7551270723342896, 0.20821034908294678, 0.9103057384490967),
+      curveKey(1, 0.4002113342285156),
+    ),
+    1000,
+  );
+  s.lengthInSec = 10;
+  s.InitialModule.startLifetime = constant(1.5);
+  const system = burst(bindWeather(s));
+  const dt = 1 / 50;
+  for (let i = 0; i < 2755; i++) system.advanceTime(dt);
+  // StartParticles (0xAD5A00), frames 2756 through 2760.
+  const births = Array.from({ length: 5 }, () => {
+    system.advanceTime(dt);
+    return system.particles.filter(
+      (p) => p.alive && p.agePercent < (100 * dt) / 1.5,
+    ).length;
+  });
+  expect(births).toEqual([0, 1, 1, 0, 1]);
+});
+
 // avg_043_yanchen_01 / smoke_02 (1). Both sides use the midpoint lifetime.
 it("keeps the oldest 18 dust births before culling expired particles", () => {
-  const key = (time: number, value: number, slope: number) => ({
-    time,
-    value,
-    inSlope: slope,
-    outSlope: slope,
-    weightedMode: 0,
-  });
   const s = prewarmed(
-    {
-      ...constant(9),
-      minMaxState: 1,
-      maxCurve: {
-        m_Curve: [
-          key(0, 0.9051742553710938, 0.47739526629447937),
-          key(0.3950357437133789, 1, -0.19840480387210846),
-          key(1, 0.8228217363357544, 0),
-        ],
-      },
-    },
+    keyedCurve(
+      9,
+      curveKey(0, 0.9051742553710938, 0.47739526629447937),
+      curveKey(0.3950357437133789, 1, -0.19840480387210846),
+      curveKey(1, 0.8228217363357544, 0),
+    ),
     18,
   );
   s.lengthInSec = 5;
@@ -3331,6 +3449,14 @@ function drawTimedEffect(
         parent: -1,
         active: true,
         local: emitter().local,
+        delay: 0,
+        draws: [],
+      },
+      {
+        name: "emitter",
+        parent: 0,
+        active: true,
+        local: emitter().local,
         delay: nodeDelay,
         draws: [billboardDraw(system)],
       },
@@ -3413,21 +3539,64 @@ it("starts the BgEffect TWEEN emission cap at the activation callback", () => {
   expect([advance(50), advance(50)]).toEqual([0, 7]);
 });
 
-// PC 2801 TimeManager::Update (RVA 0x465860) caps the scaled frame at
-// 0.3333333432674408 s before BeginUpdateAll. Match the two avg_rain_02
-// emission rates. Update1b (0xAD7530) accumulates float fractions per step.
-it.each([
-  { rate: 150, count: 49 },
-  { rate: 20, count: 6 },
-])("caps a long activation frame at $rate particles/s", ({ rate, count }) => {
+function rainEmitter(rate: number) {
   const s = localBurst();
   s.looping = true;
   s.InitialModule.maxNumParticles = 1000;
   s.EmissionModule.rateOverTime = constant(rate);
   s.EmissionModule.m_Bursts = [];
-  const advance = drawTimedEffect(s, { kind: "background" });
-  expect(advance(1000)).toBe(count);
+  return s;
+}
+
+// _GenEffect -> _ProcessTimescale (2801 VA 0x184252EC0) overrides the
+// prefab clock on active systems. BeginUpdate (RVA 0xAC752A) then uses
+// unscaledDeltaTime. Match both emitters from avg_rain_02.
+it.each([
+  { kind: "background", rate: 150, ms: 400, count: 59 },
+  { kind: "background", rate: 20, ms: 400, count: 8 },
+  { kind: "background", rate: 150, ms: 1000, count: 149 },
+  { kind: "background", rate: 20, ms: 1000, count: 19 },
+  { kind: "battle", rate: 150, ms: 500, count: 75 },
+] as const)(
+  "advances active $kind particles at $rate/s for the full $ms ms",
+  ({ kind, rate, ms, count }) => {
+    const advance = drawTimedEffect(rainEmitter(rate), { kind });
+    expect(advance(ms)).toBe(count);
+  },
+);
+
+it("keeps the command delay scaled when the particle clock is unscaled", () => {
+  const advance = drawTimedEffect(rainEmitter(150), {
+    kind: "background",
+    delayMs: 500,
+  });
+  expect(advance(1000)).toBe(0);
+  expect(advance(500)).toBe(75);
 });
+
+it("keeps an active system on unscaled time after its first frame", () => {
+  const advance = drawTimedEffect(rainEmitter(150), { kind: "background" });
+  expect(advance(16)).toBe(2);
+  expect(advance(500)).toBe(77);
+});
+
+it.each([
+  { useUnscaledTime: false, count: 49 },
+  { useUnscaledTime: true, count: 149 },
+])(
+  "preserves useUnscaledTime=$useUnscaledTime on a child waiting for FxDelay",
+  ({ useUnscaledTime, count }) => {
+    const system = rainEmitter(150);
+    system.useUnscaledTime = useUnscaledTime;
+    const advance = drawTimedEffect(system, {
+      kind: "background",
+      nodeDelay: 0.5,
+    });
+    expect(advance(16)).toBe(0);
+    expect(advance(1000)).toBe(0);
+    expect(advance(1000)).toBe(count);
+  },
+);
 
 // EmitOverTime (0xAF19F0) samples the interval's right endpoint. Both
 // the generic and optimized curves use the new value at the step key.
@@ -3667,6 +3836,43 @@ it.each([
     const { r, g, b, a } = system.particles[0].color;
     expect([r, g, b, a]).toEqual(Array(4).fill(byte / 255));
   }
+});
+
+// ColorModule::Update (0xAF2BC0) and the start tint (0xAE1D00) use
+// single-precision interpolation before conversion to Color32.
+it("rounds a two-color lifetime tint before packing it", () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(118491 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  s.ColorModule = {
+    gradient: {
+      minMaxState: 2,
+      minColor: { ...white, r: 0.5 },
+      maxColor: white,
+    },
+  };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  expect(system.particles[0].color.r).toBe(184 / 255);
+});
+
+// avg_035_sandfall_01, smoke. Isolate its descending red interval.
+it("rounds the sandfall start tint before packing it", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(Math.fround(6790969 / 0x7fffff));
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  s.InitialModule.startColor = {
+    minMaxState: 2,
+    minColor: { ...white, r: 0.4632353186607361 },
+    maxColor: { ...white, r: 0.21799999475479126 },
+  };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  expect(system.particles[0].color.r).toBe(67 / 255);
 });
 
 // ColorModule::Update (0xAEDB60) packs the sampled color, then multiplies

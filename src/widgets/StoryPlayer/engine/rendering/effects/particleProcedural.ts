@@ -92,7 +92,7 @@ export function supportsProcedural(system: ParticleSystem) {
 }
 
 interface BirthGroup {
-  phase: number;
+  time: number;
   count: number;
   age: number;
   carry: number;
@@ -107,7 +107,7 @@ export class ProceduralPrewarm {
   constructor(private remaining: number) {}
 
   record(
-    phase: number,
+    time: number,
     dt: number,
     emission: {
       count: number;
@@ -130,13 +130,13 @@ export class ProceduralPrewarm {
       // into the burst record and gives them all the age of the burst.
       const count =
         burst === this.remaining ? burst + emission.continuous : burst;
-      this.groups.push({ phase, count, age: dt, carry: 0, spacing: 0 });
+      this.groups.push({ time, count, age: dt, carry: 0, spacing: 0 });
       this.remaining -= burst;
     }
     const count = Math.min(this.remaining, emission.continuous);
     if (count > 0) {
       this.groups.push({
-        phase,
+        time,
         count,
         age: 0,
         carry: emission.carry,
@@ -151,8 +151,10 @@ export class ProceduralPrewarm {
   // until the next regular step, including the last partial group.
   generate(
     curve: Curve,
+    duration: number,
     emit: (
       phase: number,
+      speedPhase: number,
       lifetime: number,
       age: number,
       remainingLifetime: number,
@@ -161,8 +163,13 @@ export class ProceduralPrewarm {
     const lifetimes = new Float32Array(4);
     const ages = new Float32Array(4);
     const remaining = new Float32Array(4);
+    const inverseDuration = f32(1 / duration);
     for (const group of this.groups) {
-      const { phase, count, age, carry, spacing } = group;
+      const { time, count, age, carry, spacing } = group;
+      // GenerateProcedural divides for the initial attributes. UpdateProcedural
+      // (0xADAD10) rebuilds the speed phase using a rounded reciprocal.
+      const phase = f32(time / duration);
+      const speedPhase = f32(time * inverseDuration);
       for (let first = 0; first < count; first += 4) {
         const lanes = Math.min(count - first, 4);
         let expired = true;
@@ -177,7 +184,7 @@ export class ProceduralPrewarm {
         }
         if (expired) continue;
         for (let i = 0; i < lanes; i++)
-          emit(phase, lifetimes[i], ages[i], remaining[i]);
+          emit(phase, speedPhase, lifetimes[i], ages[i], remaining[i]);
       }
     }
   }

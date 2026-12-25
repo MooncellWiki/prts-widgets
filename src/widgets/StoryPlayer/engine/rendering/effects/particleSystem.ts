@@ -36,7 +36,7 @@ const defaultSamples = lifetimeSamples(0);
 // Update1b (0xAD7530) checks the frame delta before splitting or consuming delay.
 const minParticleStep = Math.fround(1e-5);
 // StartModules (0xAD557B–0xAD55FA) clamps the burst's birth fraction.
-const birthFraction = 1e-6;
+const birthFraction = f32(1e-6);
 // UnityPlayer RVA 0x1761560, shared by direction normalization and speed limits.
 const minLengthSq = Math.fround(1e-30);
 
@@ -635,6 +635,9 @@ export function createParticleSystem(
     // StartParticles (0xAD5A00) multiplies by the reciprocal. This is
     // separate from EmitOverTime's division and the procedural path.
     const initialPhase = f32(systemTime * inverseDuration);
+    // StartModules interpolates the normalized endpoints for StartVelocity.
+    const fromPhase = f32(f32(systemTime - active) * inverseDuration);
+    const phaseDelta = f32(fromPhase - initialPhase);
     // AddNewParticles (0xAC66A0) reserves whole SIMD groups. StartModules
     // checks all rate lanes for expiry, even if capacity clipped the count.
     const lanes = Math.max(born, Math.min(continuous, Math.ceil(born / 4) * 4));
@@ -646,7 +649,10 @@ export function createParticleSystem(
           ? Math.max(birthFraction, Math.min(1, f32(f32(i + carry) * spacing)))
           : birthFraction;
       const dt = f32(active * fraction);
-      const birthPhase = Math.max(0, f32((systemTime - dt) / duration));
+      const birthPhase = Math.max(
+        0,
+        Math.min(1, f32(initialPhase + f32(phaseDelta * fraction))),
+      );
       const p = createParticle(frame.space, initialPhase, birthPhase);
       integrate(system, p, frame, phase, dt, scroll);
       if (emitterVelocity) {
@@ -734,7 +740,7 @@ export function createParticleSystem(
         systemTime,
       );
       if (procedural) {
-        procedural.record(phase, active, emitted);
+        procedural.record(systemTime, active, emitted);
         continue;
       }
       const { count, continuous, spacing } = emitted;
@@ -744,9 +750,9 @@ export function createParticleSystem(
     }
     procedural?.generate(
       system.InitialModule.startLifetime,
-      (phase, lifetime, age, remainingLifetime) => {
-        // In UpdateProcedural the entire record shares the endpoint speed.
-        const p = createParticle(space, phase, phase, lifetime);
+      duration,
+      (phase, speedPhase, lifetime, age, remainingLifetime) => {
+        const p = createParticle(space, phase, speedPhase, lifetime);
         integrateProcedural(system, p, frame, age, remainingLifetime);
         particles[liveCount++] = p;
       },
