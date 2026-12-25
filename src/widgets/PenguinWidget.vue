@@ -88,7 +88,7 @@ const selectedStage = ref(stages[0].value);
         :src="`https://widget.penguin-stats.cn/result/${selectedServer}/${type}/${id}${
           isAct ? selectedStage : ''
         }?lang=${language}`"
-        title="Penguin Statistics Widget"
+        title="企鹅物流数据统计"
         frameborder="0"
         loading="lazy"
       />
