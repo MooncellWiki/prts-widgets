@@ -31,7 +31,7 @@ function tilt(event: PointerEvent) {
 
 <template>
   <a
-    class="sg-card"
+    class="sg-card ak-not-prose"
     :href="galleryLink(card.series, card.anchor)"
     :title="`${card.charName} · ${card.skinName}`"
     :style="{ transform }"
@@ -39,20 +39,24 @@ function tilt(event: PointerEvent) {
     @pointerleave="transform = ''"
     @error.capture="onImageError"
   >
-    <img
-      class="sg-card-logo"
-      :src="media(`Skin_brand_${card.series}.png`)"
-      alt=""
-      loading="lazy"
-    />
-    <img
-      class="sg-card-portrait"
-      :src="portrait"
-      :alt="`${card.charName} · ${card.skinName}`"
-      loading="lazy"
-    />
-    <span v-if="card.tag" class="sg-card-tag">{{ card.tag }}</span>
-    <span class="sg-card-footer">
+    <span class="sg-card__portrait">
+      <img
+        class="sg-card__logo ak-glyph"
+        :src="media(`Skin_brand_${card.series}.png`)"
+        alt=""
+        loading="lazy"
+      />
+      <img
+        class="sg-card__img"
+        :src="portrait"
+        :alt="`${card.charName} · ${card.skinName}`"
+        loading="lazy"
+      />
+      <span v-if="card.tag" class="sg-card__tag ak-tag ak-tag--sm">{{
+        card.tag
+      }}</span>
+    </span>
+    <span class="sg-card__footer">
       <strong>{{ card.skinName }}</strong>
       <span>{{ card.charName }}</span>
       <small>{{ card.charNameEn || card.brandCapitalName }}</small>
@@ -60,82 +64,109 @@ function tilt(event: PointerEvent) {
   </a>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .sg-card {
   position: relative;
-  display: block;
-  width: 120px;
-  height: 276px;
-  color: #313131;
-  background: #fff;
-  box-shadow: 0 3px 8px #0004;
-  transition: transform 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--ak-fg);
+  background: var(--ak-bg-surface);
+  border: 1px solid var(--ak-border);
   text-decoration: none;
+  transition:
+    transform var(--ak-dur-normal) var(--ak-ease),
+    border-color var(--ak-dur-normal),
+    box-shadow var(--ak-dur-normal);
+
+  // 整张卡是链接：宿主的 a:visited / a:hover (0,1,1) 会把字染成链接色，这里压回来
+  &:is(:visited, :hover, :active) {
+    color: var(--ak-fg);
+    text-decoration: none;
+  }
+
+  &:hover,
+  &:focus-visible {
+    z-index: 1;
+    border-color: var(--ak-accent);
+    box-shadow: var(--ak-shadow-md);
+    transform: scale(1.04);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 2px;
+  }
 }
-.sg-card:hover,
-.sg-card:focus-visible {
-  z-index: 1;
-  transform: scale(1.06);
+
+// 半身像原图是 1:2
+.sg-card__portrait {
+  position: relative;
+  display: block;
+  aspect-ratio: 1 / 2;
+  background: var(--ak-bg-surface-2);
+  overflow: hidden;
 }
-.sg-card:focus-visible {
-  outline: 3px solid #0098dc;
-  outline-offset: 3px;
-}
-.sg-card-logo {
+
+.sg-card__logo {
   position: absolute;
-  top: 12px;
-  left: 4px;
-  width: 100px;
+  top: var(--ak-space-3);
+  left: var(--ak-space-1);
+  width: 80%;
+  height: auto;
   opacity: 0.2;
-  filter: invert(1);
 }
-.sg-card-portrait {
+
+.sg-card__img {
   position: absolute;
   inset: 0;
-  width: 120px;
-  height: 240px;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   object-position: bottom;
 }
-.sg-card-tag {
+
+.sg-card__tag {
   position: absolute;
-  top: 5px;
+  top: 0;
   right: 0;
-  padding: 0 5px;
-  color: #fff;
-  background: #0224ff;
-  font-size: 11px;
+  --_bg: var(--ak-bg-inverse);
+  --_fg: var(--ak-fg-inverse);
 }
-.sg-card-footer {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
+
+.sg-card__footer {
   display: flex;
   flex-direction: column;
-  padding: 5px;
-  background: #fff;
-  line-height: 1.3;
-}
-.sg-card-footer strong {
-  font-size: 13px;
-}
-.sg-card-footer span {
-  font-size: 11px;
-  color: #54595d;
-}
-.sg-card-footer small {
-  font-size: 9px;
-  color: #72777d;
+  gap: 2px;
+  padding: var(--ak-space-2);
+  border-top: 1px solid var(--ak-border);
+  line-height: var(--ak-lh-tight);
   overflow-wrap: anywhere;
+
+  strong {
+    font-size: var(--ak-fs-sm);
+  }
+
+  span {
+    color: var(--ak-fg-secondary);
+    font-size: var(--ak-fs-xs);
+  }
+
+  small {
+    color: var(--ak-fg-muted);
+    font: 600 max(10px, var(--ak-fs-cjk-min)) / var(--ak-lh-tight)
+      var(--ak-font-label);
+  }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .sg-card {
     transition: none;
-  }
-  .sg-card:hover,
-  .sg-card:focus-visible {
-    transform: none;
+
+    &:hover,
+    &:focus-visible {
+      transform: none;
+    }
   }
 }
 </style>
