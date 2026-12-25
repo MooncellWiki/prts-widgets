@@ -11,6 +11,7 @@ import {
   type DropdownKey,
   type DropdownMixedOption,
 } from "@mooncellwiki/prts-design-vue";
+import { usePreferredReducedMotion } from "@vueuse/core";
 
 import { useWidgetLayout } from "@/utils/useWidgetLayout";
 import { getImagePath } from "@/utils/utils";
@@ -59,6 +60,7 @@ const props = withDefaults(
 
 const sceneNav = ref<Array<number>>([0]);
 const currentSceneId = ref(0);
+const reducedMotion = usePreferredReducedMotion();
 const { narrow } = useWidgetLayout(useTemplateRef<HTMLElement>("root"));
 function isPrtsInfo(sceneId: number) {
   return props.sceneData[sceneId].prtsinfo !== "";
@@ -66,6 +68,12 @@ function isPrtsInfo(sceneId: number) {
 const isCurScenePrtsInfo = computed(() => {
   return isPrtsInfo(currentSceneId.value);
 });
+/** 平滑滚到锚点；系统开了「减弱动效」时直接跳过去 */
+function scrollToAnchor(id: string) {
+  document.getElementById(id)?.scrollIntoView({
+    behavior: reducedMotion.value === "reduce" ? "auto" : "smooth",
+  });
+}
 function jump(id: number) {
   if (!id) {
     return;
@@ -78,12 +86,10 @@ function jump(id: number) {
   currentSceneId.value = id;
 
   const name = props.sceneData[0].ename || props.sceneData[0].name || "";
-  document.getElementById(name)?.scrollIntoView({ behavior: "smooth" });
+  scrollToAnchor(name);
 }
 function jumpToNav() {
-  document
-    .getElementById("ISEventNavHeader")
-    ?.scrollIntoView({ behavior: "smooth" });
+  scrollToAnchor("ISEventNavHeader");
 }
 function navJump(index: number) {
   if (index === sceneNav.value.length - 1) return;
@@ -205,7 +211,7 @@ const title = computed(() => {
             </AkBreadcrumbItem>
           </AkBreadcrumb>
           <AkButton
-            size="sm"
+            :size="narrow ? 'md' : 'sm'"
             variant="ghost"
             icon="up"
             label="回到事件导航"
@@ -293,6 +299,11 @@ const title = computed(() => {
     }
   }
 
+  // Minerva 给正文链接加了圆角
+  &__cover {
+    border-radius: 0;
+  }
+
   &__cover > img {
     display: block;
     width: 100%;
@@ -331,8 +342,10 @@ const title = computed(() => {
 .is-crumbs {
   min-width: 0;
 
+  // Minerva 给正文里的 ol 加了 2.25em 的左内边距
   :deep(.ak-breadcrumb) {
     margin: 0;
+    padding: 0;
   }
 
   // 面包屑给每个 li 画的斜角分隔符会漏进里面的下拉菜单

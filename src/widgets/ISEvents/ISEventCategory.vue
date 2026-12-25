@@ -65,7 +65,12 @@ onMounted(() => {
     <div ref="root" :class="['is-nav', { 'is-nav--narrow': narrow }]">
       <div class="is-nav__label">分类筛选</div>
       <div class="is-nav__cates">
-        <div v-if="showFullCate" class="is-nav__wrap">
+        <div
+          v-if="showFullCate"
+          class="is-nav__wrap"
+          role="group"
+          aria-label="事件分类"
+        >
           <AkChip
             v-for="tabName in tabList"
             :key="tabName"
@@ -86,7 +91,7 @@ onMounted(() => {
           </AkTabs>
         </div>
         <AkButton
-          size="sm"
+          :size="narrow ? 'md' : 'sm'"
           variant="ghost"
           :icon="showFullCate ? 'up' : 'list'"
           :label="showFullCate ? '收起全部分类' : '展开全部分类'"
@@ -101,7 +106,7 @@ onMounted(() => {
           <AkButton
             v-for="eventName in curEvents"
             :key="eventName"
-            size="sm"
+            :size="narrow ? 'md' : 'sm'"
             :href="`#${eventName}`"
             :disabled="!checkFloorAvil(eventName)"
           >
@@ -127,7 +132,7 @@ onMounted(() => {
           层数分类中的全部或部分内容为玩家统计数据，PRTS无法保证内容的时效性与准确性
         </AkTooltip>
       </div>
-      <div class="is-nav__wrap">
+      <div class="is-nav__wrap" role="group" aria-label="属层">
         <AkChip
           v-for="(floorName, index) in floorList"
           :key="floorName"
@@ -206,6 +211,7 @@ onMounted(() => {
 
   &__hint {
     margin: var(--ak-space-2) 0 0;
+    padding: 0;
     color: var(--ak-fg-muted);
     font-size: var(--ak-fs-xs);
   }
