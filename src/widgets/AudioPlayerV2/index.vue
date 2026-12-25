@@ -3,8 +3,9 @@ import { computed, ref } from "vue";
 
 import {
   AkButton,
+  AkRadioButton,
+  AkRadioGroup,
   AkScope,
-  AkSelect,
   AkSlider,
 } from "@mooncellwiki/prts-design-vue";
 
@@ -30,10 +31,7 @@ const scopeTheme = useHostTheme();
 const low = useAudio(props.lowSource || "", props.p || 0);
 const high = useAudio(props.highSource || "", props.p || 0);
 
-const qualityOptions: { label: Quality; value: Quality }[] = [
-  { label: "wav", value: "wav" },
-  { label: "mp3", value: "mp3" },
-];
+const qualityOptions: Quality[] = ["wav", "mp3"];
 
 const currentAudio = computed(() => {
   return quality.value === "mp3" ? low : high;
@@ -154,7 +152,7 @@ function handleQualityChange(value: Quality) {
         <AkButton
           variant="ghost"
           class="ak-btn--icon"
-          :label="loopLabel"
+          label="循环播放"
           :title="loopLabel"
           :aria-pressed="currentAudio.loop.value"
           :disabled="!playAble"
@@ -173,13 +171,20 @@ function handleQualityChange(value: Quality) {
           v-model:mute="currentAudio.mute.value"
         />
 
-        <AkSelect
+        <AkRadioGroup
           class="ap-quality"
           label="音质"
           :model-value="quality"
-          :options="qualityOptions"
           @update:model-value="handleQualityChange($event as Quality)"
-        />
+        >
+          <AkRadioButton
+            v-for="item in qualityOptions"
+            :key="item"
+            :value="item"
+          >
+            {{ item }}
+          </AkRadioButton>
+        </AkRadioGroup>
 
         <AkButton
           variant="ghost"
@@ -257,8 +262,11 @@ function handleQualityChange(value: Quality) {
 
 .ap-quality {
   flex: none;
-  width: 80px;
   margin-left: auto;
+
+  :deep(.ak-btn) {
+    padding: 0 var(--ak-space-2);
+  }
 }
 
 // 滑块左边填主色：起止各让出半个滑块（16px），填色正好停在滑块中心
@@ -270,5 +278,10 @@ function handleQualityChange(value: Quality) {
     var(--ak-accent) calc(8px + (100% - 16px) * var(--ap-fill, 0)),
     var(--ak-bg-surface-3) 0
   );
+
+  // 高对比度模式下设计系统按系统色画轨道，填色让位
+  @media (forced-colors: active) {
+    background: CanvasText;
+  }
 }
 </style>
