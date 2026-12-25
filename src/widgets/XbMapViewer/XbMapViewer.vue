@@ -34,7 +34,7 @@ const showModal = ref(false);
       <Map :map="map" :xb-map-const="xbMapConst"></Map>
       <template v-if="width >= 25">
         <div class="xb-actions">
-          <AkButton variant="ghost" size="sm" @click="showModal = true">
+          <AkButton variant="ghost" @click="showModal = true">
             <i class="mdi mdi-magnify-plus-outline"></i> 放大查看
           </AkButton>
         </div>
@@ -48,7 +48,12 @@ const showModal = ref(false);
         </AkDialog>
       </template>
     </template>
-    <AkSkeleton v-else height="20rem" />
+    <div v-else aria-busy="true">
+      <AkSkeleton
+        height="auto"
+        :style="{ aspectRatio: `${width} / ${map.mapData.map.length}` }"
+      />
+    </div>
   </AkScope>
 </template>
 
