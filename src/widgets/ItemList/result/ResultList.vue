@@ -49,8 +49,8 @@ const { pageList } = storeToRefs(useItemListStore());
             { 'is-blank': !item.usage && !item.description },
           ]"
         >
-          <p v-if="item.usage" class="il-usage" v-html="item.usageHtml" />
-          <p
+          <div v-if="item.usage" class="il-usage" v-html="item.usageHtml" />
+          <div
             v-if="item.description"
             class="il-desc"
             v-html="item.descriptionHtml"
@@ -67,11 +67,15 @@ const { pageList } = storeToRefs(useItemListStore());
 
 <style scoped lang="scss">
 .il-table {
+  // Minerva 在窄屏把正文表格改成 display: block、自带上下外边距：这里按自己的来
+  display: table;
+  margin: 0;
+  overflow: visible;
   table-layout: fixed;
   font-size: var(--ak-fs-sm);
 
   thead th {
-    padding: 9px 12px;
+    padding: 9px var(--ak-space-3);
     white-space: nowrap;
     letter-spacing: 0;
     text-transform: none;
@@ -91,7 +95,7 @@ const { pageList } = storeToRefs(useItemListStore());
 
   td,
   tbody th {
-    padding: 10px 12px;
+    padding: 10px var(--ak-space-3);
     vertical-align: top;
     line-height: 1.55;
     overflow-wrap: anywhere;
@@ -111,13 +115,9 @@ const { pageList } = storeToRefs(useItemListStore());
     text-align: left;
 
     .ak-tags {
-      gap: 4px;
+      gap: var(--ak-space-1);
       margin-top: 6px;
     }
-  }
-
-  p {
-    margin: 0;
   }
 
   // 根节点是 ak-not-prose，链接默认继承文字色：模板原文里的站内链接照正文链接上色
@@ -163,7 +163,7 @@ const { pageList } = storeToRefs(useItemListStore());
   color: var(--ak-fg-muted);
 
   .il-usage + & {
-    margin-top: 4px;
+    margin-top: var(--ak-space-1);
   }
 }
 
@@ -190,7 +190,7 @@ const { pageList } = storeToRefs(useItemListStore());
   tr {
     display: grid;
     grid-template-columns: 56px minmax(0, 1fr);
-    gap: 8px 12px;
+    gap: var(--ak-space-2) var(--ak-space-3);
     padding: var(--ak-space-3);
     background: var(--ak-bg-surface);
     border: 1px solid var(--ak-border);
@@ -222,7 +222,7 @@ const { pageList } = storeToRefs(useItemListStore());
 
   .il-c-obtain::before {
     content: "获取途径";
-    margin-right: 8px;
+    margin-right: var(--ak-space-2);
     font-weight: 600;
     color: var(--ak-fg-muted);
   }
