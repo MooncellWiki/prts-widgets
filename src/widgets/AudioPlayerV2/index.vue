@@ -2,22 +2,14 @@
 import { computed, ref } from "vue";
 
 import {
-  DownloadOutlined as GetAppIcon,
-  PauseFilled as PauseIcon,
-  PlayArrowFilled as PlayArrowIcon,
-} from "@vicons/material";
-import {
-  NButton,
-  NCard,
-  NConfigProvider,
-  NIcon,
-  NSelect,
-  NSlider,
-  NSpin,
-  NTooltip,
-} from "naive-ui";
+  AkButton,
+  AkRadioButton,
+  AkRadioGroup,
+  AkScope,
+  AkSlider,
+} from "@mooncellwiki/prts-design-vue";
 
-import { useTheme } from "@/utils/theme";
+import { useHostTheme } from "@/utils/useHostTheme";
 
 import Volume from "./Volume.vue";
 import { useAudio } from "./hooks/useAudio";
@@ -34,15 +26,12 @@ const props = defineProps({
 });
 
 const quality = ref<Quality>("wav");
-const { theme, themeOverrides, isDark } = useTheme();
+const scopeTheme = useHostTheme();
 
 const low = useAudio(props.lowSource || "", props.p || 0);
 const high = useAudio(props.highSource || "", props.p || 0);
 
-const qualityOptions: { label: Quality; value: Quality }[] = [
-  { label: "wav", value: "wav" },
-  { label: "mp3", value: "mp3" },
-];
+const qualityOptions: Quality[] = ["wav", "mp3"];
 
 const currentAudio = computed(() => {
   return quality.value === "mp3" ? low : high;
@@ -54,6 +43,16 @@ const playAble = computed(() => {
     currentAudio.value.state.value !== "loading"
   );
 });
+
+/** 已播放的比例，给进度条填色 */
+const progress = computed(() => {
+  const { process, len } = currentAudio.value;
+  return len.value > 0 ? Math.min(process.value / len.value, 1) : 0;
+});
+
+const loopLabel = computed(() =>
+  currentAudio.value.loop.value ? "循环播放" : "顺序播放",
+);
 
 const playIconToolTip = computed(() => {
   switch (currentAudio.value.state.value) {
@@ -116,145 +115,173 @@ function handleQualityChange(value: Quality) {
 </script>
 
 <template>
-  <NConfigProvider
-    preflight-style-disabled
-    :theme="theme"
-    :theme-overrides="themeOverrides"
-  >
-    <NCard
-      :bordered="false"
-      :class="['audio-player', isDark && 'prts-widget-dark']"
-    >
-      <div v-if="name || title" class="header">
-        <div v-if="title" class="title" v-html="title"></div>
-        <div v-else class="title">{{ name }}</div>
-      </div>
+  <AkScope class="ap ak-not-prose" :theme="scopeTheme">
+    <div class="ap-root">
+      <AkButton
+        class="ap-play"
+        variant="contrast"
+        size="lg"
+        :icon="currentAudio.state.value === 'playing' ? 'pause' : 'play'"
+        :label="playIconToolTip"
+        :loading="currentAudio.state.value === 'loading'"
+        @click="playIconHandler"
+      />
 
-      <div class="slider-group">
-        <div class="time-display">
-          {{ sec2str(currentAudio.process.value) }}/{{
-            sec2str(currentAudio.len.value)
-          }}
+      <div class="ap-main">
+        <div class="ap-head">
+          <div v-if="title" class="ap-title" v-html="title"></div>
+          <div v-else class="ap-title">{{ name }}</div>
+          <div class="ap-time">
+            {{ sec2str(currentAudio.process.value) }} /
+            {{ sec2str(currentAudio.len.value) }}
+          </div>
         </div>
-        <NSlider
-          class="progress-slider"
+        <AkSlider
+          label="播放进度"
           :disabled="!playAble"
-          :value="currentAudio.process.value"
+          :model-value="currentAudio.process.value"
           :min="0"
-          :format-tooltip="sec2str"
           :max="currentAudio.len.value"
-          @update:value="handleSeek"
+          :format-value="sec2str"
+          :style="{ '--ap-fill': progress }"
+          @update:model-value="handleSeek(Number($event))"
         />
       </div>
 
-      <div class="control-bar">
-        <NTooltip>
-          <template #trigger>
-            <NSpin :show="currentAudio.state.value === 'loading'" size="small">
-              <NButton
-                quaternary
-                circle
-                :disabled="currentAudio.state.value === 'loading'"
-                @click="playIconHandler"
-              >
-                <template #icon>
-                  <NIcon v-if="currentAudio.state.value === 'playing'">
-                    <PauseIcon />
-                  </NIcon>
-                  <NIcon v-else>
-                    <PlayArrowIcon />
-                  </NIcon>
-                </template>
-              </NButton>
-            </NSpin>
-          </template>
-          {{ playIconToolTip }}
-        </NTooltip>
-
-        <NTooltip :disabled="!playAble">
-          <template #trigger>
-            <NButton
-              quaternary
-              circle
-              :disabled="!playAble"
-              @click="currentAudio.changeLoop()"
-            >
-              <template #icon>
-                <span
-                  v-if="currentAudio.loop.value"
-                  class="mdi mdi-autorenew"
-                />
-                <span v-else class="mdi mdi-autorenew-off" />
-              </template>
-            </NButton>
-          </template>
-          {{ currentAudio.loop.value ? "循环播放" : "顺序播放" }}
-        </NTooltip>
+      <div class="ap-tools">
+        <AkButton
+          variant="ghost"
+          class="ak-btn--icon"
+          label="循环播放"
+          :title="loopLabel"
+          :aria-pressed="currentAudio.loop.value"
+          :disabled="!playAble"
+          @click="currentAudio.changeLoop()"
+        >
+          <span
+            :class="[
+              'ap-loop mdi',
+              currentAudio.loop.value ? 'mdi-autorenew' : 'mdi-autorenew-off',
+            ]"
+          />
+        </AkButton>
 
         <Volume
           v-model:vol="currentAudio.vol.value"
           v-model:mute="currentAudio.mute.value"
         />
 
-        <NButton quaternary circle @click="currentAudio.download()">
-          <template #icon>
-            <NIcon>
-              <GetAppIcon />
-            </NIcon>
-          </template>
-        </NButton>
+        <AkRadioGroup
+          class="ap-quality"
+          label="音质"
+          :model-value="quality"
+          @update:model-value="handleQualityChange($event as Quality)"
+        >
+          <AkRadioButton
+            v-for="item in qualityOptions"
+            :key="item"
+            :value="item"
+          >
+            {{ item }}
+          </AkRadioButton>
+        </AkRadioGroup>
 
-        <NSelect
-          class="quality-select"
-          :value="quality"
-          :options="qualityOptions"
-          @update:value="handleQualityChange"
+        <AkButton
+          variant="ghost"
+          icon="download"
+          label="下载"
+          @click="currentAudio.download()"
         />
       </div>
-    </NCard>
-  </NConfigProvider>
+    </div>
+  </AkScope>
 </template>
 
-<style scoped>
-@import "@/styles/dark-mode.scss";
-.audio-player {
+<style scoped lang="scss">
+// 别的皮肤上根节点带 data-theme（见 useHostTheme），设计系统会连画布底色一起铺；这里嵌在宿主正文里，不要那块底
+.ap.ak-scope[data-theme] {
+  background-color: transparent;
+}
+
+// 排布不分档：放得下时「播放 · 标题和进度 · 工具」一行，放不下时工具整组换到下一行铺满
+.ap-root {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ak-space-3);
   max-width: 800px;
-  padding: 16px;
+  margin-bottom: var(--ak-space-3);
+  padding: var(--ak-space-3) var(--ak-space-4);
+  background: var(--ak-bg-surface);
+  border: 1px solid var(--ak-border);
 }
 
-.header {
-  padding: 0;
-  margin-bottom: 12px;
+.ap-play {
+  flex: none;
 }
 
-.title {
-  font-size: 1.25rem;
-  font-weight: 500;
+.ap-main {
+  flex: 999 1 0;
+  min-width: 180px;
 }
 
-.slider-group {
+.ap-head {
   display: flex;
-  align-items: center;
-  margin-bottom: 12px;
+  align-items: baseline;
+  gap: var(--ak-space-3);
+  margin-bottom: var(--ak-space-2);
 }
 
-.time-display {
-  min-width: 80px;
-  margin-right: 12px;
+.ap-title {
+  flex: 1 1 0;
+  min-width: 0;
+  font-weight: 700;
+  line-height: var(--ak-lh-tight);
+  overflow-wrap: anywhere;
 }
 
-.progress-slider {
-  flex: 1;
+.ap-time {
+  flex: none;
+  color: var(--ak-fg-muted);
+  font-size: var(--ak-fs-xs);
+  font-variant-numeric: tabular-nums;
 }
 
-.control-bar {
+.ap-tools {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
+  min-width: 0;
 }
 
-.quality-select {
-  width: 80px;
-  margin-left: 8px;
+.ap-loop {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.ap-quality {
+  flex: none;
+  margin-left: auto;
+
+  :deep(.ak-btn) {
+    padding: 0 var(--ak-space-2);
+  }
+}
+
+// 滑块左边填主色：起止各让出半个滑块（16px），填色正好停在滑块中心
+.ap :deep(.ak-slider) {
+  display: block;
+  margin: 0;
+  background: linear-gradient(
+    to right,
+    var(--ak-accent) calc(8px + (100% - 16px) * var(--ap-fill, 0)),
+    var(--ak-bg-surface-3) 0
+  );
+
+  // 高对比度模式下设计系统按系统色画轨道，填色让位
+  @media (forced-colors: active) {
+    background: CanvasText;
+  }
 }
 </style>
