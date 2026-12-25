@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
-import { useTheme } from "@/utils/theme";
+import { useWikiDark } from "@/utils/useHostTheme";
 import { getImagePath } from "@/utils/utils";
 
 import type { BlockDefine } from "./consts";
@@ -20,7 +20,7 @@ const props = withDefaults(
 );
 
 const self = ref();
-const { isDark } = useTheme();
+const isDark = useWikiDark();
 
 const style = computed(() => {
   const result: Record<string, string> = {};
@@ -68,6 +68,8 @@ onMounted(() => {
       arrow: true,
       theme: isDark.value ? "dark-border" : "light-border",
       maxWidth: 250,
+      // 放大查看是顶层的 <dialog>，提示挂在 body 上会被它盖住
+      appendTo: self.value.closest("dialog") ?? document.body,
     });
   }
 });
@@ -106,14 +108,6 @@ onMounted(() => {
   background-color: gray;
 }
 
-@media screen and (max-width: 540px) {
-  .block {
-    border-width: 1px !important;
-    border-style: none;
-    border-color: transparent;
-  }
-}
-
 .block:before {
   content: "";
   display: block;
@@ -122,7 +116,6 @@ onMounted(() => {
 
 .block span {
   position: absolute;
-  /*font-weight: bold;*/
   font-family: initial;
   color: white;
   pointer-events: none;
