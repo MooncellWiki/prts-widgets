@@ -1,0 +1,383 @@
+diff --git a/preview/_src/pages/home.html b/preview/_src/pages/home.html
+index 027a3f0..3b2526f 100644
+--- a/preview/_src/pages/home.html
++++ b/preview/_src/pages/home.html
+@@ -36,10 +36,26 @@ cats: 首页
+ .ak-body { background: transparent; border: 0; padding: 0; margin: 0; }
+ 
+ /* ── 1. 通用 ── */
++/* 首页的尺寸集中在这里：边距只引用 --ak-space-*，下面各段用这几个名字，不再各写各的数；模块的列数 / 最小格宽也在这里调。手机（≤639）的取值在「8. 响应式」开头。
++ *  字号不另起名字，各段直接用 --ak-fs-* */
++.mp {
++  --mp-gap-section: var(--ak-space-section);   /* 区块之间：32，手机 24（令牌自己会变） */
++  --mp-gap-module: var(--ak-space-4);   /* 并排或上下相邻的面板 / 卡片之间 */
++  --mp-gap-tile: var(--ak-space-2);   /* 同一组里格子与格子之间 */
++  --mp-pad: var(--ak-space-4);   /* 面板 / 卡片的内边距：16，手机 12 */
++  --mp-nav-cols: 6;   /* 入口网格列数，手机 4 */
++  --mp-site-cols: 3;   /* 网站信息列数，手机 1 */
++  --mp-op-min: 88px;   /* 亮点干员头像宽；手机上是「一行等分」的最小格宽 */
++  --mp-stage-min: 200px;   /* 新增关卡最小格宽，手机固定两列、不读这个值 */
++  --mp-furn-min: 260px;   /* 新增家具最小卡宽 */
++  --mp-week-min: 360px;   /* 未来七天一张表的最小宽，放不下两张就上下叠 */
++}
++.mp .ak-panel__body, .mp .ak-card__body { padding: var(--mp-pad); }
++.mp .ak-panel__head { padding-inline: calc(var(--mp-pad) - var(--ak-bar-w)) var(--mp-pad); }   /* 左边扣掉 4px 色条：标题与下面的内容左缘对齐 */
+ /* 首页整体标了 ak-not-prose（base/typography.css：正文排版规则不进来，链接 color: inherit）。下面这几处要「像正文链接」，自己取链接令牌 */
+ .mp-link, .mp-site__links a, .mp-section .ak-heading__aside :is(a, .mp-a) { color: var(--ak-link); }   /* 标题栏右侧的「干员一览 »」是 .mp-a 格子：颜色给容器，里面的链接 color: inherit 接过去，» 也跟着变色 */
+ .mp-link:hover, .mp-site__links a:hover, .mp-section .ak-heading__aside :is(a, .mp-a):hover { color: var(--ak-link-hover); text-decoration: underline; text-underline-offset: 3px; }
+-.mp-section { margin-top: var(--ak-space-10); }
++.mp-section { margin-top: var(--mp-gap-section); }
+ .mp-section > .ak-heading { margin-top: 0; }
+ .mp-section .ak-heading__aside :is(a, .mp-a) { font-weight: 600; }
+ .mp-section .ak-heading__aside .ak-chevrons.mp-a:hover::after { transform: translateX(3px); }   /* decor/chevrons.css 的悬停右移只认 a.ak-chevrons */
+@@ -151,12 +167,12 @@ cats: 首页
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme="light"]):not(.skin-theme-clientpref-day):not([data-theme="dark"]):not(.skin-theme-clientpref-night) .mp-nav { --mp-nav-bg: var(--ak-bg-inset); --mp-nav-fg: var(--ak-gray-200); --mp-nav-icon: .85; }
+ }
+-.mp-nav { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-top: var(--ak-space-6); }
+-.mp-nav__tile { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 16px 8px; background: var(--mp-nav-bg); border: 1px solid var(--ak-border); color: var(--mp-nav-fg); text-decoration: none; text-align: center; overflow: hidden; transition: background var(--ak-dur-fast), color var(--ak-dur-fast), border-color var(--ak-dur-fast); }
++.mp-nav { display: grid; grid-template-columns: repeat(var(--mp-nav-cols), minmax(0, 1fr)); gap: var(--mp-gap-tile); margin-top: var(--ak-gutter); }
++.mp-nav__tile { position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; gap: var(--ak-space-2); padding: var(--ak-space-4) var(--ak-space-1); background: var(--mp-nav-bg); border: 1px solid var(--ak-border); color: var(--mp-nav-fg); text-decoration: none; text-align: center; overflow: hidden; transition: background var(--ak-dur-fast), color var(--ak-dur-fast), border-color var(--ak-dur-fast); }
+ .mp-nav__tile::before { content: ""; position: absolute; top: 0; left: 0; border-style: solid; border-width: 10px 10px 0 0; border-color: var(--ak-accent) transparent transparent; opacity: 0; transition: opacity var(--ak-dur-fast); }
+-.mp-nav__icon { width: 52px; height: 52px; margin-bottom: 4px; mix-blend-mode: difference; opacity: var(--mp-nav-icon); }   /* 现网同一套白色线稿 PNG：与格子底色做差——底深得白、底白得黑，亮暗 / 悬停反转一律正确，不靠主题选择器也不靠 filter
++.mp-nav__icon { width: 52px; height: 52px; mix-blend-mode: difference; opacity: var(--mp-nav-icon); }   /* 现网同一套白色线稿 PNG：与格子底色做差——底深得白、底白得黑，亮暗 / 悬停反转一律正确，不靠主题选择器也不靠 filter
+                                                                                                   （filter 叠两次反相在暗色下展开成 `none invert(1)` 是非法值、整条被丢；mask + currentColor 在 file:// 下因 CORS 不渲染）。格子自带 isolation:isolate，只与自己的底做差 */
+-.mp-nav__zh { font-weight: 800; font-size: var(--ak-fs-body-lg); line-height: 1.3; letter-spacing: .08em; }
++.mp-nav__zh { font-weight: 800; font-size: var(--ak-fs-body-lg); line-height: 1.3; letter-spacing: var(--ak-tracking-caps); }
+ .mp-nav__zh:lang(en) { letter-spacing: .02em; hyphens: auto; }   /* 换成英文（data-en）时：.08em 是给方块字的字距，拉丁字母收回来；极窄的格子里长词按英文断字，不溢出 */
+ .mp-nav__tile:hover { background: var(--ak-bg-inverse); color: var(--ak-fg-inverse); border-color: var(--ak-bg-inverse); text-decoration: none; }
+ .mp-nav__tile:hover::before { opacity: 1; }
+@@ -165,23 +181,23 @@ cats: 首页
+ /* 今日信息 = 一张卡，自上而下三段，横线隔开：时间条（时钟 · 周常刷新倒计时，一行）· 今日开放（9 关小格，物资筹备 / 芯片搜索各一行；「未来七天」排期折叠在下面）· 补充说明（有才出）。
+  *  先回答「今天能刷什么」，接下来几天怎么排是第二个问题——收进 <details>，展开是一张关卡 × 日子的表；不在 9 张卡上各画一条七格（同一份排期画 9 遍，占掉每张卡三分之一的高）。
+  *  时钟和周常倒计时是同一时刻的两个数，一行写完，不各占一块大字面板（旧版首页「现在时间：…」「剿灭作战 & 周常任务将于 … 后刷新」也是句子）。 */
+-.mp-today { margin: 0; --mp-res-label: 5.5rem; }   /* 组标题列宽：物资筹备 / 芯片搜索（overline 四个字 + 字距），「未来七天」的开关也对齐到格子那一列 */
+-.mp-hud { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px var(--ak-space-5); padding: 12px var(--ak-space-4); border-bottom: 1px solid var(--ak-border); }
+-.mp-clock { display: flex; align-items: baseline; gap: 10px; }
+-.mp-clock__time { font: 800 1.75rem/1 var(--ak-font-label); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
++.mp-today { margin: 0; container: mp-today / inline-size; --mp-res-label: 5.5rem; }   /* 组标题列宽：物资筹备 / 芯片搜索（overline 四个字 + 字距），「未来七天」的开关也对齐到格子那一列 */
++.mp-hud { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ak-space-2) var(--ak-space-5); padding: var(--ak-space-3) var(--mp-pad); border-bottom: 1px solid var(--ak-border); }
++.mp-clock { display: flex; align-items: baseline; gap: var(--ak-space-2); }
++.mp-clock__time { font: 800 var(--ak-fs-h1)/1 var(--ak-font-label); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+ .mp-clock__date { font-size: var(--ak-fs-sm); color: var(--ak-fg-secondary); font-weight: 600; }
+-.mp-clock__tz { font: 600 10px/1 var(--ak-font-label); letter-spacing: .12em; color: var(--ak-fg-muted); }   /* 时钟走的是服务器时间（UTC+8）：本地时区不是 UTC+8 时脚本才放出这个标，国内读者看到的就是自己的钟，不用再注一遍 */
++.mp-clock__tz { font: 600 var(--ak-fs-overline)/1 var(--ak-font-label); letter-spacing: var(--ak-tracking-overline); color: var(--ak-fg-muted); }   /* 时钟走的是服务器时间（UTC+8）：本地时区不是 UTC+8 时脚本才放出这个标，国内读者看到的就是自己的钟，不用再注一遍 */
+ .mp-clock__tz[hidden] { display: none; }
+-.mp-cd { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; padding-left: var(--ak-space-5); border-left: 1px solid var(--ak-border); font-size: var(--ak-fs-sm); font-weight: 600; color: var(--ak-fg-secondary); }   /* 周常刷新紧跟时钟、竖线隔开（不推到最右——同一时刻的两件事读成一句）；字号字重同日期那一段，倒计时的数字不放大：一行里只有时钟一个大字。手机上放不下，整段另起一行、竖线不画 */
++.mp-cd { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--ak-space-2); padding-left: var(--ak-space-5); border-left: 1px solid var(--ak-border); font-size: var(--ak-fs-sm); font-weight: 600; color: var(--ak-fg-secondary); }   /* 周常刷新紧跟时钟、竖线隔开（不推到最右——同一时刻的两件事读成一句）；字号字重同日期那一段，倒计时的数字不放大：一行里只有时钟一个大字。手机上放不下，整段另起一行、竖线不画 */
+ .mp-cd > b, .mp-cd__left b { font-weight: 700; color: var(--ak-fg); }
+ .mp-cd__left b { font-variant-numeric: tabular-nums; margin: 0 1px; }
+-.mp-today__res { position: relative; padding: var(--ak-space-4); }   /* 定位上下文：「未来七天」开关钉在右上角 */
++.mp-today__res { position: relative; padding: var(--mp-pad); }   /* 定位上下文：「未来七天」开关钉在右上角 */
+ .mp-res-group { display: grid; grid-template-columns: var(--mp-res-label) minmax(0, 1fr); column-gap: var(--ak-space-3); align-items: start; }
+-.mp-res-group + .mp-res-group { margin-top: 6px; }
++.mp-res-group + .mp-res-group { margin-top: var(--mp-gap-tile); }
+ .mp-res-group__label { line-height: 36px; color: var(--ak-fg); }   /* 与一行格子同高，字落在第一行格子的中线上；格子折行时标题留在第一行 */
+-.mp-label { display: block; margin-bottom: 8px; color: var(--ak-fg); }   /* 卡内分块的小标题（家具的主题 / 单件）：同一枚 .ak-overline */
+-.mp-res-row { display: flex; flex-wrap: wrap; gap: 6px; }
+-.mp-res { position: relative; display: flex; align-items: center; gap: 8px; box-sizing: border-box; height: 36px; padding: 0 12px 0 4px; background: var(--ak-bg-surface-2); border: 1px solid var(--ak-border); color: inherit; text-decoration: none; transition: border-color var(--ak-dur-fast); }
++.mp-label { display: block; margin-bottom: var(--ak-space-2); color: var(--ak-fg); }   /* 卡内分块的小标题（家具的主题 / 单件）：同一枚 .ak-overline */
++.mp-res-row { display: flex; flex-wrap: wrap; gap: var(--mp-gap-tile); }
++.mp-res { position: relative; display: flex; align-items: center; gap: var(--ak-space-2); box-sizing: border-box; height: 36px; padding: 0 var(--ak-space-3) 0 var(--ak-space-1); background: var(--ak-bg-surface-2); border: 1px solid var(--ak-border); color: inherit; text-decoration: none; transition: border-color var(--ak-dur-fast); }
+ .mp-res:hover { border-color: var(--ak-accent); text-decoration: none; color: inherit; }
+ .mp-res.is-open::before { content: ""; position: absolute; top: -1px; left: -1px; right: -1px; height: 2px; background: var(--ak-accent); }   /* 今日开放：顶部青条，盖住顶边框线（同原来的大卡，只是 3 → 2px 配 36px 高的格子） */
+ .mp-res:not(.is-open) { color: var(--ak-fg-muted); }
+@@ -198,24 +214,24 @@ cats: 首页
+  *  格子里只有给读屏的「开放」，看的人看底色 + 表头；表头的周几只写一次，不在每一行重复。 */
+ .mp-today { --mp-week-toggle: 6.5rem; }
+ .mp-today__res > .mp-res-group:first-child .mp-res-row { margin-right: var(--mp-week-toggle); }
+-.mp-week > summary { position: absolute; top: var(--ak-space-4); right: var(--ak-space-4); display: inline-flex; align-items: center; gap: 6px; height: 36px; list-style: none; cursor: pointer; user-select: none; font-size: var(--ak-fs-xs); font-weight: 700; color: var(--ak-fg-secondary); }
++.mp-week > summary { position: absolute; top: var(--mp-pad); right: var(--mp-pad); display: inline-flex; align-items: center; gap: var(--ak-space-1); height: 36px; list-style: none; cursor: pointer; user-select: none; font-size: var(--ak-fs-xs); font-weight: 700; color: var(--ak-fg-secondary); }
+ .mp-week > summary::-webkit-details-marker { display: none; }
+-.mp-week > summary::before { content: "+"; width: 12px; font: 700 16px/1 var(--ak-font-label); color: var(--ak-accent); }
++.mp-week > summary::before { content: "+"; width: 12px; font: 700 var(--ak-fs-body)/1 var(--ak-font-label); color: var(--ak-accent); }
+ .mp-week[open] > summary::before { content: "−"; }
+ .mp-week > summary:hover { color: var(--ak-fg); }
+ .mp-week > summary:focus-visible { outline: 2px solid var(--ak-focus); outline-offset: 2px; }
+-.mp-week__body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--ak-space-3) var(--ak-space-8); margin-top: 8px; padding-top: var(--ak-space-3); border-top: 1px solid var(--ak-border); }
++.mp-week__body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--mp-week-min)), 1fr)); align-items: start; gap: var(--ak-space-3) var(--ak-space-8); margin-top: var(--ak-space-3); padding-top: var(--ak-space-3); border-top: 1px solid var(--ak-border); }
+ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-collapse: separate; border-spacing: 2px; }   /* .mw-parser-output table（0,1,1）默认 collapse：格子之间要留缝，自己写回 separate，选择器带上 table 才压得过 */
+ .mp-week__table :is(th, td) { height: 22px; padding: 0; border: 0; background: none; text-align: center; vertical-align: middle; }
+-.mp-week__table thead th { font: 600 max(10px, var(--ak-fs-cjk-min))/1 var(--ak-font-body); color: var(--ak-fg-muted); }
+-.mp-week__table thead th:first-child { width: 8.5em; text-align: left; font: 700 var(--ak-fs-overline)/1 var(--ak-font-label); letter-spacing: var(--ak-tracking-overline); color: var(--ak-fg); }   /* 左上角 = 组名（overline），不另起一行表题 */
++.mp-week__table thead th { font: 600 var(--ak-fs-xs)/1 var(--ak-font-body); color: var(--ak-fg-muted); }
++.mp-week__table thead th:first-child { width: 8.5em; text-align: left; font: 700 var(--ak-fs-xs)/1 var(--ak-font-label); letter-spacing: var(--ak-tracking-overline); color: var(--ak-fg); }   /* 左上角 = 组名（overline），不另起一行表题 */
+ .mp-week__table thead th.today { color: var(--ak-fg); font-weight: 800; box-shadow: inset 0 -2px var(--ak-accent); }
+ .mp-week__table tbody th { text-align: left; font-size: var(--ak-fs-xs); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ .mp-week__table tbody th img { width: 18px; height: 18px; object-fit: contain; vertical-align: middle; margin: -2px 6px 0 0; }
+ .mp-week__table td { background: var(--ak-bg-surface-3); }
+ .mp-week__table td.on { background: var(--ak-accent-muted); }
+ .mp-week__table td.on.today { background: var(--ak-accent); }
+-.mp-week__always { font: 700 max(9px, var(--ak-fs-cjk-min))/1 var(--ak-font-body); letter-spacing: .2em; text-indent: .2em; }
++.mp-week__always { font: 700 var(--ak-fs-xs)/1 var(--ak-font-body); letter-spacing: .2em; text-indent: .2em; }
+ .mp-week__table td.mp-week__always { background: var(--ak-accent-muted); }
+ /* 特别开放（游戏 stage_table.forceOpenTable：一段时间内 9 个资源关全开，通常周年庆 / 大版本；新人 / 回归的 7 天全开是玩家各自的状态，wiki 不管）。
+  *  游戏的视觉是一整套「黄 S」：资源收集页顶上的周条、每张区卡的七个小点、区卡上一条黄底 + 斜纹 + S 圆标的「特别开放」横条（zone_group_holder：img_week_force_open / head_bar）——
+@@ -225,9 +241,9 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+  *  格子的淡黄：亮色半透明黄压白面是浅黄，暗色半透明黄压深面会发闷成橄榄（tokens.css 的告诫），所以暗色下底更淡、黄交给文字。 */
+ .mp-today { --mp-force-muted: rgba(255,216,0,.38); --mp-force-muted-fg: var(--ak-fg); }
+ :root[data-theme="dark"] .mp-today, html.skin-theme-clientpref-night .mp-today { --mp-force-muted: rgba(255,216,0,.14); --mp-force-muted-fg: var(--ak-yellow-500); }
+-.mp-res-force { display: flex; align-items: center; gap: 10px; padding: 6px var(--ak-space-4) 6px 20px; background: var(--ak-accent-2); color: var(--ak-accent-2-fg); font-size: var(--ak-fs-sm); line-height: 1.3; }
++.mp-res-force { display: flex; align-items: center; gap: var(--ak-space-2); padding: var(--ak-space-2) var(--mp-pad) var(--ak-space-2) var(--ak-space-5); background: var(--ak-accent-2); color: var(--ak-accent-2-fg); font-size: var(--ak-fs-sm); line-height: 1.3; }
+ .mp-res-force[hidden] { display: none; }
+-.mp-res-force__s { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ak-accent-2-fg); color: var(--ak-accent-2); font: 800 11px/18px var(--ak-font-display); text-align: center; }   /* 游戏 head_bar 上的 S 圆标（Special）；黑圆黄字 = 系统的黑白反转，不做游戏那种同色深一档 */
++.mp-res-force__s { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ak-accent-2-fg); color: var(--ak-accent-2); font: 800 var(--ak-fs-overline)/18px var(--ak-font-display); text-align: center; }   /* 游戏 head_bar 上的 S 圆标（Special）；黑圆黄字 = 系统的黑白反转，不做游戏那种同色深一档 */
+ .mp-res-force__title { flex: none; white-space: nowrap; font-weight: 800; letter-spacing: .08em; }   /* 窄屏只让说明在自己那一栏里折行，「特别开放」不被 flex 挤成两行 */
+ .mp-res-force__text { min-width: 0; }
+ .mp-res-force__text b { white-space: nowrap; font-family: var(--ak-font-label); font-variant-numeric: tabular-nums; }   /* 「10月20日 03:59」整块换行，不在日期和时刻之间断 */
+@@ -240,9 +256,9 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+ /* 补充说明：卡底通栏，一条一行，带图标与可选时限；没有就整段不输出（模板 #if）。周常刷新不在这里——它是固定项，在时间条上。
+  *  进行中的网页活动也在这里、排在小编的条目前面：「网页活动 + 名称（链接）」+ 结束时间，与小编的条目同一个格式（地球图标区分）。
+  *  （曾在 Hero 下单列一块「Web Event」红标签列表：名称 / 起止 / 倒计时 / ›，和轮播一起占首屏，并进来。） */
+-.mp-today__notes { padding: var(--ak-space-3) var(--ak-space-4); border-top: 1px solid var(--ak-border); }
++.mp-today__notes { padding: var(--ak-space-3) var(--mp-pad); border-top: 1px solid var(--ak-border); }
+ .mp-notes { display: flex; flex-direction: column; }
+-.mp-notes > li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--ak-border); font-size: var(--ak-fs-sm); line-height: 1.6; }
++.mp-notes > li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: var(--ak-space-1) var(--ak-space-3); align-items: center; padding: var(--ak-space-2) 0; border-top: 1px solid var(--ak-border); font-size: var(--ak-fs-sm); line-height: 1.6; }
+ .mp-notes > li:first-child { border-top: 0; padding-top: 0; }
+ .mp-notes > li:last-child { padding-bottom: 0; }
+ .mp-notes .ak-icon { width: 18px; height: 18px; color: var(--ak-fg-muted); }
+@@ -254,43 +270,53 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+ 
+ /* ── 5. 亮点干员：五组 88px 干员卡（ak-op-card--sm），纯头像——不出名字栏（同旧版首页）：名字是头像的 alt，悬停看链接的 title（MW 的内链自带） ── */
+ .mp-ops { display: flex; flex-wrap: wrap; gap: var(--ak-space-5) var(--ak-space-8); }   /* 各组流式排一行、放不下折行（同现网）。若想每组一行 + 左侧标签列：.mp-ops{display:grid} .mp-ops__group{display:grid;grid-template-columns:128px 1fr} */
+-.mp-ops__group { display: flex; flex-direction: column; gap: 8px; }
+-.mp-ops__title { display: flex; align-items: center; gap: 6px; font-size: var(--ak-fs-sm); font-weight: 700; line-height: 1; color: var(--ak-fg); }
++.mp-ops__group { display: flex; flex-direction: column; gap: var(--ak-space-2); }
++.mp-ops__title { display: flex; align-items: center; gap: var(--ak-space-2); font-size: var(--ak-fs-sm); font-weight: 700; line-height: 1; color: var(--ak-fg); }
+ .mp-ops__title .ak-icon { width: 14px; height: 14px; color: var(--ak-fg-muted); }
+-.mp-ops__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+-.mp-ops__row .ak-op-card { --_w: 88px; }
++.mp-ops__row { display: flex; flex-wrap: wrap; gap: var(--mp-gap-tile); align-items: stretch; }
++.mp-ops__row .ak-op-card { --_w: var(--mp-op-min); box-sizing: border-box; }
+ .mp-ops__row .ak-op-card__rarity { height: 14px; }   /* 星级原图上下左右各留 16% 透明边，14px 高时星形约 9.5px；黑底贴在右下角（组件默认） */
+ .mp-ops__row .ak-op-card__prof { width: 22px; height: 22px; } .mp-ops__row .ak-op-card__prof img { width: 18px; height: 18px; }   /* 角上用游戏头像同款小职业图标 assets/profession/icon_*.png（= 现网 图标_职业_*.png），不是大号 hub 图标 */
+-.mp-ops__badge { position: absolute; right: 0; top: 0; z-index: 1; height: auto; padding: 2px; border: 0; font-size: max(12px, var(--ak-fs-cjk-min)); font-weight: 700; }   /* 「兑」——黄 = 高级凭证兑换（提示 / 次强调，同现网）；一个字的小方块，照现网 微件:干员头像 收紧：粗体、四周 2px、行高 1（不用 .ak-tag--sm 的 18px 高 + 左右 5px，那是写词的标签） */
++.mp-ops__badge { position: absolute; right: 0; top: 0; z-index: 1; height: auto; padding: 2px; border: 0; font-size: var(--ak-fs-xs); font-weight: 700; }   /* 「兑」——黄 = 高级凭证兑换（提示 / 次强调，同现网）；一个字的小方块，照现网 微件:干员头像 收紧：粗体、四周 2px、行高 1（不用 .ak-tag--sm 的 18px 高 + 左右 5px，那是写词的标签） */
+ .mp-ops__badge--kernel { --_bg: #06587f; --_fg: var(--ak-yellow-500); }   /* 中坚兑换：中坚蓝底黄字（同现网），和黄底的高级凭证兑换区分开 */
+ .mp-mod { position: absolute; right: 0; top: 0; z-index: 1; width: 30px; height: 30px; display: grid; place-items: center; background: rgba(0,0,0,.72); overflow: hidden; }   /* 模组型号：游戏里的模组类型小图标（现网 模组类型_*_小图.png；原图带一圈很宽的低透明度光晕，缩小后糊成一团发亮的雾——已剥掉光晕、裁到字形外接框），深底小框压在头像右上 */
+ .mp-mod img { max-width: 24px; max-height: 24px; width: auto; height: auto; display: block; }
+-.mp-ops__cta { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 88px; box-sizing: border-box; padding: 8px; background: var(--ak-accent); color: var(--ak-accent-fg); text-decoration: none; text-align: center; position: relative; overflow: hidden; isolation: isolate; }
++.mp-ops__cta { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ak-space-1); width: var(--mp-op-min); box-sizing: border-box; padding: var(--ak-space-1); background: var(--ak-accent); color: var(--ak-accent-fg); text-decoration: none; text-align: center; position: relative; overflow: hidden; isolation: isolate; }
+ .mp-ops__cta::after { content: ""; position: absolute; inset: 0; z-index: -1; background-image: radial-gradient(rgba(0,0,0,.35) 1.2px, transparent 1.4px); background-size: 6px 6px; -webkit-mask-image: linear-gradient(0deg, #000, transparent 60%); mask-image: linear-gradient(0deg, #000, transparent 60%); }
+ .mp-ops__cta:hover { background: var(--ak-accent-hover); color: var(--ak-accent-fg); text-decoration: none; }
+ .mp-ops__cta .ak-icon { width: 22px; height: 22px; }
+ .mp-ops__cta b { font-size: var(--ak-fs-xs); line-height: 1.2; }
+-.mp-ops__cta small { font: 700 max(9px, var(--ak-fs-cjk-min))/1 var(--ak-font-label); letter-spacing: .12em; text-transform: uppercase; opacity: .75; }
++.mp-ops__cta small { font: 700 var(--ak-fs-xs)/1 var(--ak-font-label); letter-spacing: var(--ak-tracking-caps); text-transform: uppercase; opacity: .75; }
+ 
+-/* ── 6. 近期新增：关卡（左，紧凑 .ak-stage）+ 家具（右）── */
+-.mp-recent { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--ak-space-4); align-items: start; }
++/* ── 6. 近期新增：关卡（左，紧凑 .ak-stage）+ 家具（右）；这一块窄于 800 时上下叠，家具按卡宽自动排成几列。默认写成上下叠：不支持容器查询的旧浏览器停在这一档 ── */
++#mp-recent { container: mp-recent / inline-size; }
++.mp-recent { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mp-gap-module); }
++@container mp-recent (min-width: 800px) {
++  .mp-recent { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
++}
++.mp-recent:not(:has(.ak-stage)), .mp-recent:not(:has(.mp-furn)) { grid-template-columns: minmax(0, 1fr); }   /* 只剩一块时通栏 */
++.mp-recent > .ak-panel:not(:has(.ak-stage, .mp-furn)) { display: none; }   /* 数据页清空时整块不出，不留空面板 */
++.mp-recent .ak-panel__body:has(> .mp-furn) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--mp-furn-min)), 1fr)); gap: var(--mp-gap-tile); }
++.mp-recent .ak-panel__body:has(> .mp-furn) > .mp-furn { margin-top: 0; }
++.mp-recent .ak-panel__body:has(> .mp-furn) > .mp-label { grid-column: 1 / -1; margin-bottom: 0; }
++.mp-recent .mp-label:not(:has(+ .mp-furn)) { display: none; }   /* 只有主题或只有单件时，空的那个小标题不出 */
+ .mp-recent .ak-panel { margin: 0; }
+ .mp-stages__event { margin-top: var(--ak-space-4); }
+ .mp-stages__event:first-child { margin-top: 0; }
+-.mp-stages__event > h4 { font-size: var(--ak-fs-sm); margin: 0 0 6px; padding: 0; border: 0; }   /* 不再跟一枚灰色关卡码前缀（TO / EE · ECB）：下面每格的关卡码已经带着它 */
+-.mp-stages__chapter { font: 600 var(--ak-fs-xs)/1 var(--ak-font-body); color: var(--ak-fg-muted); margin: 8px 0 6px; padding-left: 8px; border-left: 2px solid var(--ak-border-strong); }
+-.mp-stages__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
+-.mp-stages__grid .ak-stage { padding: 6px 10px; gap: 10px; }
++.mp-stages__event > h4 { font-size: var(--ak-fs-sm); margin: 0 0 var(--ak-space-2); padding: 0; border: 0; }   /* 不再跟一枚灰色关卡码前缀（TO / EE · ECB）：下面每格的关卡码已经带着它 */
++.mp-stages__chapter { font: 600 var(--ak-fs-xs)/1 var(--ak-font-body); color: var(--ak-fg-muted); margin: var(--ak-space-2) 0; padding-left: var(--ak-space-2); border-left: 2px solid var(--ak-border-strong); }
++.mp-stages__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--mp-stage-min)), 1fr)); gap: var(--mp-gap-tile); }
++.mp-stages__grid .ak-stage { padding: var(--ak-space-2) var(--ak-space-3); gap: var(--ak-space-2); }
+ .mp-stages__grid .ak-stage__code { font-size: var(--ak-fs-sm); min-width: 62px; }
+ .mp-stages__grid .ak-stage__name { font-size: var(--ak-fs-xs); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+-.mp-furn { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 10px; background: var(--ak-bg-surface-2); border: 1px solid var(--ak-border); color: inherit; text-decoration: none; transition: border-color var(--ak-dur-fast); }
+-.mp-furn + .mp-furn { margin-top: 8px; }
++.mp-furn { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--ak-space-3); padding: var(--ak-space-2); background: var(--ak-bg-surface-2); border: 1px solid var(--ak-border); color: inherit; text-decoration: none; transition: border-color var(--ak-dur-fast); }
++.mp-furn + .mp-furn { margin-top: var(--ak-space-2); }   /* 只给不认 :has() 的旧浏览器：上面排成网格时归零 */
+ .mp-furn:hover { border-color: var(--ak-accent); color: inherit; text-decoration: none; }
+ .mp-furn__pic { width: 96px; height: 72px; display: grid; place-items: center; background: #1d1f20; border: 1px solid var(--ak-border); overflow: hidden; }
+ .mp-furn__pic img { max-width: 90%; max-height: 90%; object-fit: contain; }
+ .mp-furn--theme .mp-furn__pic img { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: cover; }
+ .mp-furn__name { display: block; font-weight: 700; font-size: var(--ak-fs-sm); line-height: 1.3; }   /* 只有名字：主题卡不再跟「主题」小标签——上面的 .mp-label 已经说了，单件也没有标「单件」 */
+-.mp-furn__desc { font-size: var(--ak-fs-xs); color: var(--ak-fg-muted); line-height: 1.5; margin-top: 4px; }
++.mp-furn__desc { font-size: var(--ak-fs-xs); color: var(--ak-fg-muted); line-height: 1.5; margin-top: var(--ak-space-1); }
+ 
+ /* ── 7. 网站信息 ── */
+ /* 第三方品牌按钮（B站充电 / 微信打赏 / 支付宝打赏）：品牌识别用系统自己的句式——左侧 4px 品牌色条 + 品牌色 logo + 正文色文字（色条 = 身份，
+@@ -303,69 +329,71 @@ table.mp-week__table { width: 100%; margin: 0; table-layout: fixed; border-colla
+ .mp-brand--bilibili { --_brand: #FB7299; }   /* bilibili 粉 */
+ .mp-brand--wechat { --_brand: #07C160; }     /* 微信支付绿 */
+ .mp-brand--alipay { --_brand: #1677FF; }     /* 支付宝蓝 */
+-.mp-support { display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--ak-space-2); }
+-.mp-site { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ak-space-4); }
++.mp-support { display: flex; flex-wrap: wrap; gap: var(--mp-gap-tile); margin-top: var(--ak-space-2); }
++.mp-site { display: grid; grid-template-columns: repeat(var(--mp-site-cols), minmax(0, 1fr)); gap: var(--mp-gap-module); }
+ .mp-site .ak-card__body { font-size: var(--ak-fs-sm); }
+-.mp-site__domains { display: flex; flex-direction: column; gap: 6px; }
++.mp-site__domains { display: flex; flex-direction: column; gap: var(--ak-space-2); margin-top: var(--ak-space-2); }
+ .mp-site__domains code { font: 700 var(--ak-fs-body)/1.3 var(--ak-font-label); letter-spacing: .04em; background: none; padding: 0; border: 0; color: var(--ak-fg); }
+-.mp-site__domains .ak-tag { margin-left: 6px; }
+-.mp-site__links > li + li { margin-top: 6px; }
+-.mp-site__links a { display: inline-flex; align-items: center; gap: 6px; }
++.mp-site__domains .ak-tag { margin-left: var(--ak-space-2); }
++.mp-site__links { margin-top: var(--ak-space-2); }
++.mp-site__links > li + li { margin-top: var(--ak-space-2); }
++.mp-site__links a { display: inline-flex; align-items: center; gap: var(--ak-space-2); }
+ .mp-site__links .ak-icon { width: 14px; height: 14px; color: var(--ak-fg-muted); }
+ 
+ /* ── 8. 响应式 ── */
++/* 窗口断点只有两个：639（手机）和 1119（侧栏收成抽屉），同皮肤骨架。块里怎么排看块自己有多宽（容器查询、按格宽自动排列），不看窗口：
++ *  1120 的窗口带侧栏，正文列只有 872px，比 960 的窗口（912px）还窄，按窗口宽度切会切错 */
+ @media (max-width: 1119px) {
+-  .mp-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+-  .mp-site { grid-template-columns: 1fr 1fr; }
++  .mp-nav__zh:lang(en) { font-size: var(--ak-fs-sm); }   /* 六列时一格最窄 ~92px，18px 的 Operations 放不下 */
+ }
+-@media (max-width: 959px) {
+-  .mp-recent { grid-template-columns: 1fr; }
+-  .mp-week__body { grid-template-columns: 1fr; }   /* 未来七天两张表上下叠 */
++/* 窄于 360 的手机：排期表一列只有 20～23px，12px 的「今天」会折成两行；不折行，两边各探出 2px（邻格是空的） */
++@container mp-today (max-width: 319px) {
++  .mp-week__table thead th.today { white-space: nowrap; text-indent: -2px; }
++}
++/* 今日信息窄于 768px：标题 + 5 格 + 开关排不进一行（要 ~760px）。组标题挪到格子上面，开关跟第一个组标题同一行 */
++@container mp-today (max-width: 767px) {
++  .mp-res-group { grid-template-columns: minmax(0, 1fr); }
++  .mp-res-group__label { line-height: 24px; margin-bottom: var(--ak-space-2); }
++  .mp-today__res > .mp-res-group:first-child .mp-res-row { margin-right: 0; }
++  .mp-week > summary { top: calc(var(--mp-pad) - var(--ak-space-2)); height: 40px; }   /* 40px 高的点按区，与组标题同一条中线：上沿探进面板的内边距，下沿正好到格子 */
+ }
+ 
+ @media (max-width: 639px) {
++  .mp { --mp-pad: var(--ak-space-3); --mp-nav-cols: 4; --mp-site-cols: 1; --mp-op-min: 68px; }
+   /* 今日信息：和桌面同一个位置（入口网格之后、亮点干员之前）——整块收到 ~400px，不用再像大卡那版（~860px）排到亮点干员 / 近期新增后面。
+    *  时间条折成两行（时钟 / 周常刷新）；组标题叠到格子上方；
+    *  格子改竖排小格（图标在上、名字在下），物资筹备 5 个、芯片搜索 4 个各占一行——横排小格三列要折两行、第二行半空；名字放不下省略，读屏有完整名。未来七天的开关回到格子下面 */
+-  .mp-hud { padding: 10px var(--ak-space-3); }
+-  .mp-clock__time { font-size: 1.5rem; }
+   .mp-cd { padding-left: 0; border-left: 0; }
+-  .mp-today__res { padding: var(--ak-space-3); }
+-  .mp-res-group { grid-template-columns: minmax(0, 1fr); }
+-  .mp-res-group__label { line-height: 1; margin-bottom: 6px; }
+-  .mp-res-group + .mp-res-group { margin-top: 10px; }
+-  .mp-res-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }   /* 一组一行、等宽：几个格子就几列 */
+-  .mp-res { flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 6px 2px 5px; }
++  .mp-res-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--ak-space-1); }   /* 一组一行、等宽：几个格子就几列 */
++  .mp-res { flex-direction: column; justify-content: center; gap: var(--ak-space-1); height: auto; padding: var(--ak-space-1) 0; }
+   .mp-res__icon { width: 28px; height: 28px; }
+   .mp-res__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: var(--ak-fs-xs); }
+-  .mp-today__res > .mp-res-group:first-child .mp-res-row { margin-right: 0; }
+-  .mp-week { margin-top: 6px; }
+-  .mp-week > summary { position: static; height: auto; padding: 4px 0; }
+-  .mp-today__notes { padding: var(--ak-space-3); }
+   /* 入口网格：一行 4 格、格高 64px，排法同桌面——图标在上、字在下，只是都收小：图标 52 → 36px、字 14px、图标与字之间不另留缝。
+    *  （中间有一版把图标放大成格子正中的淡水印、字压在上面，已改回图标在上、字在下。）
+    *  36px 的来历：格子内容区 62px 减一行字 18.2px 剩 43.8px；12 个图形里最高的（敌人档案 / 活动一览）在 96 格里不透明部分 78px，36px 时 ~29px，
+    *  图形到格子上沿 ~6px、字到格子下沿 ~7px，图形与字之间 ~8px——PNG 自带的透明边就是间距，所以 gap / margin 都归零。
+    *  min-height 而不是 height：极窄屏四个字折成两行、或读者调大字号时格子跟着长，不裁字；内容不足 64 的那点余量由 justify-content: center 上下均分 */
+-  .mp-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: var(--ak-space-4); }
+-  .mp-nav__tile { box-sizing: border-box; min-height: 64px; padding: 3px 4px; gap: 0; justify-content: center; }   /* gap / justify-content 由 .mp-a > a 的 inherit 接走，链接盒里同样居中 */
++  .mp-nav__tile { box-sizing: border-box; min-height: 64px; padding: var(--ak-space-1) 0; gap: 0; justify-content: center; }   /* gap / justify-content 由 .mp-a > a 的 inherit 接走，链接盒里同样居中 */
+   .mp-nav__icon { width: 36px; height: 36px; margin: 0; }
+   .mp-nav__zh { font-size: var(--ak-fs-sm); }   /* 手机四列、360 宽时格子 ~77px：14px 四个字放得下；视口 <332 折成两行 */
+   .mp-nav__zh:lang(en) { font-size: var(--ak-fs-xs); letter-spacing: 0; }   /* 英文名最长 10 个字母（Operations），14px 要 ~78px，放不进 77px 的格子 */
+-  .mp-section { margin-top: var(--ak-space-8); }
+-  .mp-site { grid-template-columns: 1fr; }
++  .mp-res-group { grid-template-columns: minmax(0, 1fr); }   /* 这两条与上面的容器查询重复，留给不支持容器查询的旧浏览器 */
++  .mp-today__res > .mp-res-group:first-child .mp-res-row { margin-right: 0; }
++  /* 亮点干员：88px 的头像在 328px 宽里一行只放 3 个、右边空一截；改成一行等分，360–390 宽的手机一行 4 个，320 一行 3 个 */
++  .mp-ops__group { width: 100%; }
++  .mp-ops__row { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--mp-op-min), 1fr)); }
++  .mp-ops__row .ak-op-card, .mp-ops__cta { width: auto; }
+   /* 关卡格：两列、关卡码在上名字在下。并排时一格 ~150px，去掉内边距 / 关卡码 / 间距名字只剩 ~54px = 4 个字，5 字起就是「3 字 + …」，
+    *  还跟着关卡码长度变（YW-EX-10 / ECB-M03 只剩 2～3 字）。改成上下排名字拿到整格宽（~130px = 10 个字），超过的直接折行不省略；
+    *  格子高度随行数走，网格同一行的两格一样高；被邻格顶高的那格内容贴上边（align-content: start，.mp-a > a 继承过去——
+    *  不写的话链接盒的 stretch 会把多出的高度平分给两行，短名字就吊在格子中间），同干员页里被另一边顶开的那栏。代价是 8 格从 156 长到 ~216px */
+   .mp-stages__grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+-  .mp-stages__grid .ak-stage { grid-template-columns: minmax(0, 1fr); gap: 2px; align-items: start; align-content: start; padding: 5px 10px 6px; }
++  .mp-stages__grid .ak-stage { grid-template-columns: minmax(0, 1fr); gap: var(--ak-space-1); align-items: start; align-content: start; padding: var(--ak-space-1) var(--ak-space-2); }
+   .mp-stages__grid .ak-stage__code { min-width: 0; }
+   .mp-stages__grid .ak-stage__name { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.3; }
+ }
+ @media (max-width: 359px) {
+   /* 再窄（320）：今日开放的竖排小格 ~45 / ~58px 宽，12px 的「作战记录」「近卫 & 特种」放不下——名字降到 11px（中文小字下限 max(…, --ak-fs-cjk-min)，低分屏抬回 12）、格子不留左右内边距 */
+-  .mp-res { padding-inline: 0; }
+   .mp-res__name { font-size: max(11px, var(--ak-fs-cjk-min)); }
+ }
+ </style>
+diff --git a/site/patterns/home.md b/site/patterns/home.md
+index 44519f4..1d08917 100644
+--- a/site/patterns/home.md
++++ b/site/patterns/home.md
+@@ -33,6 +33,25 @@ title: 首页设计稿
+ - **模板与样式**：`MediaWiki:首页` / `Template:首页` 输出 `.mp-*` 区块，**最外层容器标注 `ak-not-prose`**（详见[设计理念 · 正文与组件隔离](/foundations/principles#正文与组件隔离-prose-not-prose)）；区块专属排布放入 `Template:首页/styles.css`（TemplateStyles），`.ak-panel`、`.ak-op-card`、`.ak-stage`、`.ak-countdown` 等通用组件直接复用皮肤样式。
+ - **动态脚本**：Hero 轮播（Swiper 11，本地预览副本在 `preview/vendor/swiper/`）以及 UTC+8 时钟、周常倒计时、资源开放状态在生产环境由小工具（Gadget）按页加载，皮肤本身不强依赖这些脚本。
+ 
++### 首页的边距与模块配置
++
++首页的边距和模块列数集中在样式开头的 `.mp { … }`，各区块只引用这些变量。边距一律取自 `--ak-space-*`，字号直接写 `--ak-fs-*`，不再出现裸 `px`。
++
++| 变量 | 默认 | ≤ 639px | 控制什么 |
++|---|---|---|---|
++| `--mp-gap-section` | `--ak-space-section`（32） | 24 | 区块与区块之间 |
++| `--mp-gap-module` | `--ak-space-4`（16） | 16 | 相邻面板 / 卡片之间 |
++| `--mp-gap-tile` | `--ak-space-2`（8） | 8 | 同一组格子之间 |
++| `--mp-pad` | `--ak-space-4`（16） | 12 | 面板 / 卡片内边距 |
++| `--mp-nav-cols` | 6 | 4 | 入口网格列数 |
++| `--mp-site-cols` | 3 | 1 | 网站信息列数 |
++| `--mp-op-min` | 88px | 68px | 亮点干员头像宽（手机上为一行等分的最小格宽） |
++| `--mp-stage-min` | 200px | 固定两列 | 新增关卡最小格宽 |
++| `--mp-furn-min` | 260px | 260px | 新增家具最小卡宽 |
++| `--mp-week-min` | 360px | 360px | 未来七天单张表的最小宽 |
++
++窗口断点只用全站统一的 1119px 与 639px；今日信息、近期新增按**区块自身宽度**（`@container mp-today` / `mp-recent`）切换，网格用 `auto-fill` / `auto-fit` 自动换列。
++
+ ### 整块可点击格子的 Wikitext 写法
+ 
+ Wikitext 无法直接给 `<a>` 添加 CSS 类，因此入口格、资源卡、干员卡、关卡卡等「整块可点击」区域统一采用「外层容器带类名 + 内层纯链接」结构：
+@@ -84,6 +103,7 @@ Wikitext 无法直接给 `<a>` 添加 CSS 类，因此入口格、资源卡、
+ - `.mp-nav` 展示 12 个站内高频入口，沿用现网白色线稿图标，通过 `mix-blend-mode: difference` 与格底做差值混合，在亮暗主题及悬停反色下都能自动呈现准确的黑白对比。
+ - 格子以中文名为主体（桌面 18px，移动端四列 14px），悬停整格黑白反色；外文浏览器自动切换逻辑见[双语标签](#双语标签)。
+ - 暗色主题下适当降低整体明度，避免 12 格大字抢走上方轮播焦点：格底采用 `#141516`，文字采用 `#d2d2d2`，图标不透明度 `0.85`。配色收拢在 `--mp-nav-*` CSS 变量中。
++- 640px 以上每行 6 格、两行排完；≤ 1119px 时英文名降到 `--ak-fs-sm`，长词不折行。
+ - **移动端（≤ 639px）**：排成每行 4 格，图标缩至 36px（借助原图透明边距自然留出呼吸空间）；高度使用 `min-height: 64px` 而非固定 `height`，避免超窄屏（< 332px）或调大系统字号时文字折行被裁切。
+ 
+ ## 今日信息
+@@ -91,11 +111,11 @@ Wikitext 无法直接给 `<a>` 添加 CSS 类，因此入口格、资源卡、
+ 整块收在一张 `.ak-panel` 面板内，自上而下以横线分为三段：**时间条 · 今日开放（内嵌未来七天折叠排期）· 补充说明**。时钟、周常倒计时与资源开放状态均由前端脚本按 UTC+8 实时计算。
+ 
+ - **时间条（`.mp-hud`）**：单行紧凑呈现服务器时间与周常刷新。左侧用 Bender 字体显示时钟与「日期 + 周几」（读者本地非 UTC+8 时区时补充一枚「UTC+8」小标）；右侧紧跟一句「剿灭作战 & 周常任务 **X天X小时X分**后刷新」，使用中文单位、不补零、不额外放大倒计时数字，保持一行内只有时钟一个大字焦点。移动端（≤ 639px）自然折为两行并隐藏竖线。
+-- **今日开放**：物资筹备（5 关）与芯片搜索（4 关）各占一行，左侧为组名，每关为一枚 36px 高的小格（图标 + 名称，不写关卡码）：
++- **今日开放**：物资筹备（5 关）与芯片搜索（4 关）各占一行，左侧为组名（面板窄于 768px 时组名移到格子上方，格子得到整行宽度），每关为一枚 36px 高的小格（图标 + 名称，不写关卡码）：
+   - 今日开放的关卡顶部带 2px 青色强调条；未开放的关卡呈斜纹与灰度，并由脚本挪到本行末尾（同步更新 DOM 顺序，保证 Tab 焦点与视觉一致）。
+   - 移动端改为竖排等宽小格（图标在上、名称在下），视口窄于 360px 时字号最低降至 `max(11px, var(--ak-fs-cjk-min))`。
+   - 屏幕阅读器通过格子内置的 `sr-only` 文字读取开放状态，不在外部重复播报。
+-- **未来七天排期**：采用原生 `<details class="mp-week">` 默认折叠，展开按钮固定在桌面端资源格区右上角（与第一行等高，开合时不引起下方跳动），移动端回到格子下方。展开后展示两张「关卡 × 日期」排期表（< 960px 上下堆叠）：
++- **未来七天排期**：采用原生 `<details class="mp-week">` 默认折叠，展开按钮固定在资源格区右上角（与第一行等高，开合时不引起下方跳动）；面板窄于 768px 时与第一组组名同一行。展开后展示两张「关卡 × 日期」排期表（放不下两张 `--mp-week-min` 时上下堆叠）：
+   - **从今天起滚动排 7 天**（按游戏凌晨 04:00 切日计算），首列表头加粗显示「今天」并配青色底线，其余列显示周几。
+   - 开放日使用淡青底（`--ak-accent-muted`），**今日开放**是每行唯一的实底高亮；全周开放的关卡（作战记录）整行合并显示「常时开放」。
+   - 考虑到页面解析缓存，脚本在加载后按服务器当日重写表头，并逐格重算 `on` / `today` / `force` 状态。
+@@ -115,17 +135,19 @@ Wikitext 无法直接给 `<a>` 添加 CSS 类，因此入口格、资源卡、
+ - 五组流式排布的 `.ak-op-card--sm`（生日 / 新增 / 凭证兑换 / 时装 / 模组），采用**纯头像样式**不显示底部名字栏；干员名称放在图片 `alt` 与链接 `title`（`[[干员名|…]]` 自动携带）中。
+ - 左上角贴角放置游戏同款职业小图标（`assets/profession/icon_*.png`）。
+ - **凭证兑换**：高级凭证兑换标注黄底「兑」小方块，中坚兑换标注中坚蓝 `#06587f` 底黄字「兑」小方块（紧凑粗体、2px 内边距），组尾附青色「中坚甄选」入口格。
++- **移动端（≤ 639px）**：每组占满整行，头像按最小 68px 自动等分（360px 宽时一行 4 个），右侧不留半格空白。
+ - **模组**：右上角以 30px 深底框直接显示游戏模组类型图标（`assets/mainpage/module/`），不堆砌文字标签。
+ 
+ ## 近期新增
+ 
++- **排布**：关卡在左、家具在右（1.6 : 1）；这一块自身窄于 800px 时上下堆叠，家具按最小卡宽（`--mp-furn-min`）自动排成几列。某块的数据页清空时，整块面板自动隐藏、剩下的一块通栏；家具只有「主题」或只有「单件」时，另一个小标题也不显示。
+ - **关卡**：按活动或章节分组，采用紧凑版 `.ak-stage`（见[关卡 Stage · 紧凑](/arknights/stage#紧凑)）。关卡码本身已能说明类型，因此不再按 EX / 剧情 / 难度附加色条，也不在活动标题后重复标注关卡码前缀或数量统计。
+ - **家具**：以 `.mp-label` 小标题区分「主题」与「单件」，卡片内只留名称与描述，不再重复显示「主题」标签或氛围值。
+ - **移动端（≤ 639px）**：关卡格排成两列，内部改为「关卡码在上、名称在下」，让名称占满整格宽度并允许自然换行，避免窄列并排时名称超过 4 个字就被截断。同行两格等高，内容顶对齐。
+ 
+ ## 网站信息
+ 
+-- 三张并排的 `.ak-card`。
++- 三张并排的 `.ak-card`（640px 以上三列，移动端一列）。
+ - 「关注 & 支持」中的三枚第三方品牌按钮（B 站充电 / 微信打赏 / 支付宝打赏）采用系统统一的克制句式：左侧 4px 品牌色条 + 品牌色图标 + 正文色文字，悬停时整块反转为品牌色实底。品牌色仅限于对应按钮内部，不纳入全局设计变量，同时保证常态下的文字对比度。
+ 
+ ## 双语标签

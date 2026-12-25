@@ -1,0 +1,293 @@
+/* ═══ 首页统一样式 开始 ═══
+   贴到 微件:Mpstyle/newskin 里唯一一个 </style> 的前一行。从「开始」删到「结束」就回到改动前。
+   只影响新皮肤首页（.mp），旧版首页（.mp-legacy）和其它页面不变。
+   prts-design 合入 prts-design-home.patch 并重新生成微件之后，这一段要删掉，不用再贴。 */
+
+/* ── 1. 配置：首页的边距和模块列数都从这里取 ── */
+.mp {
+  --mp-gap-section: var(
+    --ak-space-section
+  ); /* 区块之间：32，手机 24（令牌自己会变） */
+  --mp-gap-module: var(--ak-space-4); /* 并排或上下相邻的面板 / 卡片之间 */
+  --mp-gap-tile: var(--ak-space-2); /* 同一组里格子与格子之间 */
+  --mp-pad: var(--ak-space-4); /* 面板 / 卡片的内边距：16，手机 12 */
+  --mp-nav-cols: 6; /* 入口网格列数，手机 4 */
+  --mp-site-cols: 3; /* 网站信息列数，手机 1 */
+  --mp-op-min: 88px; /* 亮点干员头像宽；手机上是「一行等分」的最小格宽 */
+  --mp-stage-min: 200px; /* 新增关卡最小格宽，手机固定两列、不读这个值 */
+  --mp-furn-min: 260px; /* 新增家具最小卡宽 */
+  --mp-week-min: 360px; /* 未来七天一张表的最小宽，放不下两张就上下叠 */
+}
+
+/* ── 2. 边距 ── */
+.mp .ak-panel__body,
+.mp .ak-card__body {
+  padding: var(--mp-pad);
+}
+.mp .ak-panel__head {
+  padding-inline: calc(var(--mp-pad) - var(--ak-bar-w)) var(--mp-pad);
+}
+.mp-section {
+  margin-top: var(--mp-gap-section);
+}
+.mp-nav {
+  grid-template-columns: repeat(var(--mp-nav-cols), minmax(0, 1fr));
+  gap: var(--mp-gap-tile);
+  margin-top: var(--ak-gutter);
+}
+.mp-nav__tile {
+  gap: var(--ak-space-2);
+  padding: var(--ak-space-4) var(--ak-space-1);
+}
+.mp-nav__icon {
+  margin-bottom: 0;
+}
+.mp .mp-today {
+  container: mp-today / inline-size;
+}
+.mp-hud {
+  gap: var(--ak-space-2) var(--ak-space-5);
+  padding: var(--ak-space-3) var(--mp-pad);
+}
+.mp-clock {
+  gap: var(--ak-space-2);
+}
+.mp-today__res {
+  padding: var(--mp-pad);
+}
+.mp-res-group + .mp-res-group {
+  margin-top: var(--mp-gap-tile);
+}
+.mp-res-row {
+  gap: var(--mp-gap-tile);
+}
+.mp-week > .mp-week__summary {
+  top: var(--mp-pad);
+  right: var(--mp-pad);
+  gap: var(--ak-space-1);
+}
+.mp-week__body {
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--mp-week-min)), 1fr)
+  );
+  margin-top: var(--ak-space-3);
+}
+.mp-res-force {
+  gap: var(--ak-space-2);
+  padding: var(--ak-space-2) var(--mp-pad) var(--ak-space-2) var(--ak-space-5);
+}
+.mp-today__notes {
+  padding: var(--ak-space-3) var(--mp-pad);
+}
+.mp-notes > li {
+  gap: var(--ak-space-1) var(--ak-space-3);
+}
+.mp-ops__title {
+  gap: var(--ak-space-2);
+}
+.mp-ops__row {
+  gap: var(--mp-gap-tile);
+}
+.mp-ops__row .ak-op-card {
+  --_w: var(--mp-op-min);
+  box-sizing: border-box;
+}
+.mp-ops__cta {
+  width: var(--mp-op-min);
+  padding: var(--ak-space-1);
+}
+.mp-stages__event > h4,
+.mp-stages__event > .mw-heading > h4 {
+  margin-bottom: var(--ak-space-2);
+}
+.mp-stages__chapter {
+  margin: var(--ak-space-2) 0;
+}
+.mp-stages__grid {
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--mp-stage-min)), 1fr)
+  );
+  gap: var(--mp-gap-tile);
+}
+.mp-stages__grid .ak-stage {
+  padding: var(--ak-space-2) var(--ak-space-3);
+  gap: var(--ak-space-2);
+}
+.mp-furn {
+  padding: var(--ak-space-2);
+}
+.mp-support {
+  gap: var(--mp-gap-tile);
+}
+.mp-site {
+  grid-template-columns: repeat(var(--mp-site-cols), minmax(0, 1fr));
+  gap: var(--mp-gap-module);
+}
+.mp-site__domains {
+  gap: var(--ak-space-2);
+  margin-top: var(--ak-space-2);
+}
+.mp-site__domains .ak-tag {
+  margin-left: var(--ak-space-2);
+}
+.mp-site__links {
+  margin-top: var(--ak-space-2);
+}
+.mp-site__links > li + li {
+  margin-top: var(--ak-space-2);
+}
+.mp-site__links a {
+  gap: var(--ak-space-2);
+}
+
+/* ── 3. 字号 ── */
+.mp-clock__time {
+  font-size: var(--ak-fs-h1);
+}
+.mp-clock__tz {
+  font-size: var(--ak-fs-overline);
+  letter-spacing: var(--ak-tracking-overline);
+}
+.mp-nav__zh {
+  letter-spacing: var(--ak-tracking-caps);
+}
+.mp-nav__zh:lang(en) {
+  letter-spacing: 0.02em;
+}
+.mp-week__table .mp-week__head th,
+.mp-week__table .mp-week__head th:first-child {
+  font-size: var(--ak-fs-xs);
+}
+.mp-week__table td.mp-week__always {
+  font-size: var(--ak-fs-xs);
+}
+.mp-res-force__s {
+  font-size: var(--ak-fs-overline);
+}
+.mp-ops__badge {
+  font-size: var(--ak-fs-xs);
+}
+.mp-ops__cta small {
+  font-size: var(--ak-fs-xs);
+  letter-spacing: var(--ak-tracking-caps);
+}
+
+/* ── 4. 模块：近期新增的空面板不出，家具按卡宽自动排成几列 ── */
+#mp-recent {
+  container: mp-recent / inline-size;
+}
+.mp-recent {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mp-gap-module);
+  align-items: normal;
+}
+@container mp-recent (min-width: 800px) {
+  .mp-recent {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+.mp-recent:not(:has(.ak-stage)),
+.mp-recent:not(:has(.mp-furn)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mp-recent > .ak-panel:not(:has(.ak-stage, .mp-furn)) {
+  display: none;
+}
+.mp-recent .ak-panel__body:has(> .mp-furn) {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--mp-furn-min)), 1fr)
+  );
+  gap: var(--mp-gap-tile);
+}
+.mp-recent .ak-panel__body:has(> .mp-furn) > .mp-furn {
+  margin-top: 0;
+}
+.mp-recent .ak-panel__body:has(> .mp-furn) > .mp-label {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+.mp-recent .mp-label:not(:has(+ .mp-furn)) {
+  display: none;
+}
+
+/* ── 5. 响应式：窗口断点只用 1119 和 639，块里怎么排看块自己有多宽 ── */
+@media (max-width: 1119px) {
+  .mp-nav__zh:lang(en) {
+    font-size: var(--ak-fs-sm);
+  }
+}
+@container mp-today (max-width: 319px) {
+  /* 窄于 360 的手机一列只有 20～23px，「今天」不折行，两边各探出 2px */
+  .mp-week__table .mp-week__head th.today {
+    white-space: nowrap;
+    text-indent: -2px;
+  }
+}
+@container mp-today (max-width: 767px) {
+  .mp-res-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mp-res-group__label {
+    line-height: 24px;
+    margin-bottom: var(--ak-space-2);
+  }
+  .mp-today__res > .mp-res-group:first-child .mp-res-row {
+    margin-right: 0;
+  }
+  .mp-week > .mp-week__summary {
+    position: absolute;
+    top: calc(var(--mp-pad) - var(--ak-space-2));
+    height: 40px;
+    padding: 0;
+  }
+}
+@media (max-width: 639px) {
+  .mp {
+    --mp-pad: var(--ak-space-3);
+    --mp-nav-cols: 4;
+    --mp-site-cols: 1;
+    --mp-op-min: 68px;
+  }
+  .mp-nav__tile {
+    padding: var(--ak-space-1) 0;
+    gap: 0;
+  }
+  .mp-nav__zh:lang(en) {
+    font-size: var(--ak-fs-xs);
+    letter-spacing: 0;
+  }
+  .mp-res-row {
+    gap: var(--ak-space-1);
+  }
+  .mp-res {
+    gap: var(--ak-space-1);
+    padding: var(--ak-space-1) 0;
+  }
+  .mp-week {
+    margin-top: 0;
+  }
+  .mp-ops__group {
+    width: 100%;
+  }
+  .mp-ops__row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--mp-op-min), 1fr));
+  }
+  .mp-ops__row .ak-op-card,
+  .mp-ops__cta {
+    width: auto;
+  }
+  .mp-stages__grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .mp-stages__grid .ak-stage {
+    gap: var(--ak-space-1);
+    padding: var(--ak-space-1) var(--ak-space-2);
+  }
+}
+/* ═══ 首页统一样式 结束 ═══ */
