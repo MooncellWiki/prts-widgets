@@ -17,15 +17,23 @@ interface Group {
   choices: Choice[];
 }
 
-export const affectsSpawns = ({ key }: Pick<RuneData, "key">) =>
-  key === "level_hidden_group_enable" ||
-  key === "level_hidden_group_disable" ||
-  key === "level_enemy_replace";
+export const affectsSpawns = ({ key }: Pick<RuneData, "key">) => {
+  const lower = key.toLowerCase();
+  return (
+    lower === "level_hidden_group_enable" ||
+    lower === "level_hidden_group_disable" ||
+    lower === "level_enemy_replace"
+  );
+};
 
-const affectsEffectiveLevel = (rune: Pick<RuneData, "key">) =>
-  affectsSpawns(rune) ||
-  rune.key === "level_predefines_enable" ||
-  rune.key === "level_predefine_tokens_random_spawn_on_tile";
+export const affectsEffectiveLevel = (rune: Pick<RuneData, "key">) => {
+  const lower = rune.key.toLowerCase();
+  return (
+    affectsSpawns(rune) ||
+    lower === "level_predefines_enable" ||
+    lower === "level_predefine_tokens_random_spawn_on_tile"
+  );
+};
 
 // 游戏文案中 <@...> 是格式标记，<敌人名> 是正文。只生成纯文本，不注入 HTML。
 function describe({ packedRune }: MatrixRune) {
@@ -69,9 +77,10 @@ function matrixGroups(items: MatrixRune[]) {
       text: describe(item),
       score,
       // 外部 RuneData 没有 LegacyInLevelRuneData 的 difficultyMask。
-      runes: item.packedRune.runes.map(({ key, blackboard }) => ({
+      runes: item.packedRune.runes.map(({ key, blackboard, selector }) => ({
         key,
         blackboard,
+        ...(selector ? { selector } : {}),
         difficultyMask: "ALL",
       })),
     });

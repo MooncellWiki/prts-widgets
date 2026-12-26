@@ -9,6 +9,17 @@ const ONE = 2 ** 32;
 const STEP = dt * ONE;
 const EPSILON = Math.round(ONE / 100_000);
 
+export const affectsCost = ({ key }: Pick<RuneData, "key">) => {
+  const lower = key.toLowerCase();
+  return (
+    lower === "cbuff_initial_cost" ||
+    lower === "global_initial_cost_add" ||
+    lower === "cbuff_max_cost" ||
+    lower === "cbuff_cost_recovery" ||
+    lower === "global_cost_recovery_mul"
+  );
+};
+
 /** 从主波次开局帧直接求自然费用。预览中没有部署、撤退、技能或事件收支。 */
 export function createCostClock(
   level: LevelData,
@@ -22,9 +33,13 @@ export function createCostClock(
   let seconds = Math.fround(costIncreaseTime);
   for (const rune of [...(level.runes ?? []), ...selectedRunes]) {
     if (!runeApplies(rune, difficulty)) continue;
-    const number = (key: string) =>
-      rune.blackboard?.find((p) => p.key === key)?.value;
-    switch (rune.key) {
+    const number = (key: string) => {
+      const lower = key.toLowerCase();
+      for (const p of rune.blackboard ?? [])
+        if (p.key.toLowerCase() === lower && !p.valueStr) return p.value;
+      return undefined;
+    };
+    switch (rune.key.toLowerCase()) {
       case "cbuff_initial_cost":
       case "global_initial_cost_add":
         initialCost += Math.floor(number("cost") ?? number("value") ?? 0);

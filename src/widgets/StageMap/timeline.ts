@@ -163,17 +163,19 @@ export function availableDifficulties(
 
 const bbStrings = (rune: RuneData, key: string) =>
   (rune.blackboard ?? [])
-    .filter((p) => p.key === key && p.valueStr)
+    .filter((p) => p.key.toLowerCase() === key && p.valueStr)
     .map((p) => p.valueStr!);
 
 export function actionFilter(runes: readonly RuneData[]) {
   // 2.7.81 Scheduler.Init 0x9135C0：启用的隐藏组 = enable 的 − disable 的
   const enabled = new Set(
     runes
-      .filter((r) => r.key === "level_hidden_group_enable")
+      .filter((r) => r.key.toLowerCase() === "level_hidden_group_enable")
       .flatMap((r) => bbStrings(r, "key")),
   );
-  for (const r of runes.filter((r) => r.key === "level_hidden_group_disable"))
+  for (const r of runes.filter(
+    (r) => r.key.toLowerCase() === "level_hidden_group_disable",
+  ))
     for (const k of bbStrings(r, "key")) enabled.delete(k);
   /** 2.7.81 Scheduler.CheckActionEnabled 0x912B50（2.8.01 0x9A4580） */
   return (a: ActionData) =>
@@ -491,7 +493,8 @@ export function buildTimeline(
   }: TimelineOptions = {},
 ): Timeline {
   const runes = (level.runes ?? []).filter((r) => runeApplies(r, difficulty));
-  const byKey = (key: string) => runes.filter((r) => r.key === key);
+  const byKey = (key: string) =>
+    runes.filter((r) => r.key.toLowerCase() === key);
 
   const isEnabled = actionFilter(runes);
 
