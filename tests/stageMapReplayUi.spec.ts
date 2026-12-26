@@ -95,7 +95,7 @@ describe("敌人 / 光标预览", () => {
     const help = panel.querySelector<HTMLDetailsElement>(".sm-replay__help")!;
     expect(help.open).toBe(false);
     expect(help.textContent).toContain("无阻挡路线预估");
-    expect(help.textContent).toContain("移速等战斗属性");
+    expect(help.textContent).toContain("已计入敌人基础移速属性符文");
     const cost = panel.querySelector(".sm-replay__cost")!;
     expect(cost.textContent.trim()).toBe("10");
     const input = panel.querySelector<HTMLInputElement>(

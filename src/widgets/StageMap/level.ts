@@ -38,6 +38,7 @@ export interface MapData {
   map: number[][];
   tiles: TileData[];
   blockEdges?: BlockEdge[] | null;
+  tags?: string[] | null;
 }
 
 export type CheckpointType =
@@ -84,10 +85,21 @@ export interface BlackboardPair {
 
 export type Difficulty = "NORMAL" | "FOUR_STAR" | "EASY" | "SIX_STAR";
 
+export interface RuneSelector {
+  enemyIdFilter?: string[] | null;
+  enemyIdExcludeFilter?: string[] | null;
+  enemyLevelTypeFilter?: string[] | null;
+  enemyActionHiddenGroupFilter?: string[] | null;
+  filterTagFilter?: string[] | null;
+  filterTagExcludeFilter?: string[] | null;
+  mapTagFilter?: string[] | null;
+}
+
 export interface RuneData {
   difficultyMask: Difficulty | "ALL" | "NONE";
   key: string;
   blackboard: BlackboardPair[] | null;
+  selector?: RuneSelector | null;
 }
 
 export type ActionType =

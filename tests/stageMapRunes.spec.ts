@@ -493,7 +493,7 @@ describe("全息矩阵指标", () => {
       filter.click();
       await nextTick();
       expect(host.querySelector(".sm-rune-empty")?.textContent).toContain(
-        "没有影响出兵的指标",
+        "没有影响模拟的指标",
       );
     } finally {
       app.unmount();

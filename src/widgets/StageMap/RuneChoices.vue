@@ -3,7 +3,9 @@ import { computed, ref, useId } from "vue";
 
 import { AkButton, AkSwitch } from "@mooncellwiki/prts-design-vue";
 
-import { affectsSpawns } from "./runes";
+import { affectsCost } from "./cost";
+import { affectsMoveSpeed } from "./enemySpeed";
+import { affectsEffectiveLevel } from "./runes";
 import { useStageMap } from "./store";
 
 const {
@@ -25,11 +27,17 @@ if (!matrix && !labelsLoaded.value) load();
 const labelPrefix = useId();
 
 // 整组保留，避免筛掉可以切换回去的互斥选项。筛选不影响已选指标和分数。
-const spawnsOnly = ref(false);
+// exclude_other_rune 可能禁用已有模拟符文，保守保留。
+const simOnly = ref(false);
+const affectsSimulation = (rune: Parameters<typeof affectsMoveSpeed>[0]) =>
+  affectsEffectiveLevel(rune) ||
+  affectsMoveSpeed(rune) ||
+  affectsCost(rune) ||
+  rune.key.toLowerCase() === "exclude_other_rune";
 const shown = computed(() =>
-  spawnsOnly.value
+  simOnly.value
     ? groups.value.filter((g) =>
-        g.choices.some((o) => o.runes.some(affectsSpawns)),
+        g.choices.some((o) => o.runes.some(affectsSimulation)),
       )
     : groups.value,
 );
@@ -39,13 +47,13 @@ const shown = computed(() =>
   <section class="sm-runes" aria-label="自主符文">
     <div class="sm-rune-bar">
       <strong>{{ matrix ? "全息矩阵指标" : "沙盘推演" }}</strong>
-      <AkSwitch v-if="matrix && groups.length" v-model="spawnsOnly" size="sm"
-        >只看出兵相关</AkSwitch
+      <AkSwitch v-if="matrix && groups.length" v-model="simOnly" size="sm"
+        >只看模拟相关</AkSwitch
       >
       <AkButton v-if="groups.length" size="sm" @click="reset">重置</AkButton>
     </div>
     <div class="sm-rune-scope">
-      仅结算隐藏组、敌人替换与自然费用；移速等战斗属性暂不参与模拟。
+      仅结算隐藏组、敌人替换、预设装置、基础移速与自然费用；其余战斗属性暂不参与模拟。
     </div>
     <div v-if="failed" class="sm-rune-bar" role="alert">
       {{
@@ -102,8 +110,8 @@ const shown = computed(() =>
         </div>
       </div>
     </div>
-    <span v-else-if="spawnsOnly && groups.length" class="sm-rune-empty">
-      没有影响出兵的指标
+    <span v-else-if="simOnly && groups.length" class="sm-rune-empty">
+      没有影响模拟的指标
     </span>
   </section>
 </template>

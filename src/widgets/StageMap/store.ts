@@ -26,6 +26,14 @@ import {
   type EnemyPrefab,
   type EnemyPrefabMap,
 } from "./enemies";
+import {
+  collectEnemySpeedRules,
+  resolveEnemyMoveSpeed,
+  sameEnemySpeedRules,
+  stripIdentitySpeedRules,
+  type EnemySpeedRule,
+  type EnemySpeedTarget,
+} from "./enemySpeed";
 import { Board, type Difficulty, type LevelData } from "./level";
 import { inArea, isCameraMove, mapPhases, phaseStarts } from "./mapPhases";
 import { motionLines } from "./motionLines";
@@ -95,17 +103,6 @@ export function createStageMap(
 
   const runes = createRuneChoices(level, difficulty, stageId, options.levelId);
   const { effectiveLevel } = runes;
-  const phases = computed(() =>
-    mapPhases(effectiveLevel.value, board, difficulty.value),
-  );
-  // -1 为全图。没有出兵行的阶段也允许手动取景，正常情况由表中选项或回放进度决定。
-  const manualPhase = ref<number | null>(null);
-  const isManualPhase = computed(
-    () => manualPhase.value !== null && manualPhase.value >= 0,
-  );
-  function followPhase() {
-    if (manualPhase.value !== -1) manualPhase.value = null;
-  }
 
   const enemyDbData = shallowRef<EnemyDatabase | null>(null);
   const enemyPrefabs = shallowRef<EnemyPrefabMap | null>(null);
@@ -118,6 +115,75 @@ export function createStageMap(
   );
   const refs = new Map((level.enemyDbRefs ?? []).map((r) => [r.id, r]));
   const infoOf = (key: string) => enemies.value?.resolve(key, refs.get(key));
+
+  // 关卡内所有可能出现的敌人键：收集基础移速 < 0.1 的目标，仅保留命中它们的恒等移速符文以触发原生 0.1 钳位。
+  const staticEnemyKeys = new Set<string>();
+  for (const r of level.enemyDbRefs ?? []) staticEnemyKeys.add(r.id);
+  for (const w of level.waves ?? [])
+    for (const f of w.fragments)
+      for (const a of f.actions)
+        if (a.actionType === "SPAWN" && a.key) staticEnemyKeys.add(a.key);
+  for (const b of Object.values(level.branches ?? {}))
+    for (const p of b.phases)
+      for (const a of p.actions)
+        if (a.actionType === "SPAWN" && a.key) staticEnemyKeys.add(a.key);
+  const subMinEnemies = computed<readonly EnemySpeedTarget[]>((previous) => {
+    if (!enemies.value) return [];
+    const min = Math.fround(0.1);
+    const next: EnemySpeedTarget[] = [];
+    const seen = new Set<string>();
+    const collect = (key: string) => {
+      if (seen.has(key)) return;
+      seen.add(key);
+      const info = infoOf(key);
+      if (info && info.moveSpeed < min)
+        next.push({ key: info.id, rank: info.rank });
+    };
+    for (const key of staticEnemyKeys) collect(key);
+    for (const r of effectiveLevel.value.runes ?? []) {
+      if (r.key.toLowerCase() !== "level_enemy_replace") continue;
+      for (const p of r.blackboard ?? [])
+        if (p.key.toLowerCase() === "value" && p.valueStr) collect(p.valueStr);
+    }
+    if (
+      previous &&
+      previous.length === next.length &&
+      previous.every((p, i) => p.key === next[i].key && p.rank === next[i].rank)
+    )
+      return previous;
+    return next;
+  });
+
+  // 只有移速规则实际变化时才通知路线与回放重算，切换纯费用或攻防血量指标不触发重算。
+  const speedRules = computed<readonly EnemySpeedRule[]>((previous) => {
+    const raw = collectEnemySpeedRules(
+      level,
+      difficulty.value,
+      runes.activeRunes.value,
+    );
+    const next = stripIdentitySpeedRules(raw, subMinEnemies.value);
+    if (previous && sameEnemySpeedRules(previous, next)) return previous;
+    return next;
+  });
+  // Scheduler._CreateEnemyItem (0x9AB390) 在实际 Spawn/Init 前对敌人模板执行 PreprocessEnemy，
+  // 此时实例尚未绑定 actionData.hiddenGroup 或 enemy.data.enemyTags，同键敌人共享预处理移速。
+  const speedOf = (info: EnemyInfo) =>
+    resolveEnemyMoveSpeed(
+      info.moveSpeed,
+      { key: info.id, rank: info.rank },
+      speedRules.value,
+    );
+  const phases = computed(() =>
+    mapPhases(effectiveLevel.value, board, difficulty.value),
+  );
+  // -1 为全图。没有出兵行的阶段也允许手动取景，正常情况由表中选项或回放进度决定。
+  const manualPhase = ref<number | null>(null);
+  const isManualPhase = computed(
+    () => manualPhase.value !== null && manualPhase.value >= 0,
+  );
+  function followPhase() {
+    if (manualPhase.value !== -1) manualPhase.value = null;
+  }
   function enemyOf(key: string): EnemyInfo {
     return (
       infoOf(key) ?? {
@@ -148,7 +214,7 @@ export function createStageMap(
   const placementRunes = computed(() =>
     (effectiveLevel.value.runes ?? []).filter(
       (r) =>
-        r.key === "level_predefine_tokens_random_spawn_on_tile" &&
+        r.key.toLowerCase() === "level_predefine_tokens_random_spawn_on_tile" &&
         runeApplies(r, difficulty.value),
     ),
   );
@@ -431,7 +497,7 @@ export function createStageMap(
     if (!info) return undefined;
     const fly = routeData(g)?.motionMode === "FLY";
     return {
-      speed: info.moveSpeed * (level.options.moveMultiplier ?? 1),
+      speed: speedOf(info) * (level.options.moveMultiplier ?? 1),
       ...steeringParams(info.prefab, fly),
     };
   }
@@ -501,7 +567,7 @@ export function createStageMap(
         attractions: enemy ? options.attractions?.(e) : undefined,
         steering: info
           ? {
-              speed: effectiveSpeed(info.moveSpeed, multiplier),
+              speed: effectiveSpeed(speedOf(info), multiplier),
               ...steeringParams(info.prefab, fly),
             }
           : undefined,
@@ -646,14 +712,19 @@ export function createStageMap(
     },
     { flush: "sync" },
   );
-  // 异步加载敌人资料/预制体会推迟各阶段起点帧：未切难度时按原阶段相对偏移重对齐，避免跳回第 1 阶段。
+  // 异步加载敌人资料/预制体或切换移速符文会改变各阶段起止帧：未切难度时按原阶段相对偏移重对齐，避免跳阶段或从头重播。
   watch(
-    () => [difficulty.value, simulation.value.starts] as const,
+    () =>
+      [
+        difficulty.value,
+        replay.enabled.value ? simulation.value.starts : null,
+      ] as const,
     ([diff, next], [prevDiff, prev]) => {
       if (
         diff !== prevDiff ||
         !replay.enabled.value ||
         replay.scope.value !== "main" ||
+        !next ||
         !prev ||
         prev.length !== next.length
       )
@@ -668,25 +739,28 @@ export function createStageMap(
         newStart = next[oldPhase];
       if (!Number.isFinite(oldStart) || !Number.isFinite(newStart)) return;
       const nextPhaseStart = next[oldPhase + 1];
-      if (oldPhase === 0) {
-        if (
-          Number.isFinite(nextPhaseStart) &&
-          replay.frame.value >= nextPhaseStart
-        ) {
-          const wasPlaying = replay.playing.value;
-          replay.seek(Math.max(0, nextPhaseStart - 1));
-          if (wasPlaying) replay.togglePlay();
-        }
-        return;
-      }
-      if (oldStart === newStart) return;
-      const wasPlaying = replay.playing.value;
       const offset = replay.frame.value - oldStart;
-      const target = Number.isFinite(nextPhaseStart)
-        ? Math.min(newStart + offset, Math.max(newStart, nextPhaseStart - 1))
-        : newStart + offset;
-      replay.seek(target);
-      if (wasPlaying) replay.togglePlay();
+      const target =
+        oldPhase === 0
+          ? Number.isFinite(nextPhaseStart) &&
+            replay.frame.value >= nextPhaseStart
+            ? Math.max(0, nextPhaseStart - 1)
+            : replay.frame.value
+          : Number.isFinite(nextPhaseStart)
+            ? Math.min(
+                newStart + offset,
+                Math.max(newStart, nextPhaseStart - 1),
+              )
+            : newStart + offset;
+      const clampedTarget = Math.max(
+        0,
+        Math.min(replay.maxFrame.value, Math.round(target)),
+      );
+      if (clampedTarget === replay.frame.value) return;
+      const wasPlaying = replay.playing.value;
+      replay.seek(clampedTarget);
+      if (wasPlaying && replay.frame.value < replay.maxFrame.value)
+        replay.togglePlay();
     },
     { flush: "sync" },
   );
