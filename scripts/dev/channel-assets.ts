@@ -3,8 +3,8 @@ import path from "node:path";
 
 import type { Plugin } from "vite";
 
-/** 仅在本地显式指定目录时使用 Torappu 产物，不把整个解包目录开放给 Vite。 */
-export function channelAssets(raw = process.env.TORAPPU_RAW_DIR): Plugin {
+/** 仅在本地显式指定目录时读取 WeedySecret 的 backup，只开放其中的频道归档。 */
+export function channelAssets(raw = process.env.WEEDY_BACKUP_DIR): Plugin {
   return {
     name: "prts:channel-assets",
     apply: "serve",

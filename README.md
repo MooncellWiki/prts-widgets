@@ -40,12 +40,9 @@
 
 ## 罗德岛动态频道
 
-Wiki 使用 `{{#widget:CommunicationChannel}}`。默认读取 Torappu 的 `CommunicationChannel` 任务生成的 `/assets/communication_channel/index.json` 和同目录的图片、音乐。官方 CDN 会拒绝其他网站引用，因此线上不能直接使用官方媒体地址。列表每批显示 20 条，详情复用列表数据。保留原帖中的干员点赞名单，不访问游戏账号、不写入点赞或已读记录。
+Wiki 使用 `{{#widget:CommunicationChannel}}`。读取 WeedySecret 归档的 `https://weedy.prts.wiki/communication_channel/index.json` 和同目录的图片、音乐。官方 CDN 会拒绝其他网站引用，因此不能直接使用官方媒体地址。列表每批显示 20 条，详情复用列表数据。保留原帖中的干员点赞名单，不访问游戏账号、不写入点赞或已读记录。官方已删除的帖文只保存在归档的 `history` 中，不显示。
 
-运行 `pnpm dev` 后打开独立页。使用 `TORAPPU_RAW_DIR=/path/to/storage/asset/raw pnpm dev` 可直接预览从线上同步到本地的 Torappu 资源。
-
-- `/pages/CommunicationChannel.html` 使用 Torappu 归档，指定本地解包目录时使用其中的频道索引。追加 `?still` 切换至静态背景。
-- `/pages/CommunicationChannel.html?source=weedy` 直接读取 `https://weedy.prts.wiki/communication_channel.json` 原始快照，仅用于核对数据，图片可能被官方 CDN 拒绝。Wiki 中对应 `{{#widget:CommunicationChannel|source=weedy}}`。
+运行 `pnpm dev` 后打开独立页 `/pages/CommunicationChannel.html`，追加 `?still` 切换至静态背景。使用 `WEEDY_BACKUP_DIR=/path/to/WeedySecret/backup pnpm dev` 可预览本地导出的归档。
 
 频道图标、背景模型、字体和 BGM 位于 `src/widgets/CommunicationChannel/assets`，由 Vite 随页面打包。独立页面尝试播放背景音乐，浏览器限制自动播放时会在第一次点击页面后重试。Wiki 内默认静音。将鼠标移到右上角或用 Tab 键聚焦可以开关背景音乐。媒体文件的权利归原权利人所有，字体许可文件见资源目录。
 

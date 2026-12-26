@@ -36,7 +36,6 @@ import { useChannelSound } from "./sound";
 import { channelQuery, ui, typeLabels, type Note } from "./source";
 
 const props = defineProps<{
-  source?: string;
   standalone?: boolean;
   still?: boolean;
 }>();
@@ -81,9 +80,7 @@ function leave() {
   collapsed.value = true;
 }
 
-const { data, status, isLoading, refetch } = useQuery(
-  channelQuery(props.source || "torappu"),
-);
+const { data, status, isLoading, refetch } = useQuery(channelQuery);
 const category = ref(0);
 // 切换分类时先淡出旧内容，再换成新内容淡入。
 const shownCategory = ref(0);

@@ -5,13 +5,8 @@ import { usePageTheme } from "./usePageTheme";
 
 usePageTheme();
 const params = new URLSearchParams(location.search);
-const source = params.get("source") === "weedy" ? "weedy" : "torappu";
 </script>
 
 <template>
-  <CommunicationChannel
-    standalone
-    :source="source"
-    :still="params.has('still')"
-  />
+  <CommunicationChannel standalone :still="params.has('still')" />
 </template>

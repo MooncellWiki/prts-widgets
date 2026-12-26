@@ -65,11 +65,11 @@ function sample(count = 1): Snapshot {
 }
 const root = document.createElement("div");
 let app: App | undefined;
-function mount(snapshot: Snapshot, source?: string) {
+function mount(snapshot: Snapshot) {
   const fetch = vi.fn().mockImplementation(async () => Response.json(snapshot));
   vi.stubGlobal("fetch", fetch);
   document.body.append(root);
-  app = createApp(Channel, { source }).use(createStores());
+  app = createApp(Channel).use(createStores());
   app.mount(root);
   return fetch;
 }
@@ -105,9 +105,7 @@ describe("罗德岛动态频道", () => {
     ];
     const note = normalize(data).posts[0];
     expect(note.cover).toEqual(
-      `https://torappu.prts.wiki/assets/communication_channel/images/${
-        key
-      }.png`,
+      `https://weedy.prts.wiki/communication_channel/images/${key}.png`,
     );
     expect(note.audio).toBe("");
     data.posts[0].assets[0].url = `audio/${key}.mp3`;
@@ -116,24 +114,17 @@ describe("罗德岛动态频道", () => {
     );
     expect(duration(125)).toBe("2:05");
   });
-  it("直读线上快照时使用频道图片规格，并按资源散列定位本地曲库", () => {
-    const data = sample();
-    const base =
-      "https://web.hycdn.cn/arknights/webview/communication_channel/imports";
-    const image = `${base}/post-image/v1/photo`;
-    data.posts[0].coverUrl = `${image}.jpg`;
-    data.posts[0].assets[0].url = `${image}.jpg`;
-    data.posts[0].author.avatar = `${base}/character-avatar/v1/icon.png`;
-    data.emojis.hi = `${base}/emoji/v1/hi.png`;
-    const { posts, emojis } = normalize(data);
-    expect(posts[0].cover).toBe(`${image}-w800.jpg`);
-    expect(posts[0].pictures[0]).toBe(`${image}-h1440.jpg`);
-    expect(posts[0].author.avatar).toContain("icon-w96.png");
-    expect(emojis.hi).toContain("hi-w128.png");
-    const key = "a".repeat(64);
-    expect(audioUrl(`${base}/post-music/${key}.mp3`)).toBe(
-      audioUrl(`audio/${key}.mp3`),
-    );
+  it("未能归档的图片保留原地址，官方已删除的帖文不显示", () => {
+    const data = {
+      ...sample(),
+      history: { posts: sample(3).posts, categories: [], emojis: {} },
+    };
+    const url = "https://web.hycdn.cn/not-archived.png";
+    data.posts[0].coverUrl = url;
+    const result = normalize(data);
+    expect(result.posts).toHaveLength(1);
+    expect(result.posts[0].cover).toBe(url);
+    expect(audioUrl(url.replace("png", "mp3"))).toBe("");
   });
   it("批量显示、筛选和切换图片均不触发业务请求", async () => {
     const fetch = mount(sample(21));
@@ -171,20 +162,17 @@ describe("罗德岛动态频道", () => {
     expect(get(".trigger").textContent).toBe("广播");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith(
-      "https://torappu.prts.wiki/assets/communication_channel/index.json",
+      "https://weedy.prts.wiki/communication_channel/index.json",
       expect.objectContaining({ credentials: "omit" }),
     );
   });
   it("快照加载异常可重试，后续刷新失败保留已显示内容", async () => {
-    const fetch = mount(
-      { ...sample(), posts: null } as unknown as Snapshot,
-      "weedy",
-    );
+    const fetch = mount({ ...sample(), posts: null } as unknown as Snapshot);
     await vi.waitFor(() =>
       expect(get("[role=alert]")?.textContent).toContain("暂时无法加载频道"),
     );
     expect(fetch.mock.calls[0][0]).toBe(
-      "https://weedy.prts.wiki/communication_channel.json",
+      "https://weedy.prts.wiki/communication_channel/index.json",
     );
     fetch.mockResolvedValueOnce(Response.json(sample()));
     get("[role=alert] button").click();

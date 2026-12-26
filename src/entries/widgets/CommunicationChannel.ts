@@ -7,11 +7,10 @@ const styles = ["skins.arknights.components", "skins.arknights.fonts"];
 for (const root of document.querySelectorAll<HTMLElement>(
   ".communication-channel-root",
 )) {
-  const source = root.dataset.source === "weedy" ? "weedy" : "torappu";
   (window.RLQ = window.RLQ || []).push([
     styles,
     () => {
-      createApp(CommunicationChannel, { source })
+      createApp(CommunicationChannel)
         .use(createStores({ pinia: pagePinia() }))
         .mount(root);
     },
