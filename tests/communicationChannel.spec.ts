@@ -65,7 +65,7 @@ function sample(count = 1): Snapshot {
 }
 const root = document.createElement("div");
 let app: App | undefined;
-function mount(snapshot: Snapshot, source = "weedy") {
+function mount(snapshot: Snapshot, source?: string) {
   const fetch = vi.fn().mockImplementation(async () => Response.json(snapshot));
   vi.stubGlobal("fetch", fetch);
   document.body.append(root);
@@ -170,20 +170,20 @@ describe("罗德岛动态频道", () => {
     expect(get(".trigger").textContent).toBe("广播");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith(
-      "https://weedy.prts.wiki/communication_channel.json",
+      "https://torappu.prts.wiki/assets/communication_channel/index.json",
       expect.objectContaining({ credentials: "omit" }),
     );
   });
-  it("Torappu 快照加载异常可重试，后续刷新失败保留已显示内容", async () => {
+  it("快照加载异常可重试，后续刷新失败保留已显示内容", async () => {
     const fetch = mount(
       { ...sample(), posts: null } as unknown as Snapshot,
-      "torappu",
+      "weedy",
     );
     await vi.waitFor(() =>
       expect(get("[role=alert]")?.textContent).toContain("暂时无法加载频道"),
     );
     expect(fetch.mock.calls[0][0]).toBe(
-      "https://torappu.prts.wiki/assets/communication_channel/index.json",
+      "https://weedy.prts.wiki/communication_channel.json",
     );
     fetch.mockResolvedValueOnce(Response.json(sample()));
     get("[role=alert] button").click();

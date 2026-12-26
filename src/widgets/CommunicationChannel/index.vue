@@ -66,7 +66,7 @@ function leave() {
 }
 
 const { data, status, isLoading, refetch } = useQuery(
-  channelQuery(props.source || "weedy"),
+  channelQuery(props.source || "torappu"),
 );
 const category = ref(0);
 const selected = ref<Note>();

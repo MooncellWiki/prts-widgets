@@ -153,6 +153,7 @@ export function normalize(data: Snapshot) {
 }
 export type Note = ReturnType<typeof normalize>["posts"][number];
 
+// 官方 CDN 拒绝其他网站引用图片，线上需读取 Torappu 归档。weedy 仅用于核对原始快照。
 export function channelQuery(source: string) {
   return defineQueryOptions({
     key: ["communication-channel", source],

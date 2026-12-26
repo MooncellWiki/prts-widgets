@@ -5,12 +5,7 @@ import { usePageTheme } from "./usePageTheme";
 
 usePageTheme();
 const params = new URLSearchParams(location.search);
-const preferred = params.get("source");
-const localAssets = import.meta.env.DEV && import.meta.env.VITE_CHANNEL_ASSETS;
-const source =
-  preferred === "torappu" || (preferred !== "weedy" && localAssets)
-    ? "torappu"
-    : "weedy";
+const source = params.get("source") === "weedy" ? "weedy" : "torappu";
 </script>
 
 <template>
