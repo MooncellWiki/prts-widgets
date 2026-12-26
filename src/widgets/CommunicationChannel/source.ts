@@ -2,6 +2,8 @@ import { defineQueryOptions } from "@pinia/colada";
 
 import { TORAPPU_ENDPOINT, WEEDY_ENDPOINT } from "@/utils/consts";
 
+import type { FluidParams } from "./fluid";
+
 type Author = { name: string; avatar?: string };
 interface Asset {
   type: "image" | "music";
@@ -33,7 +35,7 @@ export interface Post {
     maskRange?: number;
     maskOpacity?: number;
     fontSize?: number;
-    fluid?: { hue?: number };
+    fluid?: FluidParams;
   };
   assets: Asset[];
 }
@@ -49,13 +51,13 @@ const assetBase =
   `${TORAPPU_ENDPOINT}/assets`;
 const mirror = `${assetBase}/communication_channel/`;
 // 频道固定资源随微件打包。只有动态内容使用快照给出的地址。
-const images = import.meta.glob<string>("./assets/*.png", {
+const images = import.meta.glob<string>("./assets/*.{png,svg}", {
   eager: true,
   query: "?url",
   import: "default",
 });
 export function ui(name: string) {
-  return images[`./assets/${name}.png`];
+  return images[`./assets/${name}.png`] ?? images[`./assets/${name}.svg`];
 }
 
 // 帖文中的曲目散列仅用于查找已在 Torappu 曲库中导入的本地音源。

@@ -1,189 +1,465 @@
-// 背景以透视相机投影三维坐标。地形网格只生成一次，镜头运动时重新投影。
-const tau = Math.PI * 2;
-type Vertex = [number, number, number];
-type Point = [number, number];
+import {
+  Box3,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  EdgesGeometry,
+  Group,
+  LinearSRGBColorSpace,
+  type Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  OrthographicCamera,
+  PerspectiveCamera,
+  PlaneGeometry,
+  Quaternion,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from "three";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
+import rook from "./assets/rook.json";
+import modelUrl from "./assets/scene.glb?url";
+
+// 场景参数与频道网页一致。模型和棋子线框是网页自带资源。
+const INK = 0x5e5e5e;
+const ACCENT = 0x29ddd7;
+const LINE_OPACITY = 0.46;
+const GROUND_OPACITY = 0.45;
+const INTRO = 2200;
+const STAGE = 250;
+// 入场先把顶点吸附到由粗到细的网格上，再还原成完整线框。
+const STAGES = [
+  { cell: 2.4, sides: 4, levels: 2 },
+  { cell: 1.2, sides: 6, levels: 3 },
+  { cell: 0.6, sides: 8, levels: 6 },
+];
+const EYE = { x: 4, y: -1.3, z: 20 };
+
+/** 镜头从侧上方推近，随后只保留两组周期不同的缓慢漂移。 */
 export function camera(time: number) {
-  const intro = Math.max(0, 1 - time / 2200) ** 4;
-  const panX = 0.45 * Math.sin((tau * time) / 31000);
-  const panY = Math.sin((tau * time) / 23000);
+  const intro = Math.max(0, 1 - time / INTRO) ** 4;
+  const panX = 0.45 * Math.sin((Math.PI * 2 * time) / 31000);
+  const panY = Math.sin((Math.PI * 2 * time) / 23000);
   const yaw = -0.35 * intro;
-  const distance = 1 + 0.9 * intro;
+  const zoom = 1 + 0.9 * intro;
   return {
     panX,
     panY,
-    x: (4 * Math.cos(yaw) + 20 * Math.sin(yaw)) * distance + panX,
-    y: -1.3 * distance + 7 * intro + panY,
-    z: (20 * Math.cos(yaw) - 4 * Math.sin(yaw)) * distance,
+    x: (EYE.x * Math.cos(yaw) + EYE.z * Math.sin(yaw)) * zoom + panX,
+    y: EYE.y * zoom + 7 * intro + panY,
+    z: (EYE.z * Math.cos(yaw) - EYE.x * Math.sin(yaw)) * zoom,
   };
 }
 
-function projector(
-  view: ReturnType<typeof camera>,
-  width: number,
-  height: number,
-) {
-  const { x, y, z } = view;
-  const xz = Math.hypot(x, z);
-  const dist = Math.hypot(xz, y);
-  const c = z / xz,
-    s = x / xz,
-    pitch = y / dist,
-    tilt = xz / dist;
-  const lens = height / (2 * Math.tan((37 * Math.PI) / 360));
-  return ([px, py, pz]: Vertex): Point => {
-    const depth = px * s + pz * c;
-    const denominator = dist - depth * tilt - py * pitch;
-    const scale = lens / denominator;
-    if (denominator <= 0.1) return [NaN, NaN];
-    return [
-      width / 2 + (px * c - pz * s) * scale,
-      height / 2 - (py * tilt - depth * pitch) * scale,
-    ];
-  };
+function groundHeight(x: number, z: number) {
+  return (
+    1.9 *
+    (Math.sin(0.08 * x + 1.3) * Math.cos(0.06 * z + 0.7) +
+      Math.sin(0.15 * x + 4.1) * Math.cos(0.12 * z + 2.3) * 0.5 +
+      Math.sin(0.3 * x + 0.5) * Math.cos(0.25 * z + 5.1) * 0.25 +
+      Math.sin(0.6 * x + 3.7) * Math.cos(0.5 * z + 1.9) * 0.1)
+  );
 }
 
-function terrain() {
-  const rows: Vertex[][] = [];
-  for (let row = 0; row <= 41; row++) {
-    const line: Vertex[] = [];
-    for (let col = 0; col <= 114; col++) {
-      const x = (col - 57) * 2.5 + 0.2 * Math.sin(row * 153 + col * 113);
-      const z = (row - 20.5) * 1.4 + 0.04 * Math.cos(col * 131 + row * 97);
-      const y =
-        -4.4 -
-        z * 0.2 +
-        Math.sin(0.16 * x + 1.3) * Math.cos(0.13 * z + 0.7) * 0.92 +
-        Math.sin(0.31 * x + 4.1) * Math.cos(0.25 * z + 2.3) * 0.46 +
-        Math.sin(0.62 * x + 0.5) * Math.cos(0.52 * z + 5.1) * 0.23;
-      line.push([x * 0.974 - z * 0.228, y, x * 0.228 + z * 0.974]);
+function ground(columns: number, rows: number) {
+  const width = 5.2;
+  const depth = 2.9;
+  const points: Vector3[][] = [];
+  for (let row = 0; row <= rows; row++) {
+    points.push([]);
+    for (let col = 0; col <= columns; col++) {
+      const edge = !row || !col || row === rows || col === columns;
+      const jitter = () => (edge ? 0 : (Math.random() - 0.5) * 2);
+      const x = (col - columns / 2) * width + jitter() * width * 0.1;
+      const z = (row - rows / 2) * depth + jitter() * depth * 0.03;
+      const y = groundHeight(x, z) - 2.2 - (row / rows - 0.5) * 2 * 9.6;
+      points[row].push(new Vector3(x, y, z));
     }
-    rows.push(line);
   }
-  return rows;
+  const position: number[] = [];
+  const barycentric: number[] = [];
+  const alpha: number[] = [];
+  const reach = (rows * depth) / 2;
+  const triangle = (corners: Vector3[], bary: number[]) => {
+    for (const p of corners) {
+      position.push(p.x, p.y, p.z);
+      const far = Math.abs(p.z) / reach;
+      alpha.push(Math.max(0, far < 0.78 ? 1 : 1 - (far - 0.78) / 0.22));
+    }
+    barycentric.push(...bary);
+  };
+  for (let row = 0; row < rows; row++)
+    for (let col = 0; col < columns; col++) {
+      const a = points[row][col];
+      const b = points[row][col + 1];
+      const c = points[row + 1][col];
+      const d = points[row + 1][col + 1];
+      // 第三个分量让对角线始终不可见，只画出四边形的边。
+      triangle([a, b, d], [1, 1, 0, 0, 1, 0, 0, 1, 1]);
+      triangle([a, d, c], [1, 0, 1, 0, 1, 1, 0, 0, 1]);
+    }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new BufferAttribute(new Float32Array(position), 3),
+  );
+  geometry.setAttribute(
+    "barycentric",
+    new BufferAttribute(new Float32Array(barycentric), 3),
+  );
+  geometry.setAttribute(
+    "alpha",
+    new BufferAttribute(new Float32Array(alpha), 1),
+  );
+  const material = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    uniforms: {
+      uColor: { value: new Color(INK) },
+      uOpacity: { value: GROUND_OPACITY },
+      uBoost: { value: 1 },
+    },
+    vertexShader: `
+      attribute vec3 barycentric;
+      attribute float alpha;
+      varying vec3 vBary;
+      varying float vAlpha;
+      varying float vDist;
+      void main() {
+        vBary = barycentric;
+        vAlpha = alpha;
+        vec4 view = modelViewMatrix * vec4(position, 1.0);
+        vDist = -view.z;
+        gl_Position = projectionMatrix * view;
+      }`,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uBoost;
+      varying vec3 vBary;
+      varying float vAlpha;
+      varying float vDist;
+      void main() {
+        float far = smoothstep(8.0, 59.0, vDist);
+        vec3 inside = step(fwidth(vBary) * 0.5 * (1.0 - far * 0.8), vBary);
+        float edge = 1.0 - min(min(inside.x, inside.y), inside.z);
+        float a = uOpacity * vAlpha * edge * (1.0 - far * 0.5);
+        if (a < 0.005) discard;
+        gl_FragColor = vec4(uColor, clamp(a * uBoost, 0.0, 1.0));
+      }`,
+  });
+  return new Mesh(geometry, material);
 }
 
-// 沿车形棋子的剖面旋转建模。入场只移动镜头，不改变棋子的拓扑。
-const profile = [
-  [-3.25, 1.18],
-  [-3, 1.18],
-  [-2.9, 1.02],
-  [-2.64, 1.17],
-  [-2.34, 0.98],
-  [-2.08, 0.98],
-  [-1.92, 0.79],
-  [-0.96, 0.58],
-  [-0.1, 0.56],
-  [0.12, 0.77],
-  [0.18, 0.71],
-  [0.64, 0.75],
-  [0.91, 0.76],
-];
+interface Snap {
+  focus: Vector3;
+  origin: Vector3;
+  axis: Vector3;
+  right: Vector3;
+  forward: Vector3;
+  height: number;
+  radius: number;
+}
 
-export function drawScene(ctx: CanvasRenderingContext2D) {
-  const ground = terrain();
-  return (time: number, w: number, h: number) => {
-    const view = camera(time);
-    const project = projector(view, w, h);
-    const ink = "#5e5e5e";
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8;
-      const v = Math.round(186 * (0.79 + 0.21 * t * t * (3 - 2 * t)));
-      bg.addColorStop(t, `rgb(${v} ${v} ${v})`);
-    }
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(0.6, h / 1500);
-    const grid = ground.map((row) => row.map(project));
-    for (let row = 0; row < grid.length; row++) {
-      ctx.beginPath();
-      const line = grid[row];
-      for (let col = 0; col < line.length; col++) {
-        const [x, y] = line[col];
-        if (!Number.isFinite(x) || x < -w * 0.4 || x > w * 1.4 || y > h * 1.4)
-          continue;
-        for (const dest of [line[col + 1], grid[row + 1]?.[col]]) {
-          if (!dest || !Number.isFinite(dest[0])) continue;
-          ctx.moveTo(x, y);
-          ctx.lineTo(...dest);
-        }
+function snapper(
+  frame: Snap,
+  { cell, sides, levels }: (typeof STAGES)[number],
+) {
+  const { focus, origin, axis, right, forward, height, radius } = frame;
+  const layer = height / levels;
+  const sector = (Math.PI * 2) / sides;
+  const offset = new Vector3();
+  return (p: Vector3, model: boolean) => {
+    if (model) {
+      offset.copy(p).sub(origin);
+      const h = offset.dot(axis);
+      const x = offset.dot(right);
+      const y = offset.dot(forward);
+      const r = Math.hypot(x, y);
+      if (h > -0.05 * height && h < 1.05 * height && r < 1.1 * radius) {
+        const level = Math.min(
+          height,
+          Math.max(0, Math.round(h / layer) * layer),
+        );
+        p.copy(origin).addScaledVector(axis, level);
+        if (r < 1e-5) return p;
+        // 扇区以朝向镜头的一侧为对称轴，正面是平面而不是棱角。
+        const turn = Math.PI / 2;
+        const angle =
+          turn +
+          (Math.floor((Math.atan2(y, x) - turn) / sector) + 0.5) * sector;
+        return p
+          .addScaledVector(right, r * Math.cos(angle))
+          .addScaledVector(forward, r * Math.sin(angle));
       }
-      ctx.globalAlpha = Math.max(0, Math.min(0.72, (row - 2) * 0.034));
-      ctx.stroke();
     }
+    return p
+      .sub(focus)
+      .divideScalar(cell)
+      .addScalar(0.5)
+      .floor()
+      .multiplyScalar(cell)
+      .add(focus);
+  };
+}
 
-    // 按字放到同一个斜向平面上，投影前后两层轮廓。
-    const sign = (text: string, x: number, y: number, spacing: number) => {
-      ctx.font = "500 100px RICCMono, monospace";
-      ctx.textBaseline = "alphabetic";
-      for (let i = 0; i < text.length; i++) {
-        const u = x + i * spacing;
-        const pos = (dx: number, dy: number, dz: number) =>
-          project([u + dx, y + dy, 0.05 * u + dz]);
-        const [a, b] = pos(0, 0, 0),
-          [c, d] = pos(1, 0, 0.05),
-          [e, f] = pos(0, 1, 0),
-          [j, k] = pos(0, 0, -0.2);
-        ctx.save();
-        ctx.globalAlpha = 0.54;
-        ctx.lineWidth = 1.08;
-        const draw = (left: number, top: number) => {
-          ctx.setTransform(
-            (c - a) * 0.0138,
-            (d - b) * 0.0138,
-            (a - e) * 0.0138,
-            (b - f) * 0.0138,
-            left,
-            top,
-          );
-          ctx.strokeText(text[i], 0, 0);
-        };
-        draw(j, k);
-        draw(a, b);
-        ctx.restore();
-      }
-    };
-    sign("RHODES ISLAND COMMUNICATION CHANNEL", -13.2, 1.78, 0.78);
-    sign("///******///", -4.05, 3.02, 0.78);
-    const sides = 16;
-    const loops = profile.map(([y, r], level) =>
-      Array.from({ length: sides }, (_, side) => {
-        const rad = (side * tau) / sides - 0.05;
-        const crenel = level === profile.length - 1 && side % 4 >= 2 ? 0.23 : 0;
-        return project([
-          -0.5 + Math.cos(rad) * r,
-          y - crenel,
-          Math.sin(rad) * r,
-        ]);
-      }),
+function bake(source: ArrayLike<number>, matrix: Matrix4) {
+  const result = new Float32Array(source.length);
+  const p = new Vector3();
+  for (let i = 0; i < source.length; i += 3)
+    p.fromArray(source, i).applyMatrix4(matrix).toArray(result, i);
+  return result;
+}
+
+export async function createScene(
+  canvas: HTMLCanvasElement,
+  grid = { columns: 114, rows: 41 },
+) {
+  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: false });
+  renderer.autoClear = false;
+  const { scene: model } = await new GLTFLoader()
+    .loadAsync(modelUrl)
+    .catch((error: unknown) => {
+      renderer.dispose();
+      throw error;
+    });
+  model.updateMatrixWorld(true);
+
+  const lineMaterial = new LineMaterial({
+    color: INK,
+    linewidth: 1.3,
+    transparent: true,
+    opacity: LINE_OPACITY,
+    depthWrite: false,
+  });
+  // 只写深度，用来遮住模型背面的线。
+  const occluder = new MeshBasicMaterial({
+    colorWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+
+  const root = new Group();
+  const lines: LineSegments2[] = [];
+  const solids: Mesh<BufferGeometry>[] = [];
+  const addLines = (positions: ArrayLike<number>, matrix?: Matrix4) => {
+    const geometry = new LineSegmentsGeometry().setPositions(
+      Float32Array.from(positions),
     );
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = bg;
-    ctx.lineWidth = h / 1150;
-    for (let l = 1; l < loops.length; l++) {
-      const row = loops[l],
-        last = loops[l - 1];
-      for (let i = 0; i < sides; i++) {
-        const next = (i + 1) % sides;
-        const a = row[i],
-          b = row[next],
-          d = last[i];
-        if ((b[0] - a[0]) * (d[1] - a[1]) < (b[1] - a[1]) * (d[0] - a[0]))
-          continue;
-        ctx.beginPath();
-        ctx.moveTo(...a);
-        ctx.lineTo(...b);
-        ctx.lineTo(...last[next]);
-        ctx.lineTo(...d);
-        ctx.closePath();
-        ctx.fill();
-        ctx.globalAlpha = 0.48;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
+    const object = new LineSegments2(geometry, lineMaterial);
+    if (matrix) object.applyMatrix4(matrix);
+    object.renderOrder = 1;
+    root.add(object);
+    lines.push(object);
+    return object;
+  };
+  const tower = { origin: new Vector3(), axis: new Vector3(), size: 1 };
+  let shape = new Box3();
+  model.traverse((node) => {
+    if (!(node instanceof Mesh)) return;
+    const geometry = node.geometry as BufferGeometry;
+    const solid = new Mesh(geometry, occluder);
+    solid.applyMatrix4(node.matrixWorld);
+    root.add(solid);
+    solids.push(solid);
+    if (node.name.toLowerCase().includes("text")) {
+      const edges = new EdgesGeometry(geometry, 1);
+      addLines(edges.getAttribute("position").array, node.matrixWorld);
+      edges.dispose();
+    } else {
+      const turn = new Quaternion();
+      const scale = new Vector3();
+      node.matrixWorld.decompose(tower.origin, turn, scale);
+      tower.axis.set(0, 1, 0).applyQuaternion(turn);
+      tower.size = scale.x;
+      geometry.computeBoundingBox();
+      shape = geometry.boundingBox!;
     }
-    return view;
+  });
+  const rookLines = addLines(rook);
+
+  const box = new Box3().setFromObject(root);
+  const size = box.getSize(new Vector3());
+  const fit = 32 / Math.max(size.x, size.y, size.z);
+  root.scale.setScalar(fit);
+  root.position.copy(box.getCenter(new Vector3()).multiplyScalar(-fit));
+  root.position.x -= 0.5;
+  root.position.y += 1.1;
+  root.rotation.y = -0.05;
+  const land = ground(grid.columns, grid.rows);
+  land.position.y = box.min.y;
+  land.rotation.y = -0.18;
+  root.add(land);
+  root.updateMatrixWorld(true);
+
+  const rookBox = new Box3().setFromObject(rookLines);
+  const center = rookBox.getCenter(new Vector3());
+  const axis = tower.axis.clone().transformDirection(root.matrixWorld);
+  const right = new Vector3(1, 0, 0)
+    .addScaledVector(tower.axis, -tower.axis.x)
+    .normalize()
+    .transformDirection(root.matrixWorld);
+  const frame: Snap = {
+    focus: new Vector3(center.x, rookBox.min.y, center.z),
+    origin: tower.origin.clone().applyMatrix4(root.matrixWorld),
+    axis,
+    right,
+    forward: new Vector3().crossVectors(right, axis),
+    height: (shape.max.y - shape.min.y) * tower.size * fit,
+    radius: shape.max.x * tower.size * fit,
+  };
+
+  // 之后全部使用世界坐标，入场阶段只需替换顶点。
+  const scene = new Scene();
+  const parts = [
+    ...lines.map((object) => {
+      const start = object.geometry.getAttribute("instanceStart");
+      const end = object.geometry.getAttribute("instanceEnd");
+      const flat: number[] = [];
+      for (let i = 0; i < start.count; i++)
+        flat.push(
+          start.getX(i),
+          start.getY(i),
+          start.getZ(i),
+          end.getX(i),
+          end.getY(i),
+          end.getZ(i),
+        );
+      return { object, model: true, base: bake(flat, object.matrixWorld) };
+    }),
+    ...[...solids, land].map((object) => ({
+      object,
+      model: object !== land,
+      base: bake(
+        object.geometry.getAttribute("position").array,
+        object.matrixWorld,
+      ),
+    })),
+  ];
+  for (const { object } of parts) {
+    object.removeFromParent();
+    object.position.set(0, 0, 0);
+    object.rotation.set(0, 0, 0);
+    object.scale.setScalar(1);
+    object.frustumCulled = false;
+    scene.add(object);
+  }
+
+  const point = new Vector3();
+  let current: number | undefined;
+  const setStage = (stage: number) => {
+    if (stage === current) return;
+    current = stage;
+    const level = STAGES[stage];
+    const snap = level && snapper(frame, level);
+    for (const { object, model: isModel, base } of parts) {
+      let positions = base;
+      if (snap) {
+        positions = new Float32Array(base.length);
+        for (let i = 0; i < base.length; i += 3)
+          snap(point.fromArray(base, i), isModel).toArray(positions, i);
+      }
+      if (!(object instanceof LineSegments2)) {
+        object.geometry.setAttribute(
+          "position",
+          new BufferAttribute(positions, 3),
+        );
+        continue;
+      }
+      // 吸附后重合的线段没有方向，画出来会变成光点。
+      const kept: number[] = [];
+      for (let i = 0; i < positions.length; i += 6) {
+        const segment = positions.subarray(i, i + 6);
+        const [a, b, c, d, e, f] = segment;
+        if (Math.hypot(a - d, b - e, c - f) > 1e-4) kept.push(...segment);
+      }
+      object.geometry.dispose();
+      object.geometry = new LineSegmentsGeometry().setPositions(
+        new Float32Array(kept),
+      );
+    }
+  };
+
+  // 画面顶部压暗，叠在线框之上。
+  const veil = new Scene();
+  const veilCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const veilMaterial = new ShaderMaterial({
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    vertexShader: `
+      varying float vTop;
+      void main() {
+        vTop = uv.y;
+        gl_Position = vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      varying float vTop;
+      void main() {
+        gl_FragColor = vec4(0.0, 0.0, 0.0, smoothstep(0.0, 1.0, vTop) * 0.21);
+      }`,
+  });
+  const veilGeometry = new PlaneGeometry(2, 2);
+  veil.add(new Mesh(veilGeometry, veilMaterial));
+
+  const eye = new PerspectiveCamera(37, 1, 0.1, 1000);
+  const ink = new Color(INK);
+  const accent = new Color(ACCENT);
+  // 地面着色器直接输出线性值，因此比模型线条更深。
+  const groundAccent = new Color().setHex(ACCENT, LinearSRGBColorSpace);
+  const viewport = new Vector2();
+
+  return {
+    resize(width: number, height: number) {
+      const ratio = Math.min(
+        window.devicePixelRatio || 1,
+        2,
+        2560 / width,
+        1440 / height,
+      );
+      renderer.setDrawingBufferSize(width, height, ratio);
+      lineMaterial.resolution.copy(renderer.getSize(viewport));
+      eye.aspect = width / height;
+      eye.updateProjectionMatrix();
+    },
+    render(time: number) {
+      const stage = Math.floor(time / STAGE);
+      const glow = STAGES[stage] ? (1 - ((time / STAGE) % 1)) * 0.6 : 0;
+      setStage(Math.min(stage, STAGES.length));
+      lineMaterial.color.lerpColors(ink, accent, glow);
+      lineMaterial.opacity = LINE_OPACITY * (1 + glow * 1.2);
+      const { uColor, uBoost } = land.material.uniforms;
+      uColor.value.lerpColors(ink, groundAccent, glow * 0.4);
+      uBoost.value = 1 + glow * 0.4 * 1.6;
+      const view = camera(time);
+      eye.position.set(view.x, view.y, view.z);
+      eye.lookAt(0, 0, 0);
+      renderer.clear();
+      renderer.render(scene, eye);
+      renderer.render(veil, veilCamera);
+      return view;
+    },
+    dispose() {
+      for (const { object } of parts) object.geometry.dispose();
+      for (const material of [
+        lineMaterial,
+        occluder,
+        land.material,
+        veilMaterial,
+      ])
+        material.dispose();
+      veilGeometry.dispose();
+      renderer.dispose();
+    },
   };
 }

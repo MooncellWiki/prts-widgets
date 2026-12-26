@@ -200,6 +200,8 @@ export default defineConfig(({ command }) => {
               return "pinia-colada";
             if (id.includes("howler")) return "howler";
             if (id.includes("pixi")) return "pixi";
+            // 只有动态频道的背景会按需加载 three，别并进各页都加载的 vendor
+            if (id.includes("node_modules/three/")) return "three";
             // gifenc 是 SpineViewer 导出 GIF 时才动态 import 的，别并进各页都加载的 vendor
             if (
               id.includes("@zumer/snapdom") ||

@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-const props = defineProps<{ text?: string; emojis: Record<string, string> }>();
+const props = defineProps<{
+  text?: string;
+  emojis: Record<string, string>;
+  /** 列表摘要只保留文字和表情，不使用加粗、颜色和居中。 */
+  plain?: boolean;
+}>();
 type Format = { bold?: boolean; strike?: boolean; color?: string };
 type Part = Format & { text: string; image?: string };
 
@@ -40,8 +45,15 @@ function parse(line: string, style: Format = {}, depth = 0): Part[] {
   if (start < line.length) parts.push({ text: line.slice(start), ...style });
   return parts;
 }
+const source = computed(() =>
+  props.plain
+    ? (props.text ?? "")
+        .replace(/\[\/?center\]|\[c=#[\da-f]{3,6}\]|\[\/c\]|\*\*|~~/gi, "")
+        .trim()
+    : (props.text ?? ""),
+);
 const lines = computed(() =>
-  (props.text ?? "").split(/\r?\n/).map((line) => {
+  source.value.split(/\r?\n/).map((line) => {
     const match = line.match(/^\[center\](.*)\[\/center\]$/);
     return { center: !!match, parts: parse(match?.[1] ?? line) };
   }),
@@ -95,9 +107,10 @@ const lines = computed(() =>
 }
 .emoji {
   display: inline-block;
-  width: 1.35em;
-  height: 1.35em;
-  vertical-align: -0.3em;
+  width: 1.2em;
+  height: 1.2em;
+  margin: 0 0.06em;
+  vertical-align: -0.22em;
   object-fit: contain;
 }
 </style>

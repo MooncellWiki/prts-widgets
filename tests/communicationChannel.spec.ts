@@ -154,8 +154,9 @@ describe("罗德岛动态频道", () => {
       "全部",
     ]);
     options[1].click();
-    await nextTick();
-    expect(root.querySelectorAll("article")).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(root.querySelectorAll("article")).toHaveLength(1),
+    );
     get(".open").click();
     await nextTick();
     expect(get(".copy .strong").textContent).toBe("测试");
@@ -164,7 +165,7 @@ describe("罗德岛动态频道", () => {
     expect(get(".copy").textContent).toContain("<script>示例</script>");
     get(".body [aria-label=下一张]").click();
     await nextTick();
-    expect(get(".zoom img").getAttribute("src")).toContain("2.jpg");
+    expect(get(".count").textContent).toBe("2/2");
     get(".bar button").click();
     await vi.waitFor(() => expect(get(".detail")).toBeNull());
     expect(get(".trigger").textContent).toBe("广播");
@@ -192,7 +193,7 @@ describe("罗德岛动态频道", () => {
     );
     get(".refresh").click();
     await vi.waitFor(() =>
-      expect(get(".notice")?.textContent).toContain("刷新失败"),
+      expect(get(".notice")?.textContent).toContain("连接动态频道失败"),
     );
     expect(get("article")?.textContent).toContain("值班员");
   });
