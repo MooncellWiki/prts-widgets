@@ -71,11 +71,13 @@ async function showTip(el: HTMLElement, focus = false) {
   tip.value = { text: el.dataset.tip ?? "", left: -9999, top: -9999 };
   await nextTick();
   if (!tip.value || !bubble.value || !el.isConnected) return;
+  const { clientWidth, clientHeight } = document.documentElement;
   const { left, top } = positionTip(
     el.getBoundingClientRect(),
     bubble.value.offsetWidth,
     bubble.value.offsetHeight,
-    document.documentElement.clientWidth,
+    clientWidth,
+    clientHeight,
   );
   tip.value = { text: tip.value.text, left, top };
 }

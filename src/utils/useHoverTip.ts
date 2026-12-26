@@ -8,14 +8,16 @@ export interface TipAnchorRect {
 }
 
 /**
- * 计算按视口定位的气泡坐标：优先居中贴在锚点上方，上方放不下则放到下方；
- * 水平方向保持在视口留白内；气泡比可用视口还宽时不再把 left 夹成负数。
+ * 计算按视口定位的气泡坐标：优先居中贴在锚点上方，上方留白不足且下方放得下则翻到下方；
+ * 两侧留白都不足时选剩余空间更大的一侧，必要时缩小留白并限制在视口内；
+ * 水平方向保持在视口留白内，气泡比可用视口还宽时不再把 left 夹成负数。
  */
 export function positionTip(
   anchor: TipAnchorRect,
   tipWidth: number,
   tipHeight: number,
   viewportWidth: number,
+  viewportHeight: number,
   margin = 8,
   gap = 6,
 ): { left: number; top: number } {
@@ -29,10 +31,23 @@ export function positionTip(
             maxLeft,
           ),
         );
-  const top = Math.round(
-    anchor.top - tipHeight - gap < margin
-      ? anchor.bottom + gap
-      : anchor.top - tipHeight - gap,
+
+  const above = anchor.top - tipHeight - gap;
+  const below = anchor.bottom + gap;
+  const maxTop = viewportHeight - tipHeight;
+  const roomAbove = above;
+  const roomBelow = maxTop - below;
+  const preferredTop =
+    roomAbove >= margin
+      ? above
+      : roomBelow >= margin
+        ? below
+        : roomAbove >= roomBelow
+          ? above
+          : below;
+  const top = Math.min(
+    Math.max(0, Math.floor(maxTop)),
+    Math.max(0, Math.round(preferredTop)),
   );
   return { left, top };
 }
@@ -63,11 +78,13 @@ export function useHoverTip(
     await nextTick();
     if (el !== current || !tip.value || !bubble.value || !el.isConnected)
       return;
+    const { clientWidth, clientHeight } = document.documentElement;
     const { left, top } = positionTip(
       el.getBoundingClientRect(),
       bubble.value.offsetWidth,
       bubble.value.offsetHeight,
-      document.documentElement.clientWidth,
+      clientWidth,
+      clientHeight,
     );
     tip.value = { text: el.dataset.tip ?? "", left, top };
   }
