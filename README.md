@@ -36,6 +36,17 @@
 - 泰拉人名录剧情立绘 [Widget:NpcPortrait/dev](https://prts.wiki/w/Widget:NpcPortrait/dev)
 - 后勤技能一览 [Widget:BaseSkillList/dev](https://prts.wiki/w/Widget:BaseSkillList/dev)
 - 关卡地图 [Widget:StageMap/dev](https://prts.wiki/w/Widget:StageMap/dev)
+- 罗德岛动态频道 [Widget:CommunicationChannel/dev](https://prts.wiki/w/Widget:CommunicationChannel/dev)
+
+## 罗德岛动态频道
+
+Wiki 使用 `{{#widget:CommunicationChannel}}`。组件只读取 WeedySecret 导出的 `https://weedy.prts.wiki/communication_channel.json`。按频道分类筛选，每批展示 20 条，详情复用列表数据。保留原帖中干员的点赞信息，没有个人点赞、已读、红点和游戏登录逻辑。
+
+运行 `pnpm dev` 后可以打开以下独立页面。
+
+- `/pages/CommunicationChannel.html?demo` 使用本地示例，便于在没有快照时调试。示例只进入开发环境。
+- `/pages/CommunicationChannel.html` 使用 Weedy 快照。
+- `/pages/CommunicationChannel.html?source=torappu` 使用 Torappu 的 `/assets/communication_channel/index.json` 和同目录资源。Wiki 中对应 `{{#widget:CommunicationChannel|source=torappu}}`。通过 Torappu 导入本地音源后，曲目详情可播放音频。
 
 ## 独立页面
 
