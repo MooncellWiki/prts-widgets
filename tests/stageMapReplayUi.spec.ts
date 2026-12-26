@@ -57,6 +57,26 @@ function speedSelect() {
 }
 
 describe("敌人 / 光标预览", () => {
+  it("预览开关始终在前，退出回放后恢复右侧的全部路线选择", async () => {
+    const preview = mountStage();
+    const switches = () =>
+      host.querySelectorAll<HTMLInputElement>('.sm-bar input[role="switch"]');
+    expect(switches()[0]).toBe(preview);
+    expect(switches()[1].closest("label")?.textContent).toContain(
+      "显示全部路线",
+    );
+    switches()[1].click();
+    await nextTick();
+    preview.click();
+    await nextTick();
+    expect(switches()).toHaveLength(1);
+    expect(switches()[0]).toBe(preview);
+    preview.click();
+    await nextTick();
+    expect(switches()[0]).toBe(preview);
+    expect(switches()[1].checked).toBe(true);
+  });
+
   it("默认保留静态地图和表；开启后按秒提交并显示敌人，关闭后恢复原图层", async () => {
     const toggle = mountStage();
     const board = host.querySelector(".sm-board")!;
@@ -71,9 +91,13 @@ describe("敌人 / 光标预览", () => {
     await nextTick();
     expect(board.classList.contains("sm-board--replay")).toBe(true);
     const panel = host.querySelector(".sm-map .sm-replay")!;
-    expect(panel.textContent).toContain(
-      "无阻挡路线预估；随机候选非同时出场；分支按触发计时",
-    );
+    expect(panel.querySelector(".sm-replay__note")).toBeNull();
+    const help = panel.querySelector<HTMLDetailsElement>(".sm-replay__help")!;
+    expect(help.open).toBe(false);
+    expect(help.textContent).toContain("无阻挡路线预估");
+    expect(help.textContent).toContain("移速等战斗属性");
+    const cost = panel.querySelector(".sm-replay__cost")!;
+    expect(cost.textContent.trim()).toBe("10");
     const input = panel.querySelector<HTMLInputElement>(
       'input[type="number"]',
     )!;
@@ -87,6 +111,8 @@ describe("敌人 / 光标预览", () => {
     input.form!.requestSubmit(panel.querySelector('button[type="submit"]')!);
     await nextTick();
     expect(slider.valueAsNumber).toBe(218);
+    expect(cost.textContent.trim()).toBe("17");
+    expect(cost.querySelector(".sm-cost-fill")).not.toBeNull();
     const dot = board.querySelector(".sm-marker--enemy circle")!;
     const y = dot.getAttribute("cy");
     const views = [
@@ -99,10 +125,28 @@ describe("敌人 / 光标预览", () => {
     views.find((b) => b.textContent.trim() === "立体")!.click();
     await nextTick();
     expect(dot.getAttribute("cy")).toBe(y);
+    slider.value = slider.max;
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    expect(cost.textContent.trim()).toBe("99");
+    expect(cost.querySelector(".sm-cost-max")).not.toBeNull();
     slider.value = "45";
     slider.dispatchEvent(new Event("input", { bubbles: true }));
     await nextTick();
     expect(slider.getAttribute("aria-valuetext")).toBe("1.50 秒 · F45");
+    expect(cost.textContent.trim()).toBe("11");
+    expect(cost.querySelector(".sm-cost-max")).toBeNull();
+    // 焦点停留在费用区域时，拖动进度条应实时刷新浮层文案
+    cost.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    expect(host.querySelector(".sm-tip")?.textContent).toContain("11 / 99");
+    slider.value = "300";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(host.querySelector(".sm-tip")?.textContent).toContain("20 / 99"),
+    );
+    cost.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await nextTick();
     expect(board.getAttribute("viewBox")).toBe(viewBox);
 
     toggle.click();

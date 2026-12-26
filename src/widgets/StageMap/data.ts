@@ -4,6 +4,8 @@ import { normalizeTrapInfo, type TrapInfoMap } from "./devices";
 import { normalizeEnemyPrefabs, type EnemyPrefabMap } from "./enemies";
 import { normalizeTileInfo, type TileInfoMap } from "./tiles";
 
+import type { RuneData } from "./level";
+
 /** torappu 上的解包数据：gamedata/latest 下的路径全小写 */
 export const gamedata = (path: string) =>
   new URL(`/gamedata/latest/${path}`, TORAPPU_ENDPOINT);
@@ -20,6 +22,122 @@ export async function fetchJson<T>(url: URL): Promise<T> {
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`HTTP ${resp.status} ${url}`);
   return resp.json();
+}
+
+export interface MatrixRune {
+  runeId: string;
+  sortId: number;
+  score: number;
+  essential: boolean;
+  exclusiveGroupId: string | null;
+  packedRune: {
+    description: string;
+    runes: Pick<RuneData, "key" | "blackboard">[];
+  };
+}
+
+type MatrixStage = { runes?: Record<string, MatrixRune> | null };
+type Season = { stages?: Record<string, MatrixStage> | null };
+interface CrisisTable {
+  recalRuneData?: { seasons?: Record<string, Season> | null } | null;
+}
+
+// 全息的必选项可能改变默认出兵，挂载时就要加载。只共享原始配置，各地图独立选择。
+let seasons: Promise<Season[]> | undefined;
+export async function fetchMatrixRunes(
+  stageId: string,
+  { refresh = false } = {},
+) {
+  if (refresh) seasons = undefined;
+  seasons ??= fetchJson<CrisisTable>(gamedata("excel/crisis_v2_table.json"))
+    .then((table) => {
+      const map = table?.recalRuneData?.seasons;
+      if (!map || typeof map !== "object")
+        throw new Error("crisis_v2_table 缺少 recalRuneData.seasons");
+      return Object.values(map);
+    })
+    .catch((error) => {
+      seasons = undefined;
+      throw error;
+    });
+  for (const season of await seasons) {
+    const runes = season?.stages?.[stageId]?.runes;
+    if (runes && Object.keys(runes).length) {
+      const items = Object.values(runes);
+      if (
+        items.every(
+          (item) =>
+            item &&
+            typeof item.runeId === "string" &&
+            item.packedRune &&
+            Array.isArray(item.packedRune.runes),
+        )
+      )
+        return items;
+      seasons = undefined;
+      throw new Error(`全息关卡 ${stageId} 指标数据格式异常`);
+    }
+  }
+  throw new Error(`未找到全息关卡 ${stageId}`);
+}
+
+interface StageTable {
+  stages?: Record<
+    string,
+    {
+      advancedRuneIdList1?: string[] | null;
+      advancedRuneIdList2?: string[] | null;
+    }
+  > | null;
+  sixStarRuneData?: Record<
+    string,
+    { runeKey: string; runeDesc: string }
+  > | null;
+}
+
+// 假设效果已在关卡文件中。仅在首次展开沙盘时取文案，不长期保留完整的关卡表。
+let sandboxLabels: Promise<Map<string, Record<string, string>>> | undefined;
+export async function fetchSandboxLabels(
+  stageId: string,
+  { refresh = false } = {},
+) {
+  if (refresh) sandboxLabels = undefined;
+  sandboxLabels ??= fetchJson<StageTable>(gamedata("excel/stage_table.json"))
+    .then((table) => {
+      const stages = table?.stages;
+      const sixStarRuneData = table?.sixStarRuneData;
+      if (
+        !stages ||
+        typeof stages !== "object" ||
+        !sixStarRuneData ||
+        typeof sixStarRuneData !== "object"
+      )
+        throw new Error("stage_table 缺少沙盘符文数据");
+      const labels = new Map<string, Record<string, string>>();
+      for (const [id, stage] of Object.entries(stages)) {
+        if (
+          !stage?.advancedRuneIdList1?.length &&
+          !stage?.advancedRuneIdList2?.length
+        )
+          continue;
+        const ids = [
+          ...(stage.advancedRuneIdList1 ?? []),
+          ...(stage.advancedRuneIdList2 ?? []),
+        ];
+        const entries = ids.map((key) => sixStarRuneData[key]).filter(Boolean);
+        if (entries.length)
+          labels.set(
+            id,
+            Object.fromEntries(entries.map((r) => [r.runeKey, r.runeDesc])),
+          );
+      }
+      return labels;
+    })
+    .catch((error) => {
+      sandboxLabels = undefined;
+      throw error;
+    });
+  return (await sandboxLabels).get(`${stageId}#s`);
 }
 
 /**

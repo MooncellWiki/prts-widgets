@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, provide, ref, useTemplateRef, watch } from "vue";
+import { computed, provide, ref, useId, useTemplateRef, watch } from "vue";
 
 import {
   AkButton,
@@ -19,6 +19,7 @@ import { useHoverTip } from "@/utils/useHoverTip";
 import MapBoard from "./MapBoard.vue";
 import MapLegend from "./MapLegend.vue";
 import PreviewControls from "./PreviewControls.vue";
+import RuneChoices from "./RuneChoices.vue";
 import SpawnChoices from "./SpawnChoices.vue";
 import SpawnTable from "./SpawnTable.vue";
 import { createStageMap, stageMapKey, TRAIL_SECONDS } from "./store";
@@ -45,6 +46,7 @@ const props = defineProps<{
   tileInfo?: Promise<TileInfoMap>;
   trapInfo?: Promise<TrapInfoMap>;
   stageId?: string;
+  levelId?: string;
   /** battle_misc_table.levelScenePairs 里的 hookedMapPreviewId；回退截图时优先于 stageId */
   mapPreviewId?: string;
   obstacles?: readonly RouteObstacle[];
@@ -61,6 +63,7 @@ const validLevel =
 const store = validLevel
   ? createStageMap(validLevel, {
       stageId: props.stageId,
+      levelId: props.levelId,
       get obstacles() {
         return props.obstacles;
       },
@@ -84,6 +87,8 @@ if (store) {
 
 const theme = useHostTheme();
 const panel = ref("table");
+const runesOpen = ref(false);
+const runePanelId = useId();
 const hasRandomSpawns = computed(
   () => !!store && store.timeline.value.randomGroups.length > 0,
 );
@@ -177,25 +182,38 @@ const { tip, handlers: tipHandlers } = useHoverTip(
               {{ difficultyName(d) }}
             </AkRadioButton>
           </AkRadioGroup>
+          <AkButton
+            v-if="store.runes.visible.value"
+            size="sm"
+            :aria-expanded="runesOpen"
+            :aria-controls="runesOpen ? runePanelId : undefined"
+            @click="runesOpen = !runesOpen"
+          >
+            自主符文 · {{ store.runes.summary.value }}
+            <span aria-hidden="true">{{ runesOpen ? "▴" : "▾" }}</span>
+          </AkButton>
           <AkRadioGroup v-model="store.state.view" size="sm" label="视角">
             <AkRadioButton value="persp">立体</AkRadioButton>
             <AkRadioButton value="flat">俯视</AkRadioButton>
           </AkRadioGroup>
-          <AkSwitch
-            v-if="!store.replay.enabled.value"
-            v-model="store.state.showAll"
-            size="sm"
-            :data-ak-tip="`关闭时只画选中那组，和它出发前 ${TRAIL_SECONDS} 秒内出发的`"
-          >
-            显示全部路线
-          </AkSwitch>
-          <AkSwitch
-            :model-value="store.replay.enabled.value"
-            size="sm"
-            @update:model-value="store.replay.setEnabled"
-          >
-            敌人 / 光标预览
-          </AkSwitch>
+          <div class="sm-switches">
+            <AkSwitch
+              :model-value="store.replay.enabled.value"
+              size="sm"
+              data-ak-tip="实心点表示敌人，红色空心环表示停驻倒计时。菱形表示路线光标，地面为黄，空中为蓝。"
+              @update:model-value="store.replay.setEnabled"
+            >
+              敌人 / 光标预览
+            </AkSwitch>
+            <AkSwitch
+              v-if="!store.replay.enabled.value"
+              v-model="store.state.showAll"
+              size="sm"
+              :data-ak-tip="`关闭时只画选中那组，和它出发前 ${TRAIL_SECONDS} 秒内出发的`"
+            >
+              显示全部路线
+            </AkSwitch>
+          </div>
           <span class="sm-summary">
             {{ hasRandomSpawns ? "本次敌人" : "敌人" }} <b>{{ enemyCount }}</b>
             <template v-if="store.spawnFrames.value?.last != null">
@@ -224,6 +242,33 @@ const { tip, handlers: tipHandlers } = useHoverTip(
           </span>
         </div>
 
+        <RuneChoices
+          v-if="store.runes.visible.value && runesOpen"
+          :id="runePanelId"
+        />
+        <div
+          v-else-if="
+            store.runes.matrix &&
+            (store.runes.loading.value || store.runes.failed.value)
+          "
+          class="sm-rune-notice"
+          :role="store.runes.failed.value ? 'alert' : 'status'"
+        >
+          <span>
+            {{
+              store.runes.failed.value
+                ? "全息矩阵指标加载失败，当前仅显示关卡内置出兵，可能与实际出兵不一致。"
+                : "正在加载全息矩阵指标，当前暂显示关卡内置出兵…"
+            }}
+          </span>
+          <AkButton
+            v-if="store.runes.failed.value"
+            size="sm"
+            @click="store.runes.load(true)"
+          >
+            重试
+          </AkButton>
+        </div>
         <div class="sm-main">
           <div class="sm-map">
             <div v-if="store.phases.value.areas.length" class="sm-phases">
@@ -472,6 +517,29 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ak-space-2) var(--ak-space-4);
+}
+
+.sm-rune-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ak-space-2) var(--ak-space-3);
+  padding: var(--ak-space-2) var(--ak-space-3);
+  border: 1px solid var(--ak-border);
+  background: var(--ak-bg-surface);
+  color: var(--ak-fg-muted);
+  font-size: var(--ak-fs-xs);
+  line-height: 1.55;
+}
+
+.sm-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: inherit;
+
+  .sm--narrow & {
+    flex-basis: 100%;
+  }
 }
 
 .sm-phases {

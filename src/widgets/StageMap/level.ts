@@ -192,6 +192,8 @@ export interface LevelData {
   branches: Record<string, BranchData> | null;
   predefines: PredefinedData | null;
   runes: RuneData[] | null;
+  /** 沙盘推演。一个假设可以同时启停多组动作，选择单位是字典键。 */
+  optionalRunes?: Record<string, RuneData[]> | null;
 }
 
 /** 地图的行列与格子：row 从下往上数，所以 mapData.map 要倒过来取 */
