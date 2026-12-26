@@ -59,6 +59,14 @@ pnpm test        # 单元测试，CI 也跑这一条
 pnpm lint        # ESLint
 ```
 
+## 多皮肤样式隔离约定
+
+微件需要同时在 Arknights、Vector 2022、旧版 Vector 与 Minerva 皮肤中渲染。设计系统的通用宿主隔离由 `prts-design`（线上经 `skins.arknights.components` 分发）统一承担，微件侧只需遵守三条约定：
+
+1. **根节点边界**：接入 PRTS Design 的微件根节点使用 `<AkScope class="... ak-not-prose" :theme="scopeTheme">`（`useHostTheme()`）；刻意混用 `.wikitable` 或宿主正文排版的微件（如 `HighShop`）不要盲目加 `ak-not-prose`。
+2. **带类 `<p>` 字号写标签限定**：Minerva 的 `mobile.init.styles` 使用 `.mf-font-size-clientpref-* .content p`（特指度 `0,2,1`）覆盖段落字号。`scope.css` 会兜底无 class 的裸 `<p>`，组件在 `<style scoped>` 中给带 class 的 `<p>` 定字号时应写 `p.xxx { font-size: ... }`（编译后 `0,2,1`），非正文段落文案可直接用 `<div>` / `<span>`。
+3. **表格与图片局部布局**：自带外层滚动容器的数据表（`.ak-table`）保持原生 `display: table`，不要依赖宿主窄屏 `display: block`；图片若需要消除基线空隙显式写 `display: block`，像素级画布（如签名导出）需显式固定 `vertical-align` 与像素尺寸。
+
 ### 剧情日志全语料回归（可选）
 
 `tests/story-player/story-log-corpus.spec.ts` 会把全部剧情脚本跑一遍 Log All 分析，并与

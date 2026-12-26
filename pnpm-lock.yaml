@@ -186,11 +186,11 @@ importers:
   .:
     dependencies:
       '@mooncellwiki/prts-design-css':
-        specifier: 0.1.37
-        version: 0.1.37
+        specifier: 0.1.40
+        version: 0.1.40
       '@mooncellwiki/prts-design-vue':
-        specifier: 0.1.37
-        version: 0.1.37(@mooncellwiki/prts-design-css@0.1.37)(vue@3.5.46(typescript@6.0.3))
+        specifier: 0.1.40
+        version: 0.1.40(@mooncellwiki/prts-design-css@0.1.40)(vue@3.5.46(typescript@6.0.3))
       '@pinia/colada':
         specifier: ^1.4.9
         version: 1.4.9(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.46(typescript@6.0.3)))(vue@3.5.46(typescript@6.0.3))
@@ -1180,13 +1180,13 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@mooncellwiki/prts-design-css@0.1.37':
-    resolution: {integrity: sha512-RyBJZtFM0haWMLVCUI3zlUVzsXmW1/ltXqb769u+IUXDXb0FQzW3EzsE7/MnZZpQLF9X6Au2fFDzn/empPhnpg==}
+  '@mooncellwiki/prts-design-css@0.1.40':
+    resolution: {integrity: sha512-gPR8DqOq03HwlIqEPboLeNzLQaurMgWdL2n+Vx7+Ej8nI+8SSu7Ck1lIxezw5an/37jxnCjndX5SpIMA5ZWPqg==}
 
-  '@mooncellwiki/prts-design-vue@0.1.37':
-    resolution: {integrity: sha512-C3nzQqTtN+rFfGmf9UjPYKsWlo/tF3Vyy9GO8dOYugsj2P+XMUH8VQVnCQrDNHD7+kWwflHGnuMPD/2TveGJ9w==}
+  '@mooncellwiki/prts-design-vue@0.1.40':
+    resolution: {integrity: sha512-8fkc9rkV+Q03efakmR8/ufjocatRJeEpbTofxj1NHfW1Fm+7M5+QhmWxIJnNL40uj5zt2zMNboarPrZyQf46wg==}
     peerDependencies:
-      '@mooncellwiki/prts-design-css': ^0.1.37
+      '@mooncellwiki/prts-design-css': ^0.1.40
       vue: ^3.5.0
     peerDependenciesMeta:
       '@mooncellwiki/prts-design-css':
@@ -4807,13 +4807,13 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@mooncellwiki/prts-design-css@0.1.37': {}
+  '@mooncellwiki/prts-design-css@0.1.40': {}
 
-  '@mooncellwiki/prts-design-vue@0.1.37(@mooncellwiki/prts-design-css@0.1.37)(vue@3.5.46(typescript@6.0.3))':
+  '@mooncellwiki/prts-design-vue@0.1.40(@mooncellwiki/prts-design-css@0.1.40)(vue@3.5.46(typescript@6.0.3))':
     dependencies:
       vue: 3.5.46(typescript@6.0.3)
     optionalDependencies:
-      '@mooncellwiki/prts-design-css': 0.1.37
+      '@mooncellwiki/prts-design-css': 0.1.40
 
   '@napi-rs/wasm-runtime@1.2.4(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)':
     dependencies:

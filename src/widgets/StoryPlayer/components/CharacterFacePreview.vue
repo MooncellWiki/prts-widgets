@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
   object-fit: contain;
 }
 
-.preview-error {
+p.preview-error {
   margin: 0;
   padding-inline: var(--ak-space-3);
   color: var(--ak-fg-muted);
