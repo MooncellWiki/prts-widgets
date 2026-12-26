@@ -207,10 +207,14 @@ function splitPath(path: string): [dir: string, name: string] {
 
 .sae-usage__filter {
   flex: 0 1 260px;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
 }
 
 .sae-usage__scroll {
+  // 给表头里的 .ak-sr-only 提供定位上下文，避免绝对定位逃逸撑宽外层对话框滚动区
+  position: relative;
   overflow-x: auto;
 }
 

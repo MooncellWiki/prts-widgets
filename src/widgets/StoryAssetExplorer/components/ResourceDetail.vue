@@ -539,6 +539,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   }
 
   &__stage {
+    box-sizing: border-box;
     // 透明图垫棋盘格，看得出哪里是透明的
     background: repeating-conic-gradient(
         var(--ak-bg-surface-3) 0 25%,
@@ -638,7 +639,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   align-items: baseline;
   gap: 8px;
   margin: 0 0 var(--ak-space-2);
-  padding-left: 8px;
+  padding: 0 0 0 var(--ak-space-2);
   border-left: var(--ak-bar-w, 3px) solid var(--ak-accent);
   font-size: var(--ak-fs-body);
   font-weight: 700;
@@ -772,12 +773,33 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 <style lang="scss">
 // 对话框本身（AkDialog 的根是 <dialog>，scoped 样式够不着它的子元素布局）：正文高一些、作容器给上面的 @container 用
 dialog.sae-detail {
-  // 设计系统的 --lg 只写了 max-width: 900px，手机上会比视口宽出两道边框
+  // 线上皮肤升级 prts-design >= 0.1.41 前兜底：补 box-sizing 与标题/空状态断行，避免窄屏超宽
+  box-sizing: border-box;
   max-width: min(900px, calc(100vw - 16px));
+
+  .ak-dialog__title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .ak-dialog__head > .ak-btn {
+    flex: none;
+  }
 
   .ak-dialog__body {
     max-height: min(78vh, 900px);
     container: sae-detail / inline-size;
+  }
+
+  .ak-empty > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .ak-message__body {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 }
 </style>

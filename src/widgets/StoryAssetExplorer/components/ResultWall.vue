@@ -77,7 +77,7 @@ function tip(entry: Entry): string {
 // 一格挨一格（同改版前的图墙）：方图约 96、横图约 160 一列，列宽等分铺满整行
 .sae-wall {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 88px), 1fr));
   gap: 2px;
   margin: 0;
   padding: 0;
@@ -88,15 +88,15 @@ function tip(entry: Entry): string {
   }
 
   &--wide {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
   }
 
   .sae--narrow & {
-    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 72px), 1fr));
   }
 
   .sae--narrow &--wide {
-    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr));
   }
 }
 

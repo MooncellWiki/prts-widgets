@@ -200,7 +200,15 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 }
 
 .sae-tabs {
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: var(--ak-space-3);
+
+  :deep(.ak-tabs) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
 
   :deep(.ak-tab small) {
     font-variant-numeric: tabular-nums;
@@ -214,6 +222,13 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
   .skin-arknights & {
     scroll-margin-top: calc(var(--ak-header-h) + var(--ak-space-3));
+  }
+
+  // 线上皮肤升级 prts-design >= 0.1.41 前兜底，防止带长搜索词的空状态撑宽整页
+  :deep(.ak-empty > *) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   // 响应慢时才压暗旧结果，快的时候不闪；恢复不走动画
@@ -233,8 +248,15 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   }
 }
 
+// 与公共 ListPager 的窄屏修复保持一致，确保本 PR 独立合入时大页码不撑宽容器
+.sae--narrow :deep(.ls-pager--narrow) {
+  min-width: 0;
+  max-width: 100%;
+}
+
 // 小图的提示：按视口定位，资源名是等宽字
 .sae-tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   max-width: min(340px, calc(100vw - 16px));
   white-space: pre-line;
