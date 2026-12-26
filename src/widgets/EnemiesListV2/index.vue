@@ -154,10 +154,12 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
 // 术语 / 等级提示：按视口定位，不被表格裁掉
 .el-tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   max-width: min(340px, calc(100vw - 16px));
   white-space: pre-line;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 </style>

@@ -81,10 +81,12 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
 // 干员提示：按视口定位，不被格子裁掉
 .hr-tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   max-width: min(300px, calc(100vw - 16px));
   white-space: pre-line;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 </style>

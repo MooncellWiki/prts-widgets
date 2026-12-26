@@ -1,5 +1,42 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, type Ref } from "vue";
 
+export interface TipAnchorRect {
+  left: number;
+  width: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * 计算按视口定位的气泡坐标：优先居中贴在锚点上方，上方放不下则放到下方；
+ * 水平方向保持在视口留白内；气泡比可用视口还宽时不再把 left 夹成负数。
+ */
+export function positionTip(
+  anchor: TipAnchorRect,
+  tipWidth: number,
+  tipHeight: number,
+  viewportWidth: number,
+  margin = 8,
+  gap = 6,
+): { left: number; top: number } {
+  const maxLeft = viewportWidth - tipWidth - margin;
+  const left =
+    maxLeft < margin
+      ? Math.max(0, Math.round((viewportWidth - tipWidth) / 2))
+      : Math.round(
+          Math.min(
+            Math.max(margin, anchor.left + anchor.width / 2 - tipWidth / 2),
+            maxLeft,
+          ),
+        );
+  const top = Math.round(
+    anchor.top - tipHeight - gap < margin
+      ? anchor.bottom + gap
+      : anchor.top - tipHeight - gap,
+  );
+  return { left, top };
+}
+
 /**
  * 锚点（selector 命中、带 data-tip 的元素）的提示气泡：干员一览特性里的术语、公招计算的干员头像。
  * 悬停 / 键盘聚焦时出，按视口定位（position: fixed）——贴在锚点上方，放不下就放下方，左右不出视口，不会被表格裁掉。
@@ -26,17 +63,13 @@ export function useHoverTip(
     await nextTick();
     if (el !== current || !tip.value || !bubble.value || !el.isConnected)
       return;
-    const r = el.getBoundingClientRect();
-    const w = bubble.value.offsetWidth;
-    const h = bubble.value.offsetHeight;
-    const viewport = document.documentElement.clientWidth;
-    tip.value = {
-      text: el.dataset.tip ?? "",
-      left: Math.round(
-        Math.min(Math.max(8, r.left + r.width / 2 - w / 2), viewport - w - 8),
-      ),
-      top: Math.round(r.top - h - 6 < 8 ? r.bottom + 6 : r.top - h - 6),
-    };
+    const { left, top } = positionTip(
+      el.getBoundingClientRect(),
+      bubble.value.offsetWidth,
+      bubble.value.offsetHeight,
+      document.documentElement.clientWidth,
+    );
+    tip.value = { text: el.dataset.tip ?? "", left, top };
   }
   async function show(el: HTMLElement) {
     stopObserving();
