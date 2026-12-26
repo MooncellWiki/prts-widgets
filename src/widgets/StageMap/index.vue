@@ -10,11 +10,11 @@ import {
   AkScope,
   AkSwitch,
 } from "@mooncellwiki/prts-design-vue";
-import { useElementSize } from "@vueuse/core";
 
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
 import { useHostTheme } from "@/utils/useHostTheme";
 import { useHoverTip } from "@/utils/useHoverTip";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import MapBoard from "./MapBoard.vue";
 import MapLegend from "./MapLegend.vue";
@@ -99,11 +99,7 @@ const canChoose = computed(
 /* 排布看根节点自己的宽度，不看视口：≥ WIDE 地图与出兵表左右并排，< 640 是手机排布 */
 const WIDE = 900;
 const root = useTemplateRef<HTMLElement>("root");
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
+const { width, narrow } = useWidgetLayout(root);
 
 /** 同关卡页的叫法：普通 / 突袭；有险地的关卡（模块:StageDiff 的 six）是常规 / 险地 */
 const difficultyName = (d: Difficulty) =>
@@ -164,10 +160,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   <AkScope class="sm ak-not-prose" :theme="theme">
     <div
       ref="root"
-      :class="[
-        'sm-root',
-        { 'sm--narrow': width < 640, 'sm--wide': width >= WIDE },
-      ]"
+      :class="['sm-root', { 'sm--narrow': narrow, 'sm--wide': width >= WIDE }]"
       v-on="tipHandlers"
     >
       <template v-if="store">
