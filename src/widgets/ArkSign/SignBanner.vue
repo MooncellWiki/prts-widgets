@@ -360,6 +360,7 @@ function equipImgStyle(char: Char) {
 
 .charSignInner.charSignInner img {
   max-width: initial;
+  vertical-align: baseline;
 }
 
 .charSignInner {

@@ -131,7 +131,8 @@ onBeforeUnmount(() => {
   margin: 0 auto;
 }
 
-.as-result__note {
+// 标签限定 p.xxx（scoped 编译后 0,2,1）：压过 Minerva MobileFrontend 的 .mf-font-size-clientpref-* .content p (0,2,1)
+p.as-result__note {
   margin: var(--ak-space-3) 0 0;
   font-size: var(--ak-fs-sm);
   color: var(--ak-fg-muted);
