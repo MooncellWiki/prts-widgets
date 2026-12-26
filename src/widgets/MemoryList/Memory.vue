@@ -159,6 +159,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 .ml-memory__body {
   display: flex;
   flex: 0 1 80%;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -221,10 +222,12 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 
 .ml-memory__name-row {
   display: flex;
+  flex: 1 1 100%;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
   margin: 0 0.25rem;
+  overflow-wrap: anywhere;
 }
 
 .ml-memory__medal-trigger {
@@ -254,6 +257,8 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 
 .ml-memory__intro {
   flex-basis: 83.3333%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ml-memory__play {

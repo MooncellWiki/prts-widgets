@@ -175,6 +175,8 @@ const { pageList } = storeToRefs(useItemListStore());
 // 结果区窄：一行折成一张卡片——图标 + 名字一排，下面依次是用途 / 描述、获取途径
 .il--compact .il-table {
   display: block;
+  margin: 0;
+  overflow: visible;
   border: 0;
   background: none;
 

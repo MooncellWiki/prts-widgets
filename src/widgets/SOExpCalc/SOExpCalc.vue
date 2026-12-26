@@ -258,7 +258,12 @@ const tableData = computed(() =>
         </NRadioGroup>
         <br />
         <span class="font-size-lg font-bold">设置起始及目标等级·经验</span>
-        <NFlex align="center" :wrap="false" :size="isMobile ? 0 : 'medium'">
+        <NFlex
+          align="center"
+          :vertical="isMobile"
+          :wrap="false"
+          :size="isMobile ? 'small' : 'medium'"
+        >
           <LevelInput
             v-model:level="selectLevel.start.level"
             v-model:exp="selectLevel.start.exp"
@@ -274,7 +279,7 @@ const tableData = computed(() =>
               strong
               secondary
               type="primary"
-              class="w-14em"
+              class="max-w-full w-14em"
               @click="
                 () => {
                   selectedElite++;
@@ -286,7 +291,14 @@ const tableData = computed(() =>
             </NButton>
             <span v-else> [ ---% ]</span></LevelInput
           >
-          <i class="mdi mdi-arrow-right mb-18 font-size-2.5em"></i>
+          <i
+            :class="[
+              'mdi',
+              isMobile
+                ? 'mdi-arrow-down font-size-2em'
+                : 'mdi-arrow-right mb-18 font-size-2.5em',
+            ]"
+          ></i>
 
           <LevelInput
             v-model:level="selectLevel.target.level"

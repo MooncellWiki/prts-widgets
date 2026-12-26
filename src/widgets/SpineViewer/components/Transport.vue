@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from "vue";
+import {
+  computed,
+  nextTick,
+  ref,
+  useId,
+  useTemplateRef,
+  type ComponentPublicInstance,
+} from "vue";
 
 import {
   AkButton,
@@ -8,6 +15,7 @@ import {
   AkSelect,
   AkSwitch,
 } from "@mooncellwiki/prts-design-vue";
+import { useEventListener, useResizeObserver } from "@vueuse/core";
 
 import { EVENT_LABEL, FPS, type AnimSummary } from "../engine/anims";
 import { GIF_SCALE, type GifKind } from "../engine/gif";
@@ -47,6 +55,158 @@ const gifTip = (kind: GifKind) => {
   const n = EXPORT * GIF_SCALE[kind];
   return `尺寸：${n} × ${n}${kind === "gif2x" ? "，导出文件大小约为 GIF 的 3 倍" : ""}`;
 };
+
+const exportButtons = computed(() => {
+  const sizeTip = `尺寸：${EXPORT} × ${EXPORT}`;
+  return [
+    { kind: "png" as const, label: "PNG", tip: sizeTip },
+    ...(props.canWebm
+      ? [{ kind: "webm" as const, label: "WebM", tip: sizeTip }]
+      : []),
+    { kind: "gif" as const, label: "GIF", tip: gifTip("gif") },
+    { kind: "gif2x" as const, label: "GIF 2x", tip: gifTip("gif2x") },
+  ];
+});
+
+/*
+ * 导出按钮提示：Minerva / Vector 不加载皮肤的 fitTips 脚本，纯 CSS [data-ak-tip] 在窄屏右缘（GIF 2x）
+ * 会撑宽布局视口，且折行后第二行提示会盖住第一行按钮；参考同目录 AnimList.vue 按视口 fixed 定位，
+ * 水平对齐当前按钮、垂直贴在整个导出按钮组上方（放不下时放下方），仅响应非触屏悬停与键盘 :focus-visible。
+ */
+const exportTipId = useId();
+const exportGroup = useTemplateRef<ComponentPublicInstance>("exportGroup");
+const exportBubble = useTemplateRef<HTMLElement>("exportBubble");
+const exportTip = ref<{
+  key: string;
+  text: string;
+  left: number;
+  top: number;
+  ready: boolean;
+} | null>(null);
+let exportAnchor: HTMLElement | null = null;
+let exportViaFocus = false;
+let exportTipToken = 0;
+
+function matchesFocusVisible(el: HTMLElement): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
+function exportBtnOf(target: EventTarget | null): HTMLElement | null {
+  return target instanceof Element
+    ? target.closest<HTMLElement>("button[data-export-tip]")
+    : null;
+}
+
+function findFocusedExportBtn(): HTMLElement | null {
+  const groupEl = exportGroup.value?.$el as HTMLElement | undefined;
+  const active = document.activeElement;
+  if (!groupEl || !(active instanceof HTMLElement) || !groupEl.contains(active))
+    return null;
+  const btn = exportBtnOf(active);
+  return btn && matchesFocusVisible(btn) ? btn : null;
+}
+
+function hideExportTip() {
+  exportTipToken++;
+  exportTip.value = null;
+  exportAnchor = null;
+  exportViaFocus = false;
+}
+
+function placeExportTip(el: HTMLElement, key: string, text: string) {
+  if (!exportBubble.value || !el.isConnected) {
+    hideExportTip();
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const group = el.closest<HTMLElement>(".ak-btn-group");
+  const g = group?.getBoundingClientRect() ?? r;
+  const w = exportBubble.value.offsetWidth;
+  const h = exportBubble.value.offsetHeight;
+  const vw = document.documentElement.clientWidth;
+  const left = Math.round(
+    Math.max(8, Math.min(r.left + r.width / 2 - w / 2, vw - w - 8)),
+  );
+  const top = Math.round(g.top - h - 6 >= 8 ? g.top - h - 6 : g.bottom + 6);
+  exportTip.value = { key, text, left, top, ready: true };
+}
+
+async function showExportTip(el: HTMLElement, focus = false) {
+  const text = el.dataset.exportTip ?? "";
+  const key = el.dataset.exportKey ?? "";
+  if (!text) return;
+  const reuseBubble =
+    Boolean(exportTip.value?.ready) &&
+    exportTip.value?.text === text &&
+    Boolean(exportBubble.value);
+  exportAnchor = el;
+  exportViaFocus = focus;
+  const token = ++exportTipToken;
+  if (reuseBubble) {
+    placeExportTip(el, key, text);
+    return;
+  }
+  exportTip.value = { key, text, left: 0, top: 0, ready: false };
+  await nextTick();
+  if (token !== exportTipToken || !exportTip.value) return;
+  placeExportTip(el, key, text);
+}
+
+function repositionExportTip() {
+  if (!exportAnchor) return;
+  if (!exportAnchor.isConnected) {
+    hideExportTip();
+    return;
+  }
+  showExportTip(exportAnchor, exportViaFocus);
+}
+
+function onExportOver(e: PointerEvent) {
+  if (e.pointerType === "touch") return;
+  const el = exportBtnOf(e.target);
+  if (!el || el === exportBtnOf(e.relatedTarget)) return;
+  if (el === exportAnchor && exportTip.value) return;
+  showExportTip(el, false);
+}
+
+function onExportOut(e: PointerEvent) {
+  if (e.pointerType === "touch" || !exportAnchor) return;
+  const from = exportBtnOf(e.target);
+  const to = exportBtnOf(e.relatedTarget);
+  if (!from || from === to) return;
+  if (to) {
+    showExportTip(to, false);
+    return;
+  }
+  const focusedBtn = findFocusedExportBtn();
+  if (focusedBtn) showExportTip(focusedBtn, true);
+  else hideExportTip();
+}
+
+function onExportFocusIn(e: FocusEvent) {
+  const el = exportBtnOf(e.target);
+  if (el && matchesFocusVisible(el)) showExportTip(el, true);
+}
+
+function onExportFocusOut() {
+  if (exportViaFocus) hideExportTip();
+}
+
+function onExportScroll() {
+  if (exportAnchor && exportViaFocus) repositionExportTip();
+  else hideExportTip();
+}
+
+useResizeObserver(exportGroup, repositionExportTip);
+useEventListener(window, "resize", repositionExportTip, { passive: true });
+useEventListener(window, "scroll", onExportScroll, { passive: true });
+useEventListener(document, "keydown", (e: KeyboardEvent) => {
+  if (e.key === "Escape") hideExportTip();
+});
 
 function padSplit(value: string, width: number) {
   return { pad: "0".repeat(Math.max(0, width - value.length)), value };
@@ -205,30 +365,40 @@ function onSeekInput(e: Event) {
       </label>
       <div class="sv__export">
         <span class="ak-overline">导出</span>
-        <AkButtonGroup size="sm">
+        <AkButtonGroup
+          ref="exportGroup"
+          size="sm"
+          @pointerover="onExportOver"
+          @pointerout="onExportOut"
+          @focusin="onExportFocusIn"
+          @focusout="onExportFocusOut"
+        >
           <AkButton
-            :data-ak-tip="`尺寸：${EXPORT} × ${EXPORT}`"
-            @click="emit('export', 'png')"
+            v-for="item in exportButtons"
+            :key="item.kind"
+            :data-export-key="item.kind"
+            :data-export-tip="item.tip"
+            :aria-describedby="
+              exportTip?.key === item.kind ? exportTipId : undefined
+            "
+            @click="emit('export', item.kind)"
           >
-            <SvIcon name="download" />PNG
-          </AkButton>
-          <AkButton
-            v-if="canWebm"
-            :data-ak-tip="`尺寸：${EXPORT} × ${EXPORT}`"
-            @click="emit('export', 'webm')"
-          >
-            <SvIcon name="download" />WebM
-          </AkButton>
-          <AkButton :data-ak-tip="gifTip('gif')" @click="emit('export', 'gif')">
-            <SvIcon name="download" />GIF
-          </AkButton>
-          <AkButton
-            :data-ak-tip="gifTip('gif2x')"
-            @click="emit('export', 'gif2x')"
-          >
-            <SvIcon name="download" />GIF 2x
+            <SvIcon name="download" />{{ item.label }}
           </AkButton>
         </AkButtonGroup>
+        <div
+          v-if="exportTip"
+          :id="exportTipId"
+          ref="exportBubble"
+          class="ak-tooltip sv__export-tip"
+          role="tooltip"
+          :style="{
+            transform: `translate3d(${exportTip.left}px, ${exportTip.top}px, 0)`,
+            visibility: exportTip.ready ? 'visible' : 'hidden',
+          }"
+        >
+          {{ exportTip.text }}
+        </div>
       </div>
     </div>
     <p v-if="transparent" class="sv__note">
@@ -400,6 +570,42 @@ function onSeekInput(e: Event) {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+
+  > .ak-btn-group {
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    max-width: 100%;
+    // 允许窄屏折行时合并相邻横纵边框，避免第二行首个按钮因 :not(:first-child) 的 -1px 左移
+    padding: 1px 0 0 1px;
+
+    > .ak-btn {
+      margin: -1px 0 0 -1px;
+
+      &:hover {
+        z-index: 1;
+      }
+
+      &:focus-visible {
+        z-index: 2;
+      }
+    }
+  }
+}
+
+.sv__export-tip.ak-tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 5px 8px;
+  line-height: 1.4;
+  white-space: normal;
+  box-shadow: none;
+  pointer-events: none;
 }
 
 // 背景选了透明时的 GIF 提示：贴在导出按钮下面，警示色；标签限定 p.sv__note 压过 Minerva 段落字号 (0,2,1)
@@ -423,6 +629,10 @@ p.sv__note {
 @media (max-width: 767px) {
   .sv__export > .ak-overline {
     display: none;
+  }
+
+  .sv__export .ak-btn {
+    padding-inline: var(--ak-space-2);
   }
 
   .sv__timerow {

@@ -72,7 +72,7 @@ const ok = (h: Holding) => stepPass(h, query.value);
 <style scoped lang="scss">
 .rs-ops {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
   gap: var(--ak-space-3);
 
   .rs--narrow & {

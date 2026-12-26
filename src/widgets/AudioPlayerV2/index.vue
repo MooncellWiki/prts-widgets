@@ -218,6 +218,8 @@ function handleQualityChange(value: Quality) {
 <style scoped>
 @import "@/styles/dark-mode.scss";
 .audio-player {
+  box-sizing: border-box;
+  width: 100%;
   max-width: 800px;
   padding: 16px;
 }
@@ -230,31 +232,41 @@ function handleQualityChange(value: Quality) {
 .title {
   font-size: 1.25rem;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .slider-group {
   display: flex;
   align-items: center;
+  gap: 12px;
+  min-width: 0;
   margin-bottom: 12px;
 }
 
 .time-display {
+  flex: none;
   min-width: 80px;
-  margin-right: 12px;
 }
 
 .progress-slider {
   flex: 1;
+  min-width: 0;
 }
 
 .control-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
 .quality-select {
   width: 80px;
-  margin-left: 8px;
+}
+
+@media (max-width: 480px) {
+  .audio-player {
+    padding: 8px;
+  }
 }
 </style>
