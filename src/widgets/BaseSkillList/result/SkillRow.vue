@@ -187,7 +187,8 @@ onMounted(() => {
   }
 }
 
-.rs-chain {
+// 标签限定 p.xxx（scoped 编译后 0,2,1）：压过 Minerva MobileFrontend 的 .mf-font-size-clientpref-* .content p (0,2,1)
+p.rs-chain {
   margin: 2px 0 0;
   font-size: var(--ak-fs-xs);
   line-height: 1.5;
@@ -199,7 +200,7 @@ onMounted(() => {
   }
 }
 
-.rs-desc {
+p.rs-desc {
   margin: 4px 0 0;
   font-size: var(--ak-fs-sm);
   line-height: 1.65;
@@ -208,7 +209,7 @@ onMounted(() => {
 }
 
 // 编辑写的备注（Template:BaseSkill/info，同现网表格里技能下面那一行）：比描述弱一级
-.rs-note {
+p.rs-note {
   margin: 4px 0 0;
   font-size: var(--ak-fs-xs);
   line-height: 1.6;

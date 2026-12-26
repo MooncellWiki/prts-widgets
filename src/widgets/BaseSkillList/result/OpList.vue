@@ -121,16 +121,17 @@ const ok = (h: Holding) => stepPass(h, query.value);
   & + & {
     border-top: 1px solid var(--ak-border);
   }
+}
 
-  &__label {
-    margin: 0 0 6px;
-    font: 700 var(--ak-fs-overline) / 1 var(--ak-font-display);
-    // 展示字的数字用大写高度那套（lnum），不然「1」比汉字矮一截；font 简写会重置，写在后面
-    font-variant-numeric: lining-nums;
-    letter-spacing: var(--ak-tracking-overline);
-    text-transform: uppercase;
-    color: var(--ak-fg-subtle);
-  }
+// 标签限定 p.xxx（scoped 编译后 0,2,1）：压过 Minerva MobileFrontend 的 .mf-font-size-clientpref-* .content p (0,2,1)
+p.rs-slot__label {
+  margin: 0 0 6px;
+  font: 700 var(--ak-fs-overline) / 1 var(--ak-font-display);
+  // 展示字的数字用大写高度那套（lnum），不然「1」比汉字矮一截；font 简写会重置，写在后面
+  font-variant-numeric: lining-nums;
+  letter-spacing: var(--ak-tracking-overline);
+  text-transform: uppercase;
+  color: var(--ak-fg-subtle);
 }
 
 .rs-step {
@@ -164,19 +165,19 @@ const ok = (h: Holding) => stepPass(h, query.value);
     font-weight: 700;
     font-size: var(--ak-fs-sm);
   }
+}
 
-  &__desc {
-    grid-column: 2;
-    margin: 0;
-    font-size: var(--ak-fs-xs);
-    line-height: 1.6;
-    color: var(--ak-fg-secondary);
-    overflow-wrap: anywhere;
+p.rs-step__desc {
+  grid-column: 2;
+  margin: 0;
+  font-size: var(--ak-fs-xs);
+  line-height: 1.6;
+  color: var(--ak-fg-secondary);
+  overflow-wrap: anywhere;
 
-    :deep(.ak-rt-term:focus-visible) {
-      outline: 2px solid var(--ak-focus);
-      outline-offset: 1px;
-    }
+  :deep(.ak-rt-term:focus-visible) {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: 1px;
   }
 }
 

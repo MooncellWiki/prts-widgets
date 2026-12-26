@@ -215,6 +215,9 @@ function splitPath(path: string): [dir: string, name: string] {
 }
 
 .sae-usage__table {
+  // 外层 .sae-usage__scroll 已负责横向滚动，保持原生 table 布局
+  display: table;
+  margin: 0;
   min-width: 480px;
 
   td {

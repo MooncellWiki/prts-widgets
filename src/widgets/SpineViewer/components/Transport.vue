@@ -402,8 +402,8 @@ function onSeekInput(e: Event) {
   gap: 8px;
 }
 
-// 背景选了透明时的 GIF 提示：贴在导出按钮下面，警示色
-.sv__note {
+// 背景选了透明时的 GIF 提示：贴在导出按钮下面，警示色；标签限定 p.sv__note 压过 Minerva 段落字号 (0,2,1)
+p.sv__note {
   display: flex;
   justify-content: flex-end;
   align-items: center;

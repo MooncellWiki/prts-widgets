@@ -369,7 +369,7 @@ const columns = computed(() => {
   }
 }
 
-.demand-none {
+p.demand-none {
   margin: 0;
   padding: var(--ak-space-3);
   color: var(--ak-fg-muted);

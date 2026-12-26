@@ -244,7 +244,7 @@ async function toggle() {
   padding: 2px 2px 2px 0;
 }
 
-.demand-tier__common {
+p.demand-tier__common {
   display: flex;
   flex-wrap: wrap;
   column-gap: 0.7em;

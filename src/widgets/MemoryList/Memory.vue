@@ -147,6 +147,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 }
 
 .ml-memory__avatar-img {
+  display: block; // 去掉行内图片基线空隙，避免跨皮肤高度差
   margin: 2px;
   cursor: pointer;
 }
@@ -261,6 +262,10 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   justify-content: center;
   flex-basis: 16.6667%;
   min-width: 4.5em;
+
+  img {
+    display: block;
+  }
 }
 
 // 奖章弹出卡：AkPopover 自己给表面 / 顶边主色条，这里只排图、名、说明

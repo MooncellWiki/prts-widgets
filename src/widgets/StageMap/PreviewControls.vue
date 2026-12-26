@@ -157,7 +157,7 @@ function jump() {
   outline-offset: 2px;
 }
 
-.sm-replay__note {
+p.sm-replay__note {
   margin: 0;
   color: var(--ak-fg-secondary);
   font-size: var(--ak-fs-xs);

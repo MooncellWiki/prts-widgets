@@ -554,7 +554,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   margin-right: var(--ak-space-2);
 }
 
-.sm-note {
+p.sm-note {
   margin: 0;
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
