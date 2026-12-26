@@ -75,12 +75,32 @@ const link = () => store.shareLink();
 </template>
 
 <style scoped lang="scss">
-// 载入失败文案较长时允许在计数行内换行，不把结果栏撑出窄屏
-:deep(.ls-bar__num) {
+// 与公共 ListResultBar 的窄屏修复保持一致，确保本 PR 独立合入时也可防止长报错与长搜索词撑出窄屏
+.ls-bar :deep(.ls-bar__num) {
   flex: 0 1 auto;
   flex-wrap: wrap;
   min-width: 0;
   max-width: 100%;
+}
+
+.ls-bar :deep(.ls-bar__active) {
+  max-width: 100%;
+}
+
+.ls-bar :deep(.ls-bar__active .ak-tag) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ls-bar :deep(.ls-bar__active .ak-tag__remove) {
+  flex: none;
 }
 
 .sae-loading {

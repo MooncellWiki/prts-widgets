@@ -205,6 +205,8 @@ const label = (entry: Entry) =>
   }
 
   &__face {
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--ak-fg);
     font-weight: 600;
   }

@@ -796,5 +796,10 @@ dialog.sae-detail {
     max-width: 100%;
     overflow-wrap: anywhere;
   }
+
+  .ak-message__body {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
 }
 </style>
