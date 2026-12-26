@@ -1,8 +1,13 @@
-import "virtual:uno.css";
 import { createApp } from "vue";
 
 import { STATIC_ENDPOINT } from "@/utils/consts";
 import PenguinWidget from "@/widgets/PenguinWidget.vue";
+
+/**
+ * 样式来自皮肤：Arknights 皮肤上已加载全套，这里是空操作；Vector / Minerva 上动态加载令牌 + 作用域 + 组件。
+ * 走 RLQ 而不是直接调 mw.loader.using 的原因见 VoiceTable.ts。
+ */
+const STYLE_MODULES = ["skins.arknights.components"];
 
 const ele = document.querySelector<HTMLElement>("#penguin-widget");
 const type = ele?.dataset.type;
@@ -18,10 +23,14 @@ if (ele) {
 
       return response.json();
     })
-    .then(
-      (data) =>
-        !navigator.userAgent.includes(data.userAgent) &&
-        createApp(PenguinWidget, { type, id, isAct, language }).mount(ele),
-    )
+    .then((data) => {
+      if (navigator.userAgent.includes(data.userAgent)) return;
+
+      const app = createApp(PenguinWidget, { type, id, isAct, language });
+      (window.RLQ = window.RLQ || []).push([
+        STYLE_MODULES,
+        () => app.mount(ele),
+      ]);
+    })
     .catch((error) => console.error(error));
 }
