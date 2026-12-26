@@ -244,7 +244,7 @@ const planeText = computed(
 .sv__picker-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
 }
 
 .sv__picker-preview {
@@ -265,7 +265,7 @@ const planeText = computed(
 .sv__picker-presets {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
-  gap: 4px;
+  gap: var(--ak-space-1);
 }
 
 .sv__picker-preset {

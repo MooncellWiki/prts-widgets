@@ -172,8 +172,8 @@ const name = computed(() => {
   .demand-op {
     --_avatar: 40px;
 
-    gap: 4px;
-    padding: 3px 0 3px 4px;
+    gap: var(--ak-space-1);
+    padding: 3px 0 3px var(--ak-space-1);
   }
 
   .demand-op__name {
