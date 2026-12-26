@@ -2,10 +2,11 @@
 import { provide, useTemplateRef, watch } from "vue";
 
 import { AkButton, AkEmpty } from "@mooncellwiki/prts-design-vue";
-import { isClient, useElementSize, useEventListener } from "@vueuse/core";
+import { isClient, useEventListener } from "@vueuse/core";
 
 import ListPager from "@/components/list/ListPager.vue";
 import { useHoverTip } from "@/utils/useHoverTip";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import ResultBar from "./ResultBar.vue";
 import Toolbar from "./Toolbar.vue";
@@ -50,12 +51,7 @@ if (!store.room) {
 
 /* 排布看结果区自己的宽度，不看视口（侧栏收起 / 展开都会改变它）：< 860 持有干员折到描述下面，< 640 是手机排布 */
 const root = useTemplateRef<HTMLElement>("root");
-// 挂载前（含外壳预渲染）是 +∞：先按最宽的排布出
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
+const { width, narrow } = useWidgetLayout(root);
 
 /* 在底部翻页：回到结果开头 */
 const result = useTemplateRef<HTMLElement>("result");
@@ -78,15 +74,15 @@ const { tip, handlers: tipHandlers } = useHoverTip(
       'rs-root',
       {
         'rs--embed': store.room,
-        'rs--narrow': width < 640,
+        'rs--narrow': narrow,
         'rs--compact': width < 860,
       },
     ]"
     v-on="tipHandlers"
   >
-    <FilterPanel :narrow="width < 640" />
+    <FilterPanel :narrow="narrow" />
     <Toolbar />
-    <ResultBar :narrow="width < 640" />
+    <ResultBar :narrow="narrow" />
 
     <div ref="result" class="rs-result">
       <AkEmpty v-if="shown === 0" title="没有符合条件的后勤技能">
@@ -103,7 +99,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
         :page="page"
         :page-count="pageCount"
         label="分页（底部）"
-        :narrow="width < 640"
+        :narrow="narrow"
         @update:page="toPage"
       />
     </div>

@@ -8,10 +8,10 @@ import {
   AkSpinner,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { useElementSize } from "@vueuse/core";
 
 import { getLanguage } from "@/utils/i18n";
 import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import Toolbar from "./Toolbar.vue";
 import EquipGroup from "./components/EquipGroup.vue";
@@ -62,11 +62,7 @@ const timeData = computed<FilterOption[]>(() =>
 
 /* 排布看结果区自己的宽度，不看视口（侧栏收起 / 展开都会改变它）：< 640 是手机排布 */
 const root = useTemplateRef<HTMLElement>("root");
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
+const { narrow } = useWidgetLayout(root);
 
 const view = ref<EquipView>(View.TABLE);
 const group = ref<EquipGroupBy>(GroupBy.SUB);
@@ -211,7 +207,7 @@ const clearAdvancedFilters = () => {
 <template>
   <AkScope class="ep ak-not-prose" :theme="scopeTheme">
     <div class="ep-page">
-      <div ref="root" :class="['ep-root', { 'ep--narrow': width < 640 }]">
+      <div ref="root" :class="['ep-root', { 'ep--narrow': narrow }]">
         <FilterPanel
           v-model:advanced-open="advancedOpen"
           :filters="operatorFilters"
@@ -227,7 +223,7 @@ const clearAdvancedFilters = () => {
               v-model:selection="filterSelection"
               :time-options="timeData"
               :disabled="busy"
-              :narrow="width < 640"
+              :narrow="narrow"
             />
           </template>
         </FilterPanel>

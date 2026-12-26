@@ -7,12 +7,13 @@ import {
   AkScope,
   AkToastProvider,
 } from "@mooncellwiki/prts-design-vue";
-import { useElementSize, useEventListener } from "@vueuse/core";
+import { useEventListener } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
 import ListPager from "@/components/list/ListPager.vue";
 import { useHostTheme } from "@/utils/useHostTheme";
 import { useHoverTip } from "@/utils/useHoverTip";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import ResultBar from "./ResultBar.vue";
 import Toolbar from "./Toolbar.vue";
@@ -46,12 +47,7 @@ const theme = useHostTheme();
 
 /* 排布看结果区自己的宽度，不看视口（侧栏收起 / 展开都会改变它）：< 1000 表格换卡片，< 640 是手机排布 */
 const root = useTemplateRef<HTMLElement>("root");
-// 挂载前（含外壳预渲染）是 +∞：先按最宽的排布出
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
+const { narrow, cards } = useWidgetLayout(root);
 
 /* 在底部翻页：回到结果开头 */
 const result = useTemplateRef<HTMLElement>("result");
@@ -71,12 +67,12 @@ const { tip, handlers: tipHandlers } = useHoverTip(
     <AkToastProvider>
       <div
         ref="root"
-        :class="['ol-root', { 'ol--narrow': width < 640 }]"
+        :class="['ol-root', { 'ol--narrow': narrow }]"
         v-on="tipHandlers"
       >
-        <FilterPanel :narrow="width < 640" />
+        <FilterPanel :narrow="narrow" />
         <Toolbar />
-        <ResultBar :narrow="width < 640" />
+        <ResultBar :narrow="narrow" />
 
         <div ref="result" class="ol-result">
           <AkEmpty v-if="list.length === 0" title="没有符合条件的干员">
@@ -89,7 +85,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
           </AkEmpty>
           <ResultGrid v-else-if="state.view === View.HALF" half />
           <ResultGrid v-else-if="state.view === View.AVATAR" />
-          <ResultCards v-else-if="width < 1000" />
+          <ResultCards v-else-if="cards" />
           <ResultTable v-else />
         </div>
 
@@ -98,7 +94,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
             :page="page"
             :page-count="pageCount"
             label="分页（底部）"
-            :narrow="width < 640"
+            :narrow="narrow"
             @update:page="toPage"
           />
         </div>
