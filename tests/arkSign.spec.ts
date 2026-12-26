@@ -448,10 +448,18 @@ describe("ArkSign UI", () => {
     );
   }
 
+  function bannerCharIds(host: HTMLElement) {
+    return [...host.querySelectorAll(".charSignInner .charSignItem")].map(
+      (el) => el.getAttribute("data-id"),
+    );
+  }
+
   async function submitAndWaitReady(host: HTMLElement, value: string) {
     triggerSubmit(host, value);
     await vi.waitFor(() => {
       expect(host.querySelector(".as-pick")).not.toBeNull();
+      // 等待示例横幅 6 张卡片走完 TransitionGroup 离场动画，避免与后续选人断言竞态
+      expect(bannerCharIds(host)).toEqual([]);
     });
   }
 
@@ -599,11 +607,10 @@ describe("ArkSign UI", () => {
       new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
     );
     await nextTick();
-    expect(
-      [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
-        el.getAttribute("data-id"),
-      ),
-    ).toEqual(["char_1028_texas2", "char_151_myrtle"]);
+    expect(bannerCharIds(host)).toEqual([
+      "char_1028_texas2",
+      "char_151_myrtle",
+    ]);
     expect(opButtons()[0].querySelector(".as-op__no")?.textContent).toBe("1");
     expect(opButtons()[2].querySelector(".as-op__no")?.textContent).toBe("2");
 
@@ -613,11 +620,7 @@ describe("ArkSign UI", () => {
     );
     await vi.waitFor(() => {
       expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 1");
-      expect(
-        [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
-          el.getAttribute("data-id"),
-        ),
-      ).toEqual(["char_151_myrtle"]);
+      expect(bannerCharIds(host)).toEqual(["char_151_myrtle"]);
     });
 
     // Sort by favorPercent -> 信赖 %
@@ -790,11 +793,7 @@ describe("ArkSign UI", () => {
     ops.find((b) => b.textContent?.includes("桃金娘"))!.click();
     ops.find((b) => b.textContent?.includes("逻各斯"))!.click();
     await nextTick();
-    expect(
-      [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
-        el.getAttribute("data-id"),
-      ),
-    ).toEqual(["char_151_myrtle", "char_4133_logos"]);
+    expect(bannerCharIds(host)).toEqual(["char_151_myrtle", "char_4133_logos"]);
 
     // Malformed re-import must show readable Chinese error and preserve existing workbench atomically
     phase = "malformed-reimport";
@@ -845,16 +844,13 @@ describe("ArkSign UI", () => {
       expect(
         host.querySelector<HTMLDialogElement>(".as-redo")?.hasAttribute("open"),
       ).toBe(false);
+      // 等待被移除的桃金娘走完 TransitionGroup 离场，再断言保留干员与练度
+      expect(bannerCharIds(host)).toEqual(["char_4133_logos"]);
     });
     expect(roleSelect.value).toBe("2002");
     expect(host.querySelector(".SignText")?.textContent?.trim()).toBe(
       "我的自定义签名",
     );
-    expect(
-      [...host.querySelectorAll(".charSignInner .charSignItem")].map((el) =>
-        el.getAttribute("data-id"),
-      ),
-    ).toEqual(["char_4133_logos"]);
     expect(host.querySelector(".charSignItem .level")?.textContent).toContain(
       "90",
     );
@@ -1125,10 +1121,11 @@ describe("ArkSign UI", () => {
       ".as-work input[placeholder='建议不要超过两行']",
     )!;
     setInputValue(signInput, "非常长的签名内容导致超出了横幅下边缘");
-    await nextTick();
-    expect(
-      host.querySelector(".as-work .ak-help.is-over")?.textContent?.trim(),
-    ).toBe("太长了，横幅上显示不全");
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector(".as-work .ak-help.is-over")?.textContent?.trim(),
+      ).toBe("太长了，横幅上显示不全");
+    });
   });
 
   it("ignores stale re-import response when dialog is canceled mid-request", async () => {
