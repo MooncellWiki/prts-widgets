@@ -147,7 +147,8 @@ function bbInt(
 }
 
 function parsePlacementRune(rune: RuneData) {
-  if (rune.key !== "level_predefine_tokens_random_spawn_on_tile") return null;
+  if (rune.key.toLowerCase() !== "level_predefine_tokens_random_spawn_on_tile")
+    return null;
   const rawTokens = bbString(rune.blackboard, "token_key");
   const rawTiles = bbString(rune.blackboard, "tile");
   if (!rawTokens || !rawTiles) return null;

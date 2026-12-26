@@ -32,7 +32,7 @@ export interface MatrixRune {
   exclusiveGroupId: string | null;
   packedRune: {
     description: string;
-    runes: Pick<RuneData, "key" | "blackboard">[];
+    runes: Pick<RuneData, "key" | "blackboard" | "selector">[];
   };
 }
 
