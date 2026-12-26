@@ -222,7 +222,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 
 .ml-memory__name-row {
   display: flex;
-  flex: 1;
+  flex: 1 1 100%;
   min-width: 0;
   align-items: center;
   justify-content: space-between;

@@ -100,6 +100,23 @@ function movePan(event: PointerEvent): void {
   viewport.value.scrollTop = pan.top + pan.y - event.clientY;
 }
 
+function matchesFocusVisible(el: HTMLElement): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
+function ensureFocusedActionVisible(event: FocusEvent): void {
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !matchesFocusVisible(target)) return;
+  const group = target.closest<HTMLElement>(".ak-btn-group");
+  if (!group || target === group || group.scrollWidth <= group.clientWidth)
+    return;
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 async function downloadImage(): Promise<void> {
   downloading.value = true;
   downloadError.value = false;
@@ -154,7 +171,7 @@ async function downloadImage(): Promise<void> {
     >
 
     <template #footer>
-      <div class="asset-image-actions">
+      <div class="asset-image-actions" @focusin="ensureFocusedActionVisible">
         <AkButtonGroup size="sm">
           <AkButton :disabled="!imageReady" @click="resize(1 / 1.4)"
             >缩小</AkButton
@@ -233,6 +250,10 @@ async function downloadImage(): Promise<void> {
 .asset-image-actions :deep(.ak-btn-group) {
   max-width: 100%;
   overflow-x: auto;
+}
+
+.asset-image-actions :deep(.ak-btn-group > .ak-btn:focus-visible) {
+  outline-offset: -3px;
 }
 
 .asset-image-error {

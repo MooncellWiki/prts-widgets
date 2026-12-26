@@ -76,6 +76,32 @@ async function downloadComposite(): Promise<void> {
   }
 }
 
+function matchesFocusVisible(el: HTMLElement): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
+function ensureFocusedOptionVisible(event: FocusEvent): void {
+  const target = event.target;
+  const container = event.currentTarget;
+  if (
+    !(target instanceof HTMLElement) ||
+    !(container instanceof HTMLElement) ||
+    target === container ||
+    !matchesFocusVisible(target)
+  )
+    return;
+  if (
+    container.scrollWidth <= container.clientWidth &&
+    container.scrollHeight <= container.clientHeight
+  )
+    return;
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 async function downloadFace(): Promise<void> {
   const face = selectedFace.value;
   if (!face) return;
@@ -143,7 +169,11 @@ async function downloadFace(): Promise<void> {
           </footer>
         </section>
 
-        <aside class="character-face-options" aria-label="脸部差分">
+        <aside
+          class="character-face-options"
+          aria-label="脸部差分"
+          @focusin="ensureFocusedOptionVisible"
+        >
           <AkButton
             v-for="face in faces"
             :key="`${face.baseUrl}:${face.faceUrl}:${face.expression}`"
@@ -228,6 +258,10 @@ async function downloadFace(): Promise<void> {
   padding: var(--ak-space-2);
   text-align: start;
   white-space: normal;
+}
+
+.character-face-option:focus-visible {
+  outline-offset: -3px;
 }
 
 .face-option-thumbnail {
