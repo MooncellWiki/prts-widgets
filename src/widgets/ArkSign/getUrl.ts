@@ -1,9 +1,9 @@
 import { media } from "@/utils/charImage";
 import { STATIC_ENDPOINT, TORAPPU_ENDPOINT } from "@/utils/consts";
 
-import { PROFESSION_LABELS } from "./option";
+import { isProfessionKey, PROFESSION_LABELS } from "./option";
 
-import type { Char, DoctorAvatar, ProfessionKey } from "./types";
+import type { Char, DoctorAvatar } from "./types";
 
 function skinFile(skinId: string) {
   return skinId.includes("@")
@@ -63,7 +63,8 @@ export function professionLine(pro: string) {
 }
 
 /** 紧凑干员格左上角的职业小角标（带深底，同干员一览 / 干员需求） */
-export function professionBadge(pro: ProfessionKey) {
+export function professionBadge(pro: string) {
+  if (!isProfessionKey(pro)) return undefined;
   return media(`图标_职业_${PROFESSION_LABELS[pro]}.png`);
 }
 

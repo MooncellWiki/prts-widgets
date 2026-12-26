@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
-import { AkButton, AkDialog, useToast } from "@mooncellwiki/prts-design-vue";
+import { AkButton, AkDialog } from "@mooncellwiki/prts-design-vue";
 import { isClient } from "@vueuse/core";
 
 const props = defineProps<{
@@ -16,10 +16,12 @@ const props = defineProps<{
 
 const open = defineModel<boolean>({ default: false });
 
-const toast = useToast();
 const copied = ref(false);
 const copyWarning = ref("");
+const copyStatus = ref("");
 let copiedTimer = 0;
+let copySeq = 0;
+let unmounted = false;
 
 const isCoarsePointer = computed(
   () => isClient && Boolean(window.matchMedia?.("(pointer: coarse)").matches),
@@ -35,36 +37,45 @@ const noteText = computed(
 watch(
   () => [open.value, props.imageUrl],
   () => {
+    copySeq++;
     copied.value = false;
     copyWarning.value = "";
+    copyStatus.value = "";
     window.clearTimeout(copiedTimer);
   },
 );
 
 async function copyImage() {
   if (!props.imageBlob) return;
+  const seq = ++copySeq;
+  copied.value = false;
   copyWarning.value = "";
+  copyStatus.value = "";
+  window.clearTimeout(copiedTimer);
+
+  const manualHint = isCoarsePointer.value ? "长按图片" : "右键图片";
   if (
     !navigator.clipboard?.write ||
     typeof window.ClipboardItem === "undefined"
   ) {
-    copyWarning.value = "当前浏览器不支持复制图片，请点击下载或右键保存。";
-    toast.warning("当前浏览器不支持复制图片，请下载或右键保存");
+    copyWarning.value = `当前浏览器不支持复制图片，请点击下载或${manualHint}保存。`;
     return;
   }
   try {
     await navigator.clipboard.write([
       new window.ClipboardItem({ "image/png": props.imageBlob }),
     ]);
+    if (unmounted || seq !== copySeq) return;
     copied.value = true;
-    window.clearTimeout(copiedTimer);
+    copyStatus.value = "图片已复制";
     copiedTimer = window.setTimeout(() => {
+      if (seq !== copySeq) return;
       copied.value = false;
+      copyStatus.value = "";
     }, 2000);
-    toast.success("图片已复制");
   } catch {
-    copyWarning.value = "没能复制图片，请点击下载或长按图片保存。";
-    toast.warning("没能复制图片，请下载或长按保存");
+    if (unmounted || seq !== copySeq) return;
+    copyWarning.value = `没能复制图片，请点击下载或${manualHint}保存。`;
   }
 }
 
@@ -79,12 +90,19 @@ function downloadImage() {
 }
 
 onBeforeUnmount(() => {
+  unmounted = true;
+  copySeq++;
   window.clearTimeout(copiedTimer);
 });
 </script>
 
 <template>
-  <AkDialog v-model="open" size="lg" title="图片已生成" class="as-dialog">
+  <AkDialog
+    v-model="open"
+    size="lg"
+    title="图片已生成"
+    class="as-dialog as-result-dialog"
+  >
     <div class="as-result">
       <img
         v-if="imageUrl"
@@ -95,14 +113,15 @@ onBeforeUnmount(() => {
       />
     </div>
     <p class="as-result__note">{{ noteText }}</p>
-    <p
-      v-if="copyWarning"
-      class="ak-help ak-help--error as-result__warn"
-      role="alert"
-    >
-      {{ copyWarning }}
-    </p>
+    <span class="ak-sr-only" role="status">{{ copyStatus }}</span>
     <template #footer>
+      <p
+        v-if="copyWarning"
+        class="ak-help ak-help--error as-result__warn"
+        role="alert"
+      >
+        {{ copyWarning }}
+      </p>
       <AkButton :disabled="!imageBlob" @click="copyImage">{{
         copied ? "已复制" : "复制图片"
       }}</AkButton>
@@ -138,7 +157,10 @@ p.as-result__note {
   color: var(--ak-fg-muted);
 }
 
-.as-result__warn {
-  margin: var(--ak-space-2) 0 0;
+p.as-result__warn {
+  flex: 1 1 200px;
+  margin: 0 auto 0 0;
+  font-size: var(--ak-fs-xs);
+  line-height: 1.5;
 }
 </style>

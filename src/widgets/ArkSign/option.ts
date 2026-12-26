@@ -29,6 +29,33 @@ export const PROFESSION_LABELS: Record<ProfessionKey, string> = {
   SPECIAL: "特种",
 };
 
+export function isProfessionKey(value: string): value is ProfessionKey {
+  return Object.prototype.hasOwnProperty.call(PROFESSION_LABELS, value);
+}
+
+const UTC8_OFFSET_SECONDS = 8 * 60 * 60;
+const MAX_GAIN_DATE_MS = Date.UTC(10000, 0, 1);
+
+/** 校验秒级获取时间戳是否有效，避免 0/负数/毫秒或越界值误显示或触发 toISOString 抛错 */
+export function isValidGainTime(seconds: unknown): seconds is number {
+  if (
+    typeof seconds !== "number" ||
+    !Number.isSafeInteger(seconds) ||
+    seconds <= 0
+  ) {
+    return false;
+  }
+  return (seconds + UTC8_OFFSET_SECONDS) * 1000 < MAX_GAIN_DATE_MS;
+}
+
+/** 按国服固定 UTC+8 格式化干员获取日期（YYYY-MM-DD），不依赖运行环境本地时区 */
+export function formatGainDate(seconds: number): string {
+  if (!isValidGainTime(seconds)) return "—";
+  return new Date((seconds + UTC8_OFFSET_SECONDS) * 1000)
+    .toISOString()
+    .slice(0, 10);
+}
+
 export const RARITY_OPTIONS: SelectOption[] = [
   { label: "全部星级", value: "" },
   { label: "六星", value: "5" },

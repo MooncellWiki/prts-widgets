@@ -109,6 +109,9 @@ const liveMessage = ref("");
 
 // ── 导出结果（按本次导出做快照，避免导出后响应式状态变化污染弹窗信息） ──
 const generating = ref(false);
+const workspaceBusy = computed(
+  () => generating.value || switchingRole.value || importLoading.value,
+);
 const resultOpen = ref(false);
 const resultUrl = ref("");
 const resultBlob = ref<Blob | null>(null);
@@ -301,7 +304,7 @@ function focusActiveImportInput() {
 }
 
 async function handleImportSubmit() {
-  if (importLoading.value || generating.value) return;
+  if (workspaceBusy.value) return;
   const isReimport = ready.value;
   importError.value = "";
 
@@ -332,6 +335,16 @@ async function handleImportSubmit() {
       target.uid,
     );
     if (seq !== importSeq) return;
+
+    // 同角色重新导入时保护已有工作台：防止异常空名单或已选干员核心资料损坏静默覆盖
+    if (isReimport && keptRole) {
+      if (chars.value.length > 0 && playerInfo.chars.length === 0) {
+        throw new SklandError("service");
+      }
+      if (selected.value.some((id) => playerInfo.corruptedCharIds.has(id))) {
+        throw new SklandError("service");
+      }
+    }
 
     const nextSelected =
       isReimport && keptRole
@@ -376,7 +389,7 @@ async function handleImportSubmit() {
 }
 
 function openRedo() {
-  if (generating.value || switchingRole.value) return;
+  if (workspaceBusy.value) return;
   credInput.value = "";
   importError.value = "";
   redoOpen.value = true;
@@ -402,8 +415,7 @@ async function handleChangeUid(value: SelectValue | null | undefined) {
     !value ||
     typeof value !== "string" ||
     value === selectUid.value ||
-    generating.value ||
-    switchingRole.value
+    workspaceBusy.value
   ) {
     return;
   }
@@ -440,7 +452,7 @@ function nameOf(charId: string) {
 }
 
 function toggleSelected(charId: string) {
-  if (generating.value) return;
+  if (workspaceBusy.value) return;
   const list = [...selected.value];
   const at = list.indexOf(charId);
   if (at < 0) {
@@ -461,7 +473,7 @@ function moveSelected({
   charId: string;
   toIndex: number;
 }) {
-  if (generating.value) return;
+  if (workspaceBusy.value) return;
   const list = [...selected.value];
   const at = list.indexOf(charId);
   if (at < 0 || toIndex < 0 || toIndex >= list.length || toIndex === at) return;
@@ -472,12 +484,20 @@ function moveSelected({
 }
 
 function reorderSelected(nextSelected: string[]) {
-  if (generating.value) return;
+  if (workspaceBusy.value) return;
+  if (nextSelected.length !== selected.value.length) return;
+  const current = new Set(selected.value);
+  if (
+    new Set(nextSelected).size !== current.size ||
+    nextSelected.some((id) => !current.has(id))
+  ) {
+    return;
+  }
   selected.value = nextSelected;
 }
 
 function clearSelected() {
-  if (generating.value) return;
+  if (workspaceBusy.value) return;
   selected.value = [];
   announce("已清空");
 }
@@ -547,7 +567,7 @@ async function inlineNoReferrerFallback(info: {
 
 // ── 生成图片（截 .charSignInner 本身，按 dpr: 1 保证输出像素与提示一致） ──
 async function generateImage() {
-  if (generating.value || !selected.value.length) return;
+  if (workspaceBusy.value || !selected.value.length) return;
   const el = bannerRef.value?.bannerEl;
   if (!el) {
     toast.error("图片生成失败，未找到横幅元素");
@@ -649,14 +669,15 @@ async function generateImage() {
           <div class="as-fit__scale">
             <SignBanner
               ref="bannerRef"
-              v-model:selected="selected"
+              :selected="selected"
               :doctor-info="doctorInfo"
               :custom-sign="customSign"
               :char-data="charData"
               :char-info-map="charInfoMap"
               :equipment-info-map="equipmentInfoMap"
               :show-info="showInfo"
-              :draggable="ready && !generating"
+              :draggable="ready && !workspaceBusy"
+              @update:selected="reorderSelected"
               @reordered="onBannerReordered"
               @layout-changed="measureLayout"
             />
@@ -682,13 +703,13 @@ async function generateImage() {
               :id="uidId"
               :model-value="selectUid"
               :options="roleOptions"
-              :disabled="switchingRole || generating"
+              :disabled="workspaceBusy"
               @update:model-value="handleChangeUid"
             />
             <AkButton
               class="as-again"
               icon="refresh"
-              :disabled="switchingRole || generating"
+              :disabled="workspaceBusy"
               @click="openRedo"
             >
               重新导入
@@ -725,11 +746,11 @@ async function generateImage() {
             </div>
             <AkButton
               variant="primary"
-              :disabled="!selected.length"
+              :disabled="!selected.length || switchingRole || importLoading"
               :loading="generating"
               :aria-disabled="generating || undefined"
               :label="generating ? '正在生成图片' : undefined"
-              :data-ak-tip="!generating && sizeTip ? sizeTip : undefined"
+              :data-ak-tip="!workspaceBusy && sizeTip ? sizeTip : undefined"
               :aria-describedby="sizeTip ? sizeId : undefined"
               @click="generateImage"
             >
@@ -784,7 +805,7 @@ async function generateImage() {
       :char-data="charData"
       :char-info-map="charInfoMap"
       :live-message="liveMessage"
-      :disabled="generating"
+      :disabled="workspaceBusy"
       @toggle="toggleSelected"
       @move="moveSelected"
       @reorder="reorderSelected"
@@ -835,6 +856,11 @@ async function generateImage() {
 
   :deep(.as-redo > .ak-dialog__body) {
     padding: 0;
+  }
+
+  :deep(.as-result-dialog > .ak-dialog__foot) {
+    flex-wrap: wrap;
+    align-items: center;
   }
 
   :deep(.as-redo .as-row:first-child) {

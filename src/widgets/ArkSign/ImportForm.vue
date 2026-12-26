@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, useId, useTemplateRef } from "vue";
 
-import { AkButton, AkInput, useToast } from "@mooncellwiki/prts-design-vue";
+import { AkButton, AkInput } from "@mooncellwiki/prts-design-vue";
 
 import { SKLAND_COMMAND } from "./option";
 
@@ -26,17 +26,21 @@ const emit = defineEmits<{
   openHelp: [];
 }>();
 
-const toast = useToast();
 const id = useId();
 const credId = `${id}-cred`;
 const msgId = `${id}-msg`;
 const howId = `${id}-how`;
+const copyMsgId = `${id}-copy-msg`;
 
 const formEl = useTemplateRef<HTMLFormElement>("formEl");
 const cmdEl = useTemplateRef<HTMLElement>("cmdEl");
 
 const copied = ref(false);
+const copyError = ref("");
+const copyStatus = ref("");
 let copyTimer = 0;
+let copySeq = 0;
+let unmounted = false;
 
 function focusInput() {
   formEl.value
@@ -52,24 +56,49 @@ function onSubmit() {
 }
 
 async function copyCommand() {
+  const seq = ++copySeq;
+  copied.value = false;
+  copyError.value = "";
+  copyStatus.value = "";
+  window.clearTimeout(copyTimer);
+
   try {
     if (!navigator.clipboard?.writeText) throw new Error("no clipboard");
     await navigator.clipboard.writeText(SKLAND_COMMAND);
+    if (unmounted || seq !== copySeq) return;
     copied.value = true;
-    window.clearTimeout(copyTimer);
+    copyStatus.value = "命令已复制";
     copyTimer = window.setTimeout(() => {
+      if (seq !== copySeq) return;
       copied.value = false;
+      copyStatus.value = "";
     }, 2000);
-    toast.success("命令已复制");
   } catch {
+    if (unmounted || seq !== copySeq) return;
+    let selectedAll = false;
     if (cmdEl.value) {
-      window.getSelection()?.selectAllChildren(cmdEl.value);
+      try {
+        cmdEl.value.focus();
+        const sel = window.getSelection?.();
+        if (sel && typeof sel.selectAllChildren === "function") {
+          sel.selectAllChildren(cmdEl.value);
+          selectedAll =
+            sel.toString === Object.prototype.toString ||
+            sel.toString().trim() === SKLAND_COMMAND;
+        }
+      } catch {
+        selectedAll = false;
+      }
     }
-    toast.warning("没能复制，命令已选中，请手动复制");
+    copyError.value = selectedAll
+      ? "没能自动复制，命令已选中，请手动复制。"
+      : "没能自动复制，请选中上方命令后手动复制。";
   }
 }
 
 onBeforeUnmount(() => {
+  unmounted = true;
+  copySeq++;
   window.clearTimeout(copyTimer);
 });
 </script>
@@ -134,10 +163,22 @@ onBeforeUnmount(() => {
               <code ref="cmdEl" tabindex="0" aria-label="取得凭证的命令">{{
                 SKLAND_COMMAND
               }}</code>
-              <AkButton size="sm" @click="copyCommand">{{
-                copied ? "已复制" : "复制命令"
-              }}</AkButton>
+              <AkButton
+                size="sm"
+                :aria-describedby="copyError ? copyMsgId : undefined"
+                @click="copyCommand"
+                >{{ copied ? "已复制" : "复制命令" }}</AkButton
+              >
             </span>
+            <p
+              :id="copyMsgId"
+              class="ak-help ak-help--error as-cmd__msg"
+              role="alert"
+              :hidden="!copyError"
+            >
+              {{ copyError }}
+            </p>
+            <span class="ak-sr-only" role="status">{{ copyStatus }}</span>
           </li>
           <li>
             复制返回的整串字符，中间带一个逗号，粘贴到上面的输入框，点「导入数据」。
@@ -286,6 +327,11 @@ onBeforeUnmount(() => {
     flex: none;
     border-width: 0 0 0 1px;
   }
+}
+
+.as-import p.as-cmd__msg {
+  margin-top: 6px;
+  font-size: var(--ak-fs-xs);
 }
 
 .as--narrow {

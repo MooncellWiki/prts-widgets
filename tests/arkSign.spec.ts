@@ -3,6 +3,7 @@ import { createApp, nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ArkSign from "@/widgets/ArkSign/index.vue";
+import { formatGainDate } from "@/widgets/ArkSign/option";
 import {
   filterKeptSelection,
   getPlayerBinding,
@@ -380,6 +381,126 @@ describe("ArkSign skland helpers", () => {
     expect(info.chars[0].skills).toEqual([]);
     expect(info.chars[0].skinId).toBe("char_122_beagle#1");
     expect(info.avatar).toEqual({ type: "ICON", id: "avatar_def_01" });
+  });
+
+  it("validates charInfoMap/equipmentInfoMap entries and normalizes invalid gainTime while allowing unknown professions", async () => {
+    // Non-empty chars with empty charInfoMap -> service error
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          code: 0,
+          data: {
+            status: { uid: "1", name: "博士", level: 50 },
+            chars: [{ charId: "char_122_beagle" }],
+            charInfoMap: {},
+          },
+        }),
+      ),
+    );
+    await expect(
+      getPlayerInfo("uid=1", "sec", "cred", "1"),
+    ).rejects.toMatchObject({ code: "service" });
+
+    // Mismatched status.uid -> service error
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          code: 0,
+          data: {
+            status: { uid: "9999", name: "博士", level: 50 },
+            chars: [{ charId: "char_122_beagle" }],
+            charInfoMap: { char_122_beagle: CHAR_INFOS.char_122_beagle },
+          },
+        }),
+      ),
+    );
+    await expect(
+      getPlayerInfo("uid=1", "sec", "cred", "1"),
+    ).rejects.toMatchObject({ code: "service" });
+
+    // Corrupted equip entry dropped, unknown profession preserved, bad charInfo recorded in corruptedCharIds, bad gainTime normalized to 0
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          code: 0,
+          data: {
+            status: { uid: "1", name: "博士", level: 50 },
+            chars: [
+              {
+                charId: "char_future",
+                defaultEquipId: "eq_bad",
+                gainTime: 1798218000000, // ms timestamp (invalid seconds)
+              },
+              {
+                charId: "char_future", // duplicate
+              },
+              {
+                charId: "char_broken",
+                gainTime: 1700000000,
+              },
+            ],
+            charInfoMap: {
+              char_future: {
+                id: "char_future",
+                name: "未来干员",
+                rarity: 5,
+                profession: "FUTURE_CLASS",
+              },
+              char_broken: {
+                id: "char_broken",
+                name: "残缺干员",
+                rarity: 5,
+                // missing profession
+              },
+            },
+            equipmentInfoMap: {
+              eq_bad: { id: "eq_bad" },
+              eq_ok: { id: "eq_ok", typeIcon: "EXE-Y" },
+            },
+          },
+        }),
+      ),
+    );
+    const info = await getPlayerInfo("uid=1", "sec", "cred", "1");
+    expect(info.chars).toHaveLength(1);
+    expect(info.chars[0].charId).toBe("char_future");
+    expect(info.chars[0].gainTime).toBe(0);
+    expect(info.charInfoMap.char_future.profession).toBe("FUTURE_CLASS");
+    expect(info.corruptedCharIds.has("char_broken")).toBe(true);
+    expect(info.equipmentInfoMap.eq_bad).toBeUndefined();
+    expect(info.equipmentInfoMap.eq_ok?.typeIcon).toBe("EXE-Y");
+  });
+
+  it("formats gainTime in UTC+8 across Beijing midnight, year boundary, leap day, and invalid values", () => {
+    expect(formatGainDate(Date.UTC(2026, 11, 25, 15, 59, 59) / 1000)).toBe(
+      "2026-12-25",
+    );
+    expect(formatGainDate(Date.UTC(2026, 11, 25, 16, 0, 0) / 1000)).toBe(
+      "2026-12-26",
+    );
+    expect(formatGainDate(Date.UTC(2026, 11, 25, 17, 0, 0) / 1000)).toBe(
+      "2026-12-26",
+    );
+    expect(formatGainDate(Date.UTC(2026, 11, 25, 23, 59, 59) / 1000)).toBe(
+      "2026-12-26",
+    );
+    expect(formatGainDate(Date.UTC(2026, 11, 26, 0, 0, 0) / 1000)).toBe(
+      "2026-12-26",
+    );
+    expect(formatGainDate(Date.UTC(2026, 11, 31, 16, 0, 0) / 1000)).toBe(
+      "2027-01-01",
+    );
+    expect(formatGainDate(Date.UTC(2024, 1, 29, 16, 0, 0) / 1000)).toBe(
+      "2024-03-01",
+    );
+    expect(formatGainDate(0)).toBe("—");
+    expect(formatGainDate(-1)).toBe("—");
+    expect(formatGainDate(Number.NaN)).toBe("—");
+    expect(formatGainDate(1e14)).toBe("—");
+    expect(formatGainDate(1798218000000)).toBe("—");
   });
 
   it("prefers official role by default, keeps current role on re-import, and filters kept selection in order", () => {
@@ -970,7 +1091,7 @@ describe("ArkSign UI", () => {
       "尺寸：1350 × 900",
     );
 
-    // Copy image
+    // Copy image (inline feedback only, no occluded external toast)
     const copyImgBtn = [
       ...resultDialog.querySelectorAll<HTMLButtonElement>("button"),
     ].find((b) => b.textContent?.includes("复制图片"))!;
@@ -979,6 +1100,7 @@ describe("ArkSign UI", () => {
       expect(copyImgBtn.textContent?.trim()).toBe("已复制");
     });
     expect(writeMock).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".ak-toasts")?.textContent?.trim()).toBe("");
 
     // Download PNG triggers anchor click with expected filename
     const anchorClick = vi
@@ -1000,14 +1122,17 @@ describe("ArkSign UI", () => {
     expect(createdLinks[0]?.download).toBe("arksign-官服博士#1001.png");
     expect(createdLinks[0]?.href).toBe("blob:mock-png");
 
-    // Clipboard failure shows inline warning alert
+    // Clipboard failure resets button and shows inline footer alert without external toast
     writeMock.mockRejectedValueOnce(new Error("blocked"));
     copyImgBtn.click();
     await vi.waitFor(() => {
       expect(
-        resultDialog.querySelector("[role='alert']")?.textContent,
+        resultDialog.querySelector(".ak-dialog__foot [role='alert']")
+          ?.textContent,
       ).toContain("没能复制图片");
     });
+    expect(copyImgBtn.textContent?.trim()).toBe("复制图片");
+    expect(host.querySelector(".ak-toasts")?.textContent?.trim()).toBe("");
   });
 
   it("enforces 2 columns across narrow widths (< 640px), handles tray remove/clear, sign overflow, and avatar fallback", async () => {
@@ -1059,14 +1184,15 @@ describe("ArkSign UI", () => {
     window.dispatchEvent(new Event("resize"));
     await nextTick();
 
-    // Clipboard fallback
+    // Clipboard fallback shows inline alert next to command without external toast
     host.querySelector<HTMLButtonElement>(".as-cmd button")!.click();
     await vi.waitFor(() => {
       expect(selectAllChildren).toHaveBeenCalledTimes(1);
     });
-    expect(host.querySelector(".ak-toasts")?.textContent).toContain(
-      "没能复制，命令已选中，请手动复制",
-    );
+    const cmdAlert = host.querySelector<HTMLElement>(".as-cmd__msg")!;
+    expect(cmdAlert.hidden).toBe(false);
+    expect(cmdAlert.textContent).toContain("命令已选中，请手动复制");
+    expect(host.querySelector(".ak-toasts")?.textContent?.trim()).toBe("");
 
     await submitAndWaitReady(host, "cred1,sec1");
     expect(asRoot.classList.contains("as--narrow")).toBe(true);
@@ -1208,5 +1334,375 @@ describe("ArkSign UI", () => {
       "官服博士#1001",
     );
     expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 1");
+  });
+
+  it("gives inline copy feedback inside re-import dialog without external toasts and resets stale states", async () => {
+    stubSklandFetch([BINDING_OFFICIAL], {
+      "1001": makePlayerInfo("1001", "官服博士#1001", PLAYER_1_CHARS),
+    });
+
+    let rejectDeferred!: (err: Error) => void;
+    const writeText = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("denied"))
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectDeferred = reject;
+          }),
+      );
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const selectAllChildren = vi.fn();
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      selectAllChildren,
+    } as unknown as Selection);
+
+    const host = await mountWidget();
+    await submitAndWaitReady(host, "cred1,sec1");
+
+    // Open re-import dialog
+    host.querySelector<HTMLButtonElement>(".as-again")!.click();
+    await nextTick();
+    const redoDialog = host.querySelector<HTMLDialogElement>(".as-redo")!;
+    const copyBtn =
+      redoDialog.querySelector<HTMLButtonElement>(".as-cmd button")!;
+
+    // 1. Success: button changes to 已复制, sr-only status announces, no external toast
+    copyBtn.click();
+    await vi.waitFor(() => {
+      expect(copyBtn.textContent?.trim()).toBe("已复制");
+    });
+    expect(
+      redoDialog.querySelector("[role='status']")?.textContent?.trim(),
+    ).toBe("命令已复制");
+    expect(host.querySelector(".ak-toasts")?.textContent?.trim()).toBe("");
+
+    // 2. Immediate failure within 2s: resets 已复制, selects command, shows inline alert, no external toast
+    copyBtn.click();
+    await vi.waitFor(() => {
+      const msg = redoDialog.querySelector<HTMLElement>(".as-cmd__msg")!;
+      expect(msg.hidden).toBe(false);
+      expect(msg.textContent).toContain("命令已选中，请手动复制");
+    });
+    expect(copyBtn.textContent?.trim()).toBe("复制命令");
+    expect(selectAllChildren).toHaveBeenCalledTimes(1);
+    expect(host.querySelector(".ak-toasts")?.textContent?.trim()).toBe("");
+
+    // 3. Close dialog while a clipboard request is in flight: late rejection does nothing
+    copyBtn.click();
+    await vi.waitFor(() => {
+      expect(rejectDeferred).toBeTypeOf("function");
+    });
+    const cancelBtn = [
+      ...redoDialog.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((b) => b.textContent?.trim() === "取消")!;
+    cancelBtn.click();
+    await nextTick();
+
+    rejectDeferred(new Error("late failure"));
+    await new Promise((r) => setTimeout(r, 20));
+    await nextTick();
+    expect(host.querySelector(".ak-toasts")?.textContent?.trim()).toBe("");
+  });
+
+  it("blocks export and selection mutations while switching role so another role's empty banner is never captured", async () => {
+    let resolveRoleB!: (resp: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/game/player/binding")) {
+          return Promise.resolve(
+            jsonResponse({
+              code: 0,
+              data: {
+                list: [
+                  {
+                    appCode: "arknights",
+                    appName: "明日方舟",
+                    bindingList: [BINDING_OFFICIAL, BINDING_BILI],
+                  },
+                ],
+              },
+            }),
+          );
+        }
+        if (url.includes("uid=1001")) {
+          return Promise.resolve(
+            jsonResponse({
+              code: 0,
+              data: makePlayerInfo("1001", "官服博士#1001", PLAYER_1_CHARS),
+            }),
+          );
+        }
+        if (url.includes("uid=2002")) {
+          return new Promise<Response>((resolve) => {
+            resolveRoleB = resolve;
+          });
+        }
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+
+    const host = await mountWidget();
+    await submitAndWaitReady(host, "cred1,sec1");
+
+    // Pick 3 operators on Role A
+    const ops = [...host.querySelectorAll<HTMLButtonElement>(".as-op")];
+    ops[0].click();
+    ops[1].click();
+    ops[2].click();
+    await nextTick();
+    expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 3");
+
+    // Switch to Role B (deferred)
+    const roleSelect =
+      host.querySelector<HTMLSelectElement>(".as-work select")!;
+    roleSelect.value = "2002";
+    roleSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(resolveRoleB).toBeTypeOf("function");
+    });
+    await nextTick();
+
+    // Generate button, operator picker, and banner drag must all be locked while switching
+    const makeBtn = [
+      ...host.querySelectorAll<HTMLButtonElement>(".as-work button"),
+    ].find((b) => b.textContent?.includes("生成图片"))!;
+    expect(makeBtn.disabled).toBe(true);
+    expect(makeBtn.dataset.akTip).toBeUndefined();
+    expect(host.querySelector<HTMLButtonElement>(".as-op")!.disabled).toBe(
+      true,
+    );
+    expect(
+      host
+        .querySelector<HTMLElement>(".charSignInner")!
+        .classList.contains("is-draggable"),
+    ).toBe(false);
+
+    // Attempting to generate or mutate selection while switching must be ignored
+    makeBtn.click();
+    ops[3].click();
+    await nextTick();
+    expect(snapdomMock).not.toHaveBeenCalled();
+    expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 3");
+
+    // Resolve Role B -> switches cleanly to B with empty selection and never invoked snapdom
+    resolveRoleB(
+      jsonResponse({
+        code: 0,
+        data: makePlayerInfo("2002", "B服博士#2002", PLAYER_2_CHARS),
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector(".codeNameTextInner")?.textContent?.trim(),
+      ).toBe("B服博士#2002");
+    });
+    expect(host.querySelector(".as-tray__n")?.textContent).toBe("已选 0");
+    expect(snapdomMock).not.toHaveBeenCalled();
+  });
+
+  it("protects workbench from corrupted selected charInfo on re-import, while falling back cleanly for bad equip typeIcon and unknown professions", async () => {
+    let playerInfoPayload: unknown = makePlayerInfo(
+      "1001",
+      "官服博士#1001",
+      PLAYER_1_CHARS,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/game/player/binding")) {
+          return jsonResponse({
+            code: 0,
+            data: {
+              list: [
+                {
+                  appCode: "arknights",
+                  appName: "明日方舟",
+                  bindingList: [BINDING_OFFICIAL],
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({ code: 0, data: playerInfoPayload });
+      }),
+    );
+
+    const host = await mountWidget();
+    await submitAndWaitReady(host, "cred1,sec1");
+
+    // Select 3 operators (including texas2 with equip)
+    const ops = [...host.querySelectorAll<HTMLButtonElement>(".as-op")];
+    ops[0].click();
+    ops[1].click();
+    ops[2].click();
+    await nextTick();
+    expect(host.querySelectorAll(".charSignItem")).toHaveLength(3);
+
+    // 1. Selected operator missing profession -> rejected, workbench intact
+    playerInfoPayload = {
+      ...makePlayerInfo("1001", "坏数据博士", PLAYER_1_CHARS),
+      charInfoMap: {
+        ...CHAR_INFOS,
+        char_1028_texas2: {
+          id: "char_1028_texas2",
+          name: "缄默德克萨斯",
+          rarity: 5,
+        },
+      },
+    };
+    host.querySelector<HTMLButtonElement>(".as-again")!.click();
+    await nextTick();
+    triggerSubmit(host, "cred_bad1,sec_bad1", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector(".as-redo .as-row__msg")?.textContent?.trim(),
+      ).toBe(SKLAND_ERROR_MESSAGES.service);
+    });
+    expect(host.querySelector(".codeNameTextInner")?.textContent?.trim()).toBe(
+      "官服博士#1001",
+    );
+    expect(host.querySelectorAll(".charSignItem")).toHaveLength(3);
+    expect(host.querySelector(".ak-toasts")?.textContent?.trim()).toBe("");
+
+    // 2. Non-empty chars with empty charInfoMap -> rejected, workbench intact
+    playerInfoPayload = makePlayerInfo(
+      "1001",
+      "空映射博士",
+      PLAYER_1_CHARS,
+      {},
+    );
+    triggerSubmit(host, "cred_bad2,sec_bad2", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector(".as-redo .as-row__msg")?.textContent?.trim(),
+      ).toBe(SKLAND_ERROR_MESSAGES.service);
+    });
+    expect(host.querySelectorAll(".charSignItem")).toHaveLength(3);
+
+    // 3. Same role suddenly returns empty chars -> rejected, workbench intact
+    playerInfoPayload = makePlayerInfo("1001", "空名单博士", [], CHAR_INFOS);
+    triggerSubmit(host, "cred_bad3,sec_bad3", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector(".as-redo .as-row__msg")?.textContent?.trim(),
+      ).toBe(SKLAND_ERROR_MESSAGES.service);
+    });
+    expect(host.querySelectorAll(".charSignItem")).toHaveLength(3);
+
+    // 4. Corrupted equip (missing typeIcon) + new operator with unknown profession -> succeeds cleanly
+    const futureChar = makeChar({
+      charId: "char_9999_future",
+      level: 50,
+      evolvePhase: 2,
+    });
+    playerInfoPayload = {
+      status: {
+        uid: "1001",
+        name: "官服博士#1001",
+        level: 120,
+        avatar: { type: "ICON", id: "avatar_def_01" },
+      },
+      chars: [...PLAYER_1_CHARS, futureChar],
+      charInfoMap: {
+        ...CHAR_INFOS,
+        char_9999_future: {
+          id: "char_9999_future",
+          name: "新职业干员",
+          rarity: 5,
+          profession: "FUTURE_CLASS",
+        },
+      },
+      equipmentInfoMap: {
+        uniequip_002_texas2: { id: "uniequip_002_texas2" }, // missing typeIcon
+      },
+    };
+    triggerSubmit(host, "cred_ok2,sec_ok2", ".as-redo .as-import");
+    await vi.waitFor(() => {
+      expect(host.querySelector(".ak-toasts")?.textContent).toContain(
+        "练度已更新，保留了 3 名已选干员",
+      );
+    });
+    expect(host.querySelectorAll(".charSignItem")).toHaveLength(3);
+    const texasEquipImg = host.querySelector<HTMLImageElement>(
+      '.charSignItem[data-id="char_1028_texas2"] .equipIcon img',
+    )!;
+    expect(texasEquipImg.src).toContain("skill_icon_none.png");
+
+    // Unknown profession operator renders cleanly without broken badge or crash
+    const futureRow = host.querySelector<HTMLElement>(
+      '.as-list li[data-id="char_9999_future"]',
+    )!;
+    expect(futureRow.querySelector(".as-op__name")?.textContent?.trim()).toBe(
+      "新职业干员",
+    );
+    expect(futureRow.querySelector(".as-op__prof")).toBeNull();
+    futureRow.querySelector<HTMLButtonElement>(".as-op")!.click();
+    await nextTick();
+    expect(host.querySelectorAll(".charSignItem")).toHaveLength(4);
+    expect(
+      host.querySelector(
+        '.charSignItem[data-id="char_9999_future"] .professionIcon',
+      ),
+    ).toBeNull();
+  });
+
+  it("formats gainTime in UTC+8 across Beijing midnight and keeps invalid timestamps at the end", async () => {
+    const tBeforeMidnight = Date.UTC(2026, 11, 25, 15, 59, 59) / 1000; // 2026-12-25 23:59:59 CST
+    const tAfterMidnight = Date.UTC(2026, 11, 25, 17, 0, 0) / 1000; // 2026-12-26 01:00:00 CST
+    stubSklandFetch([BINDING_OFFICIAL], {
+      "1001": makePlayerInfo("1001", "官服博士#1001", [
+        makeChar({
+          charId: "char_1028_texas2",
+          gainTime: tAfterMidnight,
+        }),
+        makeChar({
+          charId: "char_4133_logos",
+          gainTime: tBeforeMidnight,
+        }),
+        makeChar({
+          charId: "char_151_myrtle",
+          gainTime: 1e14, // invalid out-of-range
+        }),
+      ]),
+    });
+
+    const host = await mountWidget();
+    await submitAndWaitReady(host, "cred1,sec1");
+
+    const sortSelect =
+      host.querySelector<HTMLSelectElement>(".as-sort select")!;
+    sortSelect.value = "gainTime";
+    sortSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    await nextTick();
+
+    const readRows = () =>
+      [...host.querySelectorAll<HTMLLIElement>(".as-list li")].map((li) => ({
+        id: li.dataset.id,
+        val: li.querySelector(".as-op__val")?.textContent?.trim(),
+      }));
+
+    // Descending: 2026-12-26 -> 2026-12-25 -> invalid (—)
+    expect(readRows()).toEqual([
+      { id: "char_1028_texas2", val: "2026-12-26" },
+      { id: "char_4133_logos", val: "2026-12-25" },
+      { id: "char_151_myrtle", val: "—" },
+    ]);
+
+    // Ascending: 2026-12-25 -> 2026-12-26 -> invalid (— still at end)
+    host.querySelector<HTMLButtonElement>(".as-sort button")!.click();
+    await nextTick();
+    expect(readRows()).toEqual([
+      { id: "char_4133_logos", val: "2026-12-25" },
+      { id: "char_1028_texas2", val: "2026-12-26" },
+      { id: "char_151_myrtle", val: "—" },
+    ]);
   });
 });

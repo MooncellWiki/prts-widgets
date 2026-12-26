@@ -49,7 +49,7 @@ export interface CharInfo {
   displayNumber?: string;
   /** 0–5（显示星数为 rarity + 1） */
   rarity: number;
-  profession: ProfessionKey;
+  profession: ProfessionKey | (string & {});
   subProfessionId?: string;
 }
 

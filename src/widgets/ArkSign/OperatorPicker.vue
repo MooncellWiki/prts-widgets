@@ -31,6 +31,9 @@ import {
 import {
   DEFAULT_SORT_KEY,
   ELITE_LABELS,
+  formatGainDate,
+  isProfessionKey,
+  isValidGainTime,
   PROFESSION_LABELS,
   PROFESSIONS,
   RARITY_OPTIONS,
@@ -127,6 +130,12 @@ const filteredChars = computed(() => {
     .sort((a, b) => {
       const ra = props.charInfoMap[a.charId]?.rarity ?? 0;
       const rb = props.charInfoMap[b.charId]?.rarity ?? 0;
+      if (sortKey.value === "gainTime") {
+        const va = isValidGainTime(a.gainTime);
+        const vb = isValidGainTime(b.gainTime);
+        if (va !== vb) return va ? -1 : 1;
+        if (!va && !vb) return sign * (ra - rb);
+      }
       return sign * (by(a, b) || ra - rb);
     });
 });
@@ -151,12 +160,16 @@ function splitMatch(name: string) {
   };
 }
 
+function professionLabel(pro: string) {
+  return isProfessionKey(pro) ? PROFESSION_LABELS[pro] : "";
+}
+
 function formatReading(c: Char) {
   switch (sortKey.value) {
     case "level":
       return `${ELITE_LABELS[c.evolvePhase] ?? "精零"} ${c.level} 级`;
     case "gainTime":
-      return new Date(c.gainTime * 1000).toISOString().slice(0, 10);
+      return formatGainDate(c.gainTime);
     case "potentialRank":
       return `潜能 ${c.potentialRank + 1}`;
     case "favorPercent":
@@ -403,6 +416,7 @@ const trayHint = computed(() => {
               decoding="async"
             />
             <img
+              v-if="professionBadge(charInfoMap[c.charId].profession)"
               class="as-op__prof"
               :src="professionBadge(charInfoMap[c.charId].profession)"
               alt=""
@@ -428,8 +442,8 @@ const trayHint = computed(() => {
               <template v-else>{{ charInfoMap[c.charId].name }}</template>
             </span>
             <span class="ak-sr-only"
-              >{{ STAR_LABELS[charInfoMap[c.charId].rarity] }}星{{
-                PROFESSION_LABELS[charInfoMap[c.charId].profession]
+              >{{ STAR_LABELS[charInfoMap[c.charId].rarity] ?? "" }}星{{
+                professionLabel(charInfoMap[c.charId].profession)
               }}</span
             >
             <span class="as-op__val">{{ formatReading(c) }}</span>

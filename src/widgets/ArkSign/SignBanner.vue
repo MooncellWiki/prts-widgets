@@ -17,6 +17,7 @@ import {
   specialized,
   starWhite,
 } from "./getUrl";
+import { isProfessionKey } from "./option";
 
 import type { Char, CharInfo, DoctorInfo, EquipInfo, ShowInfo } from "./types";
 
@@ -104,7 +105,10 @@ function findSkill(char: Char) {
 
 function findEquip(char: Char) {
   if (!char.defaultEquipId) return undefined;
-  return props.equipmentInfoMap?.[char.defaultEquipId];
+  const eq = props.equipmentInfoMap?.[char.defaultEquipId];
+  return eq && typeof eq.typeIcon === "string" && eq.typeIcon.trim()
+    ? eq
+    : undefined;
 }
 
 function equipImgSrc(char: Char) {
@@ -323,6 +327,7 @@ function equipImgStyle(char: Char) {
               </div>
               <div class="topWrapper">
                 <img
+                  v-if="isProfessionKey(charInfoMap[charId].profession)"
                   v-show="showInfo.profession"
                   class="professionIcon"
                   crossorigin="anonymous"

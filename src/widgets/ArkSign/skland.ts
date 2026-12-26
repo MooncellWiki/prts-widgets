@@ -1,5 +1,7 @@
 import md5 from "md5";
 
+import { isValidGainTime } from "./option";
+
 import type {
   BindingListItem,
   Char,
@@ -90,50 +92,126 @@ export function filterKeptSelection(
   charInfoMap: Readonly<Record<string, CharInfo>>,
 ): string[] {
   const owned = new Set(chars.map((c) => c.charId));
-  return selected.filter((id) => owned.has(id) && Boolean(charInfoMap[id]));
+  return selected.filter(
+    (id) =>
+      owned.has(id) &&
+      Object.prototype.hasOwnProperty.call(charInfoMap, id) &&
+      Boolean(charInfoMap[id]),
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function clampInt(value: unknown, min: number, max: number, fallback: number) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
 function normalizeChar(raw: unknown): Char | null {
-  if (!isRecord(raw) || typeof raw.charId !== "string" || !raw.charId) {
+  if (!isRecord(raw) || typeof raw.charId !== "string") {
     return null;
   }
+  const charId = raw.charId.trim();
+  if (!charId) return null;
+
   const skills = Array.isArray(raw.skills)
     ? raw.skills
         .filter(
-          (s): s is { id: string; specializeLevel: number } =>
-            isRecord(s) && typeof s.id === "string",
+          (s): s is { id: string; specializeLevel: unknown } =>
+            isRecord(s) && typeof s.id === "string" && s.id.trim().length > 0,
         )
         .map((s) => ({
-          id: s.id,
-          specializeLevel:
-            typeof s.specializeLevel === "number" ? s.specializeLevel : 0,
+          id: s.id.trim(),
+          specializeLevel: clampInt(s.specializeLevel, 0, 3, 0),
         }))
     : [];
   const evolve = raw.evolvePhase;
   const evolvePhase: 0 | 1 | 2 = evolve === 1 || evolve === 2 ? evolve : 0;
-  const pot = typeof raw.potentialRank === "number" ? raw.potentialRank : 0;
-  const potentialRank = Math.min(5, Math.max(0, pot)) as 0 | 1 | 2 | 3 | 4 | 5;
+  const potentialRank = clampInt(raw.potentialRank, 0, 5, 0) as
+    0 | 1 | 2 | 3 | 4 | 5;
+  const skinId =
+    typeof raw.skinId === "string" && raw.skinId.trim()
+      ? raw.skinId.trim()
+      : `${charId}#1`;
+  const level =
+    typeof raw.level === "number" &&
+    Number.isFinite(raw.level) &&
+    raw.level >= 1
+      ? Math.trunc(raw.level)
+      : 1;
+  const favorPercent =
+    typeof raw.favorPercent === "number" &&
+    Number.isFinite(raw.favorPercent) &&
+    raw.favorPercent >= 0
+      ? Math.trunc(raw.favorPercent)
+      : 0;
 
   return {
-    charId: raw.charId,
-    skinId: typeof raw.skinId === "string" ? raw.skinId : `${raw.charId}#1`,
-    level: typeof raw.level === "number" ? raw.level : 1,
+    charId,
+    skinId,
+    level,
     evolvePhase,
     potentialRank,
-    mainSkillLvl: typeof raw.mainSkillLvl === "number" ? raw.mainSkillLvl : 1,
+    mainSkillLvl: clampInt(raw.mainSkillLvl, 1, 7, 1),
     skills,
     equip: Array.isArray(raw.equip) ? (raw.equip as Char["equip"]) : undefined,
-    favorPercent: typeof raw.favorPercent === "number" ? raw.favorPercent : 0,
+    favorPercent,
     defaultSkillId:
-      typeof raw.defaultSkillId === "string" ? raw.defaultSkillId : "",
-    gainTime: typeof raw.gainTime === "number" ? raw.gainTime : 0,
+      typeof raw.defaultSkillId === "string" ? raw.defaultSkillId.trim() : "",
+    gainTime: isValidGainTime(raw.gainTime) ? raw.gainTime : 0,
     defaultEquipId:
-      typeof raw.defaultEquipId === "string" ? raw.defaultEquipId : "",
+      typeof raw.defaultEquipId === "string" ? raw.defaultEquipId.trim() : "",
   };
+}
+
+function normalizeCharInfo(id: string, raw: unknown): CharInfo | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.name !== "string" || !raw.name.trim()) return null;
+  if (typeof raw.profession !== "string" || !raw.profession.trim()) return null;
+  if (
+    typeof raw.rarity !== "number" ||
+    !Number.isInteger(raw.rarity) ||
+    raw.rarity < 0 ||
+    raw.rarity > 5
+  ) {
+    return null;
+  }
+  return {
+    id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : id,
+    name: raw.name.trim(),
+    rarity: raw.rarity,
+    profession: raw.profession.trim(),
+    ...(typeof raw.nationId === "string" ? { nationId: raw.nationId } : {}),
+    ...(typeof raw.groupId === "string" ? { groupId: raw.groupId } : {}),
+    ...(typeof raw.displayNumber === "string"
+      ? { displayNumber: raw.displayNumber }
+      : {}),
+    ...(typeof raw.subProfessionId === "string"
+      ? { subProfessionId: raw.subProfessionId }
+      : {}),
+  };
+}
+
+function normalizeEquipInfoMap(raw: unknown): Record<string, EquipInfo> {
+  if (!isRecord(raw)) return {};
+  const result: Record<string, EquipInfo> = {};
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!isRecord(entry)) continue;
+    if (typeof entry.typeIcon !== "string" || !entry.typeIcon.trim()) continue;
+    result[id] = {
+      id:
+        typeof entry.id === "string" && entry.id.trim() ? entry.id.trim() : id,
+      typeIcon: entry.typeIcon.trim(),
+      ...(typeof entry.name === "string" ? { name: entry.name } : {}),
+      ...(typeof entry.desc === "string" ? { desc: entry.desc } : {}),
+      ...(typeof entry.typeName1 === "string"
+        ? { typeName1: entry.typeName1 }
+        : {}),
+    };
+  }
+  return result;
 }
 
 async function hmacSHA256Hex(message: string, secret: string) {
@@ -292,13 +370,56 @@ export async function getPlayerInfo(
     throw new SklandError("service");
   }
 
-  const chars = data.chars
-    .map(normalizeChar)
-    .filter((c): c is Char => c !== null);
-  const charInfoMap = data.charInfoMap as Record<string, CharInfo>;
-  const equipmentInfoMap = isRecord(data.equipmentInfoMap)
-    ? (data.equipmentInfoMap as Record<string, EquipInfo>)
-    : {};
+  if (
+    typeof data.status.uid === "string" &&
+    data.status.uid.trim() &&
+    data.status.uid.trim() !== uid
+  ) {
+    throw new SklandError("service");
+  }
+
+  if (
+    typeof data.status.charCnt === "number" &&
+    data.status.charCnt > 0 &&
+    data.chars.length === 0
+  ) {
+    throw new SklandError("service");
+  }
+
+  const seenIds = new Set<string>();
+  const rawValidChars: Char[] = [];
+  for (const item of data.chars) {
+    const normalized = normalizeChar(item);
+    if (!normalized || seenIds.has(normalized.charId)) continue;
+    seenIds.add(normalized.charId);
+    rawValidChars.push(normalized);
+  }
+  if (data.chars.length > 0 && rawValidChars.length === 0) {
+    throw new SklandError("service");
+  }
+
+  const charInfoMap: Record<string, CharInfo> = {};
+  for (const [id, entry] of Object.entries(data.charInfoMap)) {
+    const normalized = normalizeCharInfo(id, entry);
+    if (normalized) {
+      charInfoMap[id] = normalized;
+    }
+  }
+
+  const chars: Char[] = [];
+  const corruptedCharIds = new Set<string>();
+  for (const char of rawValidChars) {
+    if (Object.prototype.hasOwnProperty.call(charInfoMap, char.charId)) {
+      chars.push(char);
+    } else {
+      corruptedCharIds.add(char.charId);
+    }
+  }
+  if (rawValidChars.length > 0 && chars.length === 0) {
+    throw new SklandError("service");
+  }
+
+  const equipmentInfoMap = normalizeEquipInfoMap(data.equipmentInfoMap);
   const rawAvatar = isRecord(data.status.avatar)
     ? data.status.avatar
     : undefined;
@@ -306,7 +427,10 @@ export async function getPlayerInfo(
     type: typeof rawAvatar?.type === "string" ? rawAvatar.type : "ICON",
     id: typeof rawAvatar?.id === "string" ? rawAvatar.id : "avatar_def_01",
   };
-  const level = typeof data.status.level === "number" ? data.status.level : 1;
+  const level =
+    typeof data.status.level === "number" && Number.isFinite(data.status.level)
+      ? Math.max(1, Math.trunc(data.status.level))
+      : 1;
 
   return {
     nickName: data.status.name,
@@ -316,5 +440,6 @@ export async function getPlayerInfo(
     chars,
     charInfoMap,
     equipmentInfoMap,
+    corruptedCharIds,
   };
 }

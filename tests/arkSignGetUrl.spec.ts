@@ -106,10 +106,11 @@ describe("ArkSign getUrl", () => {
     );
   });
 
-  it("builds profession line and badge icon URLs", () => {
+  it("builds profession line and badge icon URLs, returning undefined for unknown professions", () => {
     expect(professionLine("PIONEER")).toBe(
       "https://torappu.prts.wiki/assets/profession_icon/icon_profession_pioneer.png",
     );
     expect(professionBadge("PIONEER")).toContain("图标_职业_先锋.png");
+    expect(professionBadge("FUTURE_CLASS")).toBeUndefined();
   });
 });
