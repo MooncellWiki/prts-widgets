@@ -173,52 +173,68 @@ export default defineConfig(({ command }) => {
           : { ...input, ...pagesInput },
         output: {
           sourcemapBaseUrl: "https://static.prts.wiki/widgets/production/",
-          manualChunks(id) {
-            // 独立页普通 import 的设计 CSS 单独成块，不能被下面的 vendor
-            // 规则并入 Wiki 各入口都会加载的公共样式。
-            if (id.includes("@mooncellwiki/prts-design-css"))
-              return "prts-design-css";
-            // Tooltip 入口是 <head> 里以固定文件名引用的，不能依赖带 hash 的共享
-            // chunk，tippy 必须内联进去。
-            if (TIPPY_MODULE_RE.test(id) || id.includes("@popperjs")) return;
+          codeSplitting: {
+            groups: [
+              {
+                // Vite 动态 import 的 preload helper 优先单独成块，避免被 pixi 的递归依赖收编进去
+                name: "preload-helper",
+                test: /vite\/preload-helper/,
+                priority: 10,
+              },
+              {
+                debugName: "manual-chunks",
+                name(id) {
+                  // 独立页普通 import 的设计 CSS 单独成块，不能被下面的 vendor
+                  // 规则并入 Wiki 各入口都会加载的公共样式。
+                  if (id.includes("@mooncellwiki/prts-design-css"))
+                    return "prts-design-css";
+                  // Tooltip 入口是 <head> 里以固定文件名引用的，不能依赖带 hash 的共享
+                  // chunk，tippy 必须内联进去。
+                  if (TIPPY_MODULE_RE.test(id) || id.includes("@popperjs"))
+                    return;
 
-            if (id.includes("workbox") || id.includes("hammer")) return;
+                  if (id.includes("workbox") || id.includes("hammer")) return;
 
-            if (id.includes("sentry")) return "sentry";
-            if (id.includes("naive-ui")) return "naive-ui";
-            if (id.includes("@mooncellwiki/prts-design-vue"))
-              return "prts-design";
-            if (id.includes("node_modules/pinia/")) return "pinia";
-            // Colada 和装它的 src/utils/pinia.ts 单独一块：只用 pinia 的（干员 / 道具一览）不用带上它，
-            // 也别让 src/utils 的 common 引用它们（上面的 pinia 规则匹配不到 @pinia/colada）
-            if (
-              id.includes("node_modules/@pinia/colada/") ||
-              id.includes("src/utils/pinia.ts")
-            )
-              return "pinia-colada";
-            if (id.includes("howler")) return "howler";
-            if (id.includes("pixi")) return "pixi";
-            // gifenc 是 SpineViewer 导出 GIF 时才动态 import 的，别并进各页都加载的 vendor
-            if (
-              id.includes("@zumer/snapdom") ||
-              id.includes("vue-draggable-plus") ||
-              id.includes("node_modules/gifenc/")
-            )
-              return;
+                  if (id.includes("sentry")) return "sentry";
+                  if (id.includes("naive-ui")) return "naive-ui";
+                  if (id.includes("@mooncellwiki/prts-design-vue"))
+                    return "prts-design";
+                  if (id.includes("node_modules/pinia/")) return "pinia";
+                  // Colada 和装它的 src/utils/pinia.ts 单独一块：只用 pinia 的（干员 / 道具一览）不用带上它，
+                  // 也别让 src/utils 的 common 引用它们（上面的 pinia 规则匹配不到 @pinia/colada）
+                  if (
+                    id.includes("node_modules/@pinia/colada/") ||
+                    id.includes("src/utils/pinia.ts")
+                  )
+                    return "pinia-colada";
+                  if (id.includes("howler")) return "howler";
+                  if (id.includes("pixi")) return "pixi";
+                  if (id.includes("node_modules/pinyin-pro/"))
+                    return "pinyin-pro";
+                  // 这些重依赖只在特定小部件或动态 import 时用到，别并进各页都加载的 vendor
+                  if (
+                    id.includes("@zumer/snapdom") ||
+                    id.includes("vue-draggable-plus") ||
+                    id.includes("node_modules/gifenc/")
+                  )
+                    return;
 
-            if (
-              id.includes("commonjsHelpers") ||
-              id.includes("node_modules") ||
-              id.includes("uno")
-            )
-              return "vendor";
+                  if (
+                    id.includes("commonjsHelpers") ||
+                    id.includes("node_modules") ||
+                    id.includes("uno")
+                  )
+                    return "vendor";
 
-            if (
-              id.includes("src/components/") ||
-              id.includes("src/utils/") ||
-              id.includes("src/stores/")
-            )
-              return "common";
+                  if (
+                    id.includes("src/components/") ||
+                    id.includes("src/utils/") ||
+                    id.includes("src/stores/")
+                  )
+                    return "common";
+                },
+              },
+            ],
           },
           chunkFileNames: "[name].[hash].js",
           entryFileNames: (chunk) =>
