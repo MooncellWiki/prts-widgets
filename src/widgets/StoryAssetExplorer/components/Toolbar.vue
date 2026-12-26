@@ -87,6 +87,7 @@ const category = computed({
 .sae-subrow {
   order: 1;
   flex: 1 0 100%;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -94,9 +95,16 @@ const category = computed({
   padding-top: 10px;
   border-top: 1px solid var(--ak-border);
 
-  :deep(.ak-tabs) {
+  // 线上皮肤升级 prts-design >= 0.1.41 前兜底，避免 pill 页签在 flex 容器内撑宽整页
+  :deep(.ak-tabset) {
+    min-width: 0;
     max-width: 100%;
-    overflow-x: auto;
+  }
+
+  :deep(.ak-tabs) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
   }
 
   :deep(.ak-tab small) {

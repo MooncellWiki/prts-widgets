@@ -62,7 +62,7 @@ const link = () => store.shareLink();
       </span>
       <span
         v-else-if="status === 'error' && pageList.length > 0"
-        class="sae-loading"
+        class="sae-error"
         role="alert"
       >
         读取失败（{{ error }}）
@@ -75,6 +75,14 @@ const link = () => store.shareLink();
 </template>
 
 <style scoped lang="scss">
+// 载入失败文案较长时允许在计数行内换行，不把结果栏撑出窄屏
+:deep(.ls-bar__num) {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .sae-loading {
   display: inline-flex;
   align-items: center;
@@ -83,5 +91,18 @@ const link = () => store.shareLink();
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
   white-space: nowrap;
+}
+
+.sae-error {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 4px;
+  font-size: var(--ak-fs-xs);
+  color: var(--ak-fg-muted);
+  overflow-wrap: anywhere;
 }
 </style>
