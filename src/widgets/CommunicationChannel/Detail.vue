@@ -1,29 +1,77 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useTemplateRef } from "vue";
 
-import { AkIcon } from "@mooncellwiki/prts-design-vue";
 import { useSwipe } from "@vueuse/core";
 
 import Cover from "./Cover.vue";
 import RichText from "./RichText.vue";
-import { color, typeLabels, type Note } from "./source";
+import { color, typeLabels, ui, type Note } from "./source";
 
-const props = defineProps<{ note: Note; emojis: Record<string, string> }>();
-defineEmits<{ close: [] }>();
+const props = defineProps<{
+  note: Note;
+  origin?: HTMLElement;
+  emojis: Record<string, string>;
+  compact?: boolean;
+  playing: boolean;
+  audioError: boolean;
+}>();
+defineEmits<{ close: []; toggle: [] }>();
 const modal = useTemplateRef("modal");
 const lightbox = useTemplateRef("lightbox");
-const player = useTemplateRef("player");
+
 const index = ref(0);
 const picture = computed(() => props.note.pictures[index.value]);
 const failed = ref(false);
-const audioError = ref(false);
+
 function step(delta: number) {
-  const count = props.note.pictures.length;
-  if (count < 2) return;
-  index.value = (index.value + delta + count) % count;
+  const next = index.value + delta;
+  if (next < 0 || next >= props.note.pictures.length) return;
+  index.value = next;
   failed.value = false;
 }
-onMounted(() => modal.value?.showModal());
+const visual = useTemplateRef("visual");
+function transition(reverse = false) {
+  const from = props.origin?.getBoundingClientRect();
+  const target = visual.value;
+  if (
+    !target?.animate ||
+    !from?.width ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  const to = target.getBoundingClientRect();
+  if (!to.width) return;
+  const x = from.x + from.width / 2 - to.x - to.width / 2;
+  const y = from.y + from.height / 2 - to.y - to.height / 2;
+  const scale = from.width / to.width;
+  const transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  return target.animate(
+    [
+      { transform, opacity: 0.7 },
+      { transform: "none", opacity: 1 },
+    ],
+    {
+      duration: reverse ? 280 : 380,
+      easing: "cubic-bezier(.16,1,.3,1)",
+      direction: reverse ? "reverse" : "normal",
+    },
+  );
+}
+let closing = false;
+function close() {
+  if (closing) return;
+  closing = true;
+  const motion = transition(true);
+  if (!motion) {
+    modal.value?.close();
+    return;
+  }
+  motion.onfinish = motion.oncancel = () => modal.value?.close();
+}
+onMounted(() => {
+  modal.value?.showModal();
+  transition();
+});
 for (const target of [useTemplateRef("gallery"), lightbox]) {
   useSwipe(target, {
     threshold: 50,
@@ -39,101 +87,129 @@ for (const target of [useTemplateRef("gallery"), lightbox]) {
   <dialog
     ref="modal"
     class="detail"
+    :class="{ compact }"
     :aria-label="`${note.author.name}的动态`"
-    @close.self="
-      player?.pause();
-      $emit('close');
-    "
-    @click.self="modal?.close()"
+    @close.self="$emit('close')"
+    @click.self="close"
+    @cancel.self.prevent="close"
     @keydown.left="step(-1)"
     @keydown.right="step(1)"
   >
     <div class="shell">
       <div class="bar">
-        <span>{{ typeLabels[note.type] }}</span>{{ note.labels }}
-        <button type="button" aria-label="关闭详情" @click="modal?.close()">
-          <AkIcon name="x" :size="22" />
-        </button>
+        <span>{{ typeLabels[note.type] }}</span>
+        <button type="button" aria-label="关闭详情" @click="close" />
       </div>
       <div class="body">
-        <div
-          v-if="note.type === 'pic' && picture"
-          ref="gallery"
-          class="gallery"
-        >
-          <button
-            type="button"
-            class="zoom"
-            aria-label="查看大图"
-            :disabled="failed"
-            @click="lightbox?.showModal()"
+        <div ref="visual" class="visual">
+          <div
+            v-if="note.type === 'pic' && picture"
+            ref="gallery"
+            class="gallery"
           >
-            <span v-if="failed">图片暂时无法显示</span>
-            <img
-              v-else
-              :key="picture"
-              :src="picture"
-              :alt="note.title || '动态配图'"
-              @error="failed = true"
-            />
-          </button>
-        </div>
-        <div v-else class="media">
-          <Cover :note="note" :emojis="emojis" detail />
-          <audio
-            v-if="note.audio"
-            ref="player"
-            :src="note.audio"
-            controls
-            preload="none"
-            @error="audioError = true"
-          />
+            <button
+              type="button"
+              class="zoom"
+              aria-label="查看大图"
+              :disabled="failed"
+              @click="lightbox?.showModal()"
+            >
+              <span v-if="failed">图片暂时无法显示</span>
+              <img
+                v-else
+                :key="picture"
+                :src="picture"
+                :alt="note.title || '动态配图'"
+                @error="failed = true"
+              />
+            </button>
+            <template v-if="note.pictures.length > 1">
+              <button
+                v-if="index > 0"
+                type="button"
+                class="arrow prev"
+                aria-label="上一张"
+                @click="step(-1)"
+              />
+              <button
+                v-if="index < note.pictures.length - 1"
+                type="button"
+                class="arrow next"
+                aria-label="下一张"
+                @click="step(1)"
+              />
+              <span class="count" aria-live="polite"
+                >{{ index + 1 }}/{{ note.pictures.length }}</span
+              >
+            </template>
+          </div>
+          <div v-else class="media">
+            <div
+              v-if="note.music"
+              class="record"
+              :style="{ '--hue': Number(note.coverParams?.fluid?.hue ?? 170) }"
+            >
+              <div class="disc">
+                <img v-if="note.cover" :src="note.cover" alt="" />
+              </div>
+              <button
+                v-if="note.audio && !audioError"
+                type="button"
+                class="play"
+                :class="{ playing }"
+                :aria-label="playing ? '暂停' : '播放'"
+                @click="$emit('toggle')"
+              >
+                <img :src="ui('play')" alt="" />
+              </button>
+            </div>
+            <Cover v-else :note="note" :emojis="emojis" detail />
+          </div>
         </div>
         <div class="copy">
           <div
             class="author"
             :style="{ color: color(note.displayParams?.detailAuthorNameColor) }"
           >
-            <img v-if="note.author.avatar" :src="note.author.avatar" alt="" />
-            {{ note.author.name }}
+            <img :src="note.author.avatar || ui('avatar_default')" alt="" />
+            <span>{{ note.author.name }}</span>
           </div>
-          <div v-if="note.music" class="song">
-            <strong>{{ note.music.name || note.title }}</strong>
-            <span>{{ note.music.artist }}</span>
-            <small v-if="audioError || !note.audio">{{
-              audioError ? "音频加载失败" : "暂无可播放的音源"
-            }}</small>
+          <div class="reading">
+            <div v-if="note.music" class="song" :class="{ playing }">
+              <svg viewBox="0 0 40 32" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M0 11h5v21H0zM7 4h5v28H7zM14 0h5v32h-5zM21 9h5v23h-5zM28 12h5v20h-5zM35 17h5v15h-5z"
+                />
+              </svg>
+              <div>
+                <span>{{ note.title || note.music.name }}</span><span>{{
+                  note.content || note.music.artist
+                }}</span>
+              </div>
+            </div>
+            <RichText v-else :text="note.content" :emojis="emojis" />
+            <div
+              v-if="note.music && (!note.audio || audioError)"
+              class="unavailable"
+              role="alert"
+            >
+              暂无可播放的音源
+            </div>
+            <div class="people">
+              <img :src="ui('like_inactive')" alt="" />
+              <span v-if="note.likedBy.length"
+                >{{
+                  note.likedBy.map((a) => a.name).join("、")
+                }}点赞了此帖</span
+              >
+              <span v-else class="none">点赞</span>
+            </div>
           </div>
-          <strong v-else-if="note.type === 'pic' && note.title">{{
-            note.title
-          }}</strong>
-          <RichText :text="note.content" :emojis="emojis" />
-          <div v-if="note.likedBy.length" class="people">
-            <span v-for="person in note.likedBy" :key="person.name">
-              <img
-                v-if="person.avatar"
-                :src="person.avatar"
-                alt=""
-                loading="lazy"
-              />{{ person.name }}
-            </span>
-            赞过
-          </div>
-        </div>
-        <div v-if="note.pictures.length > 1" class="pager">
-          <button type="button" aria-label="上一张" @click="step(-1)">
-            <AkIcon name="chevron-left" :size="20" />
-          </button>
-          <span aria-live="polite"
-            >{{ index + 1 }} / {{ note.pictures.length }}</span
-          >
-          <button type="button" aria-label="下一张" @click="step(1)">
-            <AkIcon name="chevron-right" :size="20" />
-          </button>
         </div>
       </div>
     </div>
     <dialog
+      v-if="picture"
       ref="lightbox"
       class="lightbox"
       aria-label="大图浏览"
@@ -149,18 +225,26 @@ for (const target of [useTemplateRef("gallery"), lightbox]) {
         class="dismiss"
         aria-label="关闭大图"
         @click="lightbox?.close()"
-      >
-        <AkIcon name="x" :size="24" />
-      </button>
+      />
       <div v-if="note.pictures.length > 1" class="pager">
-        <button type="button" aria-label="上一张" @click="step(-1)">
-          <AkIcon name="chevron-left" :size="24" />
+        <button
+          type="button"
+          aria-label="上一张"
+          :disabled="index === 0"
+          @click="step(-1)"
+        >
+          <img :src="ui('back')" alt="" />
         </button>
         <span aria-live="polite"
-          >{{ index + 1 }} / {{ note.pictures.length }}</span
+          >{{ index + 1 }}/{{ note.pictures.length }}</span
         >
-        <button type="button" aria-label="下一张" @click="step(1)">
-          <AkIcon name="chevron-right" :size="24" />
+        <button
+          type="button"
+          aria-label="下一张"
+          :disabled="index === note.pictures.length - 1"
+          @click="step(1)"
+        >
+          <img :src="ui('back')" alt="" />
         </button>
       </div>
     </dialog>
@@ -169,207 +253,394 @@ for (const target of [useTemplateRef("gallery"), lightbox]) {
 
 <style scoped>
 dialog {
+  --du: min(100vw / 120, 100dvh / 67.5);
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
   padding: 0;
-  border: 0;
-  color: #232d36;
+  border: none;
+  margin: auto;
+  background: transparent;
+  color: #333;
+  font: var(--du)/normal var(--body);
+  overflow: hidden;
   overscroll-behavior: contain;
 }
-dialog::backdrop {
-  background: #101b2b82;
-  backdrop-filter: blur(12px);
+dialog[open] {
+  display: grid;
+  place-items: center;
 }
-.detail {
-  border-radius: 18px;
-  background: #edf2f5f5;
-  width: min(1080px, 94vw);
-  max-height: 92dvh;
-  box-shadow: 0 20px 90px #10131f59;
+.detail::backdrop {
+  background: rgb(0 0 0/0.3);
+}
+button {
+  background: none;
+  border: none;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font: inherit;
+}
+.shell {
+  position: relative;
+  top: 1.375em;
+  left: 0.75em;
+  width: 107.5em;
+  height: 49.875em;
+  display: flex;
+  flex-direction: column;
+  border-radius: 1.5em;
+  overflow: hidden;
+  backdrop-filter: blur(1.125em);
 }
 .bar,
 .author,
 .people,
-.people span,
-.pager {
+.pager,
+.song {
   display: flex;
   align-items: center;
-  gap: var(--ak-space-2);
 }
 .bar {
   background: white;
-  padding: var(--ak-space-1) var(--ak-space-3) var(--ak-space-1)
-    var(--ak-space-5);
-  font-size: var(--ak-fs-sm);
-  color: #616d76;
-  position: sticky;
-  top: 0;
-  z-index: 2;
+  height: 2.9375em;
+  flex: none;
+  padding: 0 0.5em 0 1.5625em;
+  justify-content: space-between;
 }
-.bar span,
-.pager {
-  font-family: var(--ak-font-mono);
+.bar span {
+  font: 1.375em/1 var(--mono);
+  color: #8c8c8c;
 }
-button {
-  display: grid;
-  place-items: center;
-  padding: 0;
-  background: none;
-  border: 0;
-  margin: 0;
-  cursor: pointer;
-  color: inherit;
-  width: 40px;
-  height: 40px;
+.bar button,
+.dismiss {
+  width: 2.5em;
+  height: 2.5em;
   border-radius: 50%;
+  background: #29ddd7;
+  position: relative;
 }
-button:hover {
-  background: #849bad2e;
+.bar button::before,
+.bar button::after,
+.dismiss::before,
+.dismiss::after {
+  content: "";
+  height: 0.1875em;
+  width: 2em;
+  position: absolute;
+  background: currentColor;
+  transform: rotate(45deg);
+  border-radius: 1em;
 }
-.bar button {
-  margin-left: auto;
+.bar button::after,
+.dismiss::after {
+  transform: rotate(-45deg);
+}
+.bar button:hover {
+  background: #eee;
 }
 .body {
+  min-height: 0;
+  flex: 1;
   display: grid;
+  grid-template-columns: 60% 40%;
+  background: rgb(255 255 255/0.56);
+}
+.visual {
   position: relative;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  height: min(70vh, 610px);
 }
 .gallery,
 .media {
-  min-height: 0;
+  position: absolute;
+  inset: 2.3125em 1.3125em 1.75em 1.875em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 1em;
+}
+.media .cover,
+.record {
+  width: 100%;
+  max-height: 100%;
+  border-radius: 1em;
+  overflow: hidden;
+}
+.record {
+  aspect-ratio: 741/509;
+  background: hsl(var(--hue) 50% 94%);
   display: grid;
   place-items: center;
   position: relative;
-  overflow: hidden;
-  background: #17202d;
 }
-.media .cover {
-  max-height: 100%;
+.disc {
+  border-radius: 50%;
+  overflow: hidden;
+  width: 50%;
+  aspect-ratio: 1;
+  position: relative;
+}
+.disc img {
+  position: absolute;
+  top: -50%;
+  left: -50%;
+  width: 200%;
+  max-width: none;
+  height: 200%;
+  object-fit: cover;
+}
+.play {
+  position: absolute;
+  right: 1.875em;
+  bottom: 1.875em;
+  width: 5.5625em;
+  height: 5.5em;
+}
+.play img {
+  width: 100%;
+}
+.unavailable {
+  font: 1.375em var(--body);
+}
+.play.playing {
+  border-radius: 50%;
+  background: #29ddd7;
+}
+.play.playing img {
+  display: none;
+}
+.play.playing::before {
+  content: "";
+  width: 0.65em;
+  height: 2.2em;
+  border-inline: 0.55em solid black;
 }
 .zoom {
   width: 100%;
   height: 100%;
-  border-radius: 0;
-  cursor: zoom-in;
-  min-height: 0;
+  padding-inline: 0.5em;
+  display: flex;
+  justify-content: center;
   touch-action: pan-y;
+  cursor: zoom-in;
 }
 .zoom img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  border-radius: 1em;
 }
-.media audio {
+.arrow {
   position: absolute;
-  bottom: var(--ak-space-4);
-  width: 92%;
+  top: 50%;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  width: 4em;
+  height: 4em;
+  background: #ffffffd1;
+}
+.arrow::before {
+  content: "";
+  width: 0.875em;
+  height: 0.875em;
+  border: solid #333;
+  border-width: 0.1875em 0.1875em 0 0;
+  transform: translateX(-15%) rotate(45deg);
+}
+.prev {
+  left: 0.75em;
+  transform: translateY(-50%) rotate(180deg);
+}
+.next {
+  right: 0.75em;
+}
+.count {
+  position: absolute;
+  top: calc(var(--du) * 0.75);
+  right: 0;
+  padding: calc(0.1875 * var(--du)) calc(1.375 * var(--du));
+  font: 1.75em var(--mono);
+  background: #0005;
+  color: #e4e4e4;
+  border-radius: 1em;
+  pointer-events: none;
 }
 .copy {
-  padding: clamp(var(--ak-space-4), 3vw, var(--ak-space-10));
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-  line-height: 1.9;
-  overscroll-behavior: contain;
-}
-.copy > * {
-  display: block;
-  margin-bottom: var(--ak-space-4);
-}
-.copy .author {
   display: flex;
-  font-weight: bold;
-  font-size: 1.2em;
-  line-height: 1.4;
+  flex-direction: column;
+  min-height: 0;
+  padding: 2.3125em 1.5em 1.75em 1.375em;
 }
-.author img,
-.people img {
+.author {
+  flex: none;
+  gap: 0.75em;
+  margin: 0 0 1.0625em -0.75em;
+}
+.author img {
   display: block;
+  width: 4.5em;
+  height: 4.5em;
   border-radius: 50%;
-  width: 44px;
-  aspect-ratio: 1;
   object-fit: cover;
+  background: #656565;
 }
-.copy .people {
-  display: flex;
-  flex-wrap: wrap;
-  padding-top: var(--ak-space-4);
-  border-top: 1px solid #18233422;
-  color: #586674;
-  font-size: var(--ak-fs-sm);
+.author span {
+  font: 1.875em var(--bold);
+  overflow-wrap: anywhere;
+}
+.reading {
+  overflow: auto;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  padding-right: 1.5em;
+}
+.reading .markup {
+  display: block;
+  margin-bottom: var(--du);
+  font: 1.6875em/1.5 var(--mono);
+  color: #161616;
+}
+.people {
+  gap: 0.625em;
+  padding: 0.75em 0 2.5em;
 }
 .people img {
-  width: 24px;
-}
-.song > * {
   display: block;
+  flex: none;
+  width: 4em;
+  height: 4em;
 }
-.song small {
-  font-size: var(--ak-fs-xs);
-  color: #556673;
+.people span {
+  font: 1.625em/1.3 var(--bold);
+  color: #252525;
 }
-.pager,
-.dismiss {
-  position: absolute;
-  color: white;
-  bottom: var(--ak-space-3);
-  background: #101b2bc4;
-  border-radius: 24px;
-  left: 30%;
-  transform: translateX(-50%);
-  font-size: var(--ak-fs-sm);
+.people .none {
+  color: #828282;
+}
+.song {
+  margin: 0.25em -0.9em 1.25em 0;
+  gap: 1em;
+  background: #fffc;
+  padding: 0.5em 1.3125em;
+}
+.song svg {
+  flex: none;
+  width: 3.125em;
+  color: #c4c4c4;
+}
+.song.playing svg {
+  color: #13aeac;
+}
+.song span {
+  display: block;
+  font-size: 1.75em;
+  line-height: 1.5;
+  color: #1e1e1e;
+}
+.song span + span {
+  color: #848484;
+}
+.lightbox::backdrop {
+  backdrop-filter: blur(1.75em);
+  background: rgb(255 255 255/0.18);
 }
 .lightbox[open] {
-  display: grid;
-  place-items: center;
-  width: 100vw;
-  height: 100dvh;
-  max-height: none;
-  max-width: none;
-  background: #09101ae8;
+  padding: 2.5em 8em 8.4375em;
 }
-.lightbox img {
+.lightbox > img {
   display: block;
-  max-width: 100%;
-  max-height: 96dvh;
   cursor: zoom-out;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
   touch-action: pan-y pinch-zoom;
 }
-.lightbox .pager {
-  left: 50%;
-}
 .dismiss {
-  left: auto;
-  right: var(--ak-space-4);
-  top: var(--ak-space-4);
-  transform: none;
+  position: absolute;
+  top: 2.125em;
+  right: 2.5em;
+  width: 4em;
+  height: 4em;
+  background: #0004;
+  color: white;
+}
+.dismiss::before,
+.dismiss::after {
+  width: 2.25em;
+  height: 0.25em;
+}
+.pager {
+  position: absolute;
+  bottom: 1.1875em;
+  width: 33em;
+  height: 6.25em;
+  border-radius: 3.125em;
+  background: #0008;
+  color: white;
+}
+.pager button {
+  flex: 1;
+  height: 100%;
+}
+.pager img {
+  width: 5.0625em;
+  filter: invert(1);
+}
+.pager button:disabled {
+  opacity: 0.24;
+  cursor: default;
+}
+.pager button:last-child img {
+  transform: rotate(180deg);
+}
+.pager span {
+  width: 33.333%;
+  text-align: center;
+  font: 2.1875em/1.6 var(--mono);
+  border-inline: 1px solid #fff8;
 }
 @media (max-width: 639px) {
-  .body {
-    display: block;
-    height: auto;
+  .compact {
+    --du: 11px;
   }
-  .gallery,
-  .media {
+  .compact .shell {
+    width: 94vw;
+    height: fit-content;
+    max-height: 90dvh;
+    left: 0;
+    top: 0;
+  }
+  .compact .body {
+    display: block;
+    overflow-y: auto;
+  }
+  .compact .visual {
     height: 40dvh;
   }
-  .body .pager {
-    left: 50%;
-    top: calc(40dvh - 50px);
-    bottom: auto;
+  .compact .copy {
+    padding: 1.5em;
   }
-  .copy {
+  .compact .reading {
+    padding: 0;
     overflow: visible;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  dialog[open] {
-    animation: open 0.24s ease-out;
+  dialog[open] .shell {
+    animation: open 0.28s ease-out;
   }
   @keyframes open {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.97);
+      transform: scale(0.95);
     }
   }
 }

@@ -1,38 +1,81 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 
-import {
-  AkButton,
-  AkIcon,
-  AkScope,
-  AkSpinner,
-} from "@mooncellwiki/prts-design-vue";
+import { AkButton, AkScope, AkSpinner } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 import {
+  useElementSize,
+  useResizeObserver,
   useIntersectionObserver,
   useScrollLock,
   useTimeoutFn,
 } from "@vueuse/core";
 
 import { useHostTheme } from "@/utils/useHostTheme";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
+import { WIDGET_LAYOUT } from "@/utils/useWidgetLayout";
 
+import Background from "./Background.vue";
+import Categories from "./Categories.vue";
 import Cover from "./Cover.vue";
 import Detail from "./Detail.vue";
+import FirstPaint from "./FirstPaint.vue";
 import RichText from "./RichText.vue";
-import { channelQuery, typeLabels, type Note } from "./source";
+import { useChannelSound } from "./sound";
+import { channelQuery, ui, typeLabels, type Note } from "./source";
 
-const props = defineProps<{ source?: string; standalone?: boolean }>();
+const props = defineProps<{
+  source?: string;
+  standalone?: boolean;
+  still?: boolean;
+}>();
 const theme = useHostTheme();
 const root = useTemplateRef("root");
 const feed = useTemplateRef("feed");
 const more = useTemplateRef("more");
-const { narrow, width } = useWidgetLayout(root);
+const { width, height } = useElementSize(
+  root,
+  { width: 1920, height: 1080 },
+  { box: "border-box" },
+);
+// 独立页按 WebView 1920 × 1080 等比布局，嵌入窄栏时切换为单列阅读。
+const compact = computed(
+  () => !props.standalone && width.value < WIDGET_LAYOUT.NARROW,
+);
+const unit = computed(() =>
+  compact.value
+    ? 12
+    : Math.min((width.value || 1920) / 120, (height.value || 1080) / 67.5),
+);
+const cardWidth = computed(() => Math.floor(unit.value * 36.875));
+const collapsed = ref(false);
+const ready = ref(!props.standalone);
+const origin = shallowRef<HTMLElement>();
+function openPost(note: Note, event: MouseEvent) {
+  origin.value =
+    (event.currentTarget as HTMLElement)
+      .closest("article")
+      ?.querySelector<HTMLElement>(".cover") ?? undefined;
+  selected.value = note;
+}
+function leave() {
+  if (props.standalone && document.referrer && history.length > 1) {
+    history.back();
+    return;
+  }
+  collapsed.value = true;
+}
+
 const { data, status, isLoading, refetch } = useQuery(
   channelQuery(props.source || "weedy"),
 );
 const category = ref(0);
 const selected = ref<Note>();
+const playingEnabled = computed(() => !!data.value && !collapsed.value);
+const { muted, playing, failed, toggleBgm, togglePost } = useChannelSound(
+  selected,
+  playingEnabled,
+  !!props.standalone,
+);
 const batch = 20;
 const limit = ref(batch);
 const filtered = computed(() => {
@@ -62,21 +105,39 @@ useIntersectionObserver(
   { root: feed, rootMargin: "200px" },
 );
 
-// 已知图片比例，按短列放置。加载下一批时先前卡片的位置不动。
+// 同一条动态只测量一次当前宽度。追加下一批时不改变已排好的顺序。
+const tiles = useTemplateRef<HTMLElement[]>("tiles");
+const sizes = shallowRef(new Map<string, number>());
+watch(cardWidth, () => {
+  sizes.value = new Map();
+});
+useResizeObserver(tiles, (entries) => {
+  const next = new Map(sizes.value);
+  let changed = false;
+  for (const entry of entries) {
+    const id = (entry.target as HTMLElement).dataset.post;
+    const measured = entry.contentRect.height;
+    if (id && measured && next.get(id) !== measured) {
+      next.set(id, measured);
+      changed = true;
+    }
+  }
+  if (changed) sizes.value = next;
+});
 const columns = computed(() => {
-  if (narrow.value) return [visible.value];
+  if (compact.value) return [visible.value];
   const result: Note[][] = [[], []];
   const heights = [0, 0];
-  const cardWidth = Math.min(420, width.value / 2);
   for (const note of visible.value) {
-    const column = heights[0] <= heights[1] ? 0 : 1;
-    result[column].push(note);
-    heights[column] +=
-      cardWidth / note.ratio + 110 + (note.likedBy.length ? 36 : 0);
+    const lane = heights[0] <= heights[1] ? 0 : 1;
+    result[lane].push(note);
+    const estimate =
+      cardWidth.value / note.ratio +
+      unit.value * (note.content ? 12.94 : 8.8125);
+    heights[lane] += (sizes.value.get(note.id) ?? estimate) + 3.75 * unit.value;
   }
   return result;
 });
-
 const notice = ref("");
 const { start: hideNotice } = useTimeoutFn(
   () => {
@@ -127,158 +188,139 @@ function touchEnd() {
 
 <template>
   <AkScope class="ak-not-prose" :theme="theme" data-no-toggle>
+    <AkButton v-if="collapsed" @click="collapsed = false"
+      >打开罗德岛动态频道</AkButton
+    >
     <section
+      v-else
       ref="root"
       class="channel"
-      :class="{ narrow, standalone }"
+      :class="{ standalone, 'ricc-compact': compact }"
       aria-label="罗德岛动态频道"
+      :style="{ '--u': `${unit}px`, '--tile': `${cardWidth}px` }"
     >
-      <svg
-        class="mesh"
-        viewBox="0 0 1200 800"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
-        <path
-          v-for="i in 64"
-          :key="i"
-          :d="`M-10 ${70 + i * 12} Q240 ${180 + i * 14} 530 ${70 + i * 9} T1210 ${180 + i * 10}`"
-        />
-      </svg>
-      <div class="toolbar">
-        <div class="brand">
-          <svg
-            viewBox="0 0 40 40"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="3"
-          >
-            <path d="M3 21a17 17 0 1 1 9 14l-9 2 2-9Z" />
-            <path d="M10 20h3m3-6v12m5-17v22m5-16v10m3-5h3" />
-          </svg>
-          <div>
-            <strong>罗德岛动态频道</strong>
-            <span>Rhodes Island Communication Channel.</span>
-          </div>
-        </div>
-        <div v-if="data" class="tools">
-          <label class="filter">
-            <AkIcon name="grid" :size="17" />
-            <select v-model.number="category" aria-label="动态分类">
-              <option :value="0">全部</option>
-              <option v-for="c in data.categories" :key="c.id" :value="c.id">
-                {{ c.name }}
-              </option>
-            </select>
-            <AkIcon name="chevron-right" :size="16" />
-          </label>
-          <button
-            class="refresh"
-            type="button"
-            aria-label="刷新动态"
-            title="刷新动态"
-            :disabled="isLoading"
-            @click="refresh"
-          >
-            <AkIcon name="refresh" :size="19" />
+      <Background :paused="!!selected" :still="still" />
+      <header class="brand">
+        <button type="button" aria-label="退出频道" @click="leave">
+          <img :src="ui('back')" alt="" />
+        </button>
+        <img :src="ui('logo')" class="logo" alt="罗德岛动态频道" />
+        <span>-/</span><span>Rhodes Island Communication Channel.</span>
+      </header>
+      <div class="footer" aria-hidden="true">
+        LINK UP AND LIVE REAL.<br />INTRODUCING THE RHODES ISLAND COMMUNICATION
+        CHANNEL (RICC): THE ULTIMATE SOLUTION TO OUR OPERATORS' DEMAND FOR
+        SOCIAL CONNECTION.<br />ACCESS NOW
+      </div>
+      <FirstPaint
+        v-if="!ready && status !== 'error'"
+        :notes="data?.posts"
+        @ready="ready = true"
+      />
+      <template v-else-if="data">
+        <Categories v-model="category" :categories="data.categories" />
+        <button
+          class="refresh"
+          type="button"
+          :disabled="isLoading"
+          title="刷新动态"
+          aria-label="刷新动态"
+          @click="refresh"
+        >
+          <img :src="ui('circular-spinner')" alt="" />
+        </button>
+        <div class="sound-tools">
+          <button type="button" :aria-pressed="!muted" @click="toggleBgm">
+            {{ muted ? "打开背景音乐" : "关闭背景音乐" }}
           </button>
         </div>
-      </div>
-      <div
-        v-if="data"
-        ref="feed"
-        class="feed"
-        :aria-busy="isLoading"
-        @touchstart.passive="touchStart"
-        @touchmove.passive="touchMove"
-        @touchend="touchEnd"
-        @touchcancel="pull = 0"
-      >
-        <div v-if="pull" class="pull" :style="{ height: `${pull}px` }">
-          {{ pull >= 56 ? "松开刷新" : "下拉刷新" }}
-        </div>
-        <div v-if="notice || isLoading" class="notice" role="status">
-          {{ isLoading ? "正在刷新…" : notice }}
-        </div>
-        <div v-if="!filtered.length" class="status">此分类暂时没有内容</div>
-        <div v-else :key="category" class="columns">
-          <div v-for="(column, i) in columns" :key="i" class="column">
-            <article v-for="note in column" :key="note.id" class="tile">
-              <div class="meta">
-                <span>{{ typeLabels[note.type] }}</span>{{ note.labels }}
-              </div>
-              <Cover :note="note" :emojis="data.emojis" />
-              <div class="summary">
+        <div
+          ref="feed"
+          class="feed"
+          :aria-busy="isLoading"
+          @touchstart.passive="touchStart"
+          @touchmove.passive="touchMove"
+          @touchend="touchEnd"
+          @touchcancel="pull = 0"
+        >
+          <div v-if="pull" class="pull" :style="{ height: `${pull}px` }">
+            {{ pull >= 56 ? "松开刷新" : "下拉刷新" }}
+          </div>
+          <div v-if="notice || isLoading" class="notice" role="status">
+            {{ isLoading ? "正在刷新…" : notice }}
+          </div>
+          <div v-if="!filtered.length" class="status">此分类暂时没有内容</div>
+          <div v-else :key="category" class="columns">
+            <div v-for="(column, i) in columns" :key="i" class="column">
+              <article
+                v-for="note in column"
+                :key="note.id"
+                ref="tiles"
+                class="tile"
+                :data-post="note.id"
+              >
+                <div class="meta">
+                  <span>{{ typeLabels[note.type] }}</span>
+                </div>
+                <Cover :note="note" :emojis="data.emojis" />
                 <div v-if="note.music" class="track">
-                  <b>{{ note.music.name || note.title }}</b><span>{{
-                    note.music.artist
+                  <span>{{ note.title || note.music.name }}</span><span>{{
+                    note.content || note.music.artist
                   }}</span>
                 </div>
-                <RichText
-                  v-else
-                  :text="note.content || note.title"
-                  :emojis="data.emojis"
-                />
-              </div>
-              <div v-if="note.likedBy.length" class="liked">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M12 21C10 19 2 14 2 8a5.3 5.3 0 0 1 10-2 5.3 5.3 0 0 1 10 2c0 6-8 11-10 13Z"
-                  />
-                </svg>
-                <span
-                  >{{
-                    note.likedBy
-                      .slice(0, 2)
-                      .map((a) => a.name)
-                      .join("、")
-                  }}{{
-                    note.likedBy.length > 2
-                      ? `等 ${note.likedBy.length} 人`
-                      : ""
-                  }}赞过</span
-                >
-              </div>
-              <button
-                type="button"
-                class="open"
-                :aria-label="`查看${note.author.name}的动态 ${note.title || note.music?.name || note.content?.slice(0, 32) || ''}`"
-                @click="selected = note"
-              ></button>
-            </article>
+                <div v-else-if="note.content?.trim()" class="summary">
+                  <RichText :text="note.content" :emojis="data.emojis" />
+                </div>
+                <div class="liked">
+                  <img :src="ui('like_inactive')" alt="点赞名单" />
+                  <span v-if="note.likedBy.length">{{
+                    note.likedBy.map((a) => a.name).join("、")
+                  }}</span>
+                  <span v-else class="none">点赞</span>
+                </div>
+                <button
+                  type="button"
+                  class="open"
+                  :aria-label="`查看${note.author.name}的动态 ${
+                    note.title ||
+                    note.music?.name ||
+                    note.content?.slice(0, 32) ||
+                    ''
+                  }`"
+                  @click="openPost(note, $event)"
+                ></button>
+              </article>
+            </div>
           </div>
-        </div>
-        <div v-if="filtered.length" class="end">
-          <AkButton
-            v-if="limit < filtered.length"
-            ref="more"
-            size="sm"
-            @click="loadMore"
-            >加载更多</AkButton
-          >
-          <span v-else>已经到底啦</span>
+          <div v-if="filtered.length" class="end">
+            <AkButton
+              v-if="limit < filtered.length"
+              ref="more"
+              size="sm"
+              @click="loadMore"
+              >加载更多</AkButton
+            >
+            <span v-else>‒ 已经到底啦 ‒</span>
+          </div>
         </div>
         <Detail
           v-if="selected"
           :note="selected"
+          :origin="origin"
           :emojis="data.emojis"
+          :compact="compact"
+          :playing="playing"
+          :audio-error="failed"
+          @toggle="togglePost"
           @close="selected = undefined"
         />
-      </div>
+      </template>
       <div
         v-else-if="status === 'error' && !isLoading"
         class="status"
         role="alert"
       >
-        暂时无法加载频道
-        <AkButton @click="refetch()">重试</AkButton>
+        暂时无法加载频道 <AkButton @click="refetch()">重试</AkButton>
       </div>
       <div v-else class="status"><AkSpinner description="正在加载动态…" /></div>
     </section>
@@ -286,309 +328,347 @@ function touchEnd() {
 </template>
 
 <style scoped>
+@font-face {
+  font-family: RICCText;
+  src: url("./assets/SourceHanSansCN-Medium.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: RICCBold;
+  src: url("./assets/SourceHanSansCN-Bold.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: RICCMono;
+  src: url("./assets/SourceCodePro-Medium.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: RICCLoading;
+  src: url("./assets/TeXGyreHeros-Regular.woff2") format("woff2");
+  font-display: swap;
+}
 .channel {
-  --gap: clamp(var(--ak-space-4), 2.4vw, var(--ak-space-8));
-  --paper: #fff;
-  --primary: #1c252c;
-  --secondary: #6b747e;
-  display: flex;
-  flex-direction: column;
+  --body: RICCText, sans-serif;
+  container-type: inline-size;
+  --bold: RICCBold, RICCText, sans-serif;
+  --mono: RICCMono, RICCText, monospace;
   position: relative;
   isolation: isolate;
-  background:
-    radial-gradient(ellipse at 0% 10%, #789fae 0, transparent 46%),
-    radial-gradient(ellipse at 93% 52%, #98c8c7 0, transparent 42%),
-    linear-gradient(140deg, #6d7889, #a5b2b8 44%, #61758b);
-  color: var(--primary);
-  height: clamp(520px, 82dvh, 1000px);
   overflow: hidden;
-  font-family: var(--ak-font-body);
-  font-size: var(--ak-fs-body);
-  border-radius: var(--ak-space-3);
+  height: clamp(520px, 82dvh, 1000px);
+  font: var(--u)/normal var(--body);
+  color: #333;
+  background: #bababa;
+  -webkit-font-smoothing: antialiased;
+  text-size-adjust: none;
 }
-.channel.standalone {
+.standalone {
   height: 100vh;
   height: 100dvh;
-  border-radius: 0;
 }
-.mesh {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  width: 100%;
-  height: 100%;
-  stroke: #efffff36;
-  fill: none;
-  stroke-width: 0.8;
+.channel :deep(*) {
+  box-sizing: border-box;
 }
-.toolbar,
+.channel button {
+  background: none;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+}
+
 .brand,
-.tools,
-.filter,
 .meta,
 .liked,
-.pull,
 .status,
-.end {
+.end,
+.pull {
   display: flex;
   align-items: center;
 }
-.toolbar {
-  padding: var(--ak-space-4) var(--ak-space-5);
-  justify-content: space-between;
-  gap: var(--ak-space-2);
-}
-.brand,
-.filter,
-.refresh {
-  border-radius: 50px;
-  background: var(--paper);
-  box-shadow: 0 4px 18px #2239511c;
-}
 .brand {
-  padding: var(--ak-space-3) var(--ak-space-6) var(--ak-space-3)
-    var(--ak-space-4);
-  gap: var(--ak-space-3);
-}
-.brand svg {
-  width: 36px;
-  color: #1f343b;
-}
-.brand strong {
-  font-size: 18px;
-  letter-spacing: 0.08em;
-  line-height: 1.2;
-  display: block;
-}
-.brand span {
-  font: 11px var(--ak-font-mono);
-  display: block;
-  letter-spacing: -0.01em;
-  margin-top: 3px;
-}
-.tools {
-  gap: var(--ak-space-2);
-}
-.filter {
-  position: relative;
-  color: var(--paper);
-  background: var(--primary);
-}
-.filter svg {
   position: absolute;
-  left: var(--ak-space-4);
-  pointer-events: none;
+  top: 1em;
+  left: 1.6875em;
+  z-index: 2;
+  gap: 0.75em;
+  width: 46.25em;
+  height: 7.25em;
+  max-width: calc(100% - 3.375em);
+  padding: 0 0.75em 0 2.75em;
+  background: #fff;
+  border-radius: 3.75em;
+  box-shadow: 0 0.25em 1.25em #0001;
+  font-family: var(--mono);
 }
-.filter svg:last-child {
-  left: auto;
-  right: var(--ak-space-3);
-  transform: rotate(90deg);
-}
-.filter select,
-.refresh,
-.open {
-  border: none;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  margin: 0;
-}
-.filter select {
-  appearance: none;
-  background: none;
-  max-width: 200px;
-  padding: 0 var(--ak-space-8) 0 var(--ak-space-10);
-  border-radius: inherit;
-  height: 44px;
-  font-size: var(--ak-fs-sm);
-  font-weight: 600;
-}
-.filter option {
-  background: white;
-  color: var(--primary);
-}
-.refresh {
-  height: 44px;
-  width: 44px;
-  padding: 0;
+.brand button {
+  flex: none;
   display: grid;
   place-items: center;
+  height: 100%;
+  position: relative;
 }
-.refresh:disabled {
-  opacity: 0.65;
-  cursor: progress;
+.brand button::before {
+  content: "";
+  position: absolute;
+  inset: 0 -2.75em;
+}
+.brand button img {
+  display: block;
+  width: 5.0625em;
+}
+.logo {
+  width: 4.125em;
+  height: 4.3125em;
+  object-fit: contain;
+  margin-left: 5em;
+}
+.brand span:first-of-type {
+  font-size: 2em;
+  line-height: 1;
+  flex: none;
+}
+.brand span:last-of-type {
+  font-size: 1.5625em;
+  letter-spacing: 0.032em;
+  line-height: 1.1;
+  overflow: hidden;
+}
+.footer {
+  position: absolute;
+  bottom: calc(2.25 * var(--u));
+  left: calc(3.25 * var(--u));
+  right: calc(3.25 * var(--u));
+  font: 1.125em/1.333333 var(--mono);
+  letter-spacing: 0.022222em;
+  opacity: 0.5;
+  color: #f2f2f2;
+  pointer-events: none;
+}
+.channel .refresh {
+  position: absolute;
+  z-index: 2;
+  top: 1.5em;
+  right: 1.5em;
+  opacity: 0;
+  width: 4.5em;
+  height: 4.5em;
+  transition: opacity 0.2s;
+}
+.refresh img {
+  display: block;
+  width: 100%;
+}
+.sound-tools {
+  position: absolute;
+  right: 7.5em;
+  top: 1.5em;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  height: 4.5em;
+  gap: 0.5em;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.sound-tools:hover,
+.sound-tools:focus-within,
+.refresh:hover + .sound-tools {
+  opacity: 1;
+}
+.channel .sound-tools button {
+  font: 1.3em var(--body);
+  padding: 0.6em 1.1em;
+  background: white;
+  border-radius: 3em;
+  color: #333;
+}
+.channel .refresh:is(:hover, :focus-visible, :disabled) {
+  opacity: 1;
 }
 .feed {
-  flex: 1;
+  position: relative;
+  height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #fff8 transparent;
+  scrollbar-width: none;
   overflow-anchor: none;
+}
+.feed::-webkit-scrollbar {
+  display: none;
 }
 .columns {
   display: flex;
-  align-items: flex-start;
-  gap: var(--gap);
-  max-width: 864px;
-  margin: auto;
-  padding: var(--ak-space-2) var(--ak-space-5) var(--ak-space-6);
+  gap: 3.75em;
+  width: 77.5em;
+  margin: 0 auto;
+  padding-top: 11.5em;
 }
 .column {
-  display: grid;
-  gap: var(--gap);
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3.75em;
+  width: var(--tile);
 }
 .tile {
-  background: var(--paper);
   position: relative;
-  border-radius: 16px;
-  box-shadow: 0 4px 20px #192b4112;
-  overflow: hidden;
+  background: white;
+  border-radius: 1.25em;
+  min-width: 0;
   isolation: isolate;
+  transition: box-shadow 0.2s;
 }
-.open {
+.tile:hover {
+  box-shadow: 0 0.375em 1.1875em #0002;
+}
+.tile .open {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
-  padding: 0;
   border-radius: inherit;
-  background: none;
 }
 .open:focus-visible {
   outline: 3px solid #096778;
   outline-offset: -4px;
 }
-.meta,
-.liked {
-  gap: var(--ak-space-2);
-  font-size: var(--ak-fs-xs);
-  padding: var(--ak-space-2) var(--ak-space-4);
-  color: var(--secondary);
+.meta {
+  height: 2.3125em;
+  padding: 1em 1.1875em 0.625em;
+  color: #8c8c8c;
 }
 .meta span {
-  font-family: var(--ak-font-mono);
-  font-size: 13px;
+  font: 1.0625em/1 var(--mono);
 }
-.summary {
-  padding: var(--ak-space-4);
-  font-size: var(--ak-fs-body);
-  line-height: 1.65;
-  color: #303640;
-  overflow-wrap: anywhere;
+.summary,
+.track {
+  position: relative;
+  padding: 0 1.1875em;
+  color: #3c3c3c;
+}
+.summary .markup,
+.track span {
+  font-size: 1.375em;
+  line-height: 1.5;
 }
 .summary .markup {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-height: 3em;
   overflow: hidden;
+  mask-image: linear-gradient(#000 1.5em, transparent 3em);
 }
 .track span {
   display: block;
-  color: var(--secondary);
-  font-size: var(--ak-fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #1e1e1e;
+}
+.track span + span {
+  margin-top: calc(0.125 * var(--u));
+  color: #848484;
 }
 .liked {
-  padding: 0 var(--ak-space-4) var(--ak-space-4);
-  font-size: var(--ak-fs-sm);
-  color: #4f5961;
+  padding: 1.75em 1.875em 1.25em;
+  gap: 1em;
+  color: #252525;
 }
-.liked svg {
+.liked img {
+  display: block;
+  width: 3.5625em;
+  height: 3.5em;
   flex: none;
-  width: 17px;
-  color: #596776;
 }
 .liked span {
-  overflow: hidden;
+  font: 1.3125em/1.3 var(--bold);
   white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+.liked .none {
+  color: #828282;
 }
 .status,
 .end,
-.pull {
+.pull,
+.notice {
   justify-content: center;
   color: white;
-  gap: var(--ak-space-3);
-  text-shadow: 0 1px 3px #16284166;
+  gap: 0.75em;
+  font-size: 2.125em;
 }
 .status {
-  min-height: 320px;
+  height: 100%;
   flex-direction: column;
 }
 .end {
-  padding-bottom: var(--ak-space-8);
-  font-size: var(--ak-fs-sm);
-}
-.end::before,
-.end::after {
-  content: "";
-  width: 36px;
-  height: 1px;
-  background: #ffffffa8;
+  padding: 2em 0 3em;
 }
 .notice {
   position: absolute;
+  top: 1em;
   left: 50%;
-  top: 78px;
-  z-index: 2;
   transform: translateX(-50%);
   background: #19252ee6;
-  color: white;
-  font-size: var(--ak-fs-sm);
-  padding: var(--ak-space-2) var(--ak-space-5);
-  border-radius: 32px;
+  font-size: 1.45em;
+  padding: 0.5em 1.25em;
+  border-radius: 3em;
+  z-index: 2;
 }
-.narrow .toolbar {
-  padding: var(--ak-space-3);
-  flex-wrap: wrap;
+.ricc-compact .columns {
+  width: 100%;
+  padding: 9em 1em 0;
 }
-.narrow .brand {
-  padding: var(--ak-space-2) var(--ak-space-3);
-  gap: 6px;
+.ricc-compact .column {
+  width: 100%;
+  gap: 1.5em;
 }
-.narrow .brand strong {
-  font-size: var(--ak-fs-sm);
-  letter-spacing: 0.01em;
+.ricc-compact .brand {
+  font-size: min(1.85cqw, 10px);
 }
-.narrow .brand span,
-.narrow .filter svg:first-child {
+.ricc-compact .footer {
   display: none;
-}
-.narrow .brand svg {
-  width: 24px;
-}
-.narrow .filter select {
-  max-width: 104px;
-  padding-left: var(--ak-space-3);
-  height: 40px;
-}
-.narrow .refresh {
-  width: 40px;
-  height: 40px;
-}
-.narrow .columns {
-  padding: var(--ak-space-1) var(--ak-space-3) var(--ak-space-6);
 }
 @media (prefers-reduced-motion: no-preference) {
   .tile {
-    transition:
-      box-shadow 0.2s,
-      transform 0.2s;
+    animation: entry 0.6s linear backwards;
+    transform-origin: top left;
+    --dx: -15%;
+    --angle: 4deg;
   }
-  .tile:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 24px #1227372e;
+  .column:nth-child(2) .tile {
+    transform-origin: top right;
+    --dx: 15%;
+    --angle: -4deg;
   }
-  .columns {
-    animation: enter 0.3s ease;
-  }
-  @keyframes enter {
+  @keyframes entry {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: translateX(var(--dx)) rotate(var(--angle));
+    }
+    25% {
+      opacity: 0.4375;
+      transform: translateX(calc(0.3164 * var(--dx)))
+        rotate(calc(0.381 * var(--angle)));
+    }
+    50% {
+      opacity: 0.75;
+      transform: translateX(calc(0.0625 * var(--dx)))
+        rotate(calc(0.086 * var(--angle)));
+    }
+    75% {
+      opacity: 0.9375;
+      transform: translateX(calc(0.0039 * var(--dx)))
+        rotate(calc(0.0058 * var(--angle)));
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
     }
   }
 }

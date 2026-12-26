@@ -88,7 +88,7 @@ const lines = computed(() =>
   text-align: center;
 }
 .strong {
-  font-weight: 700;
+  font-family: var(--bold);
 }
 .strike {
   text-decoration: line-through;

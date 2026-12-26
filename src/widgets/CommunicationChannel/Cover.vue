@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-
-import { AkIcon } from "@mooncellwiki/prts-design-vue";
+import { ref, watch } from "vue";
 
 import RichText from "./RichText.vue";
-import { color, duration, type Note } from "./source";
+import { color, type Note, ui } from "./source";
 
 const props = defineProps<{
   note: Note;
@@ -12,258 +10,205 @@ const props = defineProps<{
   detail?: boolean;
 }>();
 const failed = ref(false);
-const style = computed(() => {
-  const c = props.note.coverParams;
-  return {
-    aspectRatio: String(props.note.ratio),
-    "--ink": color(c?.textColor) || "white",
-    "--tint": color(c?.gradientColor) || "#34528e",
-    "--hue": String(Number(c?.fluid?.hue ?? 174)),
-    "--mask": `${Math.min(100, Math.max(0, c?.maskOpacity ?? 87))}%`,
-    "--range": `${Math.min(100, Math.max(0, c?.maskRange ?? 96))}%`,
-    "--blur": `${Math.min(40, Math.max(0, c?.backgroundBlur ?? 8)) / 7.41}cqw`,
-    "--size": `${Math.min(96, Math.max(12, c?.fontSize ?? 38)) / 7.41}cqw`,
-  };
-});
+watch(
+  () => props.note.cover,
+  () => {
+    failed.value = false;
+  },
+);
 </script>
 
 <template>
-  <div class="cover" :class="note.type" :style="style">
-    <img
-      v-if="note.cover && !failed"
-      :key="note.cover"
-      :src="note.cover"
-      alt=""
-      class="art"
-      loading="lazy"
-      @error="failed = true"
-    />
-    <span v-else-if="note.type === 'pic'" class="missing"
-      >图片暂时无法显示</span
-    >
-    <div v-if="note.type === 'text'" class="headline">
-      <svg
-        viewBox="0 0 80 72"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="3"
-        aria-hidden="true"
-      >
-        <path d="M5 8h70v48H38L23 66V56H5z" />
-        <path
-          d="M15 33h9m5-10v20m8-26v32m8-28v24m8-18v12m5-6h8"
-          stroke-width="4"
-        />
-      </svg>
-      <RichText :text="note.title || note.content" :emojis="emojis" />
-    </div>
-    <template v-if="note.type === 'music'">
-      <div class="wave" aria-hidden="true">
-        <i
-          v-for="n in 69"
-          :key="n"
-          :style="{
-            height: `${12 + Math.sin(n * 1.2) ** 2 * 70 * Math.sin(n / 22)}%`,
-          }"
-        />
-      </div>
-      <span v-if="!detail" class="play"
-        ><AkIcon :name="note.audio ? 'play' : 'mic'" :size="30"
-      /></span>
-      <span v-if="note.music?.durationSec" class="time">{{
-        duration(note.music.durationSec)
-      }}</span>
-    </template>
-    <div
-      v-if="!detail"
-      class="byline"
-      :style="{ color: color(note.displayParams?.authorNameColor) }"
-    >
+  <div
+    class="cover"
+    :class="[note.type, { detail }]"
+    :style="{ aspectRatio: String(note.ratio) }"
+  >
+    <div class="frame">
       <img
-        v-if="note.author.avatar"
-        :src="note.author.avatar"
+        v-if="note.cover && !failed"
+        class="art"
+        :src="note.cover"
         alt=""
         loading="lazy"
+        @error="failed = true"
       />
-      <b v-else>{{ note.author.name[0] }}</b>
-      <span>{{ note.author.name }}</span>
-    </div>
-    <span v-if="!detail && note.pictures.length > 1" class="stack">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="6" y="3" width="15" height="15" rx="3" />
-        <path d="M16 21H6q-3 0-3-3V8" />
+      <span v-else-if="note.type === 'pic'" class="missing"
+        >图片暂时无法显示</span
+      >
+      <!-- 文字封面与底图使用不同的缩放规则。文字固定在 741 × 509 的排版坐标内。 -->
+      <svg
+        v-if="note.type === 'text'"
+        class="graphic"
+        viewBox="0 0 741 509"
+        aria-hidden="true"
+      >
+        <foreignObject x="0" y="0" width="741" height="509">
+          <div class="headline">
+            <img :src="ui('post-cover-logo')" alt="" />
+            <RichText
+              class="title"
+              :text="note.title"
+              :emojis="emojis"
+              :style="{
+                color: color(note.coverParams?.textColor),
+                fontSize: `${Math.min(
+                  96,
+                  Math.max(12, note.coverParams?.fontSize ?? 38),
+                )}px`,
+              }"
+            />
+          </div>
+        </foreignObject>
       </svg>
-      {{ note.pictures.length }}
-    </span>
+    </div>
+    <img
+      v-if="note.type === 'music' && note.audio && !detail"
+      class="play"
+      :src="ui('play')"
+      alt="音乐帖"
+    />
+    <template v-if="!detail">
+      <img class="fade" :src="ui('cover-gradient')" alt="" />
+      <div
+        class="byline"
+        :style="{ color: color(note.displayParams?.authorNameColor) }"
+      >
+        <img
+          :src="note.author.avatar || ui('avatar_default')"
+          alt=""
+          loading="lazy"
+        />
+        <span>{{ note.author.name }}</span>
+      </div>
+      <svg
+        v-if="note.pictures.length > 1"
+        class="stack"
+        viewBox="0 0 24 24"
+        aria-label="多图"
+        role="img"
+      >
+        <rect x="4" y="5" width="14" height="12" rx="1.5" />
+        <path d="M19 8h1q1 0 1 1v10q0 1-1 1H8q-1 0-1-1v-1" />
+      </svg>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .cover {
   position: relative;
-  isolation: isolate;
-  container-type: inline-size;
+  width: 100%;
+}
+.frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
   display: grid;
   place-items: center;
-  width: 100%;
-  overflow: hidden;
+  background: #d9d9d9;
   color: #fff;
-  background: #556478;
 }
 .art,
-.cover::after {
+.graphic {
+  display: block;
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  max-width: none;
   object-fit: cover;
-  z-index: -2;
-  display: block;
-}
-.cover::after {
-  content: "";
-  z-index: -1;
-  background: linear-gradient(180deg, #10172266, transparent 43%);
-}
-.text {
-  background: var(--tint);
 }
 .text .art {
-  filter: blur(var(--blur));
-  transform: scale(1.15);
+  object-fit: fill;
 }
-.text::after {
-  background:
-    linear-gradient(
-      30deg,
-      color-mix(in srgb, var(--tint) var(--mask), transparent) 12%,
-      transparent var(--range)
-    ),
-    linear-gradient(#1113, transparent);
+.cover:not(.detail) :is(.art, .graphic) {
+  transform: scale(1.01);
+  transition: transform 0.3s;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  article:hover .cover:not(.detail) :is(.art, .graphic) {
+    transform: scale(1.05);
+  }
 }
 .headline {
   display: flex;
   align-items: center;
-  gap: 5cqw;
-  width: 84%;
-  color: var(--ink);
-  font-size: clamp(14px, var(--size), 42px);
-  line-height: 1.35;
-  letter-spacing: 0.015em;
-  font-weight: 650;
-  text-shadow: 0 1px 12px #0002;
+  justify-content: center;
+  gap: 24px;
+  padding: 32px 48px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  color: white;
 }
-.headline svg {
-  flex: 0 0 22%;
-  width: 22%;
+.headline img {
+  flex: none;
+  width: 176px;
+  height: auto;
 }
-.headline .markup {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
+.headline .title {
+  font-family: var(--mono);
+  max-width: 420px;
+  max-height: 180px;
   overflow: hidden;
+  line-height: 1.3;
 }
-.byline,
-.stack,
-.time {
+.fade {
+  position: absolute;
+  bottom: -1em;
+  left: -0.125em;
+  width: calc(100% + 0.25em);
+  height: 8em;
+  max-width: none;
+  pointer-events: none;
+  transform: translateY(0.75em);
+  display: block;
+}
+.byline {
   position: absolute;
   display: flex;
   align-items: center;
-  gap: var(--ak-space-2);
-  top: var(--ak-space-3);
-  left: var(--ak-space-4);
-  font-weight: 650;
+  top: 1em;
+  left: 1.5em;
+  gap: 0.625em;
+  padding: 0.375em 1em 0.375em 0.375em;
+  max-width: calc(100% - 4.8125em);
   color: white;
-  text-shadow: 0 1px 4px #000a;
-  max-width: 75%;
+}
+.byline img {
+  display: block;
+  width: 4em;
+  height: 4em;
+  flex: none;
+  object-fit: cover;
+  background: #656565;
+  border-radius: 50%;
 }
 .byline span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font: 1.5em/1.45 var(--bold);
+  overflow-wrap: anywhere;
 }
-.byline img,
-.byline b {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: clamp(28px, 8cqw, 48px);
-  aspect-ratio: 1;
-  object-fit: cover;
-  border-radius: 50%;
-  background: #233948;
-  border: 1px solid #fff9;
-  color: white;
-}
-.stack,
-.time {
-  left: auto;
-  right: var(--ak-space-3);
-  padding: 3px var(--ak-space-2);
-  background: #10243780;
-  border-radius: 20px;
-  font: var(--ak-fs-xs) var(--ak-font-mono);
-  gap: var(--ak-space-1);
-}
-.stack svg {
-  width: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-}
-.time {
-  top: auto;
-  bottom: var(--ak-space-3);
-}
-.music {
-  background:
-    radial-gradient(
-      ellipse at 100% 80%,
-      hsl(calc(var(--hue) + 38) 91% 72%),
-      transparent 46%
-    ),
-    radial-gradient(
-      ellipse at 12% 18%,
-      hsl(calc(var(--hue) - 32) 65% 60%),
-      transparent 58%
-    ),
-    linear-gradient(
-      142deg,
-      hsl(var(--hue) 80% 16%),
-      hsl(var(--hue) 60% 44%) 50%,
-      #132848
-    );
-}
-.music .art {
-  opacity: 0.52;
-  mix-blend-mode: luminosity;
-}
-.wave {
-  display: flex;
-  align-items: center;
-  gap: 0.65cqw;
-  transform: rotate(-8deg);
-  width: 110%;
-  height: 63%;
+.stack {
   position: absolute;
-  justify-content: center;
-}
-.wave i {
-  background: linear-gradient(transparent, #fffd, transparent);
-  width: 1cqw;
+  top: 1em;
+  right: 1em;
+  width: 2.8125em;
+  height: 2.8125em;
+  fill: none;
+  stroke: white;
+  stroke-width: 1.25;
+  opacity: 0.7;
 }
 .play {
-  display: grid;
-  place-items: center;
-  width: 16cqw;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #14263c50;
-  backdrop-filter: blur(8px);
-  border: 1px solid #fffd;
-  color: white;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5.5625em;
+  height: 5.5em;
+  transform: translate(-50%, -50%);
 }
 .missing {
-  font-size: var(--ak-fs-sm);
+  font-size: 1.5em;
 }
 </style>

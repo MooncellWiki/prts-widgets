@@ -8,6 +8,7 @@ import { visualizer } from "rollup-plugin-visualizer";
 import UnoCSS from "unocss/vite";
 import { defineConfig, type Plugin } from "vite";
 
+import { channelAssets } from "./scripts/dev/channel-assets.ts";
 import { devWidgetLinks } from "./scripts/dev/vite-plugin.ts";
 import { gateTemplate, LEGACY_WIDGETS } from "./scripts/legacy/index.ts";
 
@@ -123,6 +124,7 @@ export default defineConfig(({ command }) => {
       ],
     },
     plugins: [
+      channelAssets(),
       devWidgetLinks(
         templates
           .filter((name) => name.endsWith(".html"))

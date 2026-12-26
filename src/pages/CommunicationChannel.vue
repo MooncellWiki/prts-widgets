@@ -5,14 +5,18 @@ import { usePageTheme } from "./usePageTheme";
 
 usePageTheme();
 const params = new URLSearchParams(location.search);
+const preferred = params.get("source");
+const localAssets = import.meta.env.DEV && import.meta.env.VITE_CHANNEL_ASSETS;
 const source =
-  import.meta.env.DEV && params.has("demo")
-    ? "demo"
-    : params.get("source") === "torappu"
-      ? "torappu"
-      : "weedy";
+  preferred === "torappu" || (preferred !== "weedy" && localAssets)
+    ? "torappu"
+    : "weedy";
 </script>
 
 <template>
-  <CommunicationChannel standalone :source="source" />
+  <CommunicationChannel
+    standalone
+    :source="source"
+    :still="params.has('still')"
+  />
 </template>

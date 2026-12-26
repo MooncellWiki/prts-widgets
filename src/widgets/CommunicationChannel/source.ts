@@ -44,14 +44,45 @@ export interface Snapshot {
   posts: Post[];
 }
 
-const mirror = `${TORAPPU_ENDPOINT}/assets/communication_channel/`;
-function media(url?: string) {
+const assetBase =
+  (import.meta.env.DEV && import.meta.env.VITE_CHANNEL_ASSETS) ||
+  `${TORAPPU_ENDPOINT}/assets`;
+const mirror = `${assetBase}/communication_channel/`;
+// 频道固定资源随微件打包。只有动态内容使用快照给出的地址。
+const images = import.meta.glob<string>("./assets/*.png", {
+  eager: true,
+  query: "?url",
+  import: "default",
+});
+export function ui(name: string) {
+  return images[`./assets/${name}.png`];
+}
+
+// 帖文中的曲目散列仅用于查找已在 Torappu 曲库中导入的本地音源。
+export function audioUrl(url?: string) {
   if (!url) return "";
-  if (import.meta.env.DEV && url.startsWith("/src/pages/channel-demo/"))
-    return url;
+  const key =
+    /^audio\/([a-f0-9]{64})\.mp3$/.exec(url)?.[1] ??
+    /^https:\/\/web\.hycdn\.cn\/arknights\/webview\/communication_channel\/imports\/post-music\/([a-f0-9]{64})\.mp3$/.exec(
+      url,
+    )?.[1];
+  return key ? `${mirror}audio/${key}.mp3` : "";
+}
+function media(url?: string, size: "w800" | "w96" | "w128" | "h1440" = "w800") {
+  if (!url) return "";
   if (/^images\/[a-f0-9]{64}\.(?:png|jpe?g|webp|gif)$/.test(url))
     return mirror + url;
-  return /^https:\/\//i.test(url) ? url : "";
+  if (!/^https:\/\//i.test(url)) return "";
+  // 与任务一致。用 WebView 的公开规格，不直接请求上传原图。
+  if (!url.startsWith("https://web.hycdn.cn/")) return url;
+  const match =
+    /\/(?:images|text-covers|avatars|emojis|post-image|text-cover|character-avatar|emoji)\/v1\/([^/?#]+)\.(png|jpe?g|gif|webp)$/i.exec(
+      url,
+    );
+  if (!match || /-[wh]\d+$/.test(match[1])) return url;
+  return `${url.slice(0, url.lastIndexOf("."))}-${size}.${
+    /^jpe?g$/i.test(match[2]) ? "jpg" : "png"
+  }`;
 }
 export function normalize(data: Snapshot) {
   if (
@@ -73,7 +104,10 @@ export function normalize(data: Snapshot) {
     (a, b) => a.sortOrder - b.sortOrder || a.id - b.id,
   );
   const emojis = Object.fromEntries(
-    Object.entries(data.emojis).map(([code, url]) => [code, media(url)]),
+    Object.entries(data.emojis).map(([code, url]) => [
+      code,
+      media(url, "w128"),
+    ]),
   );
   const posts = data.posts.map((p) => {
     if (
@@ -86,7 +120,7 @@ export function normalize(data: Snapshot) {
     )
       throw new Error("动态格式错误");
     const images = p.assets.filter((a) => a.type === "image");
-    const pictures = images.map((a) => media(a.url)).filter(Boolean);
+    const pictures = images.map((a) => media(a.url, "h1440")).filter(Boolean);
     const music = p.assets.find((a) => a.type === "music");
     const cover =
       media(p.coverUrl) ||
@@ -106,12 +140,9 @@ export function normalize(data: Snapshot) {
       music,
       ratio: Math.min(2.6, Math.max(0.55, ratio)),
       // 音频只使用 Torappu 从本地音源库导入的曲目。
-      audio:
-        music?.url && /^audio\/[a-f0-9]{64}\.mp3$/.test(music.url)
-          ? mirror + music.url
-          : "",
-      author: { ...p.author, avatar: media(p.author.avatar) },
-      likedBy: p.likedBy.map((a) => ({ ...a, avatar: media(a.avatar) })),
+      audio: audioUrl(music?.url),
+      author: { ...p.author, avatar: media(p.author.avatar, "w96") },
+      likedBy: p.likedBy.map((a) => ({ ...a, avatar: media(a.avatar, "w96") })),
       labels: categories
         .filter((c) => p.categories.includes(c.id))
         .map((c) => c.name)
@@ -126,10 +157,6 @@ export function channelQuery(source: string) {
   return defineQueryOptions({
     key: ["communication-channel", source],
     async query({ signal }) {
-      if (import.meta.env.DEV && source === "demo") {
-        const { demo } = await import("@/pages/channelDemo");
-        return normalize(demo);
-      }
       const url =
         source === "torappu"
           ? `${mirror}index.json`
