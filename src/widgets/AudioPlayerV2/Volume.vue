@@ -46,9 +46,13 @@ const toggleMute = () => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .volume-slider {
+  flex: 0 1 80px;
   width: 80px;
+  min-width: 48px;
 }
 </style>

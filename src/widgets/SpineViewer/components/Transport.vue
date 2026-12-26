@@ -400,6 +400,13 @@ function onSeekInput(e: Event) {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+
+  > .ak-btn-group {
+    max-width: 100%;
+    overflow-x: auto;
+  }
 }
 
 // 背景选了透明时的 GIF 提示：贴在导出按钮下面，警示色；标签限定 p.sv__note 压过 Minerva 段落字号 (0,2,1)
@@ -423,6 +430,10 @@ p.sv__note {
 @media (max-width: 767px) {
   .sv__export > .ak-overline {
     display: none;
+  }
+
+  .sv__export .ak-btn {
+    padding-inline: var(--ak-space-2);
   }
 
   .sv__timerow {

@@ -175,19 +175,6 @@ async function downloadFace(): Promise<void> {
 </template>
 
 <style scoped>
-.character-face-dialog {
-  box-sizing: border-box;
-  max-width: min(60rem, calc(100vw - 2 * var(--ak-space-3)));
-}
-
-.character-face-dialog :deep(.ak-dialog__title) {
-  overflow-wrap: anywhere;
-}
-
-.character-face-dialog :deep(.ak-dialog__body) {
-  container-type: inline-size;
-}
-
 .character-face-browser {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(10rem, 16rem);
@@ -274,5 +261,26 @@ async function downloadFace(): Promise<void> {
   .character-face-option {
     flex-basis: 9rem;
   }
+}
+</style>
+
+<style>
+/* AkDialog 在 0.1.40 下是多根 Fragment，scoped data-v 属性落不到 <dialog> 上；用非 scoped 选择器确保窄屏与容器查询生效 */
+dialog.character-face-dialog {
+  box-sizing: border-box;
+  max-width: min(60rem, calc(100vw - 2 * var(--ak-space-3)));
+}
+
+dialog.character-face-dialog .ak-dialog__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+dialog.character-face-dialog .ak-dialog__head > .ak-btn {
+  flex: none;
+}
+
+dialog.character-face-dialog .ak-dialog__body {
+  container-type: inline-size;
 }
 </style>

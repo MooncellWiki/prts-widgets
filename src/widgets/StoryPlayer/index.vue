@@ -913,7 +913,12 @@ defineExpose({
         @click="revealHud"
       />
 
-      <AkDialog v-model="showVolume" title="音量设置" size="sm">
+      <AkDialog
+        v-model="showVolume"
+        class="story-volume-dialog"
+        title="音量设置"
+        size="sm"
+      >
         <div
           v-for="(label, key) in volumeLabels"
           :key="key"
@@ -1197,5 +1202,13 @@ defineExpose({
     opacity: 0;
     transform: translateY(-100%);
   }
+}
+</style>
+
+<style>
+/* 线上皮肤升级 prts-design >= 0.1.41 前兜底：防止 size="sm" 音量弹窗在 360px 窄屏超宽 */
+dialog.story-volume-dialog {
+  box-sizing: border-box;
+  max-width: min(92vw, 420px);
 }
 </style>

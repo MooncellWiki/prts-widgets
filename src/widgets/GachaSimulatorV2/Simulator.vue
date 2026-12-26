@@ -213,7 +213,7 @@ const displayStars = [5, 4, 3, 2];
       <div class="mx-2 my-4 flex flex-col gap-y-3">
         <img
           v-if="bannerImageURL"
-          class="max-w-[800px]"
+          class="h-auto max-w-[min(100%,800px)]"
           :src="bannerImageURL"
         />
         <div
@@ -235,7 +235,7 @@ const displayStars = [5, 4, 3, 2];
             :src="char.portraitURL"
           />
         </div>
-        <div class="flex gap-x-2">
+        <div class="flex flex-wrap gap-2">
           <NButton
             :disabled="buttonDisabled"
             @click="

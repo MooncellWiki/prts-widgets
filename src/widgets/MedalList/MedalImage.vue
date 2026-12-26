@@ -374,6 +374,7 @@ onBeforeUnmount(() => {
 }
 
 .medal-image-preview {
+  box-sizing: border-box;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 112px);
   object-fit: contain;
