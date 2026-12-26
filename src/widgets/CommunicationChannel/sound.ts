@@ -58,7 +58,7 @@ function voice(src: string) {
     dispose() {
       generation++;
       cancelAnimationFrame(frame);
-      el.onerror = el.onended = null;
+      el.onerror = el.onended = el.ontimeupdate = null;
       el.pause();
       el.removeAttribute("src");
       el.load();
@@ -74,6 +74,7 @@ export function useChannelSound(
 ) {
   const muted = ref(!standalone);
   const playing = ref(false);
+  const progress = ref(0);
   const failed = ref(false);
   let bgm: Voice | undefined, post: Voice | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -155,12 +156,18 @@ export function useChannelSound(
     cancelResume();
     post?.dispose();
     post = undefined;
+    progress.value = 0;
     holding = playing.value = failed.value = false;
   }
   watch(selected, (note) => {
     release();
     if (note?.type === "music" && note.audio) {
       post = voice(note.audio);
+      const el = post.el;
+      el.ontimeupdate = () => {
+        progress.value =
+          el.duration > 0 ? Math.min(1, el.currentTime / el.duration) : 0;
+      };
       post.el.onended = resumeSoon;
       post.el.onerror = failPost;
       togglePost();
@@ -194,5 +201,5 @@ export function useChannelSound(
     bgm?.dispose();
     bgm = undefined;
   });
-  return { muted, playing, failed, toggleBgm, togglePost };
+  return { muted, playing, progress, failed, toggleBgm, togglePost };
 }

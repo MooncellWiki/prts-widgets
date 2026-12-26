@@ -13,6 +13,7 @@ const props = defineProps<{
   emojis: Record<string, string>;
   compact?: boolean;
   playing: boolean;
+  progress: number;
   audioError: boolean;
 }>();
 defineEmits<{ close: []; toggle: [] }>();
@@ -160,7 +161,11 @@ for (const target of [useTemplateRef("gallery"), lightbox]) {
                 :aria-label="playing ? '暂停' : '播放'"
                 @click="$emit('toggle')"
               >
-                <img :src="ui('play')" alt="" />
+                <span class="transport"><img :src="ui('play')" alt="" /></span>
+                <span
+                  class="position"
+                  :style="{ transform: `scaleX(${progress})` }"
+                />
               </button>
             </div>
             <Cover v-else :note="note" :emojis="emojis" detail />
@@ -226,7 +231,7 @@ for (const target of [useTemplateRef("gallery"), lightbox]) {
         aria-label="关闭大图"
         @click="lightbox?.close()"
       />
-      <div v-if="note.pictures.length > 1" class="pager">
+      <div class="pager">
         <button
           type="button"
           aria-label="上一张"
@@ -295,6 +300,7 @@ button {
   border-radius: 1.5em;
   overflow: hidden;
   backdrop-filter: blur(1.125em);
+  box-shadow: 0 0.375em 2.5em #0003;
 }
 .bar,
 .author,
@@ -394,6 +400,24 @@ button {
 }
 .play {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.position {
+  position: absolute;
+  bottom: -0.25em;
+  left: 0;
+  right: 0;
+  height: 1em;
+  background: #62dbd2;
+  transform-origin: left;
+  transition: transform 0.25s linear;
+}
+.transport {
+  display: grid;
+  place-items: center;
+  position: absolute;
   right: 1.875em;
   bottom: 1.875em;
   width: 5.5625em;
@@ -405,14 +429,14 @@ button {
 .unavailable {
   font: 1.375em var(--body);
 }
-.play.playing {
+.play.playing .transport {
   border-radius: 50%;
   background: #29ddd7;
 }
 .play.playing img {
   display: none;
 }
-.play.playing::before {
+.play.playing .transport::before {
   content: "";
   width: 0.65em;
   height: 2.2em;

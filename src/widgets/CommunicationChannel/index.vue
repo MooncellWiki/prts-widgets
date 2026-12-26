@@ -71,11 +71,8 @@ const { data, status, isLoading, refetch } = useQuery(
 const category = ref(0);
 const selected = ref<Note>();
 const playingEnabled = computed(() => !!data.value && !collapsed.value);
-const { muted, playing, failed, toggleBgm, togglePost } = useChannelSound(
-  selected,
-  playingEnabled,
-  !!props.standalone,
-);
+const { muted, playing, progress, failed, toggleBgm, togglePost } =
+  useChannelSound(selected, playingEnabled, !!props.standalone);
 const batch = 20;
 const limit = ref(batch);
 const filtered = computed(() => {
@@ -310,6 +307,7 @@ function touchEnd() {
           :emojis="data.emojis"
           :compact="compact"
           :playing="playing"
+          :progress="progress"
           :audio-error="failed"
           @toggle="togglePost"
           @close="selected = undefined"
