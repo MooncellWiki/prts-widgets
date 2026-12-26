@@ -55,7 +55,7 @@
   }
 
   :deep(.el-ab__title:not(:first-child)) {
-    margin-top: 4px;
+    margin-top: var(--ak-space-1);
   }
 
   :deep(.ak-term:focus-visible) {

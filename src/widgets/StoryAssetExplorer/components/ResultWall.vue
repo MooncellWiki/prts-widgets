@@ -138,7 +138,7 @@ function tip(entry: Entry): string {
     right: 2px;
     bottom: 2px;
     min-width: 16px;
-    padding: 0 4px;
+    padding: 0 var(--ak-space-1);
     font: 600 11px / 16px var(--ak-font-body);
     font-variant-numeric: tabular-nums;
     text-align: center;

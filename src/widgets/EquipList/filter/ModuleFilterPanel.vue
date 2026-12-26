@@ -271,8 +271,8 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
   width: 100%;
   max-width: 360px;
   max-height: none;
-  margin-top: 4px;
-  padding: 8px;
+  margin-top: var(--ak-space-1);
+  padding: var(--ak-space-2);
   background: var(--ak-bg-surface);
   border: 1px solid var(--ak-border);
 }
@@ -283,11 +283,11 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--ak-space-1);
   width: 100%;
   max-width: 360px;
   min-height: 34px;
-  padding: 4px 30px 4px 8px;
+  padding: var(--ak-space-1) 30px var(--ak-space-1) var(--ak-space-2);
   color: var(--ak-fg);
   font: inherit;
   line-height: 1.2;
@@ -333,7 +333,7 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
   display: flex;
   flex: 1 1 100%;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--ak-space-1);
   align-items: center;
   min-width: 0;
 
@@ -370,7 +370,7 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
 
     .ak-tab small {
       min-width: 16px;
-      padding: 2px 4px;
+      padding: 2px var(--ak-space-1);
       font-size: 10px;
       text-align: center;
       letter-spacing: 0;
@@ -389,7 +389,7 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
 
     .ak-tab {
       margin: 0;
-      padding: 8px var(--ak-space-3) 8px
+      padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2)
         calc(var(--ak-space-3) - 3px + var(--ak-bar-w) - 1px);
       align-items: center;
       font-family: inherit;
@@ -397,10 +397,10 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
   }
 
   .ep--narrow & > :deep(.ak-tabs) {
-    padding: 0 4px;
+    padding: 0 var(--ak-space-1);
 
     .ak-tab {
-      padding: 8px 10px;
+      padding: var(--ak-space-2) 10px;
     }
   }
 

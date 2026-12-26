@@ -4,6 +4,7 @@ import { createPinia, disposePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_SORT, View } from "@/widgets/ItemList/consts";
+import FilterPanel from "@/widgets/ItemList/filter/FilterPanel.vue";
 import { FILTER_IDS, FILTERS, itemOptions } from "@/widgets/ItemList/filters";
 import { buildHash, readHash } from "@/widgets/ItemList/hash";
 import ItemList from "@/widgets/ItemList/index.vue";
@@ -483,5 +484,25 @@ describe("挂载", () => {
     img.src = "about:blank";
     img.dispatchEvent(new Event("error"));
     expect(img.src).toBe("about:blank");
+  });
+
+  it("窄排布下的筛选折叠按钮只显示中文文案，不残留英文 Filter", async () => {
+    const narrowHost = document.createElement("div");
+    document.body.append(narrowHost);
+    const localPinia = createPinia();
+    const localApp = createApp(FilterPanel, { narrow: true }).use(localPinia);
+    try {
+      localApp.mount(narrowHost);
+      await nextTick();
+      const toggle = narrowHost.querySelector<HTMLButtonElement>(".il-more");
+      expect(toggle).not.toBeNull();
+      expect(toggle?.textContent).toContain("筛选");
+      expect(toggle?.textContent).not.toContain("Filter");
+      expect(narrowHost.querySelector(".ak-en")).toBeNull();
+    } finally {
+      localApp.unmount();
+      disposePinia(localPinia);
+      narrowHost.remove();
+    }
   });
 });

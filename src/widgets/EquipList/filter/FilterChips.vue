@@ -131,7 +131,7 @@ const chip = (option: FilterOption) => ({
 .ep-branch {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--ak-space-2);
   flex: 1 1 100%;
   min-width: 0;
 
@@ -181,7 +181,7 @@ const chip = (option: FilterOption) => ({
 }
 
 .ep-chip--rarity {
-  gap: 4px;
+  gap: var(--ak-space-1);
   font-family: var(--ak-font-label);
   font-weight: 700;
 }
