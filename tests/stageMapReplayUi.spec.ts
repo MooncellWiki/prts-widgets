@@ -92,6 +92,10 @@ describe("敌人 / 光标预览", () => {
     expect(board.classList.contains("sm-board--replay")).toBe(true);
     const panel = host.querySelector(".sm-map .sm-replay")!;
     expect(panel.querySelector(".sm-replay__note")).toBeNull();
+    const help = panel.querySelector<HTMLDetailsElement>(".sm-replay__help")!;
+    expect(help.open).toBe(false);
+    expect(help.textContent).toContain("无阻挡路线预估");
+    expect(help.textContent).toContain("移速等战斗属性");
     const cost = panel.querySelector(".sm-replay__cost")!;
     expect(cost.textContent.trim()).toBe("10");
     const input = panel.querySelector<HTMLInputElement>(

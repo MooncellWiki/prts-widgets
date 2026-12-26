@@ -136,6 +136,12 @@ function jump() {
         <AkRadioButton value="sampled">模拟轨迹</AkRadioButton>
       </AkRadioGroup>
     </div>
+    <details class="sm-replay__help">
+      <summary>模拟范围说明</summary>
+      <div class="sm-replay__help-body">
+        无阻挡路线预估；随机候选非同时出场；分支按触发独立计时，不含事件阻塞或演出清场；部署费用仅计开局与自然回复（不含部署、撤退、技能或动态上限）；移速等战斗属性符文暂不参与轨迹模拟。
+      </div>
+    </details>
   </section>
 </template>
 
@@ -285,5 +291,22 @@ function jump() {
 .sm-replay :focus-visible {
   outline: 2px solid var(--ak-focus);
   outline-offset: 2px;
+}
+
+.sm-replay__help {
+  color: var(--ak-fg-secondary);
+  font-size: var(--ak-fs-xs);
+  line-height: 1.55;
+
+  summary {
+    width: fit-content;
+    cursor: pointer;
+    user-select: none;
+  }
+}
+
+.sm-replay__help-body {
+  margin-top: var(--ak-space-1);
+  color: var(--ak-fg-muted);
 }
 </style>

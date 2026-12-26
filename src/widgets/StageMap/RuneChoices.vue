@@ -44,6 +44,9 @@ const shown = computed(() =>
       >
       <AkButton v-if="groups.length" size="sm" @click="reset">重置</AkButton>
     </div>
+    <div class="sm-rune-scope">
+      仅结算隐藏组、敌人替换与自然费用；移速等战斗属性暂不参与模拟。
+    </div>
     <div v-if="failed" class="sm-rune-bar" role="alert">
       {{
         matrix
@@ -127,6 +130,9 @@ const shown = computed(() =>
     color: var(--ak-fg);
     margin-right: auto;
   }
+}
+.sm-rune-scope {
+  color: var(--ak-fg-muted);
 }
 .sm-rune-list {
   overflow-y: auto;

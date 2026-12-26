@@ -246,6 +246,29 @@ const { tip, handlers: tipHandlers } = useHoverTip(
           v-if="store.runes.visible.value && runesOpen"
           :id="runePanelId"
         />
+        <div
+          v-else-if="
+            store.runes.matrix &&
+            (store.runes.loading.value || store.runes.failed.value)
+          "
+          class="sm-rune-notice"
+          :role="store.runes.failed.value ? 'alert' : 'status'"
+        >
+          <span>
+            {{
+              store.runes.failed.value
+                ? "全息矩阵指标加载失败，当前仅显示关卡内置出兵，可能与实际出兵不一致。"
+                : "正在加载全息矩阵指标，当前暂显示关卡内置出兵…"
+            }}
+          </span>
+          <AkButton
+            v-if="store.runes.failed.value"
+            size="sm"
+            @click="store.runes.load(true)"
+          >
+            重试
+          </AkButton>
+        </div>
         <div class="sm-main">
           <div class="sm-map">
             <div v-if="store.phases.value.areas.length" class="sm-phases">
@@ -494,6 +517,19 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ak-space-2) var(--ak-space-4);
+}
+
+.sm-rune-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ak-space-2) var(--ak-space-3);
+  padding: var(--ak-space-2) var(--ak-space-3);
+  border: 1px solid var(--ak-border);
+  background: var(--ak-bg-surface);
+  color: var(--ak-fg-muted);
+  font-size: var(--ak-fs-xs);
+  line-height: 1.55;
 }
 
 .sm-switches {

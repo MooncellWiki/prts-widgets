@@ -500,4 +500,60 @@ describe("全息矩阵指标", () => {
       host.remove();
     }
   });
+
+  it("全息矩阵面板折叠时在加载中与失败态显示出兵不完整提示，并支持直接重试", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("reset")));
+    await stageData
+      .fetchMatrixRunes(stageId, { refresh: true })
+      .catch(() => {});
+
+    let rejectFirst!: (reason?: unknown) => void;
+    const first = new Promise<Response>((_, reject) => {
+      rejectFirst = reject;
+    });
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce(Response.json(table()));
+    vi.stubGlobal("fetch", request);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StageMap, {
+      level: level(spawn("old"), spawn("base", "base"), spawn("a", "a")),
+      stageId,
+    });
+    app.mount(host);
+    try {
+      const loadingNotice = host.querySelector(
+        '.sm-rune-notice[role="status"]',
+      );
+      expect(loadingNotice?.textContent).toContain(
+        "正在加载全息矩阵指标，当前暂显示关卡内置出兵",
+      );
+
+      rejectFirst(new Error("offline"));
+      await vi.waitFor(() =>
+        expect(
+          host.querySelector('.sm-rune-notice[role="alert"]')?.textContent,
+        ).toContain("全息矩阵指标加载失败"),
+      );
+
+      const retry = host.querySelector<HTMLButtonElement>(
+        ".sm-rune-notice button",
+      )!;
+      retry.click();
+      await vi.waitFor(() =>
+        expect(host.querySelector(".sm-rune-notice")).toBeNull(),
+      );
+      expect(host.querySelector(".sm-summary")?.textContent).toContain(
+        "敌人 3",
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
 });
