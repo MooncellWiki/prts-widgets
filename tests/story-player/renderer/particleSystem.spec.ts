@@ -18,6 +18,7 @@ import {
 import {
   sample,
   unsupportedModule,
+  type ColorCurve,
   type Curve,
   type ParticleSystem,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleModules";
@@ -1642,6 +1643,7 @@ function billboardDraw(system: ParticleSystem) {
 }
 
 function delayedEmitter({
+  unscaledAnimation = false,
   parentDelay = 0,
   bladeDelay = 0.125,
   startDelay = 0,
@@ -1690,6 +1692,7 @@ function delayedEmitter({
           local,
           delay: 0,
           draws: [],
+          unscaledAnimation,
           clip: {
             m_Name: "activate",
             m_ClipBindingConstant: {
@@ -1748,20 +1751,25 @@ function delayedEmitter({
   };
 }
 
-// An active Animator runs on unscaled time. Its initially inactive child
-// is skipped by _ProcessTimescale, so startDelay consumes scaled time.
-it("activates a child on the animator clock and retains its particle clock", () => {
-  const advance = delayedEmitter({
-    bladeDelay: 0,
-    startDelay: 0.4,
-    activation: [
-      [0, 0],
-      [0.5, 1],
-    ],
-  });
-  expect(advance(1 / 3, 0.5)).toBe(false);
-  expect(advance(0.125)).toBe(true);
-});
+// With no BattleController, _GenEffect leaves both prefab clocks intact.
+it.each([false, true])(
+  "respects unscaledAnimation=%s independently of a child particle delay",
+  (unscaledAnimation) => {
+    const advance = delayedEmitter({
+      unscaledAnimation,
+      bladeDelay: 0,
+      startDelay: 0.4,
+      activation: [
+        [0, 0],
+        [0.5, 1],
+      ],
+    });
+    expect(advance(1 / 3, 0.5)).toBe(false);
+    expect(advance(0.125)).toBe(unscaledAnimation);
+    advance(0.25);
+    expect(advance(0.2)).toBe(true);
+  },
+);
 
 // The 125 ms Invoke callback runs before ParticleSystem::BeginUpdate.
 // Only the system's own startDelay consumes part of that frame's delta.
@@ -2796,6 +2804,7 @@ it.each([
 it.each([
   { speed: 0, x: 1, y: 5, expected: 0 },
   { speed: 3, x: 1, y: 5, expected: 3 },
+  { speed: 29.375, x: 28, y: 39, expected: 1 },
   { speed: 6, x: 1, y: 5, expected: 7 },
   { speed: 2, x: 5, y: 1, expected: 5 },
   { speed: 2, x: 0, y: 0, expected: 0 },
@@ -2829,6 +2838,27 @@ function prewarmed(rate: Curve, capacity: number) {
   s.EmissionModule.m_Bursts = [];
   return s;
 }
+
+// 0xAC7B10 evaluates the last polynomial at 1 as 0.99999988f.
+// Prewarm starts just after the burst, leaving room for continuous emission.
+it("excludes the burst just before the float32 prewarm window", () => {
+  const s = prewarmed(constant(8), 5);
+  s.lengthInSec = 2;
+  s.InitialModule.startLifetime = keyedCurve(
+    1,
+    curveKey(0, Math.fround(0.1)),
+    curveKey(1, 1),
+  );
+  s.EmissionModule.m_Bursts = [
+    { time: 1, countCurve: constant(5), cycleCount: 1, probability: 1 },
+  ];
+  expect(curveRange(s.InitialModule.startLifetime)[1]).toBe(0.9999998807907104);
+  const system = burst(bindWeather(s));
+  const count = () => system.particles.filter((p) => p.alive).length;
+  const atStart = count();
+  system.advanceTime(1 / 60);
+  expect([atStart, count()]).toEqual([3, 4]);
+});
 
 // 2801 Update1Incremental -> StartParticlesProcedural -> UpdateProcedural.
 // Only the incremental path can reuse expired slots during the warm-up.
@@ -3548,17 +3578,17 @@ function rainEmitter(rate: number) {
   return s;
 }
 
-// _GenEffect -> _ProcessTimescale (2801 VA 0x184252EC0) overrides the
-// prefab clock on active systems. BeginUpdate (RVA 0xAC752A) then uses
-// unscaledDeltaTime. Match both emitters from avg_rain_02.
+// The check at 0x184246C8A skips _ProcessTimescale outside battle.
+// Both avg_rain_02 emitters use scaled time. The resource kind alone
+// does not imply that the scene contains a BattleController.
 it.each([
-  { kind: "background", rate: 150, ms: 400, count: 59 },
-  { kind: "background", rate: 20, ms: 400, count: 8 },
-  { kind: "background", rate: 150, ms: 1000, count: 149 },
-  { kind: "background", rate: 20, ms: 1000, count: 19 },
-  { kind: "battle", rate: 150, ms: 500, count: 75 },
+  { kind: "background", rate: 150, ms: 400, count: 49 },
+  { kind: "background", rate: 20, ms: 400, count: 6 },
+  { kind: "background", rate: 150, ms: 1000, count: 49 },
+  { kind: "background", rate: 20, ms: 1000, count: 6 },
+  { kind: "battle", rate: 150, ms: 500, count: 49 },
 ] as const)(
-  "advances active $kind particles at $rate/s for the full $ms ms",
+  "keeps the prefab clock for active $kind particles at $rate/s over $ms ms",
   ({ kind, rate, ms, count }) => {
     const advance = drawTimedEffect(rainEmitter(rate), { kind });
     expect(advance(ms)).toBe(count);
@@ -3566,7 +3596,9 @@ it.each([
 );
 
 it("keeps the command delay scaled when the particle clock is unscaled", () => {
-  const advance = drawTimedEffect(rainEmitter(150), {
+  const system = rainEmitter(150);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, {
     kind: "background",
     delayMs: 500,
   });
@@ -3574,8 +3606,10 @@ it("keeps the command delay scaled when the particle clock is unscaled", () => {
   expect(advance(500)).toBe(75);
 });
 
-it("keeps an active system on unscaled time after its first frame", () => {
-  const advance = drawTimedEffect(rainEmitter(150), { kind: "background" });
+it("keeps an explicitly unscaled system on its clock after the first frame", () => {
+  const system = rainEmitter(150);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, { kind: "background" });
   expect(advance(16)).toBe(2);
   expect(advance(500)).toBe(77);
 });
@@ -3787,10 +3821,10 @@ it.each([
   },
 );
 
-function randomLifetimeColor(mode: number): ParticleSystem["ColorModule"] {
+function randomColorCurve(mode: number, red = 1): ColorCurve {
   const black = { r: 0, g: 0, b: 0, a: 0 };
-  const white = { r: 1, g: 1, b: 1, a: 1 };
-  const ramp = (key0: typeof white, key1: typeof white) => ({
+  const high = { r: red, g: 1, b: 1, a: 1 };
+  const ramp = (key0: typeof high, key1: typeof high) => ({
     m_Mode: 0,
     m_NumAlphaKeys: 2,
     m_NumColorKeys: 2,
@@ -3801,18 +3835,75 @@ function randomLifetimeColor(mode: number): ParticleSystem["ColorModule"] {
     key0,
     key1,
   });
-  if (mode === 2)
-    return { gradient: { minMaxState: 2, minColor: black, maxColor: white } };
+  if (mode === 2) return { minMaxState: 2, minColor: black, maxColor: high };
   if (mode === 3)
     return {
-      gradient: {
-        minMaxState: 3,
-        minGradient: ramp(black, black),
-        maxGradient: ramp(white, white),
-      },
+      minMaxState: 3,
+      minGradient: ramp(black, black),
+      maxGradient: ramp(high, high),
     };
-  return { gradient: { minMaxState: 4, maxGradient: ramp(black, white) } };
+  return { minMaxState: 4, maxGradient: ramp(black, high) };
 }
+
+// PC 2801 avg_035_sandfall_01 / lizi. Gradient::EvaluateHDR (0xF8E50)
+// multiplies the random time by 65535 in float before interpolation.
+it("samples the sandfall start gradient at a float32 tick", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(Math.fround(1772857 / 0x7fffff));
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  s.InitialModule.startColor = {
+    minMaxState: 4,
+    maxGradient: {
+      m_Mode: 0,
+      m_NumAlphaKeys: 2,
+      m_NumColorKeys: 2,
+      atime0: 0,
+      atime1: 65535,
+      ctime0: 0,
+      ctime1: 29105,
+      key0: {
+        r: 0.7839999794960022,
+        g: 0.7244808673858643,
+        b: 0.6491519808769226,
+        a: 1,
+      },
+      key1: {
+        r: 0.5910000205039978,
+        g: 0.5002550482749939,
+        b: 0.4414770305156708,
+        a: 1,
+      },
+    },
+  };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  const { r, g, b, a } = system.particles[0].color;
+  expect([r, g, b, a].map((x) => Math.round(x * 255))).toEqual([
+    176, 158, 140, 255,
+  ]);
+});
+
+// InitialModule::Start -> 0xAE1D00 -> 0xAE2E40 packs each ramp
+// independently before mixing with a truncated byte weight.
+it.each([1, 3])(
+  "packs each start gradient before mixing a red value of %s",
+  (red) => {
+    const random = vi
+      .spyOn(Math, "random")
+      .mockReturnValue(Math.fround(4194304 / 0x7fffff));
+    onTestFinished(() => random.mockRestore());
+    const s = localBurst();
+    s.InitialModule.startColor = randomColorCurve(3, red);
+    const system = burst(bindWeather(s));
+    system.advanceTime(0.016);
+    const { r, g, b, a } = system.particles[0].color;
+    expect([r, g, b, a].map((x) => Math.round(x * 255))).toEqual([
+      127, 127, 127, 127,
+    ]);
+  },
+);
 
 // ColorModule::Update (0xAF2BC0) uses 0x591BC05C in the RandN seed.
 // For two gradients 0xAECE10 truncates the random weight to a byte.
@@ -3828,7 +3919,7 @@ it.each([
     .mockReturnValue(seed / 0x100000000);
   onTestFinished(() => random.mockRestore());
   const s = localBurst();
-  s.ColorModule = randomLifetimeColor(mode);
+  s.ColorModule = { gradient: randomColorCurve(mode) };
   expect(unsupportedModule(s)).toBeUndefined();
   const system = burst(s);
   for (let i = 0; i < 2; i++) {

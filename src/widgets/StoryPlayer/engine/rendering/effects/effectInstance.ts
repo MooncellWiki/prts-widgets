@@ -82,10 +82,9 @@ export function instantiateEffect(
   }
   asset.nodes.forEach((n, i) => {
     const node = nodes[i];
-    // _GenEffect -> AVGDisplayableUtil._ProcessTimescale (2801 VA
-    // 0x184252EC0) visits active descendants once, before the first update.
-    // A child disabled by FxDelay keeps its authored clock on activation.
-    const activeAtSpawn = node.visible;
+    // _GenEffect (2801 VA 0x184246C8A) skips _ProcessTimescale when
+    // BattleController.hasInstance is false. Standalone stories keep
+    // the prefab clocks for both Effect and BgEffect.
     if (n.clip) {
       const targets = new Map<number, EffectNode>([[0, node]]);
       const prefix = node.path ? `${node.path}/` : "";
@@ -93,7 +92,7 @@ export function instantiateEffect(
         if (child.path.startsWith(prefix) && child !== node)
           targets.set(propertyId(child.path.slice(prefix.length)), child);
       const animate = bindClip(n.clip, targets);
-      const unscaled = activeAtSpawn || n.unscaledAnimation;
+      const unscaled = n.unscaledAnimation;
       animations.push(() => animate(unscaled ? unscaledTime : time));
     }
     for (const { mesh, part, system, surface, renderer } of n.draws) {
@@ -152,7 +151,7 @@ export function instantiateEffect(
           particles.indices,
         );
         const tween = asset.fadeSystems.has(system);
-        const unscaled = activeAtSpawn || system.useUnscaledTime;
+        const unscaled = system.useUnscaledTime;
         draws.push((dt, unscaledDt, capacity) => {
           // DelayedCallManager (0x3583D0) runs before BeginUpdateAll (0xAC76F0).
           // Reactivated systems receive the full frame, including startDelay.

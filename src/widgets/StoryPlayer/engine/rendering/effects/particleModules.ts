@@ -496,9 +496,9 @@ export function stepValue(a: Keyframe, b: Keyframe) {
 // 0x48A9C0 uses time relative to the left key. 0x490B00 scales each coefficient
 // of the optimized polynomial. The generic path scales only the final value.
 // EmitCommon accumulates these samples across frames, including across wraps.
-function interpolate(a: Keyframe, b: Keyframe, elapsed: number, scale = 1) {
+export function hermiteCoefficients(a: Keyframe, b: Keyframe, scale = 1) {
   const held = stepValue(a, b);
-  if (held !== undefined) return f32(held * scale);
+  if (held !== undefined) return { c3: 0, c2: 0, c1: 0, c0: f32(held * scale) };
   const span = f32(hermiteSpan(a, b));
   const inv = f32(1 / span);
   const inv2 = f32(inv * inv);
@@ -512,10 +512,21 @@ function interpolate(a: Keyframe, b: Keyframe, elapsed: number, scale = 1) {
   const c2 = f32(f32(quadratic * inv2) * scale);
   const c1 = f32(slope * scale);
   const c0 = f32(a.value * scale);
+  return { c3, c2, c1, c0 };
+}
+
+export function evaluatePolynomial(
+  { c3, c2, c1, c0 }: ReturnType<typeof hermiteCoefficients>,
+  elapsed: number,
+) {
   const x = f32(elapsed);
   const high = f32(f32(c3 * x) + c2);
   const low = f32(f32(high * x) + c1);
   return f32(f32(low * x) + c0);
+}
+
+function interpolate(a: Keyframe, b: Keyframe, elapsed: number, scale = 1) {
+  return evaluatePolynomial(hermiteCoefficients(a, b, scale), elapsed);
 }
 
 function evaluate(
@@ -583,7 +594,7 @@ function channel(gradient: Gradient, name: keyof Color, time: number): number {
     const start = gradient[`${prefix}${i - 1}`];
     const a = gradient[`key${i - 1}`][name];
     const b = gradient[`key${i}`][name];
-    const t = f32(Math.max(0, time - start) / Math.max(1, end - start));
+    const t = f32(Math.max(0, f32(time - start)) / Math.max(1, end - start));
     return f32(a + f32(f32(b - a) * t));
   }
   return gradient[`key${count - 1}`][name];
@@ -669,20 +680,24 @@ export function prepareLifetimeColor(g: ColorCurve) {
 }
 
 export function sampleColor(g: ColorCurve, t: number, r: number): Color {
+  const tick = f32(f32(g.minMaxState === 4 ? r : t) * 65535);
+  const weight = g.minMaxState === 3 ? Math.trunc(f32(f32(r) * 255)) : 0;
   function get(k: keyof Color) {
     switch (g.minMaxState) {
       case 1:
-        return channel(g.maxGradient, k, t * 65535);
+      case 4:
+        return channel(g.maxGradient, k, tick);
       case 2:
         return mixFloat(g.minColor[k], g.maxColor[k], r);
       case 3:
-        return mix(
-          channel(g.minGradient, k, t * 65535),
-          channel(g.maxGradient, k, t * 65535),
-          r,
+        // 0xAE2E40 packs each HDR gradient before interpolating bytes.
+        return (
+          mixByte(
+            colorByte(channel(g.minGradient, k, tick)),
+            colorByte(channel(g.maxGradient, k, tick)),
+            weight,
+          ) / 255
         );
-      case 4:
-        return channel(g.maxGradient, k, r * 65535);
       default:
         return g.maxColor[k];
     }

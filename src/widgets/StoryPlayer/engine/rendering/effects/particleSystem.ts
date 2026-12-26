@@ -380,6 +380,11 @@ function sheetCurve(curve: Curve): Curve {
   };
 }
 
+function squareFloat(value: number) {
+  const x = f32(value);
+  return f32(x * x);
+}
+
 // UVModule::Update (0xF40C90) dispatches to lifetime, speed or FPS timing.
 function sheetProgress(
   uv: NonNullable<ParticleSystem["UVModule"]>,
@@ -402,8 +407,13 @@ function sheetProgress(
     const { x, y } = uv.speedRange;
     const span = f32(y - x);
     const scale = Math.abs(span) > 1e-9 ? f32(1 / span) : x;
-    const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
-    const t = Math.min(1, Math.max(0, (speed - x) * scale));
+    const offset = f32(-x * scale);
+    // 0xF392F0 rounds the speed product and the precomputed offset
+    // separately. Subtracting x first can select the previous tile.
+    const yz = f32(squareFloat(velocity.y) + squareFloat(velocity.z));
+    const speed = f32(Math.sqrt(f32(yz + squareFloat(velocity.x))));
+    const mapped = f32(f32(speed * scale) + offset);
+    const t = Math.min(1, Math.max(0, mapped));
     return f32(t * f32(uv.cycles * f32(0.999999)));
   }
   // UpdateSheetTpl<0> (0xF141F0) repeats the curve over each cycle.

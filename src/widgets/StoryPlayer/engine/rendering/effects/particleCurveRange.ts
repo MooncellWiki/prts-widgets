@@ -1,4 +1,6 @@
 import {
+  evaluatePolynomial,
+  hermiteCoefficients,
   hermiteSpan,
   mix,
   sample,
@@ -8,8 +10,9 @@ import {
 } from "./particleModules";
 
 type Keys = Curve["maxCurve"]["m_Curve"];
+const f32 = Math.fround;
 
-// The Hermite polynomial used by sample(), in segment coordinates [0, 1].
+// Integration uses the Hermite polynomial in segment coordinates [0, 1].
 function segment(left: Keys[number], right: Keys[number]) {
   const span = hermiteSpan(left, right);
   const held = stepValue(left, right);
@@ -66,11 +69,42 @@ export function curveIntegral(curve: Curve, t: number, random: number) {
 // integrating the actual velocity even if the bounds miss its reversal.
 function dropsCubicRoots({ a, b, c, d, span }: ReturnType<typeof segment>) {
   // The native solver tests the cubic coefficient in time coordinates.
-  if (Math.abs(a) < Math.fround(1e-4) * span ** 3) return false;
+  if (Math.abs(a) < f32(1e-4) * span ** 3) return false;
   const shift = b / a / 3;
   const p = c / a / 3 - shift * shift;
   const q = shift ** 3 - (shift * (c / a)) / 2 + d / a / 2;
   return q >= 0 && Math.sqrt(q * q + p * p * p) === q;
+}
+
+// 0xAC7B10 uses time relative to the left key. Evaluating the polynomial
+// at the right endpoint in float32 can shift the prewarm window.
+function includeExtrema(keys: Keys, include: (value: number) => void) {
+  include(keys[0].value);
+  for (let i = 1; i < keys.length; i++) {
+    const left = keys[i - 1],
+      right = keys[i];
+    if (right.time <= left.time) continue;
+    const polynomial = hermiteCoefficients(left, right);
+    const a = f32(3 * polynomial.c3);
+    const b = f32(2 * polynomial.c2);
+    const c = polynomial.c1;
+    const root = (x: number) => {
+      if (x >= 0 && f32(left.time + x) < right.time)
+        include(evaluatePolynomial(polynomial, x));
+    };
+    if (Math.abs(a) >= f32(1e-5)) {
+      const discriminant = f32(f32(b * b) - f32(f32(4 * a) * c));
+      if (discriminant >= 0) {
+        const d = f32(Math.sqrt(discriminant));
+        const scale = f32(0.5 / a);
+        root(f32(f32(d - b) * scale));
+        root(f32(f32(-d - b) * scale));
+      }
+    } else if (Math.abs(b) > f32(1e-5)) {
+      root(f32(-c / b));
+    }
+    include(evaluatePolynomial(polynomial, right.time - left.time));
+  }
 }
 
 // PC 2801 MinMaxCurve::FindMinMax (0xACC4B0). A single constant is paired
@@ -85,7 +119,7 @@ export function curveRange(curve: Curve, integrate = false) {
   // FindMinMaxIntegrated (0xACC7E0) selects one representation for both
   // curves. Only the generic bounds extend the last segment to 1.01f.
   const optimized = integrate && usesOptimizedCurves(curve);
-  const end = optimized ? 1 : Math.fround(1.01);
+  const end = optimized ? 1 : f32(1.01);
   let min = Infinity,
     max = -Infinity;
   function include(value: number) {
@@ -94,15 +128,16 @@ export function curveRange(curve: Curve, integrate = false) {
   }
 
   function visit({ m_Curve: keys }: Curve["maxCurve"]) {
+    if (!integrate) return includeExtrema(keys, include);
     const first = keys[0],
       last = keys[keys.length - 1];
     let area = optimized ? 0 : first.time * first.value;
-    if (integrate) include(0);
-    if (integrate && keys.length === 1) {
+    include(0);
+    if (keys.length === 1) {
       include(end * first.value);
       return;
     }
-    include(integrate ? area : first.value);
+    include(area);
     for (let i = 1; i < keys.length; i++) {
       const left = keys[i - 1],
         right = keys[i];
@@ -127,49 +162,41 @@ export function curveRange(curve: Curve, integrate = false) {
       // precedes 1, otherwise it extrapolates the final polynomial.
       const startTime = optimized && i === 1 ? 0 : left.time;
       const endTime =
-        integrate && right === last && (optimized || last.time === 1)
-          ? end
-          : right.time;
+        right === last && (optimized || last.time === 1) ? end : right.time;
       const limit = (endTime - startTime) / span;
       const turns = roots.filter((x) => x >= 0 && x < limit);
-      if (integrate) {
-        if (dropsCubicRoots(part)) {
-          area = integral(limit);
-          include(area);
-          continue;
-        }
-        // FindMinMaxIntegrated (0xACC7E0). Each monotone segment can
-        // cross zero once, giving an extremum of the displacement.
-        let from = 0;
-        for (const to of [...turns.sort((x, y) => x - y), limit]) {
-          const start = value(from);
-          if (start * value(to) < 0) {
-            let lo = from,
-              hi = to;
-            for (let j = 0; j < 24; j++) {
-              const mid = (lo + hi) / 2;
-              if (start * value(mid) > 0) lo = mid;
-              else hi = mid;
-            }
-            include(integral(hi));
-          }
-          include(integral(to));
-          from = to;
-        }
+      if (dropsCubicRoots(part)) {
         area = integral(limit);
-      } else {
-        // 0xAC7B10 starts at the first key and visits derivative roots
-        // (including zero) and right endpoints, even after a step.
-        for (const x of turns) include(value(x));
-        include(value(limit));
+        include(area);
+        continue;
       }
+      // FindMinMaxIntegrated (0xACC7E0). Each monotone segment can
+      // cross zero once, giving an extremum of the displacement.
+      let from = 0;
+      for (const to of [...turns.sort((x, y) => x - y), limit]) {
+        const start = value(from);
+        if (start * value(to) < 0) {
+          let lo = from,
+            hi = to;
+          for (let j = 0; j < 24; j++) {
+            const mid = (lo + hi) / 2;
+            if (start * value(mid) > 0) lo = mid;
+            else hi = mid;
+          }
+          include(integral(hi));
+        }
+        include(integral(to));
+        from = to;
+      }
+      area = integral(limit);
     }
-    if (integrate && !optimized && last.time !== 1)
+    if (!optimized && last.time !== 1)
       include(area + (end - last.time) * last.value);
   }
   visit(curve.maxCurve);
   if (minMaxState === 2) visit(curve.minCurve);
   // 0xACC4B0 preserves the slot order after applying a negative scalar.
-  if (integrate && scalar < 0) return [max * scalar, min * scalar] as const;
+  if (!integrate) return [f32(min * scalar), f32(max * scalar)] as const;
+  if (scalar < 0) return [max * scalar, min * scalar] as const;
   return [min * scalar, max * scalar] as const;
 }
