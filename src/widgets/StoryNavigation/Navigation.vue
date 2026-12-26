@@ -352,7 +352,7 @@ function locate() {
   }
   .sn-cats .ak-seg > button {
     height: 36px;
-    padding: 0 4px;
+    padding: 0 var(--ak-space-1);
   }
   .sn-cats .ak-seg > button:nth-child(5) {
     border-left: 0;
@@ -578,7 +578,7 @@ a.sn-ep:hover .sn-ep__info {
   @container (max-width: 340px) {
     .sn-ep {
       padding-inline: var(--ak-space-2);
-      column-gap: 4px;
+      column-gap: var(--ak-space-1);
     }
     .sn-ep__parts .ak-btn--link {
       padding-inline: 6px;

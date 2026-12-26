@@ -268,7 +268,7 @@ function toggleRow(row: EquipRow) {
   &__meta {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--ak-space-1);
     min-width: 0;
   }
 
@@ -288,7 +288,7 @@ function toggleRow(row: EquipRow) {
   &__head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ak-space-2);
     min-width: 0;
   }
 
@@ -355,7 +355,7 @@ function toggleRow(row: EquipRow) {
   }
 
   &__detail {
-    padding-top: 4px;
+    padding-top: var(--ak-space-1);
     margin-top: 6px;
     border-top: 1px solid var(--ak-border);
 
@@ -473,7 +473,7 @@ function toggleRow(row: EquipRow) {
 
   .ep-table th,
   .ep-table td {
-    padding: 4px 6px;
+    padding: var(--ak-space-1) 6px;
   }
 
   .ep-table__data {
@@ -492,7 +492,7 @@ function toggleRow(row: EquipRow) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--ak-space-2);
   margin-top: var(--ak-space-3);
 }
 

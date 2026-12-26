@@ -74,7 +74,7 @@ async function load() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--ak-space-2) var(--ak-space-3);
 }
 
 .sv-load__error {

@@ -16,7 +16,7 @@
   padding: 2px 3px;
   background: var(--ak-success);
   color: #fff;
-  font-size: 10px;
+  font-size: max(10px, var(--ak-fs-cjk-min));
   font-weight: 700;
   line-height: 1;
 }

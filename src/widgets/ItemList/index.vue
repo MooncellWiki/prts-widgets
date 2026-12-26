@@ -162,9 +162,9 @@ const tipItem = computed(() =>
 .il-tip.ak-tooltip {
   position: fixed;
   display: grid;
-  gap: 4px;
+  gap: var(--ak-space-1);
   max-width: min(340px, calc(100vw - 16px));
-  padding: 8px 12px;
+  padding: var(--ak-space-2) var(--ak-space-3);
   line-height: 1.55;
   pointer-events: none;
 
@@ -184,7 +184,7 @@ const tipItem = computed(() =>
 }
 
 .il-tip__obtain > span {
-  margin-right: 8px;
+  margin-right: var(--ak-space-2);
   font-weight: 600;
 }
 </style>

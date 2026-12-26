@@ -90,7 +90,7 @@ const category = computed({
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: var(--ak-space-2) var(--ak-space-4);
   padding-top: 10px;
   border-top: 1px solid var(--ak-border);
 

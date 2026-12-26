@@ -133,7 +133,7 @@ onMounted(() => {
 .rs-item {
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) 268px;
-  gap: 4px 14px;
+  gap: var(--ak-space-1) 14px;
   align-items: center;
   padding: 10px var(--ak-space-3);
   border-top: 1px solid var(--ak-border);
@@ -161,7 +161,7 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
+  gap: var(--ak-space-1) 10px;
 }
 
 .rs-name {
@@ -200,7 +200,7 @@ onMounted(() => {
 }
 
 .rs-desc {
-  margin: 4px 0 0;
+  margin: var(--ak-space-1) 0 0;
   font-size: var(--ak-fs-sm);
   line-height: 1.65;
   color: var(--ak-fg);
@@ -209,7 +209,7 @@ onMounted(() => {
 
 // 编辑写的备注（Template:BaseSkill/info，同现网表格里技能下面那一行）：比描述弱一级
 .rs-note {
-  margin: 4px 0 0;
+  margin: var(--ak-space-1) 0 0;
   font-size: var(--ak-fs-xs);
   line-height: 1.6;
   color: var(--ak-fg-muted);
@@ -237,12 +237,12 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: 4px;
+  gap: var(--ak-space-1);
   min-width: 0;
 
   .rs--compact & {
     grid-column: 2;
-    margin-top: 4px;
+    margin-top: var(--ak-space-1);
   }
 
   .rs--narrow & {
