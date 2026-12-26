@@ -59,6 +59,29 @@ export interface World extends Pose {
 export function direction(w: World, v: Vector3) {
   return add(add(mul(w.right, v.x), mul(w.up, v.y)), mul(w.forward, v.z));
 }
+function dot(a: Vector3, b: Vector3) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+// Invert the three basis columns together, retaining shear and reflections.
+export function inverseDirection({ right, up, forward }: World, v: Vector3) {
+  const x = cross(up, forward);
+  const det = dot(right, x);
+  if (!det) return vec();
+  return vec(
+    dot(v, x) / det,
+    dot(v, cross(forward, right)) / det,
+    dot(v, cross(right, up)) / det,
+  );
+}
+// CalculateGlobalSM (0x3553D0) removes the world rotation before Unity
+// reads the diagonal of the remaining scale matrix for particle sizes.
+export function hierarchyScale({ right, up, forward, rotation }: World) {
+  return vec(
+    dot(right, rotate(rotation, vec(1))),
+    dot(up, rotate(rotation, vec(0, 1))),
+    dot(forward, rotate(rotation, vec(0, 0, 1))),
+  );
+}
 export function point(w: World, v: Vector3) {
   return add(w.position, direction(w, v));
 }

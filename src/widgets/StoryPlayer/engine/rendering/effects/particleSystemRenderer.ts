@@ -2,11 +2,20 @@ import { STORY_WIDTH } from "../../types";
 import { setSceneDepth } from "../core/LayerGraph";
 
 import { proceduralBoundsCenter } from "./particleBounds";
+import {
+  particleCapacity,
+  type ParticleSystem,
+  type Vector3,
+} from "./particleModules";
+import { prewarmBurstPadding } from "./particleProcedural";
 import { sortParticles } from "./particleSort";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
+  direction,
   eulerRadians,
+  hierarchyScale,
+  inverseDirection,
   mul,
   normalize,
   rotate,
@@ -18,7 +27,6 @@ import {
 import type { EffectNode } from "./effectInstance";
 import type { Renderer } from "./effectPrefab";
 import type { geometryBatch, paint } from "./material";
-import type { ParticleSystem, Vector3 } from "./particleModules";
 
 type Batch = ReturnType<typeof geometryBatch>;
 type Style = ReturnType<typeof paint>;
@@ -41,6 +49,7 @@ interface QuadBatch {
   style: Style;
   sizeScale: Vector3;
   firstUV: (particle: Particle) => FlipUV;
+  uv: ParticleSystem["UVModule"];
 }
 
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
@@ -50,15 +59,23 @@ const cameraZ = -10;
 const nearClip = Math.fround(0.3);
 const planeDistance = 100;
 
+function toLocal(v: Vector3, rotation: Quaternion, scale: Vector3) {
+  const { x, y, z, w } = rotation;
+  const r = rotate({ x: -x, y: -y, z: -z, w }, v);
+  return vec(
+    scale.x ? r.x / scale.x : 0,
+    scale.y ? r.y / scale.y : 0,
+    scale.z ? r.z / scale.z : 0,
+  );
+}
+
 // ParticleSystemRenderer::Sort (0xABD820) uses the same depth key for
 // Distance and Depth with an orthographic camera. The camera position
 // and view axis both use the inverse emitter transform in local simulation.
 function drawOrder(
   particles: Particle[],
   mode: number,
-  local: boolean,
-  rotation: Quaternion,
-  scale: Vector3,
+  toSimulation: ((v: Vector3) => Vector3) | undefined,
   offset: Vector3,
 ) {
   if (!mode || particles.length < 2) return particles;
@@ -74,21 +91,11 @@ function drawOrder(
 
   let axis = vec(0, 0, 1);
   let fromCamera = vec(0, 0, -cameraZ);
-  if (local) {
-    const { x, y, z, w } = rotation;
-    const inverse = { x: -x, y: -y, z: -z, w };
-    function toLocal(v: Vector3) {
-      const r = rotate(inverse, v);
-      return vec(
-        scale.x ? r.x / scale.x : 0,
-        scale.y ? r.y / scale.y : 0,
-        scale.z ? r.z / scale.z : 0,
-      );
-    }
-    const view = toLocal(axis);
+  if (toSimulation) {
+    const view = toSimulation(axis);
     const length = Math.hypot(view.x, view.y, view.z);
     axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
-    fromCamera = toLocal(add(fromCamera, offset));
+    fromCamera = toSimulation(add(fromCamera, offset));
   }
   // Unity compares the unsigned bits of negative float depths. Use their
   // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
@@ -121,7 +128,7 @@ function quadUVs({ x, y }: Vector3 = vec()) {
 }
 
 function writeQuad(
-  { batch, style, firstUV }: QuadBatch,
+  { batch, style, firstUV, uv }: QuadBatch,
   first: number,
   particle: Particle,
   a: Vector3,
@@ -130,11 +137,19 @@ function writeQuad(
   d: Vector3,
 ) {
   const { u, v } = firstUV(particle);
-  const { color } = particle;
-  batch.vertex(first, a, u, v, color, style);
-  batch.vertex(first + 1, b, 1 - u, v, color, style);
-  batch.vertex(first + 2, c, 1 - u, 1 - v, color, style);
-  batch.vertex(first + 3, d, u, 1 - v, color, style);
+  const { color, frame } = particle;
+  const columns = uv?.tilesX ?? 1;
+  const rows = uv?.tilesY ?? 1;
+  const x = frame % columns;
+  const y = rows - 1 - Math.floor(frame / columns);
+  const u0 = (x + u) / columns,
+    u1 = (x + 1 - u) / columns;
+  const v0 = (y + v) / rows,
+    v1 = (y + 1 - v) / rows;
+  batch.vertex(first, a, u0, v0, color, style);
+  batch.vertex(first + 1, b, u1, v0, color, style);
+  batch.vertex(first + 2, c, u1, v1, color, style);
+  batch.vertex(first + 3, d, u0, v1, color, style);
 }
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
@@ -275,19 +290,33 @@ export function createParticleRenderer(
       mul(node.world.position, 1 / pixelsPerUnit),
       vec(0, 0, cameraZ + planeDistance),
     );
-  // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
-  // Apply the emitter's own scale at birth for world shapes and at draw
-  // time for local particles. Neither inherits the parent's scale.
+  // UpdateLocalToWorldMatrixAndScales (0xAD9400). Only Hierarchy inherits
+  // parent scale. Local simulation defers the transform until draw time.
+  const hierarchy = system.scalingMode === 0;
   const toWorldVector = (v: Vector3) =>
-    rotate(node.world.rotation, scale(v, node.local.scale));
+    hierarchy
+      ? direction(node.world, v)
+      : rotate(node.world.rotation, scale(v, node.local.scale));
+  const toLocalVector = (v: Vector3) =>
+    hierarchy
+      ? inverseDirection(node.world, v)
+      : toLocal(v, node.world.rotation, node.local.scale);
   const emitter = () => ({
     position: local ? vec() : origin(),
+    // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
+    gravity: local ? toLocalVector(vec(0, -9.81)) : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
-  let instance: ReturnType<typeof createParticleSystem> | undefined;
+  // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
+  // lowers the cap. Delayed activations below use the cap at that time.
+  let instance =
+    node.visible && system.looping && system.prewarm
+      ? createParticleSystem(system, emitter)
+      : undefined;
   const firstUV = quadUVs(renderer.m_Flip);
-  const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
+  const count =
+    particleCapacity(system) + (fixedCenter ? prewarmBurstPadding(system) : 0);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;
@@ -296,19 +325,19 @@ export function createParticleRenderer(
   return {
     vertexCount: count * 4,
     indices,
-    advanceTime(seconds: number) {
+    advanceTime(seconds: number, capacity?: number) {
       if (!node.visible) {
         instance = undefined;
         return;
       }
-      instance ??= createParticleSystem(system, emitter);
-      instance.advanceTime(seconds);
+      instance ??= createParticleSystem(system, emitter, capacity);
+      instance.advanceTime(seconds, capacity);
     },
     draw(batch: Batch, style: Style) {
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
-      const s = node.local.scale;
+      const s = hierarchy ? hierarchyScale(node.world) : node.local.scale;
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
@@ -318,6 +347,7 @@ export function createParticleRenderer(
         renderer,
         style,
         firstUV,
+        uv: system.UVModule,
         sizeScale: vec(s.x, s.z, s.y),
       };
       const min = vec(Infinity, Infinity, Infinity);
@@ -334,9 +364,7 @@ export function createParticleRenderer(
       const particles = drawOrder(
         instance?.particles ?? [],
         renderer.m_SortMode,
-        local,
-        rotation,
-        s,
+        local ? toLocalVector : undefined,
         offset,
       );
       for (const p of particles) {

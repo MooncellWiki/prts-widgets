@@ -305,12 +305,17 @@ function buildContextAssetManifest(
   const faceAssets = addCharacterUrls(urls, context, lines, preload);
 
   for (const line of lines) {
-    if (line.kind !== "command" || line.command !== "effect") continue;
+    if (
+      line.kind !== "command" ||
+      !["effect", "bgeffect"].includes(line.command)
+    )
+      continue;
     const url = battleEffectUrl(
       battleEffectName(
         line.args,
         context.storyVariables ?? context.audioVariables,
       ),
+      line.command === "effect" ? "battle" : "background",
     );
     if (url) urls.add(url);
   }
