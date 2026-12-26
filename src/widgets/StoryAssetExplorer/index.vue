@@ -248,12 +248,6 @@ const { tip, handlers: tipHandlers } = useHoverTip(
   }
 }
 
-// 与公共 ListPager 的窄屏修复保持一致，确保本 PR 独立合入时大页码不撑宽容器
-.sae--narrow :deep(.ls-pager--narrow) {
-  min-width: 0;
-  max-width: 100%;
-}
-
 // 小图的提示：按视口定位，资源名是等宽字
 .sae-tip.ak-tooltip {
   box-sizing: border-box;
