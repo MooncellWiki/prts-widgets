@@ -113,13 +113,7 @@ const selectedStage = ref(stages[0].value);
   margin-bottom: var(--ak-space-1);
 }
 
-// 按默认内边距四个服务器连起来约 370px，手机上放不下：窄了铺满一行，内边距收小
-.pw--narrow :deep(.ak-btn) {
-  flex: 1 1 auto;
-  padding-inline: var(--ak-space-1);
-}
-
-/* 移动端不一定是 Minerva 皮肤（Arknights 皮肤是响应式的），宽高按可用宽度走，不按皮肤判断 */
+/* 移动端不一定是 Minerva 皮肤（Arknights 皮肤是响应式的），宽高按小部件自己的宽度走，不按皮肤判断 */
 .penguin-widget {
   box-sizing: border-box;
   width: 100%;
@@ -131,7 +125,13 @@ const selectedStage = ref(stages[0].value);
   box-shadow: 0 0 10px rgba(0, 0, 0, 0.18);
 }
 
-@media screen and (max-width: 640px) {
+.pw--narrow {
+  // 按默认内边距四个服务器连起来约 370px，手机上放不下：铺满一行，内边距收小
+  :deep(.ak-btn) {
+    flex: 1 1 auto;
+    padding-inline: var(--ak-space-1);
+  }
+
   .penguin-widget {
     height: 800px;
   }

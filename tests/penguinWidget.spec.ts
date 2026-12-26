@@ -126,6 +126,43 @@ describe("企鹅数据小组件", () => {
     expect(src(host)).toBe(`${RESULT}/JP/item/30012?lang=zh`);
   });
 
+  /** happy-dom 不排版，ResizeObserver 也不回调（宽度停在挂载前的 +∞）；要看窄排布就得自己报一个宽度 */
+  function stubWidth(width: number) {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          const size = [{ inlineSize: width, blockSize: 100 }];
+          const entry = {
+            target,
+            borderBoxSize: size,
+            contentBoxSize: size,
+            contentRect: { width, height: 100 },
+          } as unknown as ResizeObserverEntry;
+          queueMicrotask(() =>
+            this.callback([entry], this as unknown as ResizeObserver),
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
+
+  it.each([
+    [288, true],
+    [639, true],
+    [640, false],
+    [966, false],
+  ])("自己的宽度是 %ipx 时，手机排布：%s", async (width, narrow) => {
+    stubWidth(width);
+    const host = mount({ type: "item", id: "30012", language: "zh" });
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(host.querySelector(".pw--narrow") !== null).toBe(narrow);
+  });
+
   it("iframe 保留 DisplayController 用来隐藏它的类名", () => {
     const host = mount({ type: "item", id: "30012", language: "zh" });
     expect(host.querySelector("iframe")?.matches(".penguin-widget")).toBe(true);
