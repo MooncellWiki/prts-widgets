@@ -3,6 +3,8 @@ import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
 
 import { useEventListener } from "@vueuse/core";
 
+import { positionTip } from "@/utils/useHoverTip";
+
 import { GLOSS, groupAnims, type AnimSummary } from "../engine/anims";
 
 /**
@@ -69,19 +71,15 @@ async function showTip(el: HTMLElement, focus = false) {
   tip.value = { text: el.dataset.tip ?? "", left: -9999, top: -9999 };
   await nextTick();
   if (!tip.value || !bubble.value || !el.isConnected) return;
-  const r = el.getBoundingClientRect();
-  const w = bubble.value.offsetWidth;
-  const h = bubble.value.offsetHeight;
-  tip.value = {
-    text: tip.value.text,
-    left: Math.round(
-      Math.min(
-        Math.max(8, r.left + r.width / 2 - w / 2),
-        document.documentElement.clientWidth - w - 8,
-      ),
-    ),
-    top: Math.round(r.top - h - 6 < 8 ? r.bottom + 6 : r.top - h - 6),
-  };
+  const { clientWidth, clientHeight } = document.documentElement;
+  const { left, top } = positionTip(
+    el.getBoundingClientRect(),
+    bubble.value.offsetWidth,
+    bubble.value.offsetHeight,
+    clientWidth,
+    clientHeight,
+  );
+  tip.value = { text: tip.value.text, left, top };
 }
 const hitOf = (e: Event) =>
   e.target instanceof Element
@@ -287,10 +285,12 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
 
 // 判定帧提示：列表是滚动容器，CSS 版 [data-ak-tip] 会被裁掉，改按视口定位（同干员一览的 .ol-tip）
 .sv__tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   max-width: min(340px, calc(100vw - 16px));
   white-space: pre-line;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 

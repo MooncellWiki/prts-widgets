@@ -140,10 +140,12 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
 // 提示：按视口定位，不吃指针事件；术语解释是几行字，照原样分行
 .rs-tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   max-width: min(340px, calc(100vw - 16px));
   white-space: pre-line;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 </style>

@@ -156,12 +156,14 @@ const tipItem = computed(() =>
 
 // 道具提示：按视口定位，不吃指针事件（里面的链接点不到，要点进列表视图或道具页）
 .il-tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   display: grid;
   gap: 4px;
   max-width: min(340px, calc(100vw - 16px));
   padding: 8px 12px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   pointer-events: none;
 
   p {
