@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 
 import { AkButton, AkSwitch } from "@mooncellwiki/prts-design-vue";
 
@@ -11,6 +11,7 @@ const {
   groups,
   selected,
   labels,
+  labelsLoaded,
   loading,
   failed,
   load,
@@ -19,7 +20,9 @@ const {
   toggle,
 } = useStageMap().runes;
 
-if (!matrix && !Object.keys(labels.value).length) load();
+if (!matrix && !labelsLoaded.value) load();
+
+const labelPrefix = useId();
 
 // 整组保留，避免筛掉可以切换回去的互斥选项。筛选不影响已选指标和分数。
 const spawnsOnly = ref(false);
@@ -47,18 +50,18 @@ const shown = computed(() =>
           ? "指标加载失败，当前仅显示关卡内置出兵。"
           : "假设说明加载失败，仍可按编号选择。"
       }}
-      <AkButton size="sm" @click="load">重试</AkButton>
+      <AkButton size="sm" @click="load(true)">重试</AkButton>
     </div>
     <span v-else-if="loading" role="status">{{
       matrix ? "正在加载矩阵指标…" : "正在加载假设说明…"
     }}</span>
     <div v-if="shown.length" class="sm-rune-list">
       <div
-        v-for="group in shown"
+        v-for="(group, groupIndex) in shown"
         :key="group.choices[0].id"
         class="sm-rune-group"
       >
-        <span class="sm-rune-label">
+        <span :id="`${labelPrefix}-${groupIndex}`" class="sm-rune-label">
           <template v-if="group.tier">Lv.{{ group.tier }}</template>
           <template v-else-if="group.kind === 'fixed'">锁定</template>
           <template v-else-if="group.kind === 'required'">必选一项</template>
@@ -70,7 +73,12 @@ const shown = computed(() =>
           <summary>基础指标 · 始终生效</summary>
           {{ group.choices[0].text }}
         </details>
-        <div v-else class="sm-rune-items">
+        <div
+          v-else
+          class="sm-rune-items"
+          role="group"
+          :aria-labelledby="`${labelPrefix}-${groupIndex}`"
+        >
           <button
             v-for="(item, index) in group.choices"
             :key="item.id"
@@ -91,6 +99,9 @@ const shown = computed(() =>
         </div>
       </div>
     </div>
+    <span v-else-if="spawnsOnly && groups.length" class="sm-rune-empty">
+      没有影响出兵的指标
+    </span>
   </section>
 </template>
 
@@ -149,17 +160,19 @@ const shown = computed(() =>
 }
 .sm-rune-items {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--ak-space-2);
   .sm--narrow & {
     flex-direction: column;
   }
 }
 .sm-rune {
-  flex: 1 1 0;
+  flex: 1 1 11rem;
   display: flex;
   align-items: baseline;
   gap: var(--ak-space-2);
   min-width: 0;
+  margin: 0;
   padding: var(--ak-space-2);
   border: 1px solid var(--ak-border);
   font: inherit;
@@ -169,6 +182,9 @@ const shown = computed(() =>
   overflow-wrap: anywhere;
   text-align: left;
   cursor: pointer;
+  .sm--narrow & {
+    flex: none;
+  }
   b {
     font-size: var(--ak-fs-xs);
     font-variant-numeric: tabular-nums;

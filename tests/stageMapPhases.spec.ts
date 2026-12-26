@@ -659,3 +659,38 @@ it("选区联动地图、图例、坐标、装置和停驻环，保留全图开�
     host.remove();
   }
 });
+
+it("回放中取消第二阶段选中的增援假设后，选中行留在第二阶段且重开不复活旧选择", () => {
+  const d = level();
+  d.routes!.push(route(40, 48));
+  d.waves![2].fragments[0].actions.push(
+    spawn(3, { key: "extra", hiddenGroup: "extra_p2" }),
+  );
+  d.optionalRunes = {
+    rune_level1_1: [
+      {
+        difficultyMask: "SIX_STAR",
+        key: "level_hidden_group_enable",
+        blackboard: [{ key: "key", value: 0, valueStr: "extra_p2" }],
+      },
+    ],
+  };
+  const s = scope.run(() => createStageMap(d, { stageId: "main_16-15#s" }))!;
+  s.replay.setEnabled(true);
+  s.runes.toggle("rune_level1_1");
+  const extraIndex = s.groups.value.findIndex((g) => g.key === "extra");
+  expect(extraIndex).toBeGreaterThan(0);
+  s.select(extraIndex);
+  expect(s.phaseIndex.value).toBe(1);
+  expect(s.current.value?.key).toBe("extra");
+
+  // 取消增援后地图仍在第二阶段，选中行应切到第二阶段原有行，而非回退到第一阶段第 0 行
+  s.runes.toggle("rune_level1_1");
+  expect(s.phaseIndex.value).toBe(1);
+  expect(s.phases.value.groupPhase(s.current.value!)).toBe(1);
+  expect(s.current.value?.routeIndex).toBe(2);
+
+  // 重新开启增援时，不应复活已失效的旧选择
+  s.runes.toggle("rune_level1_1");
+  expect(s.current.value?.routeIndex).toBe(2);
+});

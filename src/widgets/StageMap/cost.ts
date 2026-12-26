@@ -27,11 +27,14 @@ export function createCostClock(
     switch (rune.key) {
       case "cbuff_initial_cost":
       case "global_initial_cost_add":
-        initialCost += Math.trunc(number("cost") ?? number("value") ?? 0);
+        initialCost += Math.floor(number("cost") ?? number("value") ?? 0);
         break;
-      case "cbuff_max_cost":
-        maxCost = Math.trunc(number("max_cost") ?? maxCost);
+      case "cbuff_max_cost": {
+        const nextMax = number("max_cost");
+        if (nextMax != null && number("max_cost_ceil") != null)
+          maxCost = Math.floor(nextMax);
         break;
+      }
       case "cbuff_cost_recovery":
       case "global_cost_recovery_mul":
         // scale 乘的是回复间隔。例：自然回复速度降低 75% 时，间隔变为 4 倍。
@@ -40,10 +43,11 @@ export function createCostClock(
     }
   }
 
+  maxCost = Math.max(0, maxCost);
   const initial = Math.max(0, initialCost);
   const period = Math.trunc(seconds * ONE);
   return (frame: number) => {
-    const elapsed = frame * STEP;
+    const elapsed = Math.max(0, frame) * STEP;
     const gained =
       period > EPSILON ? Math.floor((elapsed + EPSILON - 1) / period) : 0;
     const value = Math.min(initial + gained, maxCost);

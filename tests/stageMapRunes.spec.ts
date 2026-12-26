@@ -329,4 +329,175 @@ describe("全息矩阵指标", () => {
       host.remove();
     }
   });
+
+  it("异常矩阵数据触发重试时不沿用脏缓存，缺失描述与重复黑板键也能安全解析", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("reset")));
+    await stageData
+      .fetchMatrixRunes(stageId, { refresh: true })
+      .catch(() => {});
+
+    const malformed = {
+      recalRuneData: {
+        seasons: {
+          s2: {
+            stages: {
+              [stageId]: {
+                runes: {
+                  bad: { runeId: "bad", sortId: 0, packedRune: null },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const valid = table();
+    valid.recalRuneData.seasons.s2.stages[
+      stageId
+    ].runes.extra.packedRune.runes.push({
+      key: "enemy_attribute_additive_mul",
+      blackboard: [{ key: "max_hp", value: 0.8, valueStr: null }],
+    });
+    (
+      valid.recalRuneData.seasons.s2.stages[stageId].runes.bonus.packedRune as {
+        description: string | null;
+      }
+    ).description = null;
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(malformed))
+      .mockResolvedValueOnce(Response.json(valid));
+    vi.stubGlobal("fetch", request);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StageMap, { level: level(spawn("old")), stageId });
+    app.mount(host);
+    try {
+      const toggle = host.querySelector<HTMLButtonElement>(
+        ".sm-bar [aria-expanded]",
+      )!;
+      expect(toggle.getAttribute("aria-controls")).toBeNull();
+      toggle.click();
+      await nextTick();
+      expect(toggle.getAttribute("aria-controls")).toBe(
+        host.querySelector(".sm-runes")?.id,
+      );
+      await vi.waitFor(() =>
+        expect(host.textContent).toContain("指标加载失败"),
+      );
+      const retryBtn = [
+        ...host.querySelectorAll<HTMLButtonElement>(".sm-runes button"),
+      ].find((b) => b.textContent.includes("重试"))!;
+      retryBtn.click();
+      await vi.waitFor(() =>
+        expect(host.textContent).toContain("<术师>生命值+30%"),
+      );
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it("跳过无关空数组沙盘项，且无文案关卡重开面板不重复触发加载", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("reset")));
+    await stageData
+      .fetchSandboxLabels("main_00-00", { refresh: true })
+      .catch(() => {});
+
+    const request = vi.fn(async () =>
+      Response.json({
+        stages: {
+          "main_01-07": {
+            advancedRuneIdList1: [],
+            advancedRuneIdList2: [],
+          },
+          "main_15-99#s": {
+            advancedRuneIdList1: [],
+            advancedRuneIdList2: [],
+          },
+        },
+        sixStarRuneData: {},
+      }),
+    );
+    vi.stubGlobal("fetch", request);
+    const spy = vi.spyOn(stageData, "fetchSandboxLabels");
+    const data = level(spawn("old"));
+    data.optionalRunes = {
+      rune_level1_10: [],
+      rune_level1_2: [],
+      rune_level1_1: [],
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StageMap, {
+      level: data,
+      stageId: "main_15-99#s",
+    });
+    app.mount(host);
+    try {
+      const toggle = host.querySelector<HTMLButtonElement>(
+        ".sm-bar [aria-expanded]",
+      )!;
+      toggle.click();
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+      expect(await stageData.fetchSandboxLabels("main_15-99")).toBeUndefined();
+      const buttons = host.querySelectorAll<HTMLButtonElement>(".sm-rune");
+      expect(buttons).toHaveLength(3);
+      // 再次收起并展开时，已加载过沙盘表则不再重复调用 fetchSandboxLabels
+      const callsBefore = spy.mock.calls.length;
+      toggle.click();
+      await nextTick();
+      toggle.click();
+      await nextTick();
+      expect(spy).toHaveBeenCalledTimes(callsBefore);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it("按数字顺序排序可选假设，并在筛选后无出兵指标时展示空态提示", async () => {
+    const data = level(spawn("old"));
+    data.optionalRunes = {
+      rune_level1_10: [],
+      rune_level1_2: [],
+      rune_level1_1: [],
+    };
+    const s = scope.run(() =>
+      createStageMap(data, { stageId: "main_15-07#s" }),
+    )!;
+    expect(s.runes.groups.value[0].choices.map((c) => c.id)).toEqual([
+      "rune_level1_1",
+      "rune_level1_2",
+      "rune_level1_10",
+    ]);
+
+    vi.spyOn(stageData, "fetchMatrixRunes").mockResolvedValue([
+      item("bonus", 1, null, false),
+    ]);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StageMap, { level: level(spawn("old")), stageId });
+    app.mount(host);
+    try {
+      host.querySelector<HTMLButtonElement>(".sm-bar [aria-expanded]")!.click();
+      await vi.waitFor(() =>
+        expect(host.querySelector(".sm-rune")).not.toBeNull(),
+      );
+      const filter = host.querySelector<HTMLInputElement>(
+        '.sm-runes input[role="switch"]',
+      )!;
+      filter.click();
+      await nextTick();
+      expect(host.querySelector(".sm-rune-empty")?.textContent).toContain(
+        "没有影响出兵的指标",
+      );
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
 });

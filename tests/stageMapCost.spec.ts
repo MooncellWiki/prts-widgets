@@ -76,6 +76,31 @@ describe("主波次自然费用", () => {
     expect(at(120)).toEqual({ value: 20, maxCost: 20, progress: 0 });
   });
 
+  it("处理初始费用超上限、负加算、负间隔与缺少 max_cost_ceil 的上限符文", () => {
+    const overCap = createCostClock(
+      { ...base, options: { ...base.options, initialCost: 999, maxCost: 99 } },
+      "NORMAL",
+      [],
+    )!;
+    expect(overCap(0)).toEqual({ value: 99, maxCost: 99, progress: 0 });
+    expect(overCap(-10)).toEqual({ value: 99, maxCost: 99, progress: 0 });
+
+    const negative = createCostClock(
+      {
+        ...base,
+        options: { ...base.options, initialCost: 5, costIncreaseTime: -1 },
+        runes: [
+          rule("global_initial_cost_add", { value: -10 }),
+          rule("cbuff_max_cost", { max_cost: 20 }),
+        ],
+      },
+      "NORMAL",
+      [],
+    )!;
+    expect(negative(0)).toEqual({ value: 0, maxCost: 99, progress: 0 });
+    expect(negative(300)).toEqual({ value: 0, maxCost: 99, progress: 0 });
+  });
+
   it("切换费用假设只重算费用，保留出兵表、时间和播放速度", () => {
     const scope = effectScope();
     try {

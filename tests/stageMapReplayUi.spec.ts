@@ -132,6 +132,17 @@ describe("敌人 / 光标预览", () => {
     expect(slider.getAttribute("aria-valuetext")).toBe("1.50 秒 · F45");
     expect(cost.textContent.trim()).toBe("11");
     expect(cost.querySelector(".sm-cost-max")).toBeNull();
+    // 焦点停留在费用区域时，拖动进度条应实时刷新浮层文案
+    cost.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    expect(host.querySelector(".sm-tip")?.textContent).toContain("11 / 99");
+    slider.value = "300";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(host.querySelector(".sm-tip")?.textContent).toContain("20 / 99"),
+    );
+    cost.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await nextTick();
     expect(board.getAttribute("viewBox")).toBe(viewBox);
 
     toggle.click();

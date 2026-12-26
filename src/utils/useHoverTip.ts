@@ -11,28 +11,49 @@ export function useHoverTip(
 ) {
   const tip = ref<{ text: string; left: number; top: number } | null>(null);
   let current: HTMLElement | null = null;
+  let observer: MutationObserver | null = null;
 
+  const stopObserving = () => {
+    observer?.disconnect();
+    observer = null;
+  };
   const hide = () => {
+    stopObserving();
     tip.value = null;
     current = null;
   };
-  async function show(el: HTMLElement) {
-    current = el;
-    // 先离屏渲染量尺寸，再摆到位
-    tip.value = { text: el.dataset.tip ?? "", left: -9999, top: -9999 };
+  async function position(el: HTMLElement) {
     await nextTick();
-    if (!tip.value || !bubble.value || !el.isConnected) return;
+    if (el !== current || !tip.value || !bubble.value || !el.isConnected)
+      return;
     const r = el.getBoundingClientRect();
     const w = bubble.value.offsetWidth;
     const h = bubble.value.offsetHeight;
     const viewport = document.documentElement.clientWidth;
     tip.value = {
-      text: tip.value.text,
+      text: el.dataset.tip ?? "",
       left: Math.round(
         Math.min(Math.max(8, r.left + r.width / 2 - w / 2), viewport - w - 8),
       ),
       top: Math.round(r.top - h - 6 < 8 ? r.bottom + 6 : r.top - h - 6),
     };
+  }
+  async function show(el: HTMLElement) {
+    stopObserving();
+    current = el;
+    // 先离屏渲染量尺寸，再摆到位
+    tip.value = { text: el.dataset.tip ?? "", left: -9999, top: -9999 };
+    if (typeof MutationObserver !== "undefined") {
+      observer = new MutationObserver(() => {
+        if (el !== current || !tip.value) return;
+        const text = el.dataset.tip ?? "";
+        if (text === tip.value.text) return;
+        tip.value = { ...tip.value, text };
+        position(el);
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ["data-tip"] });
+    }
+    await position(el);
   }
 
   const anchor = (e: Event) =>
@@ -59,6 +80,7 @@ export function useHoverTip(
     document.addEventListener("keydown", onKey);
   });
   onBeforeUnmount(() => {
+    stopObserving();
     window.removeEventListener("scroll", hide);
     document.removeEventListener("keydown", onKey);
   });

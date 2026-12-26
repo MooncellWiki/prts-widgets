@@ -165,7 +165,7 @@ function jump() {
 
 .sm-replay__transport {
   display: grid;
-  grid-template-columns: 4em 18em minmax(0, 1fr) 5.2em;
+  grid-template-columns: 4em 18em minmax(0, 1fr) 6em;
   align-items: center;
   column-gap: var(--ak-space-3);
   min-width: 0;
@@ -189,10 +189,10 @@ function jump() {
   color: var(--ak-fg-secondary);
 }
 
-// 时钟与费用占用预留宽度，进度条只随容器缩放。
-@container (max-width: 560px) {
+// 时钟与费用占用预留宽度，进度条只随容器缩放；断点用 rem 跟随字号缩放。
+@container (max-width: 36rem) {
   .sm-replay__transport {
-    grid-template-columns: 4em minmax(0, 1fr) 5.2em;
+    grid-template-columns: 4em minmax(0, 1fr) 6em;
     gap: var(--ak-space-2);
   }
   .sm-replay__slider {
@@ -201,9 +201,10 @@ function jump() {
   }
   .sm-replay__clock {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 0 var(--ak-space-2);
     font-size: var(--ak-fs-xs);
+    min-width: 0;
   }
   .sm-replay__duration {
     grid-column: 1 / -1;
@@ -211,12 +212,32 @@ function jump() {
   }
 }
 
+@container (max-width: 18rem) {
+  .sm-replay__clock {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .sm-replay__cost {
+    grid-column: 3;
+  }
+  .sm-replay__slider {
+    grid-row: 3;
+  }
+}
+
+// 游戏费用贴图为浅色素材，固定使用作战暗色底板以保证俯视浅色模式可读性。
 .sm-replay__cost {
   display: grid;
   grid-template-columns: 1.55em 1fr;
   align-items: center;
   gap: 0 var(--ak-space-1);
-  color: white;
+  padding: 0.2em 0.35em 0.3em;
+  background: var(--ak-gray-950);
+  border: 1px solid var(--ak-border);
+  color: #fff;
   cursor: help;
   b {
     line-height: 1;
@@ -227,7 +248,9 @@ function jump() {
   }
 }
 .sm-cost-icon {
+  display: block;
   width: 100%;
+  height: auto;
 }
 .sm-cost-track {
   display: grid;
@@ -244,6 +267,8 @@ function jump() {
     no-repeat;
 }
 .sm-cost-max {
+  display: block;
+  width: auto;
   height: 1.35em;
   justify-self: center;
 }

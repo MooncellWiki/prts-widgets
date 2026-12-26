@@ -384,10 +384,14 @@ export function createStageMap(
     }
   }
   const step = (delta: number) => select(state.selected + delta);
-  watch([selections, effectiveLevel], () => {
-    state.hover = null;
-    state.focusedRoute = null;
-  });
+  watch(
+    [selections, effectiveLevel],
+    () => {
+      state.hover = null;
+      state.focusedRoute = null;
+    },
+    { flush: "sync" },
+  );
   // 换难度后出兵组变了：从头看
   watch(
     difficulty,
@@ -830,8 +834,36 @@ export function createStageMap(
     return groups.value[first]?.branch ? first : -1;
   });
   watch(
+    phases,
+    (plan) => {
+      if (manualPhase.value !== null && manualPhase.value >= plan.areas.length)
+        manualPhase.value = null;
+    },
+    { flush: "sync" },
+  );
+  watch(
     groups,
-    () => {
+    (list) => {
+      if (
+        selectedOrigin.value &&
+        !list.some((g) => sameSpawnOrigin(g, selectedOrigin.value!))
+      ) {
+        if (replay.enabled.value) {
+          const scope = replay.scope.value;
+          const plan = phases.value;
+          const index = replayPhase.value;
+          const inScope = (g: SpawnGroup) => scopeKey(g.branch) === scope;
+          const first =
+            list.find(
+              (g) =>
+                inScope(g) &&
+                (!plan.areas.length || plan.groupPhase(g) === index),
+            ) ?? list.find(inScope);
+          selectedOrigin.value = first ? (spawnOriginOf(first) ?? null) : null;
+        } else {
+          selectedOrigin.value = null;
+        }
+      }
       if (replay.enabled.value && state.focusedRoute !== null)
         state.focusedRoute = current.value ? routeKey(current.value) : null;
     },

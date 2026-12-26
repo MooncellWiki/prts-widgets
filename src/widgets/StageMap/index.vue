@@ -186,7 +186,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
             v-if="store.runes.visible.value"
             size="sm"
             :aria-expanded="runesOpen"
-            :aria-controls="runePanelId"
+            :aria-controls="runesOpen ? runePanelId : undefined"
             @click="runesOpen = !runesOpen"
           >
             自主符文 · {{ store.runes.summary.value }}

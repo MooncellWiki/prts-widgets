@@ -22,13 +22,18 @@ export const affectsSpawns = ({ key }: Pick<RuneData, "key">) =>
   key === "level_hidden_group_disable" ||
   key === "level_enemy_replace";
 
+const affectsEffectiveLevel = (rune: Pick<RuneData, "key">) =>
+  affectsSpawns(rune) ||
+  rune.key === "level_predefines_enable" ||
+  rune.key === "level_predefine_tokens_random_spawn_on_tile";
+
 // 游戏文案中 <@...> 是格式标记，<敌人名> 是正文。只生成纯文本，不注入 HTML。
 function describe({ packedRune }: MatrixRune) {
   const values = new Map<string, number>();
-  for (const rune of packedRune.runes)
+  for (const rune of packedRune.runes ?? [])
     for (const { key, value } of rune.blackboard ?? [])
       if (!values.has(key)) values.set(key, value);
-  return packedRune.description
+  return (packedRune.description ?? "")
     .replace(/<@[^>]+>|<\/>/g, "")
     .replace(/\{([^{}:]+)(?::(0%?))?\}/g, (_, key, format) => {
       const n = values.get(key);
@@ -76,10 +81,16 @@ function matrixGroups(items: MatrixRune[]) {
 
 function sandboxGroups(level: LevelData) {
   const groups = new Map<number, Group>();
-  for (const [id, runes] of Object.entries(level.optionalRunes ?? {}).sort()) {
-    const match = /^rune_level(\d+)_\d+$/.exec(id);
-    if (!match) continue;
-    const tier = Number(match[1]);
+  const entries = Object.entries(level.optionalRunes ?? {})
+    .map(([id, runes]) => {
+      const match = /^rune_level(\d+)_(\d+)$/.exec(id);
+      return match
+        ? { id, runes, tier: Number(match[1]), order: Number(match[2]) }
+        : null;
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => a.tier - b.tier || a.order - b.order);
+  for (const { id, runes, tier } of entries) {
     let group = groups.get(tier);
     if (!group) {
       group = { kind: "tier", tier, choices: [] };
@@ -126,6 +137,7 @@ export function createRuneChoices(
   const groups = shallowRef<Group[]>(matrix ? [] : sandboxGroups(level));
   const selected = shallowRef(new Set<string>());
   const labels = shallowRef<Record<string, string>>({});
+  const labelsLoaded = ref(false);
   const loading = ref(false);
   const failed = ref(false);
   const visible = computed(
@@ -149,17 +161,20 @@ export function createRuneChoices(
   function reset() {
     selected.value = defaults(groups.value);
   }
-  async function load() {
+  async function load(refresh = false) {
     if (loading.value) return;
     loading.value = true;
     failed.value = false;
     try {
       if (matrixId) {
-        const items = await fetchMatrixRunes(matrixId);
+        const items = await fetchMatrixRunes(matrixId, { refresh });
         groups.value = matrixGroups(items);
         reset();
       } else if (mainId) {
-        labels.value = (await fetchSandboxLabels(mainId)) ?? {};
+        labels.value = (await fetchSandboxLabels(mainId, { refresh })) ?? {};
+        labelsLoaded.value = true;
+      } else {
+        labelsLoaded.value = true;
       }
     } catch (error) {
       failed.value = true;
@@ -204,7 +219,7 @@ export function createRuneChoices(
   );
   // 只改费用或属性的指标无需重算出兵、轨迹和随机结果。
   const effectiveLevel = computed<LevelData>((previous) => {
-    const extra = activeRunes.value.filter(affectsSpawns);
+    const extra = activeRunes.value.filter(affectsEffectiveLevel);
     if (!extra.length) return level;
     const base = level.runes ?? [];
     const prior = previous?.runes;
@@ -224,6 +239,7 @@ export function createRuneChoices(
     groups,
     selected,
     labels,
+    labelsLoaded,
     loading,
     failed,
     load,
