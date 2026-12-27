@@ -39,7 +39,7 @@ export interface Clip {
 }
 export interface AnimatedNode {
   local: Pose;
-  active: boolean;
+  activeSelf: boolean;
   properties: Map<number, number[]>;
 }
 export function property(node: AnimatedNode, name: string) {
@@ -62,6 +62,19 @@ function bind(node: AnimatedNode, b: Binding) {
       },
     };
   }
+  if (b.typeID === 1) {
+    // Treat a held activation key as a single command. FxDelay.OnEnable
+    // can disable the object until its callback or another explicit toggle.
+    let previous: boolean | undefined;
+    return {
+      size: 1,
+      write: (v: number) => {
+        const active = v > 0.5;
+        if (previous !== active) node.activeSelf = active;
+        previous = active;
+      },
+    };
+  }
   const key = a & 0xfffffff,
     index = (a >>> 28) & 3;
   const values = node.properties.get(key) ?? [];
@@ -69,8 +82,7 @@ function bind(node: AnimatedNode, b: Binding) {
   return {
     size: 1,
     write: (v: number) => {
-      if (b.typeID === 1) node.active = v > 0.5;
-      else values[index] = v;
+      values[index] = v;
     },
   };
 }

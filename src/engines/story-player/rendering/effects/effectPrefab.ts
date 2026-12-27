@@ -1,6 +1,7 @@
 import {
   readParticleSystem,
-  unsupportedModule,
+  unsupportedSimulation,
+  unsupportedVisual,
   type ParticleSystem,
   type Color,
   type Vector3,
@@ -71,6 +72,21 @@ export interface GeometryData {
   attributes: Record<string, { size: number; file: string }>;
   subMeshes: string[];
 }
+// Components are bound from the GameObject, independently of material slots.
+// Torappu omits disabled modules, including EmissionModule on passive parents.
+export type ParticleBinding =
+  | { mode: "simulate" | "passive"; system: ParticleSystem; visualGap?: string }
+  | { mode: "unsupported"; system: ParticleSystem; reason: string };
+
+export function bindParticle(system: ParticleSystem): ParticleBinding {
+  if (!system.EmissionModule && system.InitialModule)
+    return { mode: "passive", system };
+  const reason = unsupportedSimulation(system);
+  return reason
+    ? { mode: "unsupported", system, reason }
+    : { mode: "simulate", system, visualGap: unsupportedVisual(system) };
+}
+
 export interface NodeData {
   name: string;
   parent: number;
@@ -79,7 +95,7 @@ export interface NodeData {
   delay: number;
   clip?: Clip;
   unscaledAnimation?: boolean;
-  system?: ParticleSystem;
+  particle?: ParticleBinding;
   draws: {
     renderer: Renderer;
     surface: Surface;
@@ -155,6 +171,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   const fadeSystems = new Set<ParticleSystem>();
   const nodes: NodeData[] = [];
   const seen = new Set<number>();
+  const byObject = new Map<number, NodeData>();
+  const delays = new Map<number, number>();
   function visit(ref: Ref, parent: number) {
     if (seen.has(ref.$ref)) throw new Error("Cyclic effect hierarchy");
     seen.add(ref.$ref);
@@ -182,6 +200,9 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       delay: 0,
       draws: [],
     };
+    byObject.set(ref.$ref, node);
+    const system = get<ParticleSystem>("ParticleSystem");
+    if (system) node.particle = bindParticle(system);
     const index = nodes.push(node) - 1;
     for (const { type, data } of components) {
       if (type === "MonoBehaviour") {
@@ -192,7 +213,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           _fadeType?: number;
           _particleSystemList?: (Ref | null)[];
           _delayTime?: number;
-          _subFXDelayConfigs?: unknown[];
+          _subFXDelayConfigs?: { transform: Ref | null; delayTime: number }[];
         };
         if (!s.m_Enabled) continue;
         const name = read<{ m_ClassName: string }>(
@@ -208,8 +229,15 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
                 fadeSystems.add(read<ParticleSystem>(ref, "ParticleSystem"));
           }
         } else if (name === "FxDelay") node.delay = s._delayTime ?? 0;
-        else if (name !== "ParticleEffect" || s._subFXDelayConfigs?.length)
-          throw new UnsupportedEffect(name);
+        else if (name === "ParticleEffect") {
+          for (const { transform, delayTime } of s._subFXDelayConfigs ?? []) {
+            if (transform)
+              delays.set(
+                read<Transform>(transform, "Transform").m_GameObject.$ref,
+                delayTime,
+              );
+          }
+        } else throw new UnsupportedEffect(name);
       } else if (type === "Animator") {
         const a = data as {
           m_Enabled: boolean;
@@ -251,13 +279,16 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
         } else {
           const mat = renderer.m_Materials[0];
           if (!mat || renderer.m_RenderMode === 5) continue;
-          const system = get<ParticleSystem>("ParticleSystem");
-          if (!system) throw new UnsupportedEffect("Missing ParticleSystem");
-          const missing = unsupportedModule(system);
-          if (missing) throw new UnsupportedEffect(missing);
+          const binding = node.particle;
+          if (!binding) throw new UnsupportedEffect("Missing ParticleSystem");
+          if (binding.mode === "unsupported")
+            throw new UnsupportedEffect(binding.reason);
+          if (binding.visualGap) throw new UnsupportedEffect(binding.visualGap);
+          if (binding.mode === "passive")
+            throw new UnsupportedEffect("EmissionModule");
           if (![0, 1, 2, 3, 4].includes(renderer.m_SortMode))
             throw new UnsupportedEffect("Particle renderer sort mode");
-          const binding = surface(mat);
+          const material = surface(mat);
           if (
             ![0, 1].includes(renderer.m_RenderMode) ||
             (renderer.m_RenderMode === 0 &&
@@ -269,8 +300,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
             renderer.m_UseCustomVertexStreams
           )
             throw new UnsupportedEffect("Particle renderer");
-          node.system = system;
-          node.draws.push({ renderer, surface: binding, part: 0 });
+          node.draws.push({ renderer, surface: material, part: 0 });
         }
       } else if (
         ![
@@ -288,6 +318,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       visit(read<Transform>(child, "Transform").m_GameObject, index);
   }
   visit({ $ref: root }, -1);
+  // ParticleEffect can name a transform visited before the script itself.
+  for (const [id, delay] of delays) {
+    const node = byObject.get(id);
+    if (node && !node.delay) node.delay = delay;
+  }
   if (!nodes.some((n) => n.draws.length))
     throw new UnsupportedEffect("Effect renderer");
   // GameObjectUtil.ShrinkSortingOrders (0x186A79D60) assigns consecutive

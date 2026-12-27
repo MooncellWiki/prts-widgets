@@ -29,7 +29,7 @@ export const planeDistance = 100;
 interface EmitterNode {
   local: Pose;
   world: World;
-  visible: boolean;
+  activeInHierarchy: boolean;
 }
 
 // One lifetime per active interval, independent of how many passes draw it.
@@ -60,7 +60,9 @@ export function createParticleEmitter(
     hierarchy
       ? sortInverse(node.world, 1 / pixelsPerUnit)
       : sortInverse(scaledBasis(node.world.rotation, node.local.scale));
+  let stopped = false;
   const emitter = () => ({
+    stopped,
     position: local ? vec() : origin(),
     toLocalVector: local ? toLocalVector : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
@@ -74,7 +76,9 @@ export function createParticleEmitter(
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
   // lowers the cap. Delayed activations below use the cap at that time.
   let instance =
-    node.visible && system.looping && system.prewarm ? create() : undefined;
+    node.activeInHierarchy && system.looping && system.prewarm
+      ? create()
+      : undefined;
   return {
     frame: {
       node,
@@ -83,6 +87,12 @@ export function createParticleEmitter(
         return hierarchy
           ? mul(hierarchyScale(node.world), 1 / pixelsPerUnit)
           : node.local.scale;
+      },
+      get totalBorn() {
+        return instance?.totalBorn ?? 0;
+      },
+      get liveCount() {
+        return instance?.liveCount ?? 0;
       },
       origin,
       toWorldVector,
@@ -97,8 +107,10 @@ export function createParticleEmitter(
     advanceTime(
       seconds: number,
       capacity = system.InitialModule.maxNumParticles,
+      stopEmitting = false,
     ) {
-      if (!node.visible) {
+      stopped = stopEmitting;
+      if (!node.activeInHierarchy) {
         instance = undefined;
         return;
       }
