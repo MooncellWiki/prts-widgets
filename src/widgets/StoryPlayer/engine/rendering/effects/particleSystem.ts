@@ -9,6 +9,7 @@ import {
   prepareLifetimeColor,
   sample,
   sampleColor,
+  validTrail,
   type Color,
   type Curve,
   type ParticleSystem,
@@ -23,12 +24,14 @@ import {
 } from "./particleProcedural";
 import { lifetimeSamples } from "./particleRandom";
 import { sampleShape } from "./particleShape";
+import { createParticleTrails, type TrailStrip } from "./particleTrails";
 import {
   vec,
   add,
   cross,
   scale,
   mul,
+  normalize,
   rotate,
   euler,
   type Quaternion,
@@ -64,6 +67,9 @@ export interface Particle {
   inverseLifetime: number;
   startSizeX: number;
   startSizeY: number;
+  startSizeZ?: number;
+  sizeZ?: number;
+  custom?: number[];
   sizeX: number;
   sizeY: number;
   rotationX: number;
@@ -75,6 +81,7 @@ export interface Particle {
 }
 
 interface State extends Particle {
+  noiseSize?: number;
   force?: Vector3;
   rotationSign: 1 | -1;
   startColor: Color;
@@ -123,9 +130,11 @@ function spawn(
   let alignX = 0,
     alignY = 0;
   let meshColor: Color | undefined;
+  let clipped = false;
   if (shape && shapeRotation) {
     const point = sampleShape(shape, birthIndex, birthCount, arcTurns);
     meshColor = point.color;
+    clipped = !!point.clipped;
     // EmitterStoreData (0xF0D6B0) adds the untransformed cone angles to
     // the initial rotation, even when only the Z start curve is enabled.
     if (shape.alignToDirection) {
@@ -158,6 +167,10 @@ function spawn(
     ? Math.max(0, sample(initial.startSizeY, phase))
     : sizeX;
 
+  const sizeZ =
+    initial.size3D && initial.startSizeZ
+      ? Math.max(0, sample(initial.startSizeZ, phase))
+      : sizeX;
   const force = system.ForceModule;
   // Preserve the existing Z draw for spark prefabs. Disabled X/Y axes
   // serialized as a zero-width range need no additional random draw.
@@ -209,6 +222,9 @@ function spawn(
     inverseLifetime: Math.fround(1 / lifetime),
     startSizeX: sizeX,
     startSizeY: sizeY,
+    startSizeZ: sizeZ,
+    sizeZ,
+    custom: system.CustomDataModule ? new Array<number>(8).fill(0) : undefined,
     sizeX,
     sizeY,
     rotationX:
@@ -217,7 +233,7 @@ function spawn(
       alignY + (initial.rotation3D ? sign * sample(initial.startRotationY) : 0),
     rotation: sign * sample(initial.startRotation, phase),
     color: { ...startColor },
-    alive: true,
+    alive: !clipped,
   };
 }
 
@@ -347,10 +363,25 @@ function integrate(
       drift.y *= sample(noise.strengthY!, t, random.noise);
       drift.z *= sample(noise.strengthZ!, t, random.noise);
     }
+    // Lower quality paths in the AVG assets reduce the noise domain.
+    // Approximate these with the corresponding components of the curl.
+    if (noise.quality < 2) drift.z = 0;
+    if (noise.quality === 0) drift.y = 0;
+    if (noise.rotationAmount.scalar || noise.sizeAmount.scalar) {
+      const power = Math.hypot(drift.x, drift.y, drift.z);
+      particle.rotation +=
+        (power * sample(noise.rotationAmount, t, random.noise) * dt * Math.PI) /
+        180;
+      particle.noiseSize = power * sample(noise.sizeAmount, t, random.noise);
+    }
+    const amount = sample(noise.positionAmount, t, random.noise);
+    if (amount !== 1) drift = mul(drift, amount);
   }
+  const toSimulation = (value: Vector3) =>
+    system.VelocityModule?.inWorldSpace
+      ? (space.worldToLocal?.(value) ?? value)
+      : space.transformVector(value);
   if (orbital) {
-    // AVG kirashow uses emitter-local angular velocities in turns/s,
-    // with zero orbital offset. Add their tangent for this substep.
     const omega = mul(
       vec(
         sample(orbital.orbitalX, t, random.x),
@@ -359,12 +390,28 @@ function integrate(
       ),
       2 * Math.PI,
     );
-    drift = add(drift, cross(omega, add(position, mul(space.position, -1))));
+    const offset = (curve: Curve | undefined, r: number) =>
+      curve ? sample(curve, t, r) : 0;
+    const center = add(
+      space.position,
+      toSimulation(
+        vec(
+          offset(orbital.orbitalOffsetX, random.x),
+          offset(orbital.orbitalOffsetY, random.y),
+          offset(orbital.orbitalOffsetZ, random.z),
+        ),
+      ),
+    );
+    const relative = add(position, mul(center, -1));
+    const angular = orbital.inWorldSpace
+      ? (space.worldToLocal?.(omega) ?? omega)
+      : space.rotate(omega);
+    drift = add(drift, cross(angular, relative));
+    const speed = sample(orbital.radial, t, random.z);
+    if (speed) drift = add(drift, mul(normalize(relative), speed));
   }
   if (v) {
-    // VelocityModule::Update (0xF85940) maps local velocity to simulation
-    // space. Noise is already in that space.
-    const extra = space.transformVector(
+    const extra = toSimulation(
       vec(
         sample(v.x, t, random.x),
         sample(v.y, t, random.y),
@@ -399,7 +446,8 @@ function integrate(
   const module = system.ForceModule;
   if (force && module) {
     for (const axis of ["x", "y", "z"] as const) {
-      if (module[axis].minMaxState === 1) force[axis] = sample(module[axis], t);
+      if (module[axis].minMaxState === 1 || module[axis].minMaxState === 2)
+        force[axis] = sample(module[axis], t, random[axis]);
     }
     const acceleration = module.inWorldSpace
       ? (space.worldToLocal?.(force) ?? force)
@@ -434,6 +482,13 @@ function integrate(
   baseVelocity.x = velocity.x - drift.x;
   baseVelocity.y = velocity.y - drift.y;
   baseVelocity.z = velocity.z - drift.z;
+  // The speed modifier belongs to this step, not the persistent base.
+  if (system.VelocityModule) {
+    const factor = sample(system.VelocityModule.speedModifier, t, random.z);
+    velocity.x *= factor;
+    velocity.y *= factor;
+    velocity.z *= factor;
+  }
   position.x += velocity.x * dt;
   position.y += velocity.y * dt;
   position.z += velocity.z * dt;
@@ -452,6 +507,11 @@ function updateSize(
     : xFactor;
   particle.sizeX = particle.startSizeX * xFactor;
   particle.sizeY = particle.startSizeY * yFactor;
+  const zFactor =
+    separateAxes && size.z
+      ? Math.max(0, sample(size.z, t, particle.random.size))
+      : xFactor;
+  particle.sizeZ = (particle.startSizeZ ?? particle.startSizeX) * zFactor;
 }
 
 // UVModule::Transfer (0xF12960, 0x1CEF90) bounds each serialized scalar.
@@ -568,11 +628,27 @@ export function createParticleSystem(
   system: ParticleSystem,
   emitter: () => EmitterSpace,
   initialCapacity = system.InitialModule.maxNumParticles,
-  options: { linked?: boolean; observer?: ParticleObserver } = {},
+  options: {
+    linked?: boolean;
+    observer?: ParticleObserver;
+    project?: (p: Vector3) => Vector3;
+  } = {},
 ) {
   const { rateOverDistance } = system.EmissionModule;
   const distance = !options.linked && emitsOverTime(rateOverDistance);
   const { observer } = options;
+  const tracks = validTrail(system.TrailModule)
+    ? createParticleTrails(
+        system.TrailModule,
+        options.project ?? ((p) => ({ ...p })),
+      )
+    : undefined;
+  let trails: TrailStrip[] = [];
+  const trailSample = (p: Particle) => (p as State).random.row;
+  function finishTrails() {
+    if (tracks) trails = tracks.finish(trailSample);
+  }
+
   const duration = f32(system.lengthInSec);
   const inverseDuration = f32(1 / duration);
   const linear = linearVelocity(system);
@@ -590,7 +666,12 @@ export function createParticleSystem(
     system.ShapeModule && euler(system.ShapeModule.m_Rotation);
   // Sample randomized lifetime curves once per particle, never once per frame.
   const randomize =
+    tracks ||
     system.UVModule ||
+    system.CustomDataModule ||
+    system.ForceModule?.x.minMaxState === 2 ||
+    system.ForceModule?.y.minMaxState === 2 ||
+    system.ForceModule?.z.minMaxState === 2 ||
     system.RotationModule ||
     system.VelocityModule ||
     (gradient && gradient.minMaxState >= 2) ||
@@ -618,7 +699,8 @@ export function createParticleSystem(
   let pending = 0;
   let scroll = 0;
   const arc = system.ShapeModule?.arc;
-  const arcSpeed = arc?.mode === 1 ? arc.speed?.scalar : undefined;
+  const arcSpeed =
+    arc?.mode === 1 || arc?.mode === 2 ? arc.speed?.scalar : undefined;
   let arcTurns = 0,
     previousTurns = 0;
   let previousPosition: Vector3 | undefined;
@@ -663,6 +745,7 @@ export function createParticleSystem(
       }
       integrate(system, p, frame, phase, active, scroll);
       p.agePercent = age;
+      tracks?.record(p, trailSample(p));
       observer?.record(p, ageDelta, remaining);
     }
     if (expired) liveCount = compactParticles(particles, liveCount);
@@ -752,6 +835,11 @@ export function createParticleSystem(
         born,
         turns,
       );
+      if (!p.alive) {
+        p.agePercent = Infinity;
+        births[i] = p;
+        continue;
+      }
       integrate(system, p, frame, phase, dt, scroll);
       if (
         emitterVelocity &&
@@ -768,12 +856,13 @@ export function createParticleSystem(
     const previous = liveCount;
     commitBirths(born);
     totalBorn += liveCount - previous;
-    if (observer)
+    if (observer || tracks)
       for (let i = previous; i < liveCount; i++) {
         const p = particles[i];
         // A birth starts at zero. Converting its age back to seconds and
         // rounding twice can move the left endpoint past a child burst at 0.
-        observer.record(p, p.agePercent, remaining);
+        tracks?.record(p, trailSample(p));
+        observer?.record(p, p.agePercent, remaining);
       }
   }
 
@@ -781,9 +870,33 @@ export function createParticleSystem(
     for (let i = 0; i < liveCount; i++) {
       const p = particles[i];
       if (system.SizeModule) updateSize(system.SizeModule, p);
+      if (p.noiseSize !== undefined) {
+        const size = system.SizeModule;
+        p.sizeX = Math.max(0, (size ? p.sizeX : p.startSizeX) + p.noiseSize);
+        p.sizeY = Math.max(0, (size ? p.sizeY : p.startSizeY) + p.noiseSize);
+        p.sizeZ = Math.max(
+          0,
+          ((size ? p.sizeZ : p.startSizeZ) ?? p.startSizeX) + p.noiseSize,
+        );
+      }
+      const data = system.CustomDataModule;
+      if (data && p.custom) {
+        const t = normalizedAge(p.agePercent);
+        for (const channel of [0, 1] as const) {
+          if (data[`mode${channel}`] !== 1) continue;
+          const count = data[`vectorComponentCount${channel}`] ?? 4;
+          for (let i = 0; i < count; i++)
+            p.custom[channel * 4 + i] = sample(
+              data[`vector${channel}_${i}`],
+              t,
+              p.random.color,
+            );
+        }
+      }
       if (sheet) updateFrame(sheet, p);
       updateColor?.(p.agePercent, p.random.color, p.startColor, p.color);
     }
+    finishTrails();
   }
 
   function simulationFrame(space: EmitterSpace): SimulationFrame {
@@ -793,7 +906,9 @@ export function createParticleSystem(
       noiseOrigin,
       gravity: space.gravity ?? vec(0, -9.81),
       orbital:
-        system.VelocityModule && hasOrbitalVelocity(system.VelocityModule)
+        system.VelocityModule &&
+        (hasOrbitalVelocity(system.VelocityModule) ||
+          system.VelocityModule.radial.scalar !== 0)
           ? system.VelocityModule
           : undefined,
     };
@@ -834,8 +949,12 @@ export function createParticleSystem(
     // Update1b (0xAD7530) reads a float before multiplying by simulationSpeed.
     const seconds = f32(frameSeconds);
     const delta = f32(seconds * system.simulationSpeed);
-    if (delta <= 0 || (!liveCount && !system.looping && systemTime >= duration))
+    if (delta <= 0) return;
+    if (!liveCount && !system.looping && systemTime >= duration) {
+      tracks?.step(delta);
+      finishTrails();
       return;
+    }
     const space = emitter();
     stopped = !!space.stopped;
     if (
@@ -898,6 +1017,7 @@ export function createParticleSystem(
       const remaining = f32(pending - elapsed);
       if (remaining === pending) break;
       pending = remaining;
+      tracks?.step(elapsed);
       // ShapeModule::Update (0xF10E30) runs even while waiting for startDelay.
       if (arcSpeed !== undefined) {
         previousTurns = arcTurns;
@@ -979,6 +1099,9 @@ export function createParticleSystem(
   }
   return {
     particles,
+    get trails() {
+      return trails;
+    },
     advanceTime,
     emitFromParent,
     updateAppearance,

@@ -169,6 +169,8 @@ it("uses emitter-relative displacement for local orbital velocity", () => {
   system.advanceTime(dt);
   expect(p.velocity.x).toBeCloseTo(expected, 6);
   s.VelocityModule.orbitalOffsetX = constant(1);
+  expect(unsupportedModule(s)).toBeUndefined();
+  s.VelocityModule.orbitalOffsetX = { ...constant(1), minMaxState: 1 };
   expect(unsupportedModule(s)).toBe("VelocityModule");
 });
 
@@ -248,5 +250,7 @@ it("adds a second octave at its own frequency and damping", () => {
   system.advanceTime(dt);
   expect(system.particles[0].velocity).toEqual(vec(12, -0.625, 0));
   s.NoiseModule.quality = 1;
+  expect(unsupportedModule(s)).toBeUndefined();
+  s.NoiseModule.quality = 3;
   expect(unsupportedModule(s)).toBe("NoiseModule");
 });

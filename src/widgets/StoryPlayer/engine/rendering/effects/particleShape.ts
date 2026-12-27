@@ -1,5 +1,5 @@
 import { sampleMesh } from "./meshShape";
-import { mul, vec } from "./transform";
+import { add, normalize, mul, vec } from "./transform";
 
 import type { Color, ParticleSystem, Vector3 } from "./particleModules";
 
@@ -7,10 +7,18 @@ type Shape = NonNullable<ParticleSystem["ShapeModule"]>;
 
 export function supportsShape(shape: Shape) {
   if (
-    shape.m_Texture ||
-    shape.randomDirectionAmount ||
+    (shape.m_Texture &&
+      !(
+        shape.type === 6 &&
+        shape.m_TextureUVChannel === 0 &&
+        shape.m_TextureClipChannel === 0 &&
+        !shape.m_TextureBilinearFiltering &&
+        !shape.m_TextureColorAffectsParticles &&
+        Number.isFinite(shape.m_TextureClipThreshold)
+      )) ||
     shape.sphericalDirectionAmount ||
-    shape.randomPositionAmount
+    (shape.type !== 4 &&
+      (shape.randomDirectionAmount || shape.randomPositionAmount))
   )
     return false;
 
@@ -33,14 +41,15 @@ export function supportsShape(shape: Shape) {
       if (spread !== 0) return false;
       if (mode === 3) return true;
       return (
-        mode === 1 &&
-        (shape.type === 8 || shape.type === 10) &&
+        ((mode === 1 && (shape.type === 8 || shape.type === 10)) ||
+          (mode === 2 && shape.type === 10)) &&
         value > 0 &&
         speed?.minMaxState === 0 &&
         Number.isFinite(speed.scalar)
       );
     }
     case 15: // BoxShell
+      return true;
     case 16: // BoxEdge
       return (
         !shape.boxThickness || !Object.values(shape.boxThickness).some(Boolean)
@@ -64,6 +73,11 @@ export function supportsShape(shape: Shape) {
 }
 
 function azimuth({ arc }: Shape, index: number, count: number, turns: number) {
+  if (arc.mode === 2) {
+    const period = arc.value * 2;
+    const t = (((turns * 360) % period) + period) % period;
+    return ((arc.value - Math.abs(arc.value - t)) * Math.PI) / 180;
+  }
   if (arc.mode === 1) {
     // Loop (2801 0xEFCAE0, 0xEF9200 → 0xF0B9F0) wraps complete turns
     // into the configured arc, including negative constant speeds.
@@ -116,9 +130,16 @@ function sphere(shape: Shape, angle: number) {
   return { direction, position: mul(direction, radius) };
 }
 
+function sphereOffset() {
+  const z = Math.random() * 2 - 1,
+    angle = Math.random() * 2 * Math.PI;
+  const r = Math.sqrt(Math.max(0, 1 - z * z));
+  return vec(r * Math.cos(angle), r * Math.sin(angle), z);
+}
+
 const axes = ["x", "y", "z"] as const;
 
-function box(type: number) {
+function box(type: number, thickness?: Vector3) {
   const position = vec(
     Math.random() - 0.5,
     Math.random() - 0.5,
@@ -128,8 +149,13 @@ function box(type: number) {
     // Constrain one axis to select a face, or two axes to select an edge.
     const axis = axes[Math.floor(Math.random() * 3)];
     for (const key of axes)
-      if ((key === axis) === (type === 15))
-        position[key] = Math.random() < 0.5 ? -0.5 : 0.5;
+      if ((key === axis) === (type === 15)) {
+        const depth = thickness?.[key] ?? 0;
+        const half = depth
+          ? 0.5 * (1 - Math.random() * Math.min(1, depth))
+          : 0.5;
+        position[key] = Math.random() < 0.5 ? -half : half;
+      }
   }
   return { position, direction: vec(0, 0, 1) };
 }
@@ -145,21 +171,41 @@ export function sampleShape(
   position: Vector3;
   direction: Vector3;
   color?: Color;
+  clipped?: boolean;
 } {
   switch (shape.type) {
     case 0:
     case 2:
       return sphere(shape, azimuth(shape, birthIndex, birthCount, arcTurns));
     case 4:
-    case 8:
-      return startCone(shape, azimuth(shape, birthIndex, birthCount, arcTurns));
+    case 8: {
+      const point = startCone(
+        shape,
+        azimuth(shape, birthIndex, birthCount, arcTurns),
+      );
+      if (shape.randomPositionAmount)
+        point.position = add(
+          point.position,
+          mul(
+            sphereOffset(),
+            shape.randomPositionAmount * Math.cbrt(Math.random()),
+          ),
+        );
+      if (shape.randomDirectionAmount) {
+        const t = shape.randomDirectionAmount;
+        point.direction = normalize(
+          add(mul(point.direction, 1 - t), mul(sphereOffset(), t)),
+        );
+      }
+      return point;
+    }
     case 5:
     case 15:
     case 16:
-      return box(shape.type);
+      return box(shape.type, shape.boxThickness);
     case 6:
       if (!shape.mesh) throw new Error("Missing shape mesh");
-      return sampleMesh(shape.mesh, shape.m_UseMeshColors === true);
+      return sampleMesh(shape.mesh, shape.m_UseMeshColors === true, shape);
     case 10: {
       const angle = azimuth(shape, birthIndex, birthCount, arcTurns);
       const direction = vec(Math.cos(angle), Math.sin(angle));
