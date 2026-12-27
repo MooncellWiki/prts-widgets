@@ -336,6 +336,7 @@ export class PixiStoryRenderer implements StoryRenderer {
     const app = new Application();
     await app.init({
       antialias: true,
+      useBackBuffer: true,
       autoDensity: true,
       backgroundAlpha: 0,
       height: STORY_HEIGHT,
@@ -969,6 +970,15 @@ export class PixiStoryRenderer implements StoryRenderer {
     return this.characterView.show(input);
   }
 
+  setCharacterGlitch(
+    slot: string,
+    from: string,
+    to: string,
+    durationMs: number,
+  ) {
+    this.characterView.setGlitch(slot, from, to, durationMs);
+  }
+
   setCharacterSlot(
     input: CharacterSlotInput,
     onComplete?: () => void,
@@ -1075,7 +1085,7 @@ export class PixiStoryRenderer implements StoryRenderer {
   }
 
   setCameraEffect(
-    effect: "Colorinverse" | "Grayscale",
+    effect: "Colorinverse" | "Grayscale" | "Chaos",
     amount: number,
     durationMs: number,
     block: boolean,

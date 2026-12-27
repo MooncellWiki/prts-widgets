@@ -14,6 +14,7 @@ import {
   type CharacterArtLoad,
 } from "../characters/CharacterArt";
 import { dotweenDefaultEase, type EaseCurve } from "../core/DotweenEase";
+import { tweenGlitch } from "../core/GlitchFilter";
 import { rotateTweenDelta } from "../core/SceneGeometry";
 import { buildShakePath, sampleShakePath } from "../core/ShakePath";
 
@@ -1283,6 +1284,13 @@ export class CharacterView {
     content.addChild(darkened);
   }
 
+  setGlitch(slot: string, from: string, to: string, durationMs: number): void {
+    const visual = this.characterSlots.get(
+      this.normalizeCharacterSlot(slot),
+    )?.visual;
+    if (visual && !visual.destroyed)
+      tweenGlitch(visual, this.tweens, from, to, durationMs);
+  }
   private discardCharacterVisual(visual: Container): void {
     this.sceneEffects.releaseFixedFocusTarget(visual);
     visual.destroy({ children: true });
