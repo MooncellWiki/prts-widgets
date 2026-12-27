@@ -7,7 +7,11 @@ import {
 import { createParticleSystem } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystem";
 import { vec } from "@/widgets/StoryPlayer/engine/rendering/effects/transform";
 
-import { constant, localBurst } from "../helpers/particleFixture";
+import {
+  constant,
+  localBurst,
+  burstSettings,
+} from "../helpers/particleFixture";
 
 function smoke() {
   const s = localBurst();
@@ -159,6 +163,23 @@ it("rejects invalid repeated schedules", () => {
   const s = localBurst();
   s.EmissionModule.m_Bursts = [schedule(0, 3, 0, 0)];
   expect(unsupportedModule(s)).toBe("EmissionModule");
+});
+it("advances a looping cone through the emitter delay, even when its pool is empty", () => {
+  const s = burstSettings(),
+    shape = s.ShapeModule!;
+  shape.type = 8;
+  shape.radius.value = 1;
+  shape.radiusThickness = 0;
+  shape.arc = { mode: 1, spread: 0, value: 360, speed: constant(4) };
+  s.startDelay = constant(1 / 32);
+  s.InitialModule.startSpeed = constant(0);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const { sim, step } = moving(s);
+  step(1 / 32);
+  expect(sim.totalBorn).toBe(0);
+  step(1 / 32);
+  expect(sim.particles[0].position.x).toBeCloseTo(0, 6);
+  expect(sim.particles[0].position.y).toBeCloseTo(1, 6);
 });
 
 it("counts a repeat on the right endpoint, before a first trigger at that time", () => {

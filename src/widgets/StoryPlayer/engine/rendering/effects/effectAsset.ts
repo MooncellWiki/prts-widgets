@@ -8,6 +8,7 @@ import {
   type GeometryData,
   type Sampler,
 } from "./effectPrefab";
+import { prepareMeshShape, type MeshShape } from "./meshShape";
 import { vec } from "./transform";
 
 import type { Vector3 } from "./particleModules";
@@ -88,8 +89,10 @@ async function load(url: string): Promise<LoadedEffect> {
       JSON.parse(new TextDecoder().decode(file("manifest.json"))),
       url,
     );
-    for (const node of prefab.nodes)
-      for (const { mesh } of node.draws) {
+    const shapes = new Map<GeometryData, Map<number, MeshShape>>();
+    for (const node of prefab.nodes) {
+      // ShapeModule has its own mesh reference, even without a draw.
+      for (const mesh of [node.shape, ...node.draws.map((draw) => draw.mesh)]) {
         if (!mesh || meshes.has(mesh)) continue;
         const attr = (name: string, width: number) => {
           const a = mesh.attributes[name];
@@ -121,6 +124,28 @@ async function load(url: string): Promise<LoadedEffect> {
           ),
         });
       }
+      const system = node.particle?.system;
+      const shape = system?.ShapeModule;
+      if (!node.shape || !system || !shape) continue;
+      const modes = shapes.get(node.shape) ?? new Map<number, MeshShape>();
+      const mode = shape.placementMode!;
+      let mesh = modes.get(mode);
+      if (!mesh) {
+        const normals = node.shape.attributes.Normals;
+        if (normals?.size !== 3)
+          throw new UnsupportedEffect("Shape mesh normals");
+        mesh = prepareMeshShape(
+          meshes.get(node.shape)!,
+          new Float32Array(file(normals.file).slice().buffer),
+          mode,
+        );
+        modes.set(mode, mesh);
+        shapes.set(node.shape, modes);
+      }
+      // readParticleSystem normalized each system into an asset-owned object.
+      // Keep it identical to the AVGEffectItem reference without changing the manifest.
+      system.ShapeModule = { ...shape, mesh };
+    }
     for (const [id, sampler] of prefab.textures)
       textures.set(id, await loadTexture(sampler, false));
     for (const [id, sampler] of prefab.masks)

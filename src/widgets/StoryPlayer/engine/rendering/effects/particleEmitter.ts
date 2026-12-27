@@ -65,6 +65,7 @@ export function createParticleEmitter(
   const emitter = () => ({
     stopped,
     worldPosition: origin(),
+    worldToLocal: local ? toLocalVector : undefined,
     position: local ? vec() : origin(),
     // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
     gravity: local ? toLocalVector(vec(0, -9.81)) : undefined,
