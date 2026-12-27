@@ -584,7 +584,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   &__links {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 16px;
+    gap: var(--ak-space-1) var(--ak-space-4);
     font-size: var(--ak-fs-sm);
 
     a {
@@ -606,7 +606,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 .sae-kv {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 12px;
+  gap: 6px var(--ak-space-3);
   margin: 0;
   font-size: var(--ak-fs-sm);
 
@@ -627,7 +627,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 
   code {
     font: 12px / 1.5 var(--ak-font-mono);
-    padding: 1px 4px;
+    padding: 1px var(--ak-space-1);
     background: var(--ak-bg-surface-2);
     border: 1px solid var(--ak-border-subtle);
   }
@@ -637,7 +637,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 .sae-strip__title {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ak-space-2);
   margin: 0 0 var(--ak-space-2);
   padding: 0 0 0 var(--ak-space-2);
   border-left: var(--ak-bar-w, 3px) solid var(--ak-accent);
@@ -656,7 +656,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 .sae-strip__list {
   display: grid;
   grid-template-columns: repeat(auto-fill, 64px);
-  gap: 4px;
+  gap: var(--ak-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -730,7 +730,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   position: absolute;
   right: 0;
   bottom: 0;
-  padding: 0 4px;
+  padding: 0 var(--ak-space-1);
   font: 600 11px / 16px var(--ak-font-body);
   font-variant-numeric: tabular-nums;
   background: var(--ak-bg-inverse);

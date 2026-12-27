@@ -525,7 +525,7 @@ const modeMission = () => props.simplemode === "mission";
   gap: 2px;
 }
 :deep(.consume__rankpic) {
-  margin: 4px;
+  margin: var(--ak-space-1);
 }
 :deep(.basicbox) {
   display: flex;

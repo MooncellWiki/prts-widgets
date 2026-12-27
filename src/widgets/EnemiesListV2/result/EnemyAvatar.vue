@@ -47,7 +47,7 @@ defineProps<{ enemy: Enemy }>();
     left: calc(100% * 7 / 130);
     box-sizing: border-box;
     min-width: 38%;
-    padding: 2px 4px 1px;
+    padding: 2px var(--ak-space-1) 1px;
     background: rgba(29, 31, 32, 0.78);
     color: #fff;
     font: 700 10px / 1.15 var(--ak-font-label);

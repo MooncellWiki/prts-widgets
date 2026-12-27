@@ -46,7 +46,7 @@ defineProps<{ combo: Combo }>();
     align-content: flex-start;
     align-items: center;
     gap: 6px;
-    padding: 12px var(--ak-space-3);
+    padding: var(--ak-space-3) var(--ak-space-3);
     border-left: var(--ak-bar-w) solid var(--ak-r, var(--ak-border-strong));
     border-right: 1px solid var(--ak-border-subtle);
   }
@@ -54,7 +54,7 @@ defineProps<{ combo: Combo }>();
   &__ops {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 6px;
+    gap: var(--ak-space-2) 6px;
     padding: 10px var(--ak-space-3);
     min-width: 0;
   }

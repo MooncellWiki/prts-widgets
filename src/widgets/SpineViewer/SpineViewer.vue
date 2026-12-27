@@ -997,7 +997,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 20px;
+  gap: var(--ak-space-2) var(--ak-space-5);
   padding: 10px 14px;
   background: var(--ak-bg-surface-2);
   border-bottom: 1px solid var(--ak-border);
@@ -1186,7 +1186,7 @@ onBeforeUnmount(() => {
   top: 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--ak-space-1);
 }
 
 .sv__tool {
@@ -1293,7 +1293,7 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
-  padding: 12px;
+  padding: var(--ak-space-3);
   overflow: auto;
   overflow-wrap: anywhere;
   text-align: center;
@@ -1306,7 +1306,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   justify-items: center;
-  gap: 12px;
+  gap: var(--ak-space-3);
   width: min(100%, 36rem);
   max-height: 100%;
 }
@@ -1318,8 +1318,8 @@ onBeforeUnmount(() => {
 }
 
 .sv__load-error-detail {
-  margin-top: 4px;
-  padding-inline: 8px;
+  margin-top: var(--ak-space-1);
+  padding-inline: var(--ak-space-2);
   overflow: auto;
   color: var(--ak-fg-secondary);
   white-space: pre-wrap;
