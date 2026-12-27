@@ -130,7 +130,6 @@ const builtinCommandNames = [
   "gotostage",
   "background",
   "backgroundtween",
-  "bgeffect",
 ] as const;
 
 type FrameWaitPoll = Omit<WaitForFrame, "isComplete"> & {
@@ -379,8 +378,11 @@ export class StoryRuntime {
       warnUnsupportedVisual: (detail) =>
         this.warn("unsupported_visual", detail),
     });
-    new BattleEffectPanel(renderer, storyVariables, (name) =>
-      this.warn("unsupported_visual", `effect: ${name}`),
+    new BattleEffectPanel(
+      renderer,
+      storyVariables,
+      () => this.autoPlayMode === "quick_play",
+      (name) => this.warn("unsupported_visual", `effect: ${name}`),
     ).register(this.commandRegistry);
     new CgItemPanel(renderer, {
       animateRatio: () => this.getCurrentSpeed().animateRatio,
@@ -1426,10 +1428,6 @@ export class StoryRuntime {
       }
 
       default:
-        if (line.command === "bgeffect") {
-          this.warn("unsupported_command", line.command);
-          return "continue";
-        }
         return this.executeRenderCommand(line);
     }
   }

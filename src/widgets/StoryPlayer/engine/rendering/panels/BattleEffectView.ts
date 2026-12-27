@@ -6,20 +6,35 @@ import {
   sceneCanvasOrder,
   type LayerGraph,
 } from "../core/LayerGraph";
+import { MAX_SCALED_FRAME_DELTA_MS } from "../core/TweenRunner";
 import { instantiateEffect } from "../effects/effectInstance";
 
-import type { EffectAsset, LoadedEffect } from "../effects/effectAsset";
+import type { LoadedEffect } from "../effects/effectAsset";
 
-interface EffectInstance {
+type EffectInstance = ReturnType<typeof instantiateEffect>;
+
+interface PendingEffect {
+  phase: "pending";
   input: BattleEffectInput;
-  asset: EffectAsset;
-  ageMs: number;
-  playback?: ReturnType<typeof instantiateEffect>;
+  asset: LoadedEffect;
+  elapsedSeconds: number;
 }
+
+const f32 = Math.fround;
 
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
 export class BattleEffectView {
-  private readonly instances = new Set<EffectInstance>();
+  private lastId = 0;
+  // Keep the registration order when a delayed request becomes a live instance.
+  // Scheduling all new spawns first would also reorder particle random draws.
+  private readonly sequences = new Map<
+    number,
+    PendingEffect | EffectInstance
+  >();
+  // DelayedCallManager (0x3583D0) compares absolute double scaled times.
+  private scaledTime = 0;
+  // Delayed spawns and effects finishing HideEffect do not occupy a layer.
+  private readonly backgrounds = new Map<number, number>();
 
   constructor(
     private readonly layers: LayerGraph,
@@ -37,43 +52,115 @@ export class BattleEffectView {
       this.warn?.(
         `unsupported battle effect: ${input.url} (${asset.unsupported})`,
       );
+      // A valid prefab still replaces its layer even if Web cannot draw it.
+      if (input.kind !== "background") return;
+    }
+    this.sequences.set(++this.lastId, {
+      phase: "pending",
+      input,
+      asset,
+      elapsedSeconds: 0,
+    });
+  }
+
+  private activate(id: number, { input, asset }: PendingEffect) {
+    // _ExcuteBgEffect callback (0x184261C70) removes first, then generates.
+    if (input.kind === "background") this.clearLayer(input.layer, 0);
+    if ("unsupported" in asset) return;
+    if (input.kind === "background") {
+      // The fade path only reactivates the instance if GetComponent succeeded.
+      if ((input.fade || input.fadeMs > 0) && asset.fadeType === undefined)
+        return;
+    }
+    const root = new Container({ eventMode: "none" });
+    root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
+    const playback = instantiateEffect(
+      input,
+      asset,
+      root,
+      this.warn,
+      this.scaledTime,
+    );
+    // A reset during binding invalidates this request. IDs are never reused.
+    if (!this.sequences.has(id)) {
+      playback.dispose();
       return;
     }
-    this.instances.add({ input, asset, ageMs: -input.delayMs });
+    this.sequences.set(id, playback);
+    if (input.kind === "background") this.backgrounds.set(input.layer, id);
+    this.layers.battleEffects.addChild(root);
+    if (playback.finished) return;
+    // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).
+    // Keep transforms and lifetime on the instance, but sort renderers
+    // from overlapping instances together on the scene camera.
+    const base = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
+    for (const draw of root.children) {
+      draw.zIndex += base;
+      this.layers.sceneDraw.attach(draw);
+    }
+    return playback;
   }
 
   advanceTime(deltaMs: number): void {
-    for (const instance of this.instances) {
-      const { input, asset } = instance;
-      instance.ageMs += deltaMs;
-      if (instance.ageMs < 0) continue;
-      if (instance.ageMs >= (input.durationMs || asset.durationMs)) {
-        instance.playback?.dispose();
-        this.instances.delete(instance);
-        continue;
-      }
-      if (!instance.playback) {
-        const root = new Container({ eventMode: "none" });
-        root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
-        instance.playback = instantiateEffect(input, asset, root);
-        this.layers.battleEffects.addChild(root);
-        // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).
-        // Keep transforms and lifetime on the instance, but sort renderers
-        // from overlapping instances together on the scene camera.
-        const base = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
-        for (const draw of root.children) {
-          draw.zIndex += base;
-          this.layers.sceneDraw.attach(draw);
+    // TimeManager::Update (0x465860) caps the scaled delta for DOTween
+    // and Invoke. BeginUpdate (0xAC752A) selects the clock per system.
+    const delta = Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000;
+    this.scaledTime += delta;
+    const seconds = f32(delta);
+    const unscaledSeconds = f32(deltaMs / 1000);
+    // TweenManager.Update (0x18452B750) accumulates float seconds. Entries
+    // registered during a callback cannot consume this same tick.
+    const last = this.lastId;
+    const frame = { unscaledSeconds, deltaMs, scaledTime: this.scaledTime };
+    for (const [id, sequence] of this.sequences) {
+      if (id > last) break;
+      let instance;
+      if (sequence.phase === "pending") {
+        sequence.elapsedSeconds = f32(sequence.elapsedSeconds + seconds);
+        if (sequence.elapsedSeconds < f32(sequence.input.delayMs / 1000))
+          continue;
+        instance = this.activate(id, sequence);
+        if (!instance) {
+          this.sequences.delete(id);
+          continue;
         }
-      }
-      const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
-      instance.playback.advanceTime(seconds);
-      instance.playback.draw();
+      } else instance = sequence;
+      instance.advanceTime(seconds, frame);
+      if (instance.finished) this.remove(id, instance);
     }
+    // A later callback can replace an earlier background on this same frame.
+    for (const sequence of this.sequences.values())
+      if (sequence.phase === "running") sequence.draw();
   }
 
-  clear(): void {
-    for (const instance of this.instances) instance.playback?.dispose();
-    this.instances.clear();
+  private remove(id: number, instance: EffectInstance) {
+    this.sequences.delete(id);
+    instance.dispose();
+  }
+
+  private clearLayer(layer: number, fade: number) {
+    const id = this.backgrounds.get(layer);
+    if (id === undefined) return;
+    // _TryRemoveBgEffectWithLayer (0x1842477B0) detaches even on a timed hide.
+    this.backgrounds.delete(layer);
+    const instance = this.sequences.get(id);
+    if (!instance || instance.phase === "pending") return;
+    instance.requestExit(fade);
+    if (instance.finished) this.remove(id, instance);
+  }
+
+  // PC 2801 _ClearAllBgEffect (0x184244FF0) keeps delayed spawns.
+  clear(kind?: BattleEffectInput["kind"], layer = -1, fade = 0) {
+    if (kind === "background") {
+      if (layer >= 0) this.clearLayer(layer, fade);
+      else for (let i = 0; i < 5; i++) this.clearLayer(i, 0);
+      return;
+    }
+    if (!kind) this.backgrounds.clear();
+    for (const [id, sequence] of this.sequences) {
+      if (sequence.phase === "pending") {
+        if (!kind || sequence.input.kind === kind) this.sequences.delete(id);
+      } else if (!kind || sequence.kind === kind) this.remove(id, sequence);
+    }
   }
 }

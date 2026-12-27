@@ -2,8 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { loadContextByScript } from "@/widgets/StoryPlayer/context";
 import { parseStory } from "@/widgets/StoryPlayer/engine/parser";
+import { collectContextAssetUrls } from "@/widgets/StoryPlayer/engine/preload";
 import { StoryRuntime } from "@/widgets/StoryPlayer/engine/runtime";
-import type { RuntimeWarning } from "@/widgets/StoryPlayer/engine/types";
+import type {
+  RuntimeWarning,
+  StoryRenderer,
+} from "@/widgets/StoryPlayer/engine/types";
 
 import {
   createContext,
@@ -872,26 +876,146 @@ describe("StoryRuntime", () => {
     ]);
   });
 
-  it("warns and skips unsupported command", async () => {
-    const warnings: RuntimeWarning[] = [];
+  it("spawns and clears background effects without waiting", async () => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
     const runtime = new StoryRuntime(
-      createContext(['[bgeffect(name="$eb_blackmask")]', '[name="A"]ok']),
-      new FakeRenderer(),
+      createContext([
+        '[BgEffect(name="avg_rain_02",layer=5)]',
+        "[BgEffect(layer=5)]",
+        '[name="A"]ok',
+      ]),
+      renderer,
       new FakeAudio(),
-      {
-        onWarning: (warning) => warnings.push(warning),
-      },
     );
-
     await runtime.start();
-
     expect(runtime.getState()).toBe("waiting_input");
-    expect(warnings).toEqual([
+    expect(show).toHaveBeenCalledWith(
       expect.objectContaining({
-        detail: "bgeffect",
-        type: "unsupported_command",
+        kind: "background",
+        layer: 5,
+        url: expect.stringContaining("/background/avg_rain_02.avgfx.tar"),
       }),
+    );
+    expect(clear).toHaveBeenCalledWith("background", 5, 0);
+  });
+
+  // _ExcuteBgEffect (0x184245440) checks the resolved name for
+  // emptiness before the asset loader strips the extension.
+  it.each(['[BgEffect(name=".prefab",layer=1)]', '[BgEffect(name=".prefab")]'])(
+    "does not clear existing effects for a missing asset in %s",
+    async (line) => {
+      const renderer = new FakeRenderer();
+      const clear = vi.spyOn(renderer, "resetBattleEffects");
+      const show = vi.spyOn(renderer, "showBattleEffect");
+      const warnings: RuntimeWarning[] = [];
+      const context = createContext([line, '[name="A"]ok']);
+      const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
+        onWarning: (warning) => warnings.push(warning),
+      });
+      await runtime.start();
+      expect(clear).not.toHaveBeenCalledWith(
+        "background",
+        expect.anything(),
+        expect.anything(),
+      );
+      expect(show).not.toHaveBeenCalled();
+      expect(warnings).toContainEqual(
+        expect.objectContaining({ type: "unsupported_visual" }),
+      );
+      runtime.destroy();
+    },
+  );
+
+  it("keeps bundle key normalization separate from an explicit empty name", async () => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const context = createContext([
+      '[BgEffect(name="Avg_Rain_02.prefab",layer=1)]',
+      '[BgEffect(name="",layer=1)]',
+      '[name="A"]ok',
     ]);
+    const url = expect.stringContaining("/background/avg_rain_02.avgfx.tar");
+    expect(collectContextAssetUrls(context)).toContainEqual(url);
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+    await runtime.start();
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ url }));
+    expect(clear).toHaveBeenCalledWith("background", 1, 0);
+    runtime.destroy();
+  });
+
+  // PC 2801 level_main_16-16_beg.txt, lines 824 and 833.
+  it("preloads and dispatches the background key for $eb_transition", async () => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const context = createContext([
+      '[BgEffect(name="$eb_transition",layer=1)]',
+      '[name="A"]ok',
+    ]);
+    context.storyVariables = { eb_transition: "avg_066_fool's_transition" };
+    const url = expect.stringContaining(
+      "/background/avg_066_fool's_transition.avgfx.tar",
+    );
+    expect.soft(collectContextAssetUrls(context)).toContainEqual(url);
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+    await runtime.start();
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "background", layer: 1, url }),
+    );
+  });
+
+  it("reads Effect and BgEffect movement targets as Int32 before testing the sentinel", async () => {
+    const renderer: StoryRenderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const runtime = new StoryRuntime(
+      createContext([
+        '[BgEffect(name="sunlight",layer=1,xto=-1.2,yto=10,movetime=1)]',
+        '[Effect(name="spark",xto=2.25,yto=3.25,movetime=1)]',
+        '[name="A"]ok',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(show.mock.calls.map(([input]) => input.move)).toEqual([
+      undefined,
+      { x: 2, y: 3, delay: 0, duration: 1 },
+    ]);
+  });
+
+  it("uses BgEffect flip only and requires both coordinates for DOLocalMove", async () => {
+    const renderer: StoryRenderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const runtime = new StoryRuntime(
+      createContext([
+        '[BgEffect(name="sunlight",layer=1,x=-600,y=250,xto=-400,yto=0,movedelay=1,movetime=5,rox=2,roy=3,roz=4,flip=1,fade=1,fadetime=1)]',
+        '[BgEffect(name="sunlight",layer=1,xto=2)]',
+        "[BgEffect(fadetime=1.5)]",
+        '[Effect(name="spark",rox=2,roy=3,roz=4,flip=1,xto=-1,yto=0)]',
+        '[name="A"]ok',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(show.mock.calls[0][0]).toMatchObject({
+      move: { x: -400, y: 0, delay: 1, duration: 5 },
+      rotationX: 0,
+      rotationY: 180,
+      rotationZ: 0,
+      fadeMs: 1000,
+    });
+    expect(show.mock.calls[1][0].move).toBeUndefined();
+    expect(clear).toHaveBeenCalledWith("background", -1, 0);
+    expect(show.mock.calls[2][0]).toMatchObject({
+      rotationX: 2,
+      rotationY: 183,
+      rotationZ: 4,
+    });
+    expect(show.mock.calls[2][0].move).toBeUndefined();
   });
 
   it("blocks on video command until playback completes", async () => {
