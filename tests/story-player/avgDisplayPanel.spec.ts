@@ -1,6 +1,7 @@
-import { Container, Texture } from "pixi.js";
+import { Assets, Container, Texture } from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
 
+import { battleEffectUrl } from "@/widgets/StoryPlayer/engine/asset";
 import { AvgDisplayPanel } from "@/widgets/StoryPlayer/engine/rendering/panels/AvgDisplayPanel";
 import {
   STORY_HEIGHT,
@@ -51,6 +52,35 @@ function makePanel(): {
 }
 
 describe("AvgDisplayPanel", () => {
+  it.each([
+    ["effect", "battle"],
+    ["bgeffect", "background"],
+  ] as const)(
+    "keeps %s content alive until the holder is removed",
+    (style, kind) => {
+      const { panel, slots } = makePanel();
+      const name = "avg_test";
+      const url = battleEffectUrl(name, kind)!;
+      Assets.cache.set(url, { nodes: [], durationMs: 1, fadeType: 0 });
+      try {
+        panel.display(input({ style, name }));
+        const root = slots.bgover.children[0];
+        const content = root.children[0];
+        panel.advanceTime(25);
+        panel.advanceTime(25);
+        panel.display(input({ style, name, x: 30 }));
+        expect(root.children).toEqual([content]);
+        expect(content.destroyed).toBe(false);
+        panel.display(input({ name: "" }));
+        expect(content.destroyed).toBe(true);
+        expect(slots.bgover.children).toHaveLength(0);
+      } finally {
+        panel.clear();
+        Assets.cache.remove(url);
+      }
+    },
+  );
+
   it.each(["bgover", "charover", "cgover"] as const)(
     "fills the story canvas for bg in %s",
     async (slot) => {

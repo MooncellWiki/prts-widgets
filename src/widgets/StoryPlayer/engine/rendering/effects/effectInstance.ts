@@ -1,3 +1,5 @@
+import { Assets, type Texture, type Container } from "pixi.js";
+
 import { setSceneDepth } from "../core/LayerGraph";
 
 import { EffectLifetime } from "./effectLifetime";
@@ -8,7 +10,6 @@ import { point, vec } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectAsset } from "./effectAsset";
-import type { Container } from "pixi.js";
 
 export function instantiateEffect(
   input: BattleEffectInput,
@@ -34,6 +35,11 @@ export function instantiateEffect(
           rank,
           data.count,
           data.indices[part],
+          input.imageUrl &&
+            asset.imageTargets?.has(renderer) &&
+            Assets.cache.has(input.imageUrl)
+            ? Assets.get<Texture>(input.imageUrl)
+            : undefined,
         );
         const { positions: p, uv, colors: c } = data;
         draws.push(() => {
@@ -81,7 +87,7 @@ export function instantiateEffect(
         );
         if (particles.prepare) prepare.push(particles.prepare);
         draws.push(() => {
-          if (node.activeInHierarchy)
+          if (node.activeInHierarchy && node.materialVisible !== false)
             particles.draw(batch, paint(node, surface, simulation.time));
           else batch.mesh.visible = false;
         });
@@ -113,12 +119,14 @@ export function instantiateEffect(
       life.advanceTime(seconds, deltaMs);
       if (life.finished) return;
       // New emitters receive a full frame even when sinceSpawn is zero.
-      simulation.advanceTime(seconds, {
+      const ended = simulation.advanceTime(seconds, {
+        exitSeconds: life.exitSeconds,
         unscaledSeconds,
         scaledTime,
         capacity: life.capacity,
         sinceSpawn: life.sinceSpawn,
       });
+      if (ended) life.animationEnded();
       for (const update of prepare) update();
     },
     draw() {
