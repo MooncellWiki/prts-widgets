@@ -79,6 +79,7 @@ export interface ParticleSystem {
   prewarm: boolean;
   playOnAwake: boolean;
   simulationSpeed: number;
+  useUnscaledTime?: boolean;
   startDelay: Curve;
   moveWithTransform: number;
   emitterVelocityMode: number;
@@ -140,7 +141,19 @@ export interface ParticleSystem {
   };
 }
 
+// ParticleSystemReadOnlyState::Transfer (0xAE62E0) clamps serialized fields before playback. Keep the manifest intact.
+export function readParticleSystem(source: ParticleSystem): ParticleSystem {
+  const system = {
+    ...source,
+    lengthInSec: Math.max(f32(0.05), Math.min(100000, source.lengthInSec)),
+    simulationSpeed: Math.max(0, Math.min(100, source.simulationSpeed)),
+  };
+  return system;
+}
+
 const modules = new Set<string>([
+  "VelocityModule",
+  "RotationModule",
   "InitialModule",
   "EmissionModule",
   "ShapeModule",
@@ -162,12 +175,41 @@ function startValue(curve: Curve | undefined) {
   return curve?.minMaxState === 0 || curve?.minMaxState === 3;
 }
 function overLifetime(curve: Curve) {
+  const valid = (keys: Keyframe[]) =>
+    keys.length > 0 && keys.every((key) => !key.weightedMode);
   return (
-    curve.minMaxState === 0 ||
-    (curve.minMaxState === 1 &&
-      curve.maxCurve.m_Curve.length > 0 &&
-      curve.maxCurve.m_Curve.every((key) => !key.weightedMode))
+    startValue(curve) ||
+    (valid(curve.maxCurve.m_Curve) &&
+      (curve.minMaxState !== 2 || valid(curve.minCurve.m_Curve)))
   );
+}
+
+// VelocityModule::Update and UpdateProcedural (0xF85940, 0xF86210)
+// dispatch all three axes together. A mismatch skips only linear velocity.
+export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
+  return v &&
+    v.x.minMaxState === v.y.minMaxState &&
+    v.y.minMaxState === v.z.minMaxState
+    ? v
+    : undefined;
+}
+
+// EmitOverTime (0xAF19F0) gates sampling on the serialized scalar, even
+// for a two-constant range with a positive minScalar.
+export function emitsOverTime(rate: Curve) {
+  return rate.scalar > 0;
+}
+
+// A one-shot burst only needs its own slots. Continuous or repeating
+// emitters reuse the same batch up to the serialized particle limit.
+export function particleCapacity(system: ParticleSystem) {
+  const { rateOverTime, m_Bursts } = system.EmissionModule;
+  const count = m_Bursts[0]?.countCurve;
+  return !system.looping &&
+    !emitsOverTime(rateOverTime) &&
+    count?.minMaxState === 0
+    ? count.scalar
+    : system.InitialModule.maxNumParticles;
 }
 
 /** Return the missing Unity behavior, independent of prefab or object name. */
@@ -177,14 +219,17 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   );
   if (extra) return extra;
   if (
-    system.looping ||
     system.prewarm ||
+    !(system.lengthInSec > 0) ||
     !system.playOnAwake ||
-    system.simulationSpeed !== 1 ||
+    !(system.simulationSpeed > 0) ||
     !startValue(system.startDelay)
   )
     return "ParticleSystem timing";
-  if (![0, 1].includes(system.moveWithTransform) || system.scalingMode !== 1)
+  if (
+    ![0, 1].includes(system.moveWithTransform) ||
+    ![0, 1].includes(system.scalingMode)
+  )
     return "ParticleSystem simulation space or scaling";
   const {
     InitialModule: initial,
@@ -198,14 +243,16 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   } = system;
   if (
     !initial ||
-    !constant(initial.gravityModifier, 0) ||
+    !Number.isInteger(initial.maxNumParticles) ||
+    initial.maxNumParticles < 1 ||
+    !overLifetime(initial.gravityModifier) ||
     ![
       initial.startLifetime,
       initial.startSize,
       initial.startSpeed,
       initial.startRotation,
-    ].every(startValue) ||
-    (initial.size3D && !startValue(initial.startSizeY)) ||
+    ].every(overLifetime) ||
+    (initial.size3D && !overLifetime(initial.startSizeY)) ||
     (initial.rotation3D &&
       ![initial.startRotationX, initial.startRotationY].every(startValue)) ||
     ![0, 2].includes(initial.startColor.minMaxState)
@@ -213,23 +260,40 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     return "InitialModule";
   const burst = emission?.m_Bursts[0];
   if (
-    !burst ||
-    emission.m_Bursts.length !== 1 ||
-    burst.time !== 0 ||
-    burst.cycleCount !== 1 ||
-    burst.probability !== 1 ||
-    !constant(emission.rateOverTime, 0) ||
+    !emission ||
+    emission.m_Bursts.length > 1 ||
+    !overLifetime(emission.rateOverTime) ||
     !constant(emission.rateOverDistance, 0) ||
-    burst.countCurve.minMaxState !== 0 ||
-    !Number.isInteger(burst.countCurve.scalar) ||
-    burst.countCurve.scalar < 1 ||
-    burst.countCurve.scalar > initial.maxNumParticles
+    (burst &&
+      (burst.cycleCount !== 1 ||
+        burst.probability !== 1 ||
+        !overLifetime(burst.countCurve) ||
+        (burst.countCurve.minMaxState === 0 &&
+          (!Number.isInteger(burst.countCurve.scalar) ||
+            burst.countCurve.scalar < 0 ||
+            burst.countCurve.scalar > initial.maxNumParticles))))
   )
-    return "EmissionModule (expected one burst at t=0)";
+    return "EmissionModule";
+  const velocity = system.VelocityModule;
+  if (
+    velocity &&
+    (velocity.inWorldSpace ||
+      ![velocity.x, velocity.y, velocity.z].every(overLifetime) ||
+      ![
+        velocity.orbitalX,
+        velocity.orbitalY,
+        velocity.orbitalZ,
+        velocity.radial,
+      ].every((curve) => constant(curve, 0)) ||
+      !constant(velocity.speedModifier, 1))
+  )
+    return "VelocityModule";
+  const rotation = system.RotationModule;
+  if (rotation && (rotation.separateAxes || !overLifetime(rotation.curve)))
+    return "RotationModule";
   if (
     shape &&
-    (![4, 8].includes(shape.type) ||
-      shape.arc.value !== 360 ||
+    (![4, 5, 8].includes(shape.type) ||
       shape.arc.mode !== 0 ||
       shape.arc.spread !== 0 ||
       shape.m_Texture ||
