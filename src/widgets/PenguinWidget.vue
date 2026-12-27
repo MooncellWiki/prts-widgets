@@ -3,7 +3,7 @@ import { ref } from "vue";
 
 import { NConfigProvider, NRadioButton, NRadioGroup } from "naive-ui";
 
-import { getNaiveUILocale } from "@/utils/i18n";
+import { getNaiveUILocale } from "@/utils/naiveLocale";
 import { useTheme } from "@/utils/theme";
 
 defineProps<{

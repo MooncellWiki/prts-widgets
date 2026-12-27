@@ -10,7 +10,7 @@ import {
 } from "naive-ui";
 
 import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { getNaiveUILocale } from "@/utils/i18n";
+import { getNaiveUILocale } from "@/utils/naiveLocale";
 import { useTheme } from "@/utils/theme";
 import { getImagePath } from "@/utils/utils";
 

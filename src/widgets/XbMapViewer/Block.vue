@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
-import { useTheme } from "@/utils/theme";
+import { useWikiDark } from "@/utils/useHostTheme";
 import { getImagePath } from "@/utils/utils";
 
 import type { BlockDefine } from "./consts";
@@ -20,7 +20,7 @@ const props = withDefaults(
 );
 
 const self = ref();
-const { isDark } = useTheme();
+const isDark = useWikiDark();
 
 const style = computed(() => {
   const result: Record<string, string> = {};

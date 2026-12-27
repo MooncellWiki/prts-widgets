@@ -136,3 +136,17 @@ window.Sentry = {
     });
   },
 ]);
+
+// 过渡用：之前的构建把类字段降级的 helper 分进了 sentry.js，干员一览、关卡地图等小部件的旧产物会
+// `import { t } from "./sentry.js"`。页面缓存里还有这些旧产物时不能去掉，否则模块链接失败、小部件白屏。
+// 等旧页面缓存都过期、OSS 上的旧产物 prune 掉之后，连同 vite.config.sentry.ts 的 preserveEntrySignatures 一起删。
+function defineField(target: object, key: PropertyKey, value: unknown) {
+  return Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
+export { defineField as t };

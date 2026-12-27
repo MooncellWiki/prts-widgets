@@ -3,7 +3,7 @@ import { computed, onBeforeMount, ref } from "vue";
 
 import { NButton, NConfigProvider, NModal, NSkeleton } from "naive-ui";
 
-import { getNaiveUILocale } from "@/utils/i18n";
+import { getNaiveUILocale } from "@/utils/naiveLocale";
 import { useTheme } from "@/utils/theme";
 
 import Map, { type Props } from "./Map.vue";
