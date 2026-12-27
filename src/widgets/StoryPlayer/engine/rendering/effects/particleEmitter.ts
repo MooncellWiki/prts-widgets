@@ -1,3 +1,8 @@
+import {
+  emitsOverTime,
+  type ParticleSystem,
+  type Vector3,
+} from "./particleModules";
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
@@ -11,8 +16,6 @@ import {
   type Quaternion,
   type World,
 } from "./transform";
-
-import type { ParticleSystem, Vector3 } from "./particleModules";
 
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
 // half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
@@ -61,6 +64,7 @@ export function createParticleEmitter(
   let stopped = false;
   const emitter = () => ({
     stopped,
+    worldPosition: origin(),
     position: local ? vec() : origin(),
     // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
     gravity: local ? toLocalVector(vec(0, -9.81)) : undefined,
@@ -72,7 +76,9 @@ export function createParticleEmitter(
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
   // lowers the cap. Delayed activations below use the cap at that time.
   let instance =
-    node.activeInHierarchy && system.looping && system.prewarm
+    node.activeInHierarchy &&
+    ((system.looping && system.prewarm) ||
+      emitsOverTime(system.EmissionModule.rateOverDistance))
       ? create()
       : undefined;
   return {

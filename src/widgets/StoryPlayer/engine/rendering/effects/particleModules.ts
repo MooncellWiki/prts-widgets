@@ -131,6 +131,7 @@ export interface ParticleSystem {
       time: number;
       countCurve: Curve;
       cycleCount: number;
+      repeatInterval?: number;
       probability: number;
     }[];
   };
@@ -288,12 +289,15 @@ export function emitsOverTime(rate: Curve) {
 // A one-shot burst only needs its own slots. Continuous or repeating
 // emitters reuse the same batch up to the serialized particle limit.
 export function particleCapacity(system: ParticleSystem) {
-  const { rateOverTime, m_Bursts } = system.EmissionModule;
+  const { rateOverTime, rateOverDistance, m_Bursts } = system.EmissionModule;
   const count = m_Bursts[0]?.countCurve;
   return !system.looping &&
     !emitsOverTime(rateOverTime) &&
+    !emitsOverTime(rateOverDistance) &&
+    m_Bursts.length === 1 &&
+    m_Bursts[0].cycleCount === 1 &&
     count?.minMaxState === 0
-    ? count.scalar
+    ? Math.min(Math.trunc(count.scalar), system.InitialModule.maxNumParticles)
     : system.InitialModule.maxNumParticles;
 }
 
@@ -355,20 +359,27 @@ export function unsupportedSimulation(
     !supportedColor(initial.startColor)
   )
     return "InitialModule";
-  const burst = emission?.m_Bursts[0];
   if (
     !emission ||
-    emission.m_Bursts.length > 1 ||
     !overLifetime(emission.rateOverTime) ||
-    !constant(emission.rateOverDistance, 0) ||
-    (burst &&
-      (burst.cycleCount !== 1 ||
-        burst.probability !== 1 ||
+    !overLifetime(emission.rateOverDistance) ||
+    emission.m_Bursts.some(
+      (burst) =>
+        !Number.isFinite(burst.time) ||
+        burst.time < 0 ||
+        !Number.isInteger(burst.cycleCount) ||
+        burst.cycleCount < 0 ||
+        (burst.cycleCount !== 1 &&
+          !(
+            Number.isFinite(burst.repeatInterval) &&
+            f32(burst.repeatInterval ?? 0) > 0
+          )) ||
+        !(burst.probability >= 0 && burst.probability <= 1) ||
         !overLifetime(burst.countCurve) ||
         (burst.countCurve.minMaxState === 0 &&
-          (!Number.isInteger(burst.countCurve.scalar) ||
-            burst.countCurve.scalar < 0 ||
-            burst.countCurve.scalar > initial.maxNumParticles))))
+          (!Number.isFinite(burst.countCurve.scalar) ||
+            burst.countCurve.scalar < 0)),
+    )
   )
     return "EmissionModule";
   const velocity = system.VelocityModule;
