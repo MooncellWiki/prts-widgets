@@ -213,7 +213,7 @@ describe("小部件的 Pinia Colada 查询", () => {
   });
 
   it.each([
-    ["CVList", "n-skeleton"],
+    ["CVList", "ak-skeleton"],
     ["EnemiesListV2", "ak-spinner"],
     ["HrCalculator", "ak-spinner"],
     ["BaseSkillList", "ak-spinner"],
