@@ -2672,7 +2672,8 @@ it("keeps hierarchy shear when transforming a local shape offset", () => {
   s.ShapeModule = { ...burstSettings().ShapeModule!, m_Position: vec(1) };
   expect(unsupportedModule(s)).toBeUndefined();
   const node = emitter(vec(), vec(0, 0, 45));
-  const parent = world({ ...emitter().local, scale: vec(2, 1, 1) });
+  // The parent maps one local unit to 200 horizontal or 100 vertical pixels.
+  const parent = world({ ...emitter().local, scale: vec(200, 100, 100) });
   node.world = world(node.local, parent);
   const draw = drawParticle(node, s, billboard);
   draw.advance(0.016);
@@ -2690,7 +2691,7 @@ it("uses the inverse hierarchy basis for gravity under shear", () => {
   const node = emitter(vec(), vec(0, 0, 45));
   node.world = world(
     node.local,
-    world({ ...emitter().local, scale: vec(2, 1, 1) }),
+    world({ ...emitter().local, scale: vec(200, 100, 100) }),
   );
   const draw = drawParticle(node, s, billboard);
   draw.advance(0.016);

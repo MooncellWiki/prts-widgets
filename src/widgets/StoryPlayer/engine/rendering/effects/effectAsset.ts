@@ -18,6 +18,8 @@ export interface MeshData {
   boundsCenter: Vector3;
   positions: Float32Array;
   uv: Float32Array;
+  uv2?: Float32Array;
+  normals?: Float32Array;
   colors?: Float32Array;
   indices: Uint32Array[];
 }
@@ -64,13 +66,34 @@ async function load(url: string): Promise<LoadedEffect> {
     }
     meshes.clear();
   };
-  async function loadTexture(sampler: Sampler, mask: boolean) {
+  function bitmapFor(sampler: Sampler, mask: boolean) {
     // AVG_daoguang_02 stores dissolve values even in fully transparent
     // pixels. Keep those channels intact through both decode and GPU upload.
-    const bitmap = await createImageBitmap(
+    return createImageBitmap(
       new Blob([file(sampler.file)], { type: "image/png" }),
       mask ? { premultiplyAlpha: "none", colorSpaceConversion: "none" } : {},
     );
+  }
+  async function shapePixels(sampler: Sampler) {
+    const bitmap = await bitmapFor(sampler, true);
+    try {
+      const { width, height } = bitmap;
+      if (typeof OffscreenCanvas === "undefined")
+        throw new UnsupportedEffect("Shape texture pixels");
+      const ctx = new OffscreenCanvas(width, height).getContext("2d");
+      if (!ctx) throw new UnsupportedEffect("Shape texture pixels");
+      ctx.drawImage(bitmap, 0, 0);
+      return {
+        width,
+        height,
+        data: ctx.getImageData(0, 0, width, height).data,
+      };
+    } finally {
+      bitmap.close();
+    }
+  }
+  async function loadTexture(sampler: Sampler, mask: boolean) {
+    const bitmap = await bitmapFor(sampler, mask);
     const texture = Texture.from(bitmap, true);
     if (mask) texture.source.alphaMode = "no-premultiply-alpha";
     const settings = sampler.m_TextureSettings;
@@ -92,12 +115,20 @@ async function load(url: string): Promise<LoadedEffect> {
     const shapes = new Map<GeometryData, Map<number, MeshShape>>();
     for (const node of prefab.nodes) {
       // ShapeModule has its own mesh reference, even without a draw.
-      for (const mesh of [node.shape, ...node.draws.map((draw) => draw.mesh)]) {
+      for (const mesh of [
+        node.shape,
+        ...node.draws.flatMap((draw) => [
+          draw.mesh,
+          ...(draw.particleMeshes ?? []),
+        ]),
+      ]) {
         if (!mesh || meshes.has(mesh)) continue;
         const attr = (name: string, width: number) => {
           const a = mesh.attributes[name];
           if (!a) return undefined;
           const raw = new Float32Array(file(a.file).slice().buffer);
+          if (!(a.size > 0) || raw.length !== mesh.vertexCount * a.size)
+            throw new Error(`Invalid mesh attribute ${name}`);
           if (a.size === width) return raw;
           const packed = new Float32Array(mesh.vertexCount * width);
           for (let i = 0; i < mesh.vertexCount; i++)
@@ -118,6 +149,8 @@ async function load(url: string): Promise<LoadedEffect> {
           boundsCenter: boundsCenter(positions),
           positions,
           uv: attr("UV0", 2) ?? new Float32Array(mesh.vertexCount * 2),
+          uv2: attr("UV1", 2),
+          normals: attr("Normals", 3),
           colors,
           indices: mesh.subMeshes.map(
             (path) => new Uint32Array(file(path).slice().buffer),
@@ -131,20 +164,22 @@ async function load(url: string): Promise<LoadedEffect> {
       const mode = shape.placementMode!;
       let mesh = modes.get(mode);
       if (!mesh) {
-        const normals = node.shape.attributes.Normals;
-        if (normals?.size !== 3)
+        const data = meshes.get(node.shape)!;
+        if (!data.normals || node.shape.attributes.Normals?.size !== 3)
           throw new UnsupportedEffect("Shape mesh normals");
-        mesh = prepareMeshShape(
-          meshes.get(node.shape)!,
-          new Float32Array(file(normals.file).slice().buffer),
-          mode,
-        );
+        mesh = prepareMeshShape(data, data.normals, mode);
         modes.set(mode, mesh);
         shapes.set(node.shape, modes);
       }
       // readParticleSystem normalized each system into an asset-owned object.
       // Keep it identical to the AVGEffectItem reference without changing the manifest.
-      system.ShapeModule = { ...shape, mesh };
+      system.ShapeModule = {
+        ...shape,
+        mesh,
+        texturePixels: node.shapeTexture
+          ? await shapePixels(node.shapeTexture)
+          : undefined,
+      };
     }
     for (const [id, sampler] of prefab.textures)
       textures.set(id, await loadTexture(sampler, false));

@@ -8,136 +8,129 @@ import {
   type Container,
 } from "pixi.js";
 
+import { setSceneQueue } from "../core/LayerGraph";
+
 import { property, type AnimatedNode } from "./animation";
+import { backdrop } from "./backdrop";
+import { materialPass } from "./materialPass";
+import { materialShader } from "./materialShader";
+import { uvMatrix } from "./uv";
 
 import type { EffectAsset } from "./effectAsset";
 import type { Surface } from "./effectPrefab";
 import type { Color, Vector3 } from "./particleModules";
 
-// Torappu/Particles (2801). Only the main texture is premultiplied.
-// Dissolve AB reads the red channel independently of the mask's alpha.
-const vertex = `
-in vec2 aPosition;
-in vec2 aUV;
-in vec4 aTint;
-in vec4 aMask;
-uniform mat3 uProjectionMatrix;
-uniform mat3 uWorldTransformMatrix;
-uniform mat3 uTransformMatrix;
-uniform vec4 uWorldColorAlpha;
-uniform vec4 uColor;
-out vec2 vUV;
-out vec4 vTint;
-out vec4 vMask;
-void main(){
- gl_Position=vec4((uProjectionMatrix*uWorldTransformMatrix*uTransformMatrix*vec3(aPosition,1.)).xy,0.,1.);
- vUV=aUV; vMask=aMask;
- vTint=aTint*vec4(1.,1.,1.,uWorldColorAlpha.a*uColor.a);
-}`;
-
-// PC 2801 Dissolve AB UVTween applies frc to both interpolated UVs
-// (pixel program SHDR word 62). Flip Unity's V only after wrapping.
-// GfxDeviceD3D11Base::CreateBlendState (0x762010) uses SrcAlpha for RGB.
-// Reproduce UNorm source clamping before premultiplying for Pixi.
-function programs(uvTween: boolean) {
-  const coord = uvTween ? "fract(uv)" : "uv";
-  const fragment = `
-in vec2 vUV;
-in vec4 vTint;
-in vec4 vMask;
-uniform sampler2D uMain;
-uniform sampler2D uMask;
-vec2 texCoord(vec2 uv){
- vec2 p=${coord};
- return vec2(p.x,1.-p.y);
-}
-void main(){
- vec4 tex=texture(uMain,texCoord(vUV));
- vec4 mask=texture(uMask,texCoord(vMask.xy));
- float ramp=clamp((mask.r-vMask.z)/max(vMask.w,0.00001),0.,1.);
- float alpha=clamp(tex.a*vTint.a*ramp,0.,1.);
- vec3 rgb=clamp(tex.rgb/max(tex.a,0.00001)*vTint.rgb,0.,1.);
- finalColor=vec4(rgb*alpha,alpha);
-}`;
-  const gpu = `
-struct GlobalUniforms {uProjectionMatrix:mat3x3f,uWorldTransformMatrix:mat3x3f,uWorldColorAlpha:vec4f,uResolution:vec2f};
-struct LocalUniforms {uTransformMatrix:mat3x3f,uColor:vec4f,uRound:f32};
-@group(0) @binding(0) var<uniform> globalUniforms: GlobalUniforms;
-@group(1) @binding(0) var<uniform> localUniforms: LocalUniforms;
-@group(2) @binding(0) var uMain: texture_2d<f32>;
-@group(2) @binding(1) var uMainSampler: sampler;
-@group(2) @binding(2) var uMask: texture_2d<f32>;
-@group(2) @binding(3) var uMaskSampler: sampler;
-struct Out { @builtin(position) position:vec4f, @location(0) uv:vec2f, @location(1) tint:vec4f, @location(2) mask:vec4f };
-@vertex fn mainVert(@location(0) aPosition:vec2f,@location(1) aUV:vec2f,@location(2) aTint:vec4f,@location(3) aMask:vec4f)->Out{
- let p=globalUniforms.uProjectionMatrix*globalUniforms.uWorldTransformMatrix*localUniforms.uTransformMatrix*vec3f(aPosition,1.);
- return Out(vec4f(p.xy,0.,1.),aUV,aTint*vec4f(1.,1.,1.,globalUniforms.uWorldColorAlpha.a*localUniforms.uColor.a),aMask);
-}
-fn texCoord(uv:vec2f)->vec2f {
- let p=${coord};
- return vec2f(p.x,1.-p.y);
-}
-@fragment fn mainFrag(i:Out)->@location(0) vec4f {
- let tex=textureSample(uMain,uMainSampler,texCoord(i.uv));
- let m=textureSample(uMask,uMaskSampler,texCoord(i.mask.xy));
- let ramp=clamp((m.r-i.mask.z)/max(i.mask.w,0.00001),0.,1.);
- let a=clamp(tex.a*i.tint.a*ramp,0.,1.);
- let rgb=clamp(tex.rgb/max(tex.a,0.00001)*i.tint.rgb,vec3f(0.),vec3f(1.));
- return vec4f(rgb*a,a);
-}`;
-  return {
-    gl: { vertex, fragment },
-    gpu: {
-      vertex: { source: gpu, entryPoint: "mainVert" },
-      fragment: { source: gpu, entryPoint: "mainFrag" },
-    },
-  };
-}
-
-const standardPrograms = programs(false);
-const uvTweenPrograms = programs(true);
-const uvTweenShader = "Dissolve/Dissolve AB UVTween";
-
 export const white = { r: 1, g: 1, b: 1, a: 1 };
-function rgba(c: Color) {
-  return [c.r, c.g, c.b, c.a];
+const zero = { r: 0, g: 0, b: 0, a: 0 };
+const identityUV = { sx: 1, sy: 1, x: 0, y: 0 };
+type UV = typeof identityUV & { xy?: number; yx?: number };
+export interface Style {
+  tint: number[];
+  main: UV;
+  mask: UV;
+  threshold: number;
+  width: number;
+  noise?: UV;
+  aux?: UV;
+  vertexUV?: UV;
+  opacity?: number;
+  second?: number;
+  intensity?: number;
+  intensityU?: number;
+  intensityV?: number;
+  secondU?: number;
+  secondV?: number;
+  vertexIntensity?: number[];
 }
-export function paint(node: AnimatedNode, s: Surface, time: number) {
-  const tint =
-    property(node, "_TintColor") ?? rgba(s.colors._TintColor ?? white);
-  const flow =
-    s.shader === uvTweenShader
-      ? (property(node, "_UVTween") ??
-        rgba(s.colors._UVTween ?? { r: 0, g: 0, b: 0, a: 0 }))
-      : undefined;
+
+// Sample overrides on the current instance, never the asset's shared maps.
+export function paint(node: AnimatedNode, s: Surface, time: number): Style {
+  const pass = materialPass(s);
+  const { colors, floats } = s;
+  const vector = (key: string, values: number[]) => {
+    const animated = property(node, key);
+    return animated ? values.map((v, i) => animated[i] ?? v) : values;
+  };
+  const color = (key: string, fallback: Color) => {
+    const { r, g, b, a } = colors[key] ?? fallback;
+    return vector(key, [r, g, b, a]);
+  };
+  const scalar = (key: string, fallback = 0) =>
+    property(node, key)?.[0] ?? floats[key] ?? fallback;
+  const tintKey =
+    (pass.custom || pass.anchor || pass.rim) && colors._MainColor
+      ? "_MainColor"
+      : pass.legacy && !colors._TintColor
+        ? "_Color"
+        : "_TintColor";
+  const flow = pass.anchor || pass.tween ? color("_UVTween", zero) : undefined;
   function uv(name: string, index: number) {
     const m = s.maps[name];
-    const st = property(node, `${name}_ST`) ?? [
+    const st = vector(`${name}_ST`, [
       m?.m_Scale.x ?? 1,
       m?.m_Scale.y ?? 1,
       m?.m_Offset.x ?? 0,
       m?.m_Offset.y ?? 0,
-    ];
-    return {
-      sx: st[0],
-      sy: st[1],
-      x: st[2] + time * (flow?.[index] ?? 0),
-      y: st[3] + time * (flow?.[index + 1] ?? 0),
-    };
+    ]);
+    const prefix = name === "_DisturTex" ? "_Disturb" : name.slice(0, -3);
+    const scroll =
+      pass.grab && name === "_MaskTex"
+        ? color("_MaskSpeed", zero)
+        : pass.grab && name === "_DisturTex" && colors._NoiseSpeed
+          ? color("_NoiseSpeed", zero)
+          : undefined;
+    const speed = (axis: 0 | 1) =>
+      scroll?.[axis] ??
+      flow?.[index + axis] ??
+      (pass.custom || pass.grab
+        ? scalar(prefix + (axis === 0 ? "USpeed" : "VSpeed"))
+        : 0);
+    return uvMatrix(
+      node,
+      s.scripts ?? [],
+      name,
+      time,
+      st[0],
+      st[1],
+      st[2] + time * speed(0),
+      st[3] + time * speed(1),
+    );
   }
-  const amount = property(node, "_Amount")?.[0] ?? s.floats._Amount ?? 0;
-  const width = s.floats._BorderWidth ?? 0.01;
+  const amount = scalar(pass.double ? "_Amount_01" : "_Amount");
+  const width = scalar(pass.double ? "_BorderWidth_01" : "_BorderWidth", 0.01);
   return {
-    tint,
-    main: uv("_MainTex", 0),
-    mask: uv("_DissolveTex", 2),
+    tint: color(tintKey, white),
+    main: uv("_MainTex", pass.anchor ? 4 : 0),
+    mask: uv(pass.mask, pass.anchor ? 4 : 2),
     threshold: amount <= 0 ? -width : amount,
     width,
+    opacity: pass.custom ? scalar("_Opacity", 1) : 1,
+    noise: uv(pass.noise, 0),
+    aux: uv(pass.aux, 2),
+    second: scalar("_Amount_02"),
+    intensity: scalar("_Intensity"),
+    intensityU: scalar("_IntensityU"),
+    intensityV: scalar("_IntensityV"),
+    secondU: scalar("_IntensityU_02"),
+    secondV: scalar("_IntensityV_02"),
+    vertexUV: pass.vertex
+      ? uv("_VertexDisturbTex", 0)
+      : pass.weight
+        ? uv("_WeightTex", 4)
+        : undefined,
+    vertexIntensity: pass.vertex
+      ? color("_VertexDisturbIntensity", zero)
+      : undefined,
   };
 }
 
+function mapUV(out: Float32Array, i: number, uv: UV, u: number, v: number) {
+  out[i] = u * uv.sx + v * (uv.xy ?? 0) + uv.x;
+  out[i + 1] = v * uv.sy + u * (uv.yx ?? 0) + uv.y;
+}
+
 // One indexed draw per renderer/material. Each instance owns its mutable
-// buffers and uniforms. Shared textures and shader programs outlive it.
+// buffers. Shared textures and shader programs outlive it.
 export function geometryBatch(
   parent: Container,
   asset: Pick<EffectAsset, "textures" | "masks">,
@@ -147,23 +140,49 @@ export function geometryBatch(
   indices: Uint32Array,
   override?: Texture,
 ) {
-  const main =
-    override ??
-    asset.textures.get(s.maps._MainTex?.m_Texture?.$ref ?? -1) ??
-    Texture.WHITE;
-  const mask =
-    asset.masks.get(s.maps._DissolveTex?.m_Texture?.$ref ?? -1) ??
-    Texture.WHITE;
+  const pass = materialPass(s),
+    f = s.floats;
+  function sampler(name: string) {
+    const id = s.maps[name]?.m_Texture?.$ref;
+    if (id === undefined) return Texture.WHITE;
+    return (
+      (name === "_MainTex" ? asset.textures : asset.masks).get(id) ??
+      Texture.WHITE
+    );
+  }
+  const main = override ?? sampler("_MainTex"),
+    mask = sampler(pass.mask),
+    noise = sampler(pass.noise),
+    aux = sampler(pass.aux);
   const shader = Shader.from({
-    ...(s.shader === uvTweenShader ? uvTweenPrograms : standardPrograms),
+    ...materialShader(pass, f._RamTexChannel === 1),
     resources: {
       uMain: main.source,
       uMainSampler: main.source.style,
       uMask: mask.source,
       uMaskSampler: mask.source.style,
+      uNoise: noise.source,
+      uNoiseSampler: noise.source.style,
+      uAux: aux.source,
+      uAuxSampler: aux.source.style,
+      ...(pass.weight
+        ? {
+            uWeight: sampler("_WeightTex").source,
+            uWeightSampler: sampler("_WeightTex").source.style,
+          }
+        : {}),
+      ...(pass.vertex
+        ? {
+            uVertexNoise: sampler("_VertexDisturbTex").source,
+            uVertexNoiseSampler: sampler("_VertexDisturbTex").source.style,
+            uVertexWeight: sampler("_VertexDisturbWeightTex").source,
+            uVertexWeightSampler: sampler("_VertexDisturbWeightTex").source
+              .style,
+          }
+        : {}),
     },
   });
-  const positions = new Float32Array(count * 2),
+  let positions = new Float32Array(count * 2),
     uvs = new Float32Array(count * 2);
   const geometry = new MeshGeometry({ positions, uvs, indices });
   function attribute(name: string) {
@@ -179,44 +198,143 @@ export function geometryBatch(
     });
     return data;
   }
-  const colors = attribute("aTint"),
-    masks = attribute("aMask");
+  let colors = attribute("aTint"),
+    masks = attribute("aMask"),
+    warps = attribute("aWarp"),
+    controls = attribute("aControl"),
+    secondary = attribute("aSecondary");
+  let vertices =
+    pass.vertex || pass.weight ? attribute("aVertexWarp") : undefined;
   const mesh = new Mesh({ geometry, shader, eventMode: "none" });
+  // Unity front faces wind clockwise on screen. Pixi considers CCW
+  // to be front; it handles the extra Y flip of offscreen targets itself.
+  mesh.state.cullMode =
+    pass.cull === 2 ? "front" : pass.cull === 1 ? "back" : "none";
+  mesh.state.depthMask = pass.zWrite;
   mesh.zIndex = order;
-  mesh.blendMode = s.shader.includes("Add") ? "add" : "normal";
+  setSceneQueue(mesh, pass.queue);
+  // The Pixi scene clears to opaque black. Match source RGB contributions
+  // on this PMA target. A separate Unity destination-alpha plane isn't
+  // available through the stock Pixi normal/add blend states.
+  mesh.blendMode = pass.dst === 1 ? "add" : "normal";
+  const filter = pass.grab
+    ? backdrop(
+        "finalColor=sampleScene(vTextureCoord+front.rg*vec2(1.0,-1.0)*uBlend*uInputSize.zw*vec2(1280.0,720.0));",
+        "out=sampleScene(uv+front.rg*vec2f(1.0,-1.0)*blendUniforms.uBlend*gfu.uInputSize.zw*vec2f(1280.0,720.0));",
+        pass.grabName,
+      )
+    : undefined;
+  if (filter) {
+    filter.padding = 64;
+    mesh.filters = [filter];
+  }
   parent.addChild(mesh);
   mesh.once("destroyed", () => {
+    filter?.destroy();
     geometry.destroy(true);
     shader.destroy(false);
   });
+
   return {
     mesh,
+    // Mesh emitters can have thousands of slots and hundreds of vertices
+    // per slot. Grow the buffers only for live particles, retaining the
+    // original mesh so the RenderLayer never loses its attachment.
+    reserve(vertexCount: number, indexCount: number) {
+      if (positions.length < vertexCount * 2) {
+        const size = 2 ** Math.ceil(Math.log2(vertexCount));
+        geometry.positions = positions = new Float32Array(size * 2);
+        geometry.uvs = uvs = new Float32Array(size * 2);
+        const grow = (name: string) =>
+          (geometry.getBuffer(name).data = new Float32Array(size * 4));
+        colors = grow("aTint");
+        masks = grow("aMask");
+        warps = grow("aWarp");
+        controls = grow("aControl");
+        secondary = grow("aSecondary");
+        if (vertices) vertices = grow("aVertexWarp");
+      }
+      if (indices.length < indexCount) {
+        indices = new Uint32Array(2 ** Math.ceil(Math.log2(indexCount)));
+      }
+      geometry.indices = indices.subarray(0, indexCount);
+      return indices;
+    },
     vertex(
       i: number,
       p: Vector3,
       u: number,
       v: number,
       c: Color,
-      style: ReturnType<typeof paint>,
+      style: Style,
+      custom?: readonly number[],
+      normalZ?: number,
     ) {
       const j = i * 2,
         k = i * 4,
         { main, mask, tint } = style;
       positions[j] = p.x;
       positions[j + 1] = -p.y;
-      uvs[j] = u * main.sx + main.x;
-      uvs[j + 1] = v * main.sy + main.y;
-      masks[k] = u * mask.sx + mask.x;
-      masks[k + 1] = v * mask.sy + mask.y;
-      masks[k + 2] = style.threshold;
+      mapUV(uvs, j, main, u, v);
+      mapUV(masks, k, mask, u, v);
+      mapUV(warps, k, style.noise ?? identityUV, u, v);
+      mapUV(warps, k + 2, style.aux ?? identityUV, u, v);
+      const extra = pass.customStream ? custom : undefined;
+      if (extra) {
+        uvs[j] += extra[0] ?? 0;
+        uvs[j + 1] += extra[1] ?? 0;
+        masks[k] += extra[2] ?? 0;
+        masks[k + 1] += extra[3] ?? 0;
+        if (pass.ram) {
+          warps[k + 2] += extra[6] ?? 0;
+          warps[k + 3] += extra[7] ?? 0;
+        }
+      }
+      masks[k + 2] = style.threshold + (extra?.[4] ?? 0);
       masks[k + 3] = style.width;
-      colors[k] = 2 * c.r * tint[0];
-      colors[k + 1] = 2 * c.g * tint[1];
-      colors[k + 2] = 2 * c.b * tint[2];
-      colors[k + 3] = 2 * c.a * tint[3];
+      controls[k] = (style.intensityU ?? 0) + (extra?.[5] ?? 0);
+      controls[k + 1] = (style.intensityV ?? 0) + (extra?.[5] ?? 0);
+      controls[k + 2] = f._DisturbInfluenceMainUV ?? 1;
+      controls[k + 3] = f._DisturbInfluenceDissolveUV ?? 0;
+      if (pass.double) {
+        const width = f._BorderWidth_02 ?? 0.01;
+        secondary[k] = (style.second ?? 0) > 0 ? style.second! : -width;
+        secondary[k + 1] = width;
+      } else if (pass.anchor) {
+        secondary[k] = f._AnchorU ?? 0;
+        secondary[k + 1] = f._AnchorV ?? 0;
+        secondary[k + 2] = f._ToggleUseDisturb2 ? (style.secondU ?? 0) : 0;
+        secondary[k + 3] = f._ToggleUseDisturb2 ? (style.secondV ?? 0) : 0;
+        controls[k + 2] = f._AnchorU_02 ?? 0;
+        controls[k + 3] = f._AnchorV_02 ?? 0;
+      }
+      if (vertices) {
+        mapUV(vertices, k, style.vertexUV ?? identityUV, u, v);
+        vertices[k + 2] = (style.vertexIntensity?.[0] ?? 0) * 100;
+        vertices[k + 3] = -(style.vertexIntensity?.[1] ?? 0) * 100;
+      }
+      const rim =
+        pass.rim && normalZ !== undefined
+          ? Math.max(0, 1 - Math.abs(normalZ)) ** (f._RimPower ?? 1)
+          : 1;
+      const brightness = (pass.legacy ? 1 : 2) * rim;
+      colors[k] = brightness * c.r * tint[0];
+      colors[k + 1] = brightness * c.g * tint[1];
+      colors[k + 2] = brightness * c.b * tint[2];
+      colors[k + 3] =
+        (pass.legacy ? 1 : 2) * c.a * tint[3] * (style.opacity ?? 1);
+      if (pass.major) {
+        masks[k + 2] = 1 - c.a - c.a * style.width;
+        colors[k + 3] = tint[3];
+      }
+      if (filter)
+        colors[k + 3] = (pass.grabName ? c.r : c.a) * (f._MaskIntensity ?? 1);
     },
-    upload() {
-      for (const name of ["aPosition", "aUV", "aMask", "aTint"])
+    upload(style?: Style) {
+      if (filter)
+        filter.resources.blendUniforms.uniforms.uBlend =
+          style?.intensity ?? f._Intensity ?? 0;
+      for (const name of Object.keys(geometry.attributes))
         geometry.getBuffer(name).update();
     },
   };

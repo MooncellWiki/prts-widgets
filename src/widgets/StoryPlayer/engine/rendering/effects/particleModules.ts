@@ -413,7 +413,8 @@ export function validTrail(
   );
 }
 export function unsupportedVisual(system: ParticleSystem) {
-  return Object.keys(system).find((k) => visualModules.has(k));
+  if (system.TrailModule && !validTrail(system.TrailModule))
+    return "TrailModule";
 }
 export function unsupportedSimulation(
   system: ParticleSystem,
@@ -422,7 +423,6 @@ export function unsupportedSimulation(
     (k) => k.endsWith("Module") && !modules.has(k) && !visualModules.has(k),
   );
   if (extra) return extra;
-  if (system.ShapeModule?.m_Texture) return "ShapeModule";
   if (system.ringBufferMode) return "ParticleSystem ring buffer";
   if (
     !(system.lengthInSec > 0) ||

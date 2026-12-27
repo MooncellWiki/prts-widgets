@@ -36,6 +36,14 @@ export function canvasOrderForLayer(base: number, layer: number): number {
 
 // AVGCamera_Scene is orthographic and looks along +Z. Keep depth separate
 // from the integer canvas order, including for overlapping effect instances.
+const sceneQueue = new WeakMap<Container, number>();
+// Queue overrides apply to the material slot. Most transparent effects
+// use 3000, with GrabPass at 3100. Keep the integer canvas order intact.
+export function setSceneQueue(draw: Container, queue: number) {
+  if ((sceneQueue.get(draw) ?? 3000) === queue) return;
+  sceneQueue.set(draw, queue);
+  draw.depthOfChildModified();
+}
 const sceneDepth = new WeakMap<Container, number>();
 export function setSceneDepth(draw: Container, z: number) {
   if (sceneDepth.get(draw) === z) return;
@@ -127,6 +135,7 @@ export class LayerGraph {
     this.sceneDraw.sortFunction = (a, b) =>
       a.zIndex - b.zIndex ||
       Number(a.parent === this.cgItems) - Number(b.parent === this.cgItems) ||
+      (sceneQueue.get(a) ?? 3000) - (sceneQueue.get(b) ?? 3000) ||
       (sceneDepth.get(b) ?? 0) - (sceneDepth.get(a) ?? 0);
     for (const [root, order] of fixedCanvases) {
       root.zIndex = order;
