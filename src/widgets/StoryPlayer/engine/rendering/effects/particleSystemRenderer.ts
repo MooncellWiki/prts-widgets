@@ -272,16 +272,17 @@ export function createParticleRenderer(
 ) {
   const { node, system, origin, toLocalVector, toWorldVector } = frame;
   const local = system.moveWithTransform === 0;
-  const fixedCenter = proceduralBoundsCenter(system);
+  const fixedCenter = frame.linked ? undefined : proceduralBoundsCenter(system);
   // PrepareForRender (0xABB770) forces Local alignment for a directional
   // Shape, even when the renderer specifies View and simulation is in World.
   const localBillboard =
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
   const hierarchy = system.scalingMode === 0;
   const { firstUV, prepare } = quadUVs(renderer.m_Flip);
-  const count =
-    particleCapacity(system) +
-    (supportsProcedural(system) ? prewarmBurstPadding(system) : 0);
+  const count = frame.linked
+    ? system.InitialModule.maxNumParticles
+    : particleCapacity(system) +
+      (supportsProcedural(system) ? prewarmBurstPadding(system) : 0);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;

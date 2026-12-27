@@ -1,3 +1,4 @@
+import { bindParticleLinks, UnsupportedParticleLink } from "./particleLinks";
 import {
   readParticleSystem,
   unsupportedSimulation,
@@ -95,7 +96,7 @@ export interface NodeData {
   delay: number;
   clip?: Clip;
   unscaledAnimation?: boolean;
-  particle?: ParticleBinding;
+  particle?: ParticleBinding & { id?: number };
   shape?: GeometryData;
   draws: {
     renderer: Renderer;
@@ -202,9 +203,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       draws: [],
     };
     byObject.set(ref.$ref, node);
-    const system = get<ParticleSystem>("ParticleSystem");
-    if (system) {
-      node.particle = bindParticle(system);
+    const particle = components.findIndex((c) => c.type === "ParticleSystem");
+    if (particle >= 0) {
+      const id = go.m_Component[particle].component.$ref;
+      const system = components[particle].data as ParticleSystem;
+      node.particle = { ...bindParticle(system), id };
       const shape = system.ShapeModule;
       if (
         node.particle.mode === "simulate" &&
@@ -332,6 +335,13 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   for (const [id, delay] of delays) {
     const node = byObject.get(id);
     if (node && !node.delay) node.delay = delay;
+  }
+  try {
+    bindParticleLinks(nodes);
+  } catch (error) {
+    if (error instanceof UnsupportedParticleLink)
+      throw new UnsupportedEffect(error.message);
+    throw error;
   }
   if (!nodes.some((n) => n.draws.length))
     throw new UnsupportedEffect("Effect renderer");

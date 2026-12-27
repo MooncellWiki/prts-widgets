@@ -139,6 +139,14 @@ export interface ParticleSystem {
     startSpeed: Curve;
     startColor: ColorCurve;
   };
+  SubModule?: {
+    subEmitters: {
+      emitter: { $ref: number } | null;
+      type: number;
+      properties?: number;
+      emitProbability: number;
+    }[];
+  };
   EmissionModule: {
     rateOverTime: Curve;
     rateOverDistance: Curve;
@@ -227,6 +235,7 @@ const modules = new Set<string>([
   "RotationModule",
   "InitialModule",
   "EmissionModule",
+  "SubModule",
   "ShapeModule",
   "ForceModule",
   "NoiseModule",
@@ -416,6 +425,16 @@ export function unsupportedSimulation(
     )
   )
     return "EmissionModule";
+  if (
+    system.SubModule?.subEmitters.some(
+      (link) =>
+        link.emitter &&
+        (link.type !== 0 ||
+          link.properties ||
+          !(link.emitProbability >= 0 && link.emitProbability <= 1)),
+    )
+  )
+    return "SubModule";
   const inherit = system.InheritVelocityModule;
   // AVG Birth links use Initial. Current needs a fresh emitter sample
   // on every substep, not just the velocity passed at birth.

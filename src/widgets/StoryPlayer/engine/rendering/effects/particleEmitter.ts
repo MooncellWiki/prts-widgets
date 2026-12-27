@@ -1,3 +1,4 @@
+import { observeChildren, type ParticleLinks } from "./particleLinks";
 import {
   emitsOverTime,
   type ParticleSystem,
@@ -43,6 +44,7 @@ interface EmitterNode {
 export function createParticleEmitter(
   node: EmitterNode,
   system: ParticleSystem,
+  { incoming, targets }: ParticleLinks = {},
 ) {
   const local = system.moveWithTransform === 0;
   const origin = () =>
@@ -72,11 +74,21 @@ export function createParticleEmitter(
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
+  const observer =
+    targets &&
+    observeChildren(
+      targets,
+      system.simulationSpeed,
+      (p) => (local ? add(origin(), toWorldVector(p)) : { ...p }),
+      (v) => (local ? toWorldVector(v) : { ...v }),
+    );
+  const linked = !!incoming;
   const create = (capacity?: number) =>
-    createParticleSystem(system, emitter, capacity);
+    createParticleSystem(system, emitter, capacity, { linked, observer });
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
   // lowers the cap. Delayed activations below use the cap at that time.
   let instance =
+    !linked &&
     node.activeInHierarchy &&
     ((system.looping && system.prewarm) ||
       emitsOverTime(system.EmissionModule.rateOverDistance))
@@ -86,11 +98,15 @@ export function createParticleEmitter(
     frame: {
       node,
       system,
+      linked,
       get totalBorn() {
         return instance?.totalBorn ?? 0;
       },
       get liveCount() {
         return instance?.liveCount ?? 0;
+      },
+      get pendingRequests() {
+        return incoming?.length ?? 0;
       },
       origin,
       toWorldVector,
@@ -108,10 +124,46 @@ export function createParticleEmitter(
       stopped = stopEmitting;
       if (!node.activeInHierarchy) {
         instance = undefined;
+        if (incoming) incoming.length = 0;
         return;
       }
+      if (!incoming) {
+        instance ??= create(capacity);
+        instance.advanceTime(seconds, capacity);
+        return;
+      }
+      if (stopped) incoming.length = 0;
+      // Linked systems never start an independent burst. All source particles
+      // share the target's clock, slot budget and live range. Advance this
+      // range once per distinct substep, then append that substep's births.
+      if (!instance && !incoming.length) return;
       instance ??= create(capacity);
-      instance.advanceTime(seconds, capacity);
+      let remaining = seconds;
+      const base = emitter();
+      for (const request of incoming) {
+        const { batch } = request;
+        const tail = batch.prewarm
+          ? seconds + Math.max(0, request.remaining - batch.pending)
+          : request.remaining;
+        if (remaining > tail) instance.advanceTime(remaining - tail, capacity);
+        remaining = tail;
+        // RecordEmit (0xAB7EA0) translates points but only rotates/scales
+        // vectors. Invert the destination's current basis for local simulation.
+        const position = local
+          ? toLocalVector(add(request.position, mul(base.worldPosition, -1)))
+          : request.position;
+        const velocity = local
+          ? toLocalVector(request.velocity)
+          : request.velocity;
+        instance.emitFromParent(
+          request,
+          { ...base, position, velocity },
+          capacity,
+        );
+      }
+      incoming.length = 0;
+      if (remaining > 0) instance.advanceTime(remaining, capacity);
+      instance.updateAppearance();
     },
   };
 }
