@@ -8,7 +8,6 @@ import type { CvEntry, CvGroup, CvLang } from "./types";
 
 const props = defineProps<{
   group: CvGroup;
-  cols: number;
   foldedQuery: string;
   targetHash: string;
   speaks: Map<string, CvLang[]>;
@@ -30,34 +29,20 @@ function alsoLangs(cv: CvEntry): CvLang[] {
   <component
     :is="group.key ? 'section' : 'div'"
     class="cv-group"
-    :class="{ 'cv-group--flat': !group.key }"
+    :class="{ 'cv-group--flat': !group.key, 'cv-group--text': group.text }"
   >
-    <h3 v-if="group.key" class="cv-group__head">
-      <span
-        class="cv-group__key"
-        :class="{ 'cv-group__key--text': group.text }"
-      >
-        {{ group.key }}<small v-if="group.unit">{{ group.unit }}</small>
-      </span>
-      {{ " " }}
-      <span>{{
-        group.unknown || !group.count
-          ? ""
-          : `${group.count} 位${group.unit ? "配音" : ""}`
-      }}</span>
+    <!-- 跳转条跳过来时焦点落在组名上，键盘和读屏从这一组接着往下 -->
+    <h3 v-if="group.key" class="cv-group__key" tabindex="-1">
+      {{ group.key }}<small v-if="group.unit">{{ group.unit }}</small>
     </h3>
-    <ul class="cv-grid">
+    <ul class="cv-rows">
       <li
         v-for="cv in group.cvs"
         :key="`${cv.lang.key}:${cv.name}`"
-        class="cv-item"
+        class="cv-row"
         :class="{ 'is-target': Boolean(cv.hash) && cv.hash === targetHash }"
-        :style="{
-          '--_s': Math.min(cv.list.length, cols),
-          '--_ps': Math.min(cv.list.length, 4),
-        }"
       >
-        <h4 class="cv-name">
+        <div class="cv-name">
           <template v-if="cv.name">
             <a :href="cv.hash">
               <CvHighlight :text="cv.name" :query="foldedQuery" />
@@ -72,7 +57,7 @@ function alsoLangs(cv: CvEntry): CvLang[] {
             </a>
           </template>
           <span v-else class="is-unknown">{{ UNKNOWN_CV_LABEL }}</span>
-        </h4>
+        </div>
         <ul class="cv-ops">
           <li v-for="op in cv.list" :key="op.voiceId">
             <a class="cv-op" :href="op.href">
@@ -83,8 +68,8 @@ function alsoLangs(cv: CvEntry): CvLang[] {
                 <img
                   :src="op.avatarUrl"
                   alt=""
-                  width="48"
-                  height="48"
+                  width="36"
+                  height="36"
                   loading="lazy"
                   decoding="async"
                   referrerpolicy="no-referrer"
@@ -96,7 +81,7 @@ function alsoLangs(cv: CvEntry): CvLang[] {
                 <span class="cv-op__name">
                   <CvHighlight :text="op.name" :query="foldedQuery" />
                 </span>
-                <span v-if="op.skin" class="cv-op__skin">{{ op.skin }}</span>
+                <span v-if="op.note" class="cv-op__note">{{ op.note }}</span>
               </span>
             </a>
           </li>
@@ -107,111 +92,118 @@ function alsoLangs(cv: CvEntry): CvLang[] {
 </template>
 
 <style scoped lang="scss">
+// 分组：左边一窄条写首字母 / 干员数 / 语言，往下翻时吸在跳转条下面；右边是名单。
 .cv-group {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: 56px minmax(0, 1fr);
+  padding-right: var(--ak-space-3);
+  scroll-margin-top: var(--cv-top);
 
   + .cv-group {
-    border-top: 1px solid var(--ak-border-subtle);
+    border-top: 1px solid var(--ak-border);
   }
 }
 
-.cv-group__head {
-  position: sticky;
-  top: 0;
-  align-self: start;
-  margin: 0;
-  padding: 10px 0 10px var(--ak-space-3);
-  border: 0;
-  color: var(--ak-fg-muted);
-  font: 400 var(--ak-fs-xs) / 1.3 var(--ak-font-body);
-
-  .skin-arknights & {
-    top: var(--ak-header-h);
-  }
-}
-
-.cv-group__key {
-  display: block;
-  color: var(--ak-fg);
-  font-size: var(--ak-fs-body-lg);
-  font-weight: 700;
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-
-  > small {
-    margin-left: 1px;
-    color: var(--ak-fg-muted);
-    font-size: var(--ak-fs-xs);
-    font-weight: 400;
-  }
-}
-
-.cv-group__key--text {
-  font-size: var(--ak-fs-sm);
-  line-height: 1.35;
+.cv-group--text {
+  grid-template-columns: 84px minmax(0, 1fr);
 }
 
 .cv-group--flat {
   grid-template-columns: minmax(0, 1fr);
+  padding-left: var(--ak-space-3);
+}
 
-  > .cv-grid {
-    padding-left: var(--ak-space-3);
+.cv-group__key {
+  position: sticky;
+  top: var(--cv-top);
+  align-self: start;
+  margin: 0;
+  padding: var(--ak-space-1) 0 var(--ak-space-1) var(--ak-space-3);
+  border: 0;
+  color: var(--ak-fg-muted);
+  font: 700 var(--ak-fs-body) / var(--cv-row) var(--ak-font-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  &:focus {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ak-focus);
+    outline-offset: -2px;
+  }
+
+  > small {
+    margin-left: 1px;
+    font-size: var(--ak-fs-xs);
+    font-weight: 400;
+  }
+
+  .cv-group--text > & {
+    font-size: var(--ak-fs-sm);
+
+    > small {
+      display: block;
+      margin: -8px 0 0;
+      line-height: 1.4;
+    }
   }
 }
 
-// 每位配音占两行（名字一行、干员一行），用 subgrid 和同排的对齐：有人的名字折行时，整排的横线和头像照样齐。
-// 不认 subgrid 时各排各的，只是不对齐。
-.cv-grid {
-  display: grid;
-  grid-template-columns: repeat(var(--cv-cols, 6), minmax(0, 1fr));
-  column-gap: var(--cv-gap);
+// 一人一行：名字一列，干员从同一条竖线起往右排，一行排不下才折行。
+.cv-rows,
+.cv-ops {
   margin: 0;
-  padding: 4px var(--ak-space-3) 8px 0;
+  padding: 0;
   list-style: none;
 }
 
-.cv-item {
+.cv-row {
   display: grid;
-  grid-column: span var(--_s, 1);
-  grid-template-rows: auto 1fr;
+  grid-template-columns: 148px minmax(0, 1fr);
+  column-gap: var(--ak-space-3);
   min-width: 0;
   margin: 0;
-  padding: 4px 0;
-  scroll-margin-block: 40px 24px;
+  padding: var(--ak-space-1) 0;
+  scroll-margin-block: calc(var(--cv-top) + 8px) 24px;
 
-  .skin-arknights & {
-    scroll-margin-block: calc(var(--ak-header-h) + 40px) 24px;
+  + .cv-row {
+    border-top: 1px solid var(--ak-border-subtle);
   }
-}
 
-@supports (grid-template-rows: subgrid) {
-  .cv-item {
-    grid-row: span 2;
-    grid-template-rows: subgrid;
+  // 从链接点进来的那一位：淡青底 + 左边一条主色，直到换语言、搜索或点了别人。
+  &.is-target {
+    position: relative;
+    background: var(--ak-mark-bg);
+    box-shadow: -5px 0 0 var(--ak-mark-bg);
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0 auto 0 -8px;
+      width: 3px;
+      background: var(--ak-accent);
+    }
   }
 }
 
 .cv-name {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  align-content: flex-end;
-  column-gap: var(--ak-space-2);
-  margin: 0;
-  padding: 0 0 3px;
-  border: 0;
-  border-bottom: 1px solid var(--ak-border-strong);
-  font: 700 var(--ak-fs-sm) / 1.35 var(--ak-font-body);
+  align-items: center;
+  align-content: center;
+  align-self: start;
+  column-gap: 6px;
+  min-width: 0;
+  min-height: var(--cv-row);
+  font: 700 var(--ak-fs-sm) / 1.3 var(--ak-font-body);
+  overflow-wrap: anywhere;
 
   > a {
     min-width: 0;
-    overflow-wrap: anywhere;
-    scroll-margin-block: 40px 24px;
-
-    .skin-arknights & {
-      scroll-margin-block: calc(var(--ak-header-h) + 40px) 24px;
-    }
+    // 用键盘往回走时，焦点不被吸顶的页眉和跳转条挡住
+    scroll-margin-block: calc(var(--cv-top) + 8px) 24px;
 
     &,
     &:is(:visited, :active) {
@@ -235,7 +227,7 @@ function alsoLangs(cv: CvEntry): CvLang[] {
     color: var(--ak-link);
     font-size: var(--ak-fs-xs);
     font-weight: 400;
-    line-height: 1.55;
+    white-space: nowrap;
   }
 
   > .is-unknown {
@@ -244,28 +236,10 @@ function alsoLangs(cv: CvEntry): CvLang[] {
   }
 }
 
-// 从链接点进来的那一位：淡青底 + 主色横线，直到换语言、搜索或点了别人。
-.cv-item.is-target {
-  background: var(--ak-mark-bg);
-  box-shadow:
-    4px 0 0 var(--ak-mark-bg),
-    -4px 0 0 var(--ak-mark-bg);
-
-  > .cv-name {
-    border-bottom-color: var(--ak-accent);
-    box-shadow: 0 1px 0 var(--ak-accent);
-  }
-}
-
-// 干员：头像 48 + 名字；时装、精英二另有语音的，名字下面写明是哪一套。
 .cv-ops {
   display: grid;
-  grid-template-columns: repeat(var(--_s, 1), minmax(0, 1fr));
-  align-content: start;
-  column-gap: var(--cv-gap);
-  margin: 0;
-  padding: 3px 0 0;
-  list-style: none;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: var(--ak-space-1) var(--ak-space-2);
 
   > li {
     min-width: 0;
@@ -274,18 +248,10 @@ function alsoLangs(cv: CvEntry): CvLang[] {
 }
 
 .cv-op {
-  --_a: 48px;
-
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--ak-space-2);
-  height: 100%;
-  padding: 3px 0;
-  scroll-margin-block: 40px 24px;
-
-  .skin-arknights & {
-    scroll-margin-block: calc(var(--ak-header-h) + 40px) 24px;
-  }
+  scroll-margin-block: calc(var(--cv-top) + 8px) 24px;
 
   &,
   &:is(:visited, :hover, :active) {
@@ -293,22 +259,21 @@ function alsoLangs(cv: CvEntry): CvLang[] {
     text-decoration: none;
   }
 
-  &:hover {
-    background: var(--ak-bg-hover);
-
-    .cv-op__name {
-      color: var(--ak-link);
-    }
+  &:hover .cv-op__name {
+    color: var(--ak-link);
+    text-decoration: underline;
   }
 
   &:focus-visible {
     outline: 2px solid var(--ak-focus);
-    outline-offset: 0;
+    outline-offset: 1px;
   }
 
   > .ak-avatar {
-    --_s: var(--_a);
+    --_s: var(--cv-row);
 
+    // 文字高过头像时头像不往下掉，和同排的齐
+    align-self: flex-start;
     border: 0;
 
     > img.is-broken {
@@ -318,88 +283,80 @@ function alsoLangs(cv: CvEntry): CvLang[] {
 }
 
 .cv-op__text {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
   min-width: 0;
-  min-height: var(--_a);
-  line-height: 1.3;
+  line-height: 1.25;
 }
 
 .cv-op__name {
+  display: block;
   font-size: var(--ak-fs-sm);
   overflow-wrap: anywhere;
 }
 
-.cv-op__skin {
+.cv-op__note {
+  display: block;
   color: var(--ak-fg-muted);
   font-size: var(--ak-fs-xs);
 }
 
-// 窄：分组改成一条横的组头，头像 40、字小一档，手机上每行三格。
+// 窄：组名改成一条横的，不吸顶（跳转条已经标出看到哪一组）；名字在左，干员两个一排。
 .cv--narrow {
   .cv-group {
     grid-template-columns: minmax(0, 1fr);
+    padding: 0;
   }
 
-  .cv-group__head {
-    z-index: 1;
-    display: flex;
-    align-items: baseline;
-    gap: var(--ak-space-2);
+  .cv-group__key,
+  .cv-group--text > .cv-group__key {
+    position: static;
     padding: 3px var(--ak-space-2);
     background: var(--ak-bg-surface-2);
-  }
-
-  .cv-group__key {
-    font-size: var(--ak-fs-body);
-  }
-
-  .cv-group__key--text {
     font-size: var(--ak-fs-sm);
+    line-height: 1.4;
+
+    > small {
+      display: inline;
+      margin: 0 0 0 4px;
+    }
   }
 
-  .cv-grid {
-    padding: 4px var(--ak-space-2) 8px;
+  .cv-rows {
+    padding-inline: var(--ak-space-2);
+  }
+
+  .cv-row {
+    grid-template-columns: 72px minmax(0, 1fr);
+    column-gap: var(--ak-space-2);
   }
 
   .cv-name {
     font-size: 13px;
   }
 
-  .cv-op {
-    --_a: 40px;
+  .cv-ops {
+    grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  }
 
+  .cv-op {
     gap: 6px;
   }
 
   .cv-op__name {
     font-size: 13px;
-    line-height: 1.25;
   }
 
-  .cv-op__skin {
+  .cv-op__note {
     font-size: max(11px, var(--ak-fs-cjk-min));
-    line-height: 1.25;
   }
 }
 
 @media print {
-  .cv-group__head {
+  .cv-group__key {
     position: static;
   }
 
-  .cv-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .cv-item {
-    grid-column: span var(--_ps, 1);
+  .cv-row {
     break-inside: avoid;
-  }
-
-  .cv-ops {
-    grid-template-columns: repeat(var(--_ps, 1), minmax(0, 1fr));
   }
 }
 </style>

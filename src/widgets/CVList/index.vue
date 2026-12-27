@@ -3,7 +3,6 @@ import {
   computed,
   nextTick,
   onMounted,
-  onScopeDispose,
   reactive,
   ref,
   useId,
@@ -20,16 +19,19 @@ import {
   AkSkeleton,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { isClient, useEventListener, useResizeObserver } from "@vueuse/core";
+import { isClient, useElementSize, useEventListener } from "@vueuse/core";
 
 import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import CvGroupSection from "./CvGroupSection.vue";
+import CvIndexBar from "./CvIndexBar.vue";
 import {
   countNamedCvs,
   cvListQuery,
   filterTabCvs,
   groupCvs,
+  indexItems,
   ModuleLoadError,
   normalizeSearchQuery,
   resolveHash,
@@ -65,96 +67,54 @@ const isModuleError = computed(
   () => queryError.value instanceof ModuleLoadError,
 );
 
-// 构建目标里有不认 container query 的浏览器，按组件自身内容宽度算列数（与设计稿 clientWidth 一致）。
 const root = useTemplateRef<ComponentPublicInstance>("root");
 const searchBox = useTemplateRef<ComponentPublicInstance>("searchBox");
-const width = ref(1060);
+const indexBar = useTemplateRef<ComponentPublicInstance>("indexBar");
+const rootEl = () => root.value?.$el as HTMLElement | undefined;
+const indexBarEl = () => indexBar.value?.$el as HTMLElement | undefined;
 
+const { width } = useWidgetLayout(root);
 const narrow = computed(() => width.value < 560);
-const cols = computed(() => {
-  const gap = narrow.value ? 8 : 12;
-  const room = width.value - (narrow.value ? 16 : 96);
-  // 148：48 的头像 + 六个字的名字不折行；360 宽的手机也排得下三格
-  return Math.max(
-    2,
-    Math.floor((room + gap) / ((narrow.value ? 96 : 148) + gap)),
-  );
+/** 跳转条一行放不下 26 个字母时排成两行 13 个 */
+const letterCols = computed(() => (width.value < 660 ? 13 : 26));
+const { height: indexHeight } = useElementSize(indexBar, undefined, {
+  box: "border-box",
 });
 
-/** 计算当前宿主和窄屏吸顶组头在视口顶部的实际遮挡高度 */
-function topOcclusion(el: HTMLElement): number {
-  let top = 0;
-  if (document.body.classList.contains("skin-arknights")) {
-    const rawHeader = getComputedStyle(
-      document.documentElement,
-    ).getPropertyValue("--ak-header-h");
-    const headerH = Number.parseFloat(rawHeader);
-    top += Number.isFinite(headerH) ? headerH : 56;
-  }
-  if (narrow.value) {
-    const head = el
-      .closest(".cv-group")
-      ?.querySelector<HTMLElement>(".cv-group__head");
-    if (head) top += head.getBoundingClientRect().height;
-  }
-  return top;
+/** 视口顶部被吸顶的页眉和跳转条挡到哪里 */
+function topEdge(): number {
+  const bar = indexBarEl();
+  if (bar) return bar.getBoundingClientRect().bottom;
+  if (!document.body.classList.contains("skin-arknights")) return 0;
+  const headerH = Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue(
+      "--ak-header-h",
+    ),
+  );
+  return Number.isFinite(headerH) ? headerH : 56;
 }
 
-async function applyWidth(measured: number) {
-  if (measured <= 0 || measured === width.value) return;
-  const rootEl = root.value?.$el as HTMLElement | undefined;
-  const active = isClient ? document.activeElement : null;
-  const focusedInList =
-    active instanceof HTMLElement &&
-    rootEl?.contains(active) &&
-    Boolean(active.closest(".cv-list"))
-      ? active
-      : null;
-  const wasVisible = focusedInList
-    ? (() => {
-        const rect = focusedInList.getBoundingClientRect();
-        return (
-          rect.bottom > topOcclusion(focusedInList) &&
-          rect.top < window.innerHeight
-        );
-      })()
-    : false;
+function isRevealed(el: HTMLElement): boolean {
+  const rect = el.getBoundingClientRect();
+  return rect.top >= topEdge() && rect.bottom <= window.innerHeight;
+}
 
-  width.value = measured;
-  if (!focusedInList || !wasVisible) return;
-  await nextTick();
-  if (document.activeElement !== focusedInList || !focusedInList.isConnected) {
+// 跨过窄屏分档时整份名单会重排：正看着的焦点元素被挤出视口就滚回来
+watch(narrow, async () => {
+  const active = document.activeElement;
+  if (
+    !(active instanceof HTMLElement) ||
+    !active.closest(".cv-list") ||
+    !rootEl()?.contains(active) ||
+    !isRevealed(active)
+  ) {
     return;
   }
-  const rect = focusedInList.getBoundingClientRect();
-  const topEdge = topOcclusion(focusedInList);
-  if (rect.top < topEdge || rect.bottom > window.innerHeight) {
-    focusedInList.scrollIntoView({ block: "nearest", inline: "nearest" });
+  await nextTick();
+  if (active.isConnected && !isRevealed(active)) {
+    active.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
-}
-
-function measureWidth() {
-  const el = root.value?.$el as HTMLElement | undefined;
-  if (!el) return;
-  const measured = el.clientWidth || el.offsetWidth;
-  if (measured > 0) applyWidth(measured);
-}
-
-if (isClient && typeof window.ResizeObserver === "function") {
-  let frame = 0;
-  useResizeObserver(root, (entries) => {
-    const el = root.value?.$el as HTMLElement | undefined;
-    const measured = el?.clientWidth || entries[0]?.contentRect.width || 0;
-    if (measured <= 0 || measured === width.value) return;
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      applyWidth(measured);
-    });
-  });
-  onScopeDispose(() => cancelAnimationFrame(frame));
-} else if (isClient) {
-  useEventListener("resize", measureWidth);
-}
+});
 
 const tabs = computed(() => cvData.value?.tabs ?? []);
 const activeTab = computed(
@@ -185,6 +145,76 @@ const groups = computed(() => {
   if (!tab || !matchedCvs.value.length) return [];
   return groupCvs(tab, matchedCvs.value, sort.value);
 });
+
+const indexBarItems = computed(() =>
+  activeTab.value ? indexItems(activeTab.value, groups.value, sort.value) : [],
+);
+const indexByLetter = computed(
+  () => !activeTab.value?.multi && sort.value === "name",
+);
+const indexLabel = computed(() => {
+  if (activeTab.value?.multi) return "按语言跳转";
+  return sort.value === "name" ? "按首字母跳转" : "按干员数跳转";
+});
+
+const currentGroup = ref(0);
+/** 刚跳到的组和当时的滚动位置：靠近页底的组滚不到顶上，不记下来会标成前一组 */
+let jumped: { group: number; y: number } | null = null;
+
+const groupEls = () =>
+  Array.from(rootEl()?.querySelectorAll<HTMLElement>(".cv-group") ?? []);
+
+/** 标出现在看到哪一组：顶边已经到跳转条下沿的最后一组 */
+function trackGroup() {
+  const bar = indexBarEl();
+  if (!bar) return;
+  if (jumped && Math.abs(window.scrollY - jumped.y) <= 2) {
+    currentGroup.value = jumped.group;
+    return;
+  }
+  jumped = null;
+  const line = bar.getBoundingClientRect().bottom + 1;
+  const next = groupEls().findIndex(
+    (el) => el.getBoundingClientRect().top > line,
+  );
+  currentGroup.value =
+    next < 0 ? groups.value.length - 1 : Math.max(0, next - 1);
+}
+
+function jumpToGroup(group: number) {
+  const el = groupEls()[group];
+  if (!el) return;
+  el.scrollIntoView({ behavior: "instant", block: "start" });
+  el.querySelector<HTMLElement>(".cv-group__key")?.focus({
+    preventScroll: true,
+  });
+  jumped = { group, y: window.scrollY };
+  currentGroup.value = group;
+}
+
+if (isClient) {
+  let frame = 0;
+  useEventListener(
+    window,
+    "scroll",
+    () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        trackGroup();
+      });
+    },
+    { passive: true },
+  );
+}
+watch(
+  [groups, indexHeight],
+  () => {
+    jumped = null;
+    trackGroup();
+  },
+  { flush: "post" },
+);
 
 const otherTabs = computed(() =>
   tabEntries.value
@@ -218,16 +248,15 @@ function writeTabHash(tab: CvTab | undefined) {
   writeHash(tab === tabs.value[0] ? "" : `#${tab.name}`);
 }
 
-/** 目标已经整个在视口里就不动，免得点一下名字页面乱跳 */
+/**
+ * 目标已经整个在视口里就不动，免得点一下名字页面乱跳。
+ * 名单有十几屏长，宿主给整页开了平滑滚动时也直接到位（跳转条同）
+ */
 function revealTarget() {
   if (!isClient) return;
-  const rootEl = root.value?.$el as HTMLElement | undefined;
-  const el = rootEl?.querySelector<HTMLElement>(".cv-item.is-target");
-  if (!el) return;
-  const rect = el.getBoundingClientRect();
-  const topEdge = topOcclusion(el);
-  if (rect.top < topEdge || rect.bottom > window.innerHeight) {
-    el.scrollIntoView({ block: "center" });
+  const el = rootEl()?.querySelector<HTMLElement>(".cv-row.is-target");
+  if (el && !isRevealed(el)) {
+    el.scrollIntoView({ behavior: "instant", block: "center" });
   }
 }
 
@@ -254,9 +283,8 @@ async function openHash() {
   if (!applyHash(window.location.hash, true)) return;
   await nextTick();
   revealTarget();
-  const rootEl = root.value?.$el as HTMLElement | undefined;
-  rootEl
-    ?.querySelector<HTMLElement>(".cv-item.is-target .cv-name > a")
+  rootEl()
+    ?.querySelector<HTMLElement>(".cv-row.is-target .cv-name > a")
     ?.focus({ preventScroll: true });
 }
 
@@ -282,7 +310,6 @@ watch(
 );
 
 onMounted(async () => {
-  measureWidth();
   if (targetHash.value) {
     await nextTick();
     revealTarget();
@@ -329,8 +356,7 @@ async function switchTabFromEmpty(tabKey: string) {
   selectTab(tabKey);
   await nextTick();
   // 空状态里的按钮点完就消失了，把焦点交到当前激活的页签上
-  const rootEl = root.value?.$el as HTMLElement | undefined;
-  rootEl?.querySelector<HTMLElement>(".cv-tabs .ak-tab.is-active")?.focus();
+  rootEl()?.querySelector<HTMLElement>(".cv-tabs .ak-tab.is-active")?.focus();
 }
 
 function onSearchInput(value: string | undefined) {
@@ -362,7 +388,10 @@ function reloadPage() {
     ref="root"
     class="cv ak-not-prose"
     :class="{ 'cv--narrow': narrow }"
-    :style="{ '--cv-cols': cols }"
+    :style="{
+      '--cv-az': letterCols,
+      '--cv-index-h': indexBarItems.length ? `${indexHeight}px` : '0px',
+    }"
     :theme="theme"
     :aria-busy="loading"
     data-no-toggle
@@ -388,9 +417,10 @@ function reloadPage() {
     <template v-else-if="!cvData">
       <span class="ak-sr-only" role="status">正在读取配音一览</span>
       <div class="cv-skel" aria-hidden="true">
-        <span v-for="i in cols * 5" :key="i">
-          <AkSkeleton width="60%" :height="16" />
-          <AkSkeleton :width="48" :height="48" />
+        <span v-for="i in 16" :key="i">
+          <AkSkeleton :width="72" :height="16" />
+          <AkSkeleton :width="36" :height="36" />
+          <AkSkeleton :width="96" :height="16" />
         </span>
       </div>
     </template>
@@ -461,11 +491,19 @@ function reloadPage() {
         :aria-labelledby="tabDomId(activeTab.key)"
       >
         <template v-if="groups.length">
+          <CvIndexBar
+            v-if="indexBarItems.length"
+            ref="indexBar"
+            :items="indexBarItems"
+            :label="indexLabel"
+            :az="indexByLetter"
+            :current="currentGroup"
+            @jump="jumpToGroup"
+          />
           <CvGroupSection
             v-for="group in groups"
             :key="group.id"
             :group="group"
-            :cols="cols"
             :folded-query="foldedQuery"
             :target-hash="targetHash"
             :speaks="cvData.speaks"
@@ -510,14 +548,17 @@ function reloadPage() {
 
 <style scoped lang="scss">
 .cv.ak-scope {
-  --cv-gap: 12px;
+  --cv-row: 36px;
+  // 宿主吸顶页眉的高度；--cv-top 再加上跳转条，是吸顶的组名和各处 scroll-margin 要让开的高度
+  --cv-host-top: 0px;
+  --cv-top: calc(var(--cv-host-top) + var(--cv-index-h, 0px));
 
   box-sizing: border-box;
   border: 1px solid var(--ak-border);
   background-color: var(--ak-bg-surface);
 
-  &.cv--narrow {
-    --cv-gap: 8px;
+  .skin-arknights & {
+    --cv-host-top: var(--ak-header-h);
   }
 
   :deep(*),
@@ -657,13 +698,23 @@ function reloadPage() {
 // 状态：加载中占住同样的格局。
 .cv-skel {
   display: grid;
-  grid-template-columns: repeat(var(--cv-cols, 6), minmax(0, 1fr));
-  gap: var(--ak-space-4) var(--cv-gap);
-  padding: var(--ak-space-3);
+  gap: 9px;
+  padding: var(--ak-space-1) var(--ak-space-3);
 
   > span {
     display: grid;
-    gap: 6px;
+    grid-template-columns: 148px var(--cv-row) minmax(0, 1fr);
+    align-items: center;
+    column-gap: var(--ak-space-3);
+  }
+
+  .cv--narrow & {
+    padding-inline: var(--ak-space-2);
+
+    > span {
+      grid-template-columns: 72px var(--cv-row) minmax(0, 1fr);
+      column-gap: var(--ak-space-2);
+    }
   }
 }
 </style>

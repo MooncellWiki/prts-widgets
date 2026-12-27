@@ -8,9 +8,11 @@ import type {
   CharWordTable,
   CvEntry,
   CvGroup,
+  CvIndexItem,
   CvLang,
   CvListData,
   CvOperator,
+  CvRole,
   CvSortMode,
   CvTab,
   SkinTable,
@@ -18,11 +20,8 @@ import type {
 
 export const UNKNOWN_CV_LABEL = "未注明";
 
-/** 不足 40 位时不分组：一两屏就看完了，拆成十几组反而更长 */
+/** 不足 40 位时不分组：一两屏就看完了 */
 export const GROUP_FROM = 40;
-
-/** 首字母一组至少凑够 10 位，人少的几个相邻字母并成「A–C」 */
-export const LETTER_MIN = 10;
 
 const CARGO_LIMIT = 500;
 const MAX_CARGO_PAGES = 20;
@@ -197,6 +196,21 @@ function readingOf(
   });
 }
 
+/** 同一名干员的几套语音合成一项；voices 已按本体在前排好 */
+function mergeRoles(voices: CvOperator[]): CvRole[] {
+  const byOp = new Map<string, CvOperator[]>();
+  for (const op of voices) {
+    const same = byOp.get(op.id);
+    if (same) same.push(op);
+    else byOp.set(op.id, [op]);
+  }
+  return Array.from(byOp.values(), (same) => {
+    const skins = same.flatMap((op) => op.skin ?? []).join("、");
+    if (!skins) return same[0];
+    return { ...same[0], note: same[0].skin ? skins : `含${skins}` };
+  });
+}
+
 function toCvEntry(
   lang: CvLang,
   name: string,
@@ -204,7 +218,7 @@ function toCvEntry(
   ops: Map<string, CvOperator>,
   pinyinFn: PinyinFn,
 ): CvEntry {
-  const list = voiceIds
+  const voices = voiceIds
     .map((v) => ops.get(v))
     .filter((op): op is CvOperator => Boolean(op))
     .sort(
@@ -214,6 +228,7 @@ function toCvEntry(
         Number(Boolean(a.skin)) - Number(Boolean(b.skin)) ||
         a.voiceId.localeCompare(b.voiceId),
     );
+  const list = mergeRoles(voices);
   const reading = name ? readingOf(lang.key, name, pinyinFn) : null;
   const firstToken = reading?.[0] || foldText(name);
   const letter = name ? (Array.from(firstToken)[0] ?? "").toUpperCase() : "";
@@ -224,8 +239,8 @@ function toCvEntry(
     reading,
     letter,
     list,
-    count: new Set(list.map((op) => op.id)).size,
-    keys: [name, ...new Set(list.map((op) => op.name))].map(foldText),
+    count: list.length,
+    keys: [name, ...list.map((op) => op.name)].map(foldText),
     hash: hashOfCv(lang.name, name),
   };
 }
@@ -499,22 +514,25 @@ export function countNamedCvs(cvs: CvEntry[]): number {
   return n;
 }
 
+/** 没注明配音的排在最后，跟着最后一组，不单独成组 */
 export function groupCvs(
   tab: CvTab,
   cvs: CvEntry[],
   sort: CvSortMode,
 ): CvGroup[] {
-  const sorted = [...cvs].sort(sort === "name" ? byName : byCount);
+  const byLetter = sort === "name";
+  const sorted = [...cvs].sort(byLetter ? byName : byCount);
 
   if (tab.multi) {
     return tab.langs
       .map((lang) => {
         const list = sorted.filter((cv) => cv.lang.key === lang.key);
+        const named = countNamedCvs(list);
         return {
           id: `lang:${lang.key}`,
           key: shortLangName(lang),
+          unit: named ? `${named} 位` : undefined,
           text: true,
-          count: countNamedCvs(list),
           cvs: list,
         };
       })
@@ -522,78 +540,47 @@ export function groupCvs(
   }
 
   if (countNamedCvs(sorted) < GROUP_FROM) {
-    return [
-      {
-        id: "flat",
-        key: "",
-        count: countNamedCvs(sorted),
-        cvs: sorted,
-      },
-    ];
+    return sorted.length ? [{ id: "flat", key: "", cvs: sorted }] : [];
   }
 
-  if (sort === "name") {
-    const byLetter = new Map<string, CvEntry[]>();
-    for (const cv of sorted) {
-      const bucket = byLetter.get(cv.letter);
-      if (bucket) bucket.push(cv);
-      else byLetter.set(cv.letter, [cv]);
-    }
-
-    const merged: { from: string; to: string; cvs: CvEntry[] }[] = [];
-    for (const [k, list] of byLetter) {
-      const last = merged.at(-1);
-      if (k && last && last.from && last.cvs.length < LETTER_MIN) {
-        last.to = k;
-        last.cvs.push(...list);
-      } else {
-        merged.push({ from: k, to: k, cvs: [...list] });
-      }
-    }
-
-    return merged.map((g) => {
-      const unknown = !g.from;
-      const key = unknown
-        ? UNKNOWN_CV_LABEL
-        : g.from === g.to
-          ? g.from
-          : `${g.from}–${g.to}`;
-      return {
-        id: unknown ? "unknown" : `letter:${key}`,
-        key,
-        text: unknown,
-        unknown,
-        count: unknown ? 0 : countNamedCvs(g.cvs),
-        cvs: g.cvs,
-      };
-    });
-  }
-
-  const byOperatorCount = new Map<number, CvEntry[]>();
+  const groups: CvGroup[] = [];
   for (const cv of sorted) {
-    const key = cv.name ? cv.count : 0;
-    const bucket = byOperatorCount.get(key);
-    if (bucket) bucket.push(cv);
-    else byOperatorCount.set(key, [cv]);
+    const key = byLetter ? cv.letter : String(cv.count);
+    const last = groups.at(-1);
+    if (last && (!cv.name || key === last.key)) last.cvs.push(cv);
+    else {
+      groups.push({
+        id: `${sort}:${key}`,
+        key,
+        unit: byLetter ? undefined : "名",
+        cvs: [cv],
+      });
+    }
   }
+  return groups;
+}
 
-  return Array.from(byOperatorCount.entries(), ([n, list]) =>
-    n > 0
-      ? {
-          id: `count:${n}`,
-          key: String(n),
-          unit: "名干员",
-          count: list.length,
-          cvs: list,
-        }
-      : {
-          id: "unknown",
-          key: UNKNOWN_CV_LABEL,
-          text: true,
-          unknown: true,
-          count: 0,
-          cvs: list,
-        },
+const ALPHABET = Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+
+/**
+ * 跳转条的各项。按首字母分组时列全 26 个字母，没有人的 group 为 -1，换语言时字母的位置不变；
+ * 首字母不是拉丁字母的（目前没有）接在 Z 后面。不分组时为空。
+ */
+export function indexItems(
+  tab: CvTab,
+  groups: CvGroup[],
+  sort: CvSortMode,
+): CvIndexItem[] {
+  if (!groups[0]?.key) return [];
+  if (tab.multi || sort === "count") {
+    return groups.map((g, group) => ({
+      label: tab.multi ? g.key : `${g.key}${g.unit ?? ""}`,
+      group,
+    }));
+  }
+  const keys = groups.map((g) => g.key);
+  return [...ALPHABET, ...keys.filter((key) => !ALPHABET.includes(key))].map(
+    (label) => ({ label, group: keys.indexOf(label) }),
   );
 }
 

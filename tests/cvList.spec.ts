@@ -14,6 +14,7 @@ import {
   foldText,
   groupCvs,
   hashOfCv,
+  indexItems,
   ModuleLoadError,
   normalizeSearchQuery,
   resolveHash,
@@ -24,6 +25,7 @@ import type {
   CharaCargoRow,
   CharWordTable,
   CvListData,
+  CvSortMode,
   SkinTable,
 } from "@/widgets/CVList/types";
 
@@ -239,6 +241,28 @@ function makeBaseTables() {
   return { words, skins, rows };
 }
 
+/** 普通话有 namedCount 位具名配音（安×3、白×4、陈×5、丁×15、赵×15 依次取）加 1 项未注明，安0 配两名干员 */
+function buildLettersData(namedCount: number): CvListData {
+  const { words, skins, rows } = makeBaseTables();
+  words.voiceLangDict = {};
+  const pool = [
+    ...Array.from({ length: 3 }, (_, i) => `安${i}`),
+    ...Array.from({ length: 4 }, (_, i) => `白${i}`),
+    ...Array.from({ length: 5 }, (_, i) => `陈${i}`),
+    ...Array.from({ length: 15 }, (_, i) => `丁${i}`),
+    ...Array.from({ length: 15 }, (_, i) => `赵${i}`),
+  ].slice(0, namedCount);
+  ["安0", ...pool, "-"].forEach((cv, i) => {
+    const charId = `char_${1000 + i}_test`;
+    rows.push({ charId, pageName: `干员${i}`, rarity: "4" });
+    words.voiceLangDict[charId] = {
+      charId,
+      dict: { CN_MANDARIN: { voiceLangType: "CN_MANDARIN", cvName: [cv] } },
+    };
+  });
+  return buildCVListData(words, skins, rows, pinyin);
+}
+
 function buildSampleData(): CvListData {
   const { words, skins, rows } = makeBaseTables();
   return buildCVListData(words, skins, rows, pinyin);
@@ -265,44 +289,36 @@ describe("配音一览数据整理与排序分组", () => {
     // 取不到干员页的 ac_s_closur（瑞泽溪）不列出
     expect(jp.cvs.find((cv) => cv.name === "瑞泽溪")).toBeUndefined();
 
-    // 泥岩精英二取第一套时装头像与「精英二」，不取后出的「黑曜石」；同一干员两套语音只算 1 名干员
+    // 同一名干员的几套语音合成一项，头像用本体的；泥岩精英二取第一套时装的「精英二」，不取后出的「黑曜石」
     const uchida = jp.cvs.find((cv) => cv.name === "内田真礼")!;
     expect(uchida.count).toBe(1);
-    expect(uchida.list).toHaveLength(2);
-    expect(uchida.list[0]).toMatchObject({
-      name: "泥岩",
-      rarity: 6,
-      avatar: "char_311_mudrok",
-    });
-    expect(uchida.list[0].skin).toBeUndefined();
-    expect(uchida.list[1]).toMatchObject({
-      name: "泥岩",
-      rarity: 6,
-      avatar: "char_311_mudrok_2",
-      skin: "精英二",
-    });
-
-    // W 与 W 时装「恍惚」挨在一起，本体在前、时装在后
-    const taketatsu = jp.cvs.find((cv) => cv.name === "竹达彩奈")!;
-    expect(taketatsu.count).toBe(1);
-    expect(taketatsu.list.map((op) => [op.name, op.skin])).toEqual([
-      ["W", undefined],
-      ["W", "时装「恍惚」"],
+    expect(uchida.list).toMatchObject([
+      {
+        name: "泥岩",
+        rarity: 6,
+        avatar: "char_311_mudrok",
+        note: "含精英二",
+      },
     ]);
 
-    // 阿米娅三种形态按编号依次为术师、近卫、医疗；近卫时装按 tmplId 链到阿米娅(近卫)并紧随近卫本体之后
+    const taketatsu = jp.cvs.find((cv) => cv.name === "竹达彩奈")!;
+    expect(taketatsu.count).toBe(1);
+    expect(taketatsu.list.map((op) => [op.name, op.note])).toEqual([
+      ["W", "含时装「恍惚」"],
+    ]);
+
+    // 阿米娅三种形态按编号依次为术师、近卫、医疗；近卫时装按 tmplId 归到阿米娅(近卫)
     const kurosawa = jp.cvs.find((cv) => cv.name === "黑泽朋世")!;
     expect(kurosawa.count).toBe(3);
-    expect(kurosawa.list.map((op) => [op.name, op.avatar, op.skin])).toEqual([
+    expect(kurosawa.list.map((op) => [op.name, op.avatar, op.note])).toEqual([
       ["阿米娅", "char_002_amiya", undefined],
-      ["阿米娅(近卫)", "char_1001_amiya2_2", undefined],
-      ["阿米娅(近卫)", "char_1001_amiya2_sale#16", "时装「于万千宇宙之中」"],
+      ["阿米娅(近卫)", "char_1001_amiya2_2", "含时装「于万千宇宙之中」"],
       ["阿米娅(医疗)", "char_1037_amiya3_2", undefined],
     ]);
 
     // 语音编号本身是干员的（char_4025_aprot2），直接用「暮落」而非「暮落(集成战略)」
     const orikasa = jp.cvs.find((cv) => cv.name === "折笠富美子")!;
-    expect(orikasa.list.map((op) => [op.id, op.name, op.skin])).toEqual([
+    expect(orikasa.list.map((op) => [op.id, op.name, op.note])).toEqual([
       ["char_512_aprot", "暮落(集成战略)", undefined],
       ["char_4025_aprot2", "暮落", undefined],
     ]);
@@ -332,6 +348,22 @@ describe("配音一览数据整理与排序分组", () => {
     ]);
   });
 
+  it("时装由另一位配音时各算各的：本体那位不写说明，只配时装那位写时装名并用时装头像", () => {
+    const { words, skins, rows } = makeBaseTables();
+    words.voiceLangDict["char_113_cqbw_epoque#7"].dict.JP.cvName = ["另一位"];
+    const { cvs } = buildCVListData(words, skins, rows, pinyin).tabs.find(
+      (t) => t.key === "JP",
+    )!;
+    const roles = (name: string) =>
+      cvs
+        .find((cv) => cv.name === name)!
+        .list.map((op) => [op.name, op.avatar, op.note]);
+    expect(roles("竹达彩奈")).toEqual([["W", "char_113_cqbw", undefined]]);
+    expect(roles("另一位")).toEqual([
+      ["W", "char_113_cqbw_epoque#7", "时装「恍惚」"],
+    ]);
+  });
+
   it("中文与韩文开姓氏读音、日文与联动不开姓氏读音", () => {
     const data = buildSampleData();
     const cn = data.tabs.find((t) => t.key === "CN_MANDARIN")!;
@@ -356,86 +388,71 @@ describe("配音一览数据整理与排序分组", () => {
     expect(orikasaLinkage.reading?.[0]).toMatch(/^zhe/);
   });
 
-  it("39 位具名加未注明不分组，40 位具名及以上按首字母合并或按干员数分组；其他语言始终按语言分段", () => {
-    const small = buildSampleData();
-    const custom = small.tabs.find((t) => t.key === "CUSTOM")!;
-    expect(
-      groupCvs(custom, custom.cvs, "name").map((g) => [g.key, g.count]),
-    ).toEqual([
-      ["方言", 1],
-      ["西班牙语", 1],
-    ]);
-
-    // 39 位具名 + 1 项未注明 → 按「未注明不计人数」不足 40 位，不分组
-    const buildCnWithCount = (namedCount: number) => {
-      const { words, skins, rows } = makeBaseTables();
-      words.voiceLangDict = {};
-      const pool = [
-        ...Array.from({ length: 3 }, (_, i) => `安${i}`), // A
-        ...Array.from({ length: 4 }, (_, i) => `白${i}`), // B
-        ...Array.from({ length: 5 }, (_, i) => `陈${i}`), // C
-        ...Array.from({ length: 15 }, (_, i) => `丁${i}`), // D
-        ...Array.from({ length: 15 }, (_, i) => `赵${i}`), // Z
-      ].slice(0, namedCount);
-      [...pool, "-"].forEach((cv, i) => {
-        const charId = `char_${1000 + i}_test`;
-        rows.push({ charId, pageName: `干员${i}`, rarity: "4" });
-        words.voiceLangDict[charId] = {
-          charId,
-          dict: {
-            CN_MANDARIN: { voiceLangType: "CN_MANDARIN", cvName: [cv] },
-          },
-        };
-      });
-      return { words, skins, rows };
-    };
-
-    const g39 = buildCnWithCount(39);
-    const data39 = buildCVListData(g39.words, g39.skins, g39.rows, pinyin);
-    const cn39 = data39.tabs.find((t) => t.key === "CN_MANDARIN")!;
-    expect(groupCvs(cn39, cn39.cvs, "name").map((g) => g.key)).toEqual([""]);
-
-    // 42 位具名 + 1 项未注明，且安0配 2 名干员
-    const g42 = buildCnWithCount(42);
-    g42.rows.push({
-      charId: "char_2000_extra",
-      pageName: "额外干员",
-      rarity: "5",
-    });
-    g42.words.voiceLangDict.char_2000_extra = {
-      charId: "char_2000_extra",
-      dict: {
-        CN_MANDARIN: { voiceLangType: "CN_MANDARIN", cvName: ["安0"] },
-      },
-    };
-    const data42 = buildCVListData(g42.words, g42.skins, g42.rows, pinyin);
-    const cn42 = data42.tabs.find((t) => t.key === "CN_MANDARIN")!;
-
-    expect(
-      groupCvs(cn42, cn42.cvs, "name").map((g) => [
-        g.key,
-        g.count,
-        Boolean(g.unknown),
-      ]),
-    ).toEqual([
-      ["A–C", 12, false],
-      ["D", 15, false],
-      ["Z", 15, false],
-      ["未注明", 0, true],
-    ]);
-
-    expect(
-      groupCvs(cn42, cn42.cvs, "count").map((g) => [
+  it("39 位具名加未注明不分组，40 位具名及以上按首字母或干员数分组；其他语言始终按语言分组", () => {
+    const summary = (data: CvListData, tabKey: string, sort: CvSortMode) => {
+      const tab = data.tabs.find((t) => t.key === tabKey)!;
+      return groupCvs(tab, tab.cvs, sort).map((g) => [
         g.key,
         g.unit,
-        g.count,
-        Boolean(g.unknown),
-      ]),
-    ).toEqual([
-      ["2", "名干员", 1, false],
-      ["1", "名干员", 41, false],
-      ["未注明", undefined, 0, true],
+        g.cvs.length,
+      ]);
+    };
+
+    expect(summary(buildSampleData(), "CUSTOM", "name")).toEqual([
+      ["方言", "1 位", 1],
+      ["西班牙语", "1 位", 1],
     ]);
+
+    // 未注明不计人数，39 位具名不分组
+    expect(summary(buildLettersData(39), "CN_MANDARIN", "name")).toEqual([
+      ["", undefined, 40],
+    ]);
+
+    // 一个字母一组，不合并；未注明跟在最后一组后面，不单独成组
+    const data = buildLettersData(42);
+    expect(summary(data, "CN_MANDARIN", "name")).toEqual([
+      ["A", undefined, 3],
+      ["B", undefined, 4],
+      ["C", undefined, 5],
+      ["D", undefined, 15],
+      ["Z", undefined, 16],
+    ]);
+    expect(summary(data, "CN_MANDARIN", "count")).toEqual([
+      ["2", "名", 1],
+      ["1", "名", 42],
+    ]);
+    const cn = data.tabs.find((t) => t.key === "CN_MANDARIN")!;
+    expect(groupCvs(cn, cn.cvs, "name").at(-1)!.cvs.at(-1)!.name).toBe("");
+    expect(groupCvs(cn, [], "name")).toEqual([]);
+  });
+
+  it("跳转条按姓名列全 26 个字母，按干员数和按语言只列有的组，不分组时为空", () => {
+    const items = (data: CvListData, tabKey: string, sort: CvSortMode) => {
+      const tab = data.tabs.find((t) => t.key === tabKey)!;
+      return indexItems(tab, groupCvs(tab, tab.cvs, sort), sort);
+    };
+    const data = buildLettersData(42);
+
+    const letters = items(data, "CN_MANDARIN", "name");
+    expect(letters.map((item) => item.label).join("")).toBe(
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    );
+    expect(letters.filter((item) => item.group >= 0)).toEqual([
+      { label: "A", group: 0 },
+      { label: "B", group: 1 },
+      { label: "C", group: 2 },
+      { label: "D", group: 3 },
+      { label: "Z", group: 4 },
+    ]);
+    expect(items(data, "CN_MANDARIN", "count")).toEqual([
+      { label: "2名", group: 0 },
+      { label: "1名", group: 1 },
+    ]);
+    expect(items(buildSampleData(), "CUSTOM", "count")).toEqual([
+      { label: "方言", group: 0 },
+      { label: "西班牙语", group: 1 },
+    ]);
+    expect(items(buildLettersData(39), "CN_MANDARIN", "name")).toEqual([]);
   });
 
   it("搜索归一化统一处理 NFD 变音符、不间断空格、连续空白、补充平面字符且不误伤韩文", () => {
@@ -817,15 +834,7 @@ describe("配音一览组件交互", () => {
     vi.restoreAllMocks();
   });
 
-  function mountWidget(
-    state: { data: CvListData } | "pending" | "failed",
-    clientWidth?: number,
-  ) {
-    if (clientWidth !== undefined) {
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
-        clientWidth,
-      );
-    }
+  function mountWidget(state: { data: CvListData } | "pending" | "failed") {
     const host = document.createElement("div");
     document.body.appendChild(host);
     hosts.push(host);
@@ -1004,7 +1013,7 @@ describe("配音一览组件交互", () => {
     await nextTick();
 
     const targetItem = () =>
-      host.querySelector<HTMLElement>(".cv-item.is-target");
+      host.querySelector<HTMLElement>(".cv-row.is-target");
     expect(
       targetItem()?.querySelector(".cv-name > a")?.textContent?.trim(),
     ).toBe("黑泽朋世");
@@ -1044,7 +1053,10 @@ describe("配音一览组件交互", () => {
     expect(
       targetItem()?.querySelector(".cv-name > a")?.textContent?.trim(),
     ).toBe("石田彰");
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      behavior: "instant",
+      block: "center",
+    });
 
     // 带着搜索词后退回空 hash：回到首个页签并同时清空残留搜索词
     input.value = "Emma";
@@ -1058,50 +1070,135 @@ describe("配音一览组件交互", () => {
     expect(readTabSummary(host)[0].active).toBe(true);
   });
 
-  it("挂载即按真实宽度切换窄屏、支持无 ResizeObserver 降级并在宽度重排后保持焦点可见", async () => {
-    vi.stubGlobal("ResizeObserver", undefined);
-    const { host } = mountWidget({ data: buildSampleData() }, 360);
+  it("按组件宽度切换窄屏与跳转条行数，跨分档重排后保持焦点可见；头像失败只隐藏图片", async () => {
+    // happy-dom 不排版，ResizeObserver 也不回调，宽度由测试自己报
+    const observers: { target: Element; report: (w: number) => void }[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          const report = (w: number) =>
+            this.callback(
+              [
+                {
+                  target,
+                  contentRect: { width: w, height: 0 },
+                  borderBoxSize: [{ inlineSize: w, blockSize: 0 }],
+                } as unknown as ResizeObserverEntry,
+              ],
+              this as unknown as ResizeObserver,
+            );
+          observers.push({ target, report });
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const { host } = mountWidget({ data: buildSampleData() });
     await nextTick();
-
     const scope = host.querySelector<HTMLElement>(".cv")!;
-    expect(scope.classList.contains("cv--narrow")).toBe(true);
-    expect(scope.style.getPropertyValue("--cv-cols")).toBe("3");
+    const resize = async (w: number) => {
+      for (const o of observers) if (o.target === scope) o.report(w);
+      await nextTick();
+      await nextTick();
+    };
 
-    // 聚焦列表内干员链接，模拟缩放到宽屏后该焦点移出视口上方 → 触发 scrollIntoView
+    await resize(360);
+    expect(scope.classList.contains("cv--narrow")).toBe(true);
+    expect(scope.style.getPropertyValue("--cv-az")).toBe("13");
+
+    // 聚焦的干员链接本来看得见，切到宽屏后被挤出视口上方 → 滚回来
     const opLink = host.querySelector<HTMLAnchorElement>(".cv-op")!;
     opLink.focus();
-    const scrollIntoView = vi.fn();
-    vi.spyOn(opLink, "scrollIntoView").mockImplementation(scrollIntoView);
-    let linkTop = 240;
-    vi.spyOn(opLink, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, linkTop, 120, 48),
-    );
-
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1060);
-    linkTop = -400;
-    // 在变更前先可见、变更后滚出视口
-    let calls = 0;
-    vi.spyOn(opLink, "getBoundingClientRect").mockImplementation(() => {
-      calls++;
-      return calls === 1
-        ? new DOMRect(0, 240, 120, 48)
-        : new DOMRect(0, -400, 120, 48);
-    });
-    window.dispatchEvent(new Event("resize"));
-    await nextTick();
-    await nextTick();
-
+    const scrollIntoView = vi
+      .spyOn(opLink, "scrollIntoView")
+      .mockImplementation(() => {});
+    vi.spyOn(opLink, "getBoundingClientRect")
+      .mockReturnValueOnce(new DOMRect(0, 240, 120, 36))
+      .mockReturnValue(new DOMRect(0, -400, 120, 36));
+    await resize(1060);
     expect(scope.classList.contains("cv--narrow")).toBe(false);
-    expect(scope.style.getPropertyValue("--cv-cols")).toBe("6");
+    expect(scope.style.getPropertyValue("--cv-az")).toBe("26");
     expect(scrollIntoView).toHaveBeenCalledWith({
       block: "nearest",
       inline: "nearest",
     });
 
-    // 头像失败仅隐藏该头像，保留稀有度底色框
     const img = host.querySelector<HTMLImageElement>(".cv-op img")!;
     img.dispatchEvent(new Event("error"));
     await nextTick();
     expect(img.classList.contains("is-broken")).toBe(true);
+  });
+
+  it("点跳转条到对应的组并交出焦点，滚动时标出看到哪一组，切换排序换一套组", async () => {
+    const { host } = mountWidget({ data: buildLettersData(42) });
+    await nextTick();
+    const bar = () => host.querySelector<HTMLElement>(".cv-index")!;
+    const button = (label: string) =>
+      Array.from(bar().querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === label,
+      )!;
+    const currentLabel = () =>
+      Array.from(bar().querySelectorAll("[aria-current]"), (b) =>
+        b.textContent?.trim(),
+      );
+    expect(bar().getAttribute("aria-label")).toBe("按首字母跳转");
+    expect(bar().querySelectorAll("button")).toHaveLength(26);
+    expect(button("E").disabled).toBe(true);
+    expect(button("D").disabled).toBe(false);
+
+    // 每组高 500，跳转条下沿在 90；scrollTop 由测试控制
+    let scrollTop = 0;
+    vi.spyOn(window, "scrollY", "get").mockImplementation(() => scrollTop);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.classList.contains("cv-index")) {
+          return new DOMRect(0, 57, 1000, 33);
+        }
+        const index = Array.from(
+          host.querySelectorAll<HTMLElement>(".cv-group"),
+        ).indexOf(this);
+        return new DOMRect(0, 90 + index * 500 - scrollTop, 1000, 500);
+      },
+    );
+    const scrolled = async (y: number) => {
+      scrollTop = y;
+      window.dispatchEvent(new Event("scroll"));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await nextTick();
+    };
+    await scrolled(1200);
+    expect(currentLabel()).toEqual(["C"]);
+
+    // 最后一组靠近页底，滚不到跳转条下面，仍标成刚点的那一组；再往回滚才按位置算
+    vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => {
+      scrollTop = 1700;
+    });
+    button("Z").click();
+    await scrolled(1700);
+    expect(currentLabel()).toEqual(["Z"]);
+    expect(document.activeElement?.textContent?.trim()).toBe("Z");
+    await scrolled(1650);
+    expect(currentLabel()).toEqual(["D"]);
+
+    Array.from(host.querySelectorAll<HTMLButtonElement>(".ak-seg > button"))
+      .find((b) => b.textContent?.includes("按干员数"))!
+      .click();
+    await nextTick();
+    expect(bar().getAttribute("aria-label")).toBe("按干员数跳转");
+    expect(
+      Array.from(bar().querySelectorAll("button"), (b) =>
+        b.textContent?.trim(),
+      ),
+    ).toEqual(["2名", "1名"]);
+
+    // 搜索结果不足 40 位时不分组，跳转条随之消失
+    const input = host.querySelector<HTMLInputElement>("input[type='search']")!;
+    input.value = "安";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    expect(host.querySelector(".cv-index")).toBeNull();
+    expect(host.querySelectorAll(".cv-row")).toHaveLength(3);
   });
 });
