@@ -303,7 +303,6 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   );
   if (extra) return extra;
   if (
-    system.prewarm ||
     !(system.lengthInSec > 0) ||
     !system.playOnAwake ||
     !(system.simulationSpeed > 0) ||

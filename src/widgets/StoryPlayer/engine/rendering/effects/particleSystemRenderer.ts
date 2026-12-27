@@ -13,6 +13,7 @@ import {
   type ParticleSystem,
   type Vector3,
 } from "./particleModules";
+import { prewarmBurstPadding, supportsProcedural } from "./particleProcedural";
 import { sortParticles } from "./particleSort";
 import {
   add,
@@ -278,7 +279,9 @@ export function createParticleRenderer(
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
   const hierarchy = system.scalingMode === 0;
   const { firstUV, prepare } = quadUVs(renderer.m_Flip);
-  const count = particleCapacity(system);
+  const count =
+    particleCapacity(system) +
+    (supportsProcedural(system) ? prewarmBurstPadding(system) : 0);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;

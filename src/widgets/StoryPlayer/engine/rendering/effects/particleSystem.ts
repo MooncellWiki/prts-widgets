@@ -1,3 +1,4 @@
+import { curveIntegral, curveRange } from "./particleCurveRange";
 import {
   colorByte,
   emitsOverTime,
@@ -13,7 +14,12 @@ import {
   type Vector3,
 } from "./particleModules";
 import { curlNoise, noiseOffset } from "./particleNoise";
-import { maxParticleStep } from "./particleProcedural";
+import {
+  maxParticleStep,
+  prewarmStep,
+  ProceduralPrewarm,
+  supportsProcedural,
+} from "./particleProcedural";
 import { lifetimeSamples } from "./particleRandom";
 import {
   vec,
@@ -236,6 +242,44 @@ interface SimulationFrame {
   linear: ParticleSystem["VelocityModule"];
 }
 
+// UpdateProcedural (0xADAD10) reconstructs motion at the final age. Gravity
+// and local force change base velocity. Velocity over lifetime only adds drift.
+function integrateProcedural(
+  system: ParticleSystem,
+  p: State,
+  { gravity, forceAxis, linear }: SimulationFrame,
+  age: number,
+  remainingLifetime: number,
+) {
+  const remaining = f32(remainingLifetime * p.inverseLifetime);
+  const t = Math.max(0, Math.min(1, f32(1 - remaining)));
+  p.agePercent = f32(100 * t);
+  const g = system.InitialModule.gravityModifier.scalar;
+  for (const axis of ["x", "y", "z"] as const) {
+    const acceleration = gravity[axis] * g + forceAxis[axis] * p.forceZ;
+    const delta = acceleration * age;
+    p.position[axis] += (p.baseVelocity[axis] + 0.5 * delta) * age;
+    p.baseVelocity[axis] += delta;
+    p.velocity[axis] = p.baseVelocity[axis];
+    if (linear) {
+      // VelocityModule::UpdateProcedural (0xF86210).
+      const curve = linear[axis],
+        r = p.random[axis];
+      p.position[axis] += curveIntegral(curve, t, r) / p.inverseLifetime;
+      p.velocity[axis] += sample(curve, t, r);
+    }
+  }
+  if (system.RotationModule) {
+    // RotationModule::UpdateProcedural (0xB01F80).
+    const angle = curveIntegral(
+      system.RotationModule.curve,
+      t,
+      p.random.rotation,
+    );
+    p.rotation += (p.rotationSign * angle) / p.inverseLifetime;
+  }
+}
+
 // UpdateModulesPreSimulationIncremental (0xADAA50). Only base velocity
 // carries over. Force changes it permanently, noise is added for this step.
 function integrate(
@@ -447,6 +491,7 @@ function burstCount(curve: Curve, phase: number) {
 export function createParticleSystem(
   system: ParticleSystem,
   emitter: () => EmitterSpace,
+  initialCapacity = system.InitialModule.maxNumParticles,
 ) {
   const { rateOverTime, m_Bursts } = system.EmissionModule;
   const burst = m_Bursts[0];
@@ -483,7 +528,8 @@ export function createParticleSystem(
   const births: State[] = [];
   let liveCount = 0;
   let carry = 0;
-  let delay = f32(sample(system.startDelay));
+  // Play (0xACF090) skips CalculateStartDelay on the prewarm flag alone.
+  let delay = system.prewarm ? 0 : f32(sample(system.startDelay));
   let systemTime = 0;
   let pending = 0;
   let scroll = 0;
@@ -640,10 +686,7 @@ export function createParticleSystem(
     }
   }
 
-  function advanceTime(
-    frameSeconds: number,
-    capacity = system.InitialModule.maxNumParticles,
-  ) {
+  function simulate(frameSeconds: number, capacity: number, fixed: boolean) {
     // Update1b (0xAD7530) reads a float before multiplying by simulationSpeed.
     const seconds = f32(frameSeconds);
     const delta = f32(seconds * system.simulationSpeed);
@@ -661,10 +704,21 @@ export function createParticleSystem(
         ? space.transformVector(vec(0, 0, 1))
         : vec(),
     };
-    const step = f32(delta / Math.ceil(f32(delta / maxParticleStep)));
+    // Simulate (0xAD38C0) sets the procedural flag only for eligible systems.
+    const procedural =
+      fixed && supportsProcedural(system)
+        ? new ProceduralPrewarm(capacity)
+        : undefined;
+    // Update1b (0xAD7530) leaves a partial fixed step for the next frame.
+    const step = fixed
+      ? maxParticleStep
+      : f32(delta / Math.ceil(f32(delta / maxParticleStep)));
     pending = f32(pending + delta);
-    while (pending >= f32(1e-6)) {
-      const elapsed = Math.min(step, pending);
+    let elapsed = step;
+    while (pending >= (fixed ? step : f32(1e-6))) {
+      elapsed = fixed
+        ? prewarmStep(pending, duration, elapsed)
+        : Math.min(step, pending);
       const rest = Math.max(0, f32(pending / elapsed) - 1);
       const remaining = f32(pending - elapsed);
       if (remaining === pending) break;
@@ -685,7 +739,7 @@ export function createParticleSystem(
       if (speed && liveCount > 0)
         scroll = f32(scroll + active * sample(speed, phase, 1));
 
-      updateExisting(frame, phase, active);
+      if (!procedural) updateExisting(frame, phase, active);
       // Update1Incremental (0xAD6F40) stops emitting on the terminal tick.
       if (!system.looping && systemTime >= duration) continue;
 
@@ -695,12 +749,46 @@ export function createParticleSystem(
         elapsed >= duration ? f32(from + 1e-6) : from,
         systemTime,
       );
+      if (procedural) {
+        procedural.record(systemTime, active, emitted);
+        continue;
+      }
       const { count, continuous, spacing } = emitted;
       const born = Math.max(0, Math.min(count, capacity - liveCount));
       if (!born) continue;
       startParticles(frame, phase, active, rest, born, continuous, spacing);
     }
+    procedural?.generate(
+      system.InitialModule.startLifetime,
+      duration,
+      (phase, speedPhase, lifetime, age, remainingLifetime) => {
+        const p = createParticle(space, phase, speedPhase, lifetime);
+        integrateProcedural(system, p, frame, age, remainingLifetime);
+        particles[liveCount++] = p;
+      },
+    );
     updateAppearance();
+  }
+  // Play -> Simulate -> ComputePrewarmStartParameters (0xAC8CC0).
+  // At Play the requested time is zero. Walk back by the longest lifetime
+  // and wrap the start into the loop before applying the fixed clock.
+  if (system.looping && system.prewarm) {
+    const max = curveRange(system.InitialModule.startLifetime)[1];
+    const span = Number.isFinite(max) ? f32(Math.max(0, max)) : duration;
+    // divss rounds before ceilf, including at exact cycle boundaries.
+    const cycles = Math.ceil(f32(span / duration));
+    systemTime = f32(f32(f32(cycles * duration) - span) % duration);
+    simulate(
+      f32(span / Math.max(0.001, system.simulationSpeed)),
+      initialCapacity,
+      true,
+    );
+  }
+  function advanceTime(
+    seconds: number,
+    capacity = system.InitialModule.maxNumParticles,
+  ) {
+    simulate(seconds, capacity, false);
   }
   return { particles, advanceTime };
 }

@@ -65,7 +65,12 @@ export function createParticleEmitter(
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
-  let instance: ReturnType<typeof createParticleSystem> | undefined;
+  const create = (capacity?: number) =>
+    createParticleSystem(system, emitter, capacity);
+  // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
+  // lowers the cap. Delayed activations below use the cap at that time.
+  let instance =
+    node.visible && system.looping && system.prewarm ? create() : undefined;
   return {
     frame: {
       node,
@@ -86,7 +91,7 @@ export function createParticleEmitter(
         instance = undefined;
         return;
       }
-      instance ??= createParticleSystem(system, emitter);
+      instance ??= create(capacity);
       instance.advanceTime(seconds, capacity);
     },
   };
