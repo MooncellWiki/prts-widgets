@@ -4,8 +4,9 @@ import {
   linearVelocity,
   mix,
   normalizedAge,
-  prepareGradient,
+  prepareLifetimeColor,
   sample,
+  sampleColor,
   type Color,
   type Curve,
   type ParticleSystem,
@@ -52,6 +53,7 @@ export interface Particle {
   rotationX: number;
   rotationY: number;
   rotation: number;
+  frame: number;
   color: Color;
   alive: boolean;
 }
@@ -90,11 +92,16 @@ interface State extends Particle {
 
 function initialColor(
   color: ParticleSystem["InitialModule"]["startColor"],
+  phase: number,
 ): Color {
-  const factor = color.minMaxState === 2 ? Math.random() : 1;
-  const start = (key: keyof Color) =>
-    colorByte(mix(color.minColor[key], color.maxColor[key], factor)) / 255;
-  return { r: start("r"), g: start("g"), b: start("b"), a: start("a") };
+  const factor = color.minMaxState >= 2 ? Math.random() : 0;
+  const { r, g, b, a } = sampleColor(color, phase, factor);
+  return {
+    r: colorByte(r) / 255,
+    g: colorByte(g) / 255,
+    b: colorByte(b) / 255,
+    a: colorByte(a) / 255,
+  };
 }
 
 function spawn(
@@ -165,7 +172,7 @@ function spawn(
 
   const force = system.ForceModule;
   const forceZ = force ? sample(force.z) : 0;
-  const startColor = initialColor(initial.startColor);
+  const startColor = initialColor(initial.startColor, phase);
   const baseVelocity = mul(direction, speed);
   const position = add(space.position, offset);
   // InitialModule::Start picks one sign for all three start angles (radians).
@@ -177,6 +184,7 @@ function spawn(
     startColor,
     baseVelocity,
     random: defaultSamples,
+    frame: 0,
     position,
     velocity: { ...baseVelocity },
     agePercent: 0,
@@ -317,6 +325,95 @@ function updateSize(
   particle.sizeY = particle.startSizeY * yFactor;
 }
 
+// UVModule::Transfer (0xF12960, 0x1CEF90) bounds each serialized scalar.
+// The later sum of start frame and animated progress can still wrap.
+function sheetCurve(curve: Curve): Curve {
+  const clamp = (n: number) => Math.max(0, Math.min(f32(0.9999), n));
+  return {
+    ...curve,
+    scalar: clamp(curve.scalar),
+    minScalar: clamp(curve.minScalar),
+  };
+}
+
+function squareFloat(value: number) {
+  const x = f32(value);
+  return f32(x * x);
+}
+
+// UVModule::Update (0xF40C90) dispatches to lifetime, speed or FPS timing.
+function sheetProgress(
+  uv: NonNullable<ParticleSystem["UVModule"]>,
+  particle: State,
+) {
+  const { agePercent, inverseLifetime, velocity } = particle;
+  if (uv.timeMode === 2) {
+    // UpdateSheetTpl<2> (0xF13FB0) advances by elapsed seconds, independent
+    // of the lifetime curve and cycles. A single row loops after tilesX.
+    const count = uv.animationType === 1 ? uv.tilesX : uv.tilesX * uv.tilesY;
+    const age =
+      inverseLifetime > 0
+        ? f32(normalizedAge(agePercent) / inverseLifetime)
+        : 0;
+    return f32(age * f32(uv.fps / count));
+  }
+  if (uv.timeMode === 1) {
+    // 0xAB7D70 constructs a linear speed remap, including reversed ranges.
+    // UpdateSheetTpl<1> (0xF13580) keeps the upper endpoint on the last tile.
+    const { x, y } = uv.speedRange;
+    const span = f32(y - x);
+    const scale = Math.abs(span) > 1e-9 ? f32(1 / span) : x;
+    const offset = f32(-x * scale);
+    // 0xF392F0 rounds the speed product and the precomputed offset
+    // separately. Subtracting x first can select the previous tile.
+    const yz = f32(squareFloat(velocity.y) + squareFloat(velocity.z));
+    const speed = f32(Math.sqrt(f32(yz + squareFloat(velocity.x))));
+    const mapped = f32(f32(speed * scale) + offset);
+    const t = Math.min(1, Math.max(0, mapped));
+    return f32(t * f32(uv.cycles * f32(0.999999)));
+  }
+  // UpdateSheetTpl<0> (0xF141F0) repeats the curve over each cycle.
+  // Only the whole-sheet, two-single-constant fast path scales its value.
+  if (
+    uv.animationType === 0 &&
+    uv.frameOverTime.minMaxState === 0 &&
+    uv.startFrame.minMaxState === 0
+  )
+    return f32(uv.frameOverTime.scalar * uv.cycles);
+  const t = f32(normalizedAge(agePercent) * uv.cycles);
+  return sample(uv.frameOverTime, t - Math.floor(t), particle.random.frame);
+}
+
+function updateFrame(
+  uv: NonNullable<ParticleSystem["UVModule"]>,
+  particle: State,
+) {
+  const { random } = particle;
+  const frame = f32(
+    sample(uv.startFrame, 0, random.startFrame) + sheetProgress(uv, particle),
+  );
+  const { tilesX, tilesY } = uv;
+  let progress = f32(frame - Math.floor(frame));
+  if (uv.animationType === 1) {
+    // UpdateSingleRow2Tpl (0xF2F930). Billboard renderers have no meshes,
+    // so Mesh Index selects the first row regardless of the saved rowIndex.
+    const height = f32(f32(1 / (tilesX * tilesY)) * tilesX);
+    let row = 0;
+    if (uv.rowMode === 0) {
+      // The fixed row goes through normalized coordinates first. For a
+      // 5 by 5 sheet, row 1 rounds just below 1 and selects row 0.
+      const index = Math.max(0, Math.min(tilesY - 1, uv.rowIndex));
+      row = Math.floor(f32(f32(index * height) * tilesY));
+    } else if (uv.rowMode === 1)
+      row = Math.min(tilesY - 1, Math.floor(f32(random.row * tilesY)));
+    const bottom = f32(row * height);
+    const span = f32(f32(bottom + height) - bottom);
+    progress = f32(bottom + f32(span * progress));
+  }
+  // The quad job (0xEA8E10) multiplies in float before the floor (0xED0B10).
+  particle.frame = Math.floor(f32(progress * (tilesX * tilesY)));
+}
+
 // KillParticles (0xAC0550) scans four slots at a time, highest index first.
 // KillParticle (0xABA7F0) fills each hole from the tail. Check the group
 // again because a replacement may also have expired on this step.
@@ -356,16 +453,24 @@ export function createParticleSystem(
   const duration = f32(system.lengthInSec);
   const inverseDuration = f32(1 / duration);
   const linear = linearVelocity(system);
-  const updateColor =
-    system.ColorModule &&
-    prepareGradient(system.ColorModule.gradient.maxGradient);
+  const sheet = system.UVModule && {
+    ...system.UVModule,
+    startFrame: sheetCurve(system.UVModule.startFrame),
+    frameOverTime: system.UVModule.timeMode
+      ? system.UVModule.frameOverTime
+      : sheetCurve(system.UVModule.frameOverTime),
+  };
+  const gradient = system.ColorModule?.gradient;
+  const updateColor = gradient && prepareLifetimeColor(gradient);
   const noiseOrigin = noiseOffset(Math.floor(Math.random() * 0x100000000));
   const shapeRotation =
     system.ShapeModule && euler(system.ShapeModule.m_Rotation);
   // Sample randomized lifetime curves once per particle, never once per frame.
   const randomize =
+    system.UVModule ||
     system.RotationModule ||
     system.VelocityModule ||
+    (gradient && gradient.minMaxState >= 2) ||
     [
       system.InitialModule.gravityModifier,
       system.SizeModule?.curve,
@@ -530,7 +635,8 @@ export function createParticleSystem(
     for (let i = 0; i < liveCount; i++) {
       const p = particles[i];
       if (system.SizeModule) updateSize(system.SizeModule, p);
-      updateColor?.(p.agePercent, p.startColor, p.color);
+      if (sheet) updateFrame(sheet, p);
+      updateColor?.(p.agePercent, p.random.color, p.startColor, p.color);
     }
   }
 

@@ -60,6 +60,16 @@ interface Shape {
   randomPositionAmount: number;
 }
 
+export type ColorCurve =
+  | { minMaxState: 0 | 2; minColor: Color; maxColor: Color }
+  | { minMaxState: 1 | 4; maxGradient: Gradient }
+  | { minMaxState: 3; minGradient: Gradient; maxGradient: Gradient };
+
+type SheetTiming =
+  | { timeMode?: 0 }
+  | { timeMode: 1; speedRange: { x: number; y: number } }
+  | { timeMode: 2; fps: number };
+
 export interface ParticleSystem {
   VelocityModule?: {
     x: Curve;
@@ -73,6 +83,19 @@ export interface ParticleSystem {
     radial: Curve;
   };
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
+  UVModule?: SheetTiming & {
+    mode?: number;
+    uvChannelMask?: number;
+    tilesX: number;
+    tilesY: number;
+    cycles: number;
+    frameOverTime: Curve;
+    startFrame: Curve;
+    animationType: number;
+    rowMode: number;
+    rowIndex: number;
+  };
+
   lengthInSec: number;
   stopAction?: number;
   looping: boolean;
@@ -98,7 +121,7 @@ export interface ParticleSystem {
     startLifetime: Curve;
     startSize: Curve;
     startSpeed: Curve;
-    startColor: { minMaxState: 0 | 2; minColor: Color; maxColor: Color };
+    startColor: ColorCurve;
   };
   EmissionModule: {
     rateOverTime: Curve;
@@ -112,7 +135,7 @@ export interface ParticleSystem {
   };
   ShapeModule?: Shape;
   SizeModule?: { curve: Curve; y: Curve; separateAxes: boolean };
-  ColorModule?: { gradient: { minMaxState: number; maxGradient: Gradient } };
+  ColorModule?: { gradient: ColorCurve };
   ClampVelocityModule?: {
     magnitude: Curve;
     dampen: number;
@@ -141,18 +164,42 @@ export interface ParticleSystem {
   };
 }
 
-// ParticleSystemReadOnlyState::Transfer (0xAE62E0) clamps serialized fields before playback. Keep the manifest intact.
+// ParticleSystemReadOnlyState::Transfer (0xAE62E0) and UVModule::Transfer
+// (0xF12960) clamp serialized fields before playback. Keep the manifest intact.
 export function readParticleSystem(source: ParticleSystem): ParticleSystem {
   const system = {
     ...source,
     lengthInSec: Math.max(f32(0.05), Math.min(100000, source.lengthInSec)),
     simulationSpeed: Math.max(0, Math.min(100, source.simulationSpeed)),
   };
+  const uv = source.UVModule;
+  if (!uv) return system;
+  // The supported billboard shaders read UV0. PrepareForRender (0xABB770)
+  // and the quad jobs (0xED0B10) leave that channel alone unless bit 0 is set.
+  if (((uv.uvChannelMask ?? -1) & 1) === 0) {
+    delete system.UVModule;
+    return system;
+  }
+  const timing = (n: number) => Math.max(f32(0.0001), Math.min(100000, n));
+  const sheet = {
+    ...uv,
+    tilesX: Math.max(1, uv.tilesX),
+    tilesY: Math.max(1, uv.tilesY),
+    cycles: timing(uv.cycles),
+  };
+  if (sheet.timeMode === 2) sheet.fps = timing(sheet.fps);
+  if (sheet.timeMode === 1 && sheet.speedRange)
+    sheet.speedRange = {
+      x: Math.max(0, sheet.speedRange.x),
+      y: Math.max(0, sheet.speedRange.y),
+    };
+  system.UVModule = sheet;
   return system;
 }
 
 const modules = new Set<string>([
   "VelocityModule",
+  "UVModule",
   "RotationModule",
   "InitialModule",
   "EmissionModule",
@@ -182,6 +229,43 @@ function overLifetime(curve: Curve) {
     (valid(curve.maxCurve.m_Curve) &&
       (curve.minMaxState !== 2 || valid(curve.minCurve.m_Curve)))
   );
+}
+
+function supportedColor(curve: ColorCurve) {
+  switch (curve.minMaxState) {
+    case 0:
+    case 2:
+      return true;
+    case 1:
+    case 4:
+      return curve.maxGradient.m_Mode === 0;
+    case 3:
+      return curve.minGradient.m_Mode === 0 && curve.maxGradient.m_Mode === 0;
+    default:
+      return false;
+  }
+}
+
+function supportedSheet(uv: NonNullable<ParticleSystem["UVModule"]>) {
+  if (
+    (uv.mode ?? 0) !== 0 ||
+    !(uv.tilesX > 0 && uv.tilesY > 0) ||
+    !overLifetime(uv.startFrame)
+  )
+    return false;
+  switch (uv.timeMode) {
+    case undefined:
+    case 0:
+      return overLifetime(uv.frameOverTime);
+    case 1:
+      return (
+        Number.isFinite(uv.speedRange?.x) && Number.isFinite(uv.speedRange?.y)
+      );
+    case 2:
+      return Number.isFinite(uv.fps);
+    default:
+      return false;
+  }
 }
 
 // VelocityModule::Update and UpdateProcedural (0xF85940, 0xF86210)
@@ -255,7 +339,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     (initial.size3D && !overLifetime(initial.startSizeY)) ||
     (initial.rotation3D &&
       ![initial.startRotationX, initial.startRotationY].every(startValue)) ||
-    ![0, 2].includes(initial.startColor.minMaxState)
+    !supportedColor(initial.startColor)
   )
     return "InitialModule";
   const burst = emission?.m_Bursts[0];
@@ -291,6 +375,8 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   const rotation = system.RotationModule;
   if (rotation && (rotation.separateAxes || !overLifetime(rotation.curve)))
     return "RotationModule";
+  const uv = system.UVModule;
+  if (uv && !supportedSheet(uv)) return "UVModule";
   if (
     shape &&
     (![4, 5, 8].includes(shape.type) ||
@@ -336,12 +422,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     (!overLifetime(size.curve) || (size.separateAxes && !overLifetime(size.y)))
   )
     return "SizeModule";
-  if (
-    color &&
-    (color.gradient.minMaxState !== 1 ||
-      color.gradient.maxGradient.m_Mode !== 0)
-  )
-    return "ColorModule";
+  if (color && !supportedColor(color.gradient)) return "ColorModule";
 }
 
 export function mix(a: number, b: number, t: number): number {
@@ -525,22 +606,20 @@ function channel(gradient: Gradient, name: keyof Color, time: number): number {
     const start = gradient[`${prefix}${i - 1}`];
     const a = gradient[`key${i - 1}`][name];
     const b = gradient[`key${i}`][name];
-    const t = f32(Math.max(0, time - start) / Math.max(1, end - start));
+    const t = f32(Math.max(0, f32(time - start)) / Math.max(1, end - start));
     return f32(a + f32(f32(b - a) * t));
   }
   return gradient[`key${count - 1}`][name];
 }
 
-// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor
-// of 256. ColorModule::Update (0xAF2BC0) then multiplies by the start Color32.
-function tint(start: number, a: number, b: number, weight: number) {
-  const value = a + (((b - a) * weight + 128) >> 8);
-  return Math.round(start * value) / 255;
+// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor of 256.
+function mixByte(a: number, b: number, weight: number) {
+  return a + (((b - a) * weight + 128) >> 8);
 }
 
 // Gradient::InitializeOptimized (0x482DC0). Compile once per system so all
 // four channels share a segment and a single byte weight on each update.
-export function prepareGradient(gradient: Gradient) {
+function prepareGradient(gradient: Gradient) {
   const times = new Set<number>();
   // 2801 uses a float reciprocal for RGB times and division for alpha.
   for (let i = 0; i < gradient.m_NumColorKeys; i++)
@@ -562,17 +641,78 @@ export function prepareGradient(gradient: Gradient) {
       a: colorByte(channel(gradient, "a", tick)),
     };
   });
-  return (agePercent: number, start: Color, out: Color) => {
-    const t = f32(agePercent * f32(0.01));
+  return (agePercent: number, out: Color) => {
+    const t = normalizedAge(agePercent);
     let i = 0;
     while (i + 1 < keys.length && t >= keys[i + 1].time) i++;
     const left = keys[i];
     const right = keys[i + 1] ?? left;
     const delta = f32(Math.max(0, t - left.time));
     const weight = Math.trunc(f32(f32(delta * right.inverseSpan) * 255));
-    out.r = tint(start.r, left.r, right.r, weight);
-    out.g = tint(start.g, left.g, right.g, weight);
-    out.b = tint(start.b, left.b, right.b, weight);
-    out.a = tint(start.a, left.a, right.a, weight);
+    out.r = mixByte(left.r, right.r, weight);
+    out.g = mixByte(left.g, right.g, weight);
+    out.b = mixByte(left.b, right.b, weight);
+    out.a = mixByte(left.a, right.a, weight);
   };
+}
+
+// ColorModule::Update (0xAF2BC0) packs the sampled tint as Color32 before
+// multiplying it by the particle's initial color. Reuse the output as scratch.
+export function prepareLifetimeColor(g: ColorCurve) {
+  const high =
+    g.minMaxState === 1 || g.minMaxState === 3
+      ? prepareGradient(g.maxGradient)
+      : undefined;
+  const low = g.minMaxState === 3 ? prepareGradient(g.minGradient) : undefined;
+  const lower = { r: 0, g: 0, b: 0, a: 0 };
+  return (age: number, random: number, start: Color, out: Color) => {
+    if (high) {
+      high(age, out);
+      if (low) {
+        // 0xAECE10 evaluates both optimized gradients before the byte lerp.
+        low(age, lower);
+        const w = Math.trunc(f32(random * 255));
+        out.r = mixByte(lower.r, out.r, w);
+        out.g = mixByte(lower.g, out.g, w);
+        out.b = mixByte(lower.b, out.b, w);
+        out.a = mixByte(lower.a, out.a, w);
+      }
+    } else {
+      const c = sampleColor(g, age / 100, random);
+      out.r = colorByte(c.r);
+      out.g = colorByte(c.g);
+      out.b = colorByte(c.b);
+      out.a = colorByte(c.a);
+    }
+    out.r = Math.round(start.r * out.r) / 255;
+    out.g = Math.round(start.g * out.g) / 255;
+    out.b = Math.round(start.b * out.b) / 255;
+    out.a = Math.round(start.a * out.a) / 255;
+  };
+}
+
+export function sampleColor(g: ColorCurve, t: number, r: number): Color {
+  const tick = f32(f32(g.minMaxState === 4 ? r : t) * 65535);
+  const weight = g.minMaxState === 3 ? Math.trunc(f32(f32(r) * 255)) : 0;
+  function get(k: keyof Color) {
+    switch (g.minMaxState) {
+      case 1:
+      case 4:
+        return channel(g.maxGradient, k, tick);
+      case 2:
+        return mixFloat(g.minColor[k], g.maxColor[k], r);
+      case 3:
+        // 0xAE2E40 packs each HDR gradient before interpolating bytes.
+        return (
+          mixByte(
+            colorByte(channel(g.minGradient, k, tick)),
+            colorByte(channel(g.maxGradient, k, tick)),
+            weight,
+          ) / 255
+        );
+      default:
+        return g.maxColor[k];
+    }
+  }
+  return { r: get("r"), g: get("g"), b: get("b"), a: get("a") };
 }
