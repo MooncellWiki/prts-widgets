@@ -12,20 +12,28 @@ export interface Color {
   a: number;
 }
 
+// Torappu v1 writes non-finite floats as JSON strings.
+type Slope = number | "Infinity" | "-Infinity" | "NaN";
+
 interface Keyframe {
   time: number;
   value: number;
-  inSlope: number;
-  outSlope: number;
+  inSlope: Slope;
+  outSlope: Slope;
   weightedMode: number;
 }
 
-export interface Curve {
-  minMaxState: 0 | 1 | 3;
+interface AnimationCurve {
+  m_Curve: Keyframe[];
+  m_PreInfinity?: number;
+  m_PostInfinity?: number;
+}
+
+export type Curve = {
   scalar: number;
   minScalar: number;
-  maxCurve: { m_Curve: Keyframe[] };
-}
+  maxCurve: AnimationCurve;
+} & ({ minMaxState: 0 | 1 | 3 } | { minMaxState: 2; minCurve: AnimationCurve });
 
 export interface Gradient {
   m_Mode: number;
@@ -53,6 +61,18 @@ interface Shape {
 }
 
 export interface ParticleSystem {
+  VelocityModule?: {
+    x: Curve;
+    y: Curve;
+    z: Curve;
+    inWorldSpace: boolean;
+    speedModifier: Curve;
+    orbitalX: Curve;
+    orbitalY: Curve;
+    orbitalZ: Curve;
+    radial: Curve;
+  };
+  RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
   lengthInSec: number;
   stopAction?: number;
   looping: boolean;
@@ -264,32 +284,154 @@ export function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-/** Constant, random between two constants, or Hermite curve over lifetime. */
-export function sample(curve: Curve, t = 0): number {
+// BuildOptimized (0xAC7A80 -> 0x490B00) has two polynomial slots.
+// A jump on the last step or a clamped tail needs the generic path.
+function canOptimize(keys: Keyframe[]) {
+  if (!keys.length || keys.length > 3 || keys.some((key) => key.weightedMode))
+    return false;
+  if (keys.length === 1) return true;
+  const last = keys[keys.length - 1];
+  const prev = keys[keys.length - 2];
+  return (
+    Math.abs(keys[0].time) <= 1e-4 &&
+    Math.abs(last.time - 1) <= 1e-4 &&
+    (Math.abs(last.value - prev.value) <= 1e-9 ||
+      (Number.isFinite(prev.outSlope) && Number.isFinite(last.inSlope)))
+  );
+}
+
+export function usesOptimizedCurves(curve: Curve) {
+  return (
+    canOptimize(curve.maxCurve.m_Curve) &&
+    (curve.minMaxState !== 2 || canOptimize(curve.minCurve.m_Curve))
+  );
+}
+
+// MinMaxCurve::Evaluate (0xACBFE0, 0xACC270). Rounding only the result
+// can move a random frame onto the next row of a texture sheet.
+function mixFloat(low: number, high: number, t: number) {
+  return f32(low + f32(f32(high - low) * t));
+}
+
+/** Sample a constant, a Hermite curve, or a range between two of either. */
+export function sample(curve: Curve, t = 0, random?: number): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
-    return mix(curve.minScalar, curve.scalar, Math.random());
-  const keys = curve.maxCurve.m_Curve;
-  // AnimationCurveTpl<float>::Evaluate (2801 RVA 0x48BE80), clamp before the first key.
-  if (t <= keys[0].time) return curve.scalar * keys[0].value;
+    return mixFloat(curve.minScalar, curve.scalar, random ?? Math.random());
+  const optimized = usesOptimizedCurves(curve);
+  const max = evaluate(curve.maxCurve, t, optimized, curve.scalar);
+  return curve.minMaxState === 2
+    ? mixFloat(
+        evaluate(curve.minCurve, t, optimized, curve.scalar),
+        max,
+        random ?? Math.random(),
+      )
+    : max;
+}
+
+// GetPreInfinity / GetPostInfinity (0x48E660 / 0x48E630). The serialized
+// values for PingPong and Loop differ from the public WrapMode enum.
+export function repeats(mode: number | undefined) {
+  return mode === 0 || mode === 1;
+}
+
+// Hermite coefficients use at least 0.0001f, without moving either key.
+export function hermiteSpan(left: Keyframe, right: Keyframe) {
+  return Math.max(f32(1e-4), right.time - left.time);
+}
+
+// 0x48A9C0 checks positive infinity first, even on a mixed-sign step.
+export function stepValue(a: Keyframe, b: Keyframe) {
+  if (Number.isFinite(a.outSlope) && Number.isFinite(b.inSlope)) return;
+  const outgoing = Number(a.outSlope),
+    incoming = Number(b.inSlope);
+  if (outgoing === Infinity || incoming === Infinity) return a.value;
+  return outgoing === -Infinity || incoming === -Infinity ? b.value : a.value;
+}
+
+// 0x48A9C0 uses time relative to the left key. 0x490B00 scales each coefficient
+// of the optimized polynomial. The generic path scales only the final value.
+// EmitCommon accumulates these samples across frames, including across wraps.
+export function hermiteCoefficients(a: Keyframe, b: Keyframe, scale = 1) {
+  const held = stepValue(a, b);
+  if (held !== undefined) return { c3: 0, c2: 0, c1: 0, c0: f32(held * scale) };
+  const span = f32(hermiteSpan(a, b));
+  const inv = f32(1 / span);
+  const inv2 = f32(inv * inv);
+  const delta = f32(b.value - a.value);
+  const slope = Number(a.outSlope);
+  const left = f32(slope * span);
+  const right = f32(Number(b.inSlope) * span);
+  const cubic = f32(f32(f32(right + left) - delta) - delta);
+  const quadratic = f32(f32(f32(f32(3 * delta) - left) - left) - right);
+  const c3 = f32(f32(f32(cubic * inv2) * inv) * scale);
+  const c2 = f32(f32(quadratic * inv2) * scale);
+  const c1 = f32(slope * scale);
+  const c0 = f32(a.value * scale);
+  return { c3, c2, c1, c0 };
+}
+
+export function evaluatePolynomial(
+  { c3, c2, c1, c0 }: ReturnType<typeof hermiteCoefficients>,
+  elapsed: number,
+) {
+  const x = f32(elapsed);
+  const high = f32(f32(c3 * x) + c2);
+  const low = f32(f32(high * x) + c1);
+  return f32(f32(low * x) + c0);
+}
+
+function interpolate(a: Keyframe, b: Keyframe, elapsed: number, scale = 1) {
+  return evaluatePolynomial(hermiteCoefficients(a, b, scale), elapsed);
+}
+
+function evaluate(
+  curve: AnimationCurve,
+  t: number,
+  optimized: boolean,
+  scale: number,
+) {
+  const keys = curve.m_Curve;
+  if (keys.length < 2) return f32((keys[0]?.value ?? 0) * scale);
+  const first = keys[0],
+    last = keys[keys.length - 1];
+  // 0xACBFE0 caps only the slot lookup at 0.99999f. The polynomial
+  // still sees the full time, including the end of a looping interval.
+  if (optimized) {
+    const middle = keys[1];
+    return keys.length === 3 && Math.min(t, f32(0.99999)) >= middle.time
+      ? interpolate(middle, last, t - middle.time, scale)
+      : interpolate(first, middle, t, scale);
+  }
+  // AnimationCurveTpl<float>::Evaluate (0x48BE80) wraps over the authored
+  // interval. Loop maps the last key back to the first, PingPong reverses.
+  if (t < first.time || t >= last.time) {
+    const before = t < first.time;
+    const mode = before ? curve.m_PreInfinity : curve.m_PostInfinity;
+    const span = last.time - first.time;
+    if (!repeats(mode) || span <= 0)
+      return f32((before ? first.value : last.value) * scale);
+    const period = mode === 0 ? 2 * span : span;
+    const elapsed = t - first.time;
+    const offset = elapsed - Math.floor(elapsed / period) * period;
+    t = first.time + (offset > span ? period - offset : offset);
+  }
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];
-    if (t > b.time) continue;
-    if (!Number.isFinite(a.outSlope) || !Number.isFinite(b.inSlope))
-      return curve.scalar * a.value;
-    const span = b.time - a.time;
-    const u = (t - a.time) / span;
-    return (
-      curve.scalar *
-      (mix(a.value, b.value, u * u * (3 - 2 * u)) +
-        span * u * (1 - u) * ((1 - u) * a.outSlope - u * b.inSlope))
-    );
+    // At a key, the following segment determines which endpoint is held.
+    if (t >= b.time) continue;
+    return f32(interpolate(a, b, t - a.time) * scale);
   }
-  return curve.scalar * keys[keys.length - 1].value;
+  return f32(last.value * scale);
 }
 
 const f32 = Math.fround;
+
+// Lifetime modules multiply by 0.01f before comparing with float key times.
+export function normalizedAge(agePercent: number) {
+  return f32(agePercent * f32(0.01));
+}
 
 export function colorByte(value: number) {
   return Math.round(f32(Math.min(1, Math.max(0, value)) * 255));
