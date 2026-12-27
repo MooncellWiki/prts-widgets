@@ -35,86 +35,11 @@ import {
 import { BattleEffectView } from "@/widgets/StoryPlayer/engine/rendering/panels/BattleEffectView";
 import type { BattleEffectInput } from "@/widgets/StoryPlayer/engine/types";
 
-function constant(scalar: number): Curve {
-  return {
-    minMaxState: 0,
-    scalar,
-    minScalar: scalar,
-    maxCurve: { m_Curve: [] },
-  };
-}
-
-// A zero-angle cone at the origin moves at one unit per second along Z.
-// The linear alpha ramp is quantized to a Color32 before material tinting.
-function burstSettings(): ParticleSystem {
-  const origin = { x: 0, y: 0, z: 0 };
-  const white = { r: 1, g: 1, b: 1, a: 1 };
-  return {
-    lengthInSec: 1,
-    looping: false,
-    prewarm: false,
-    playOnAwake: true,
-    simulationSpeed: 1,
-    startDelay: constant(0),
-    moveWithTransform: 1,
-    emitterVelocityMode: 0,
-    scalingMode: 1,
-    InitialModule: {
-      maxNumParticles: 1,
-      customEmitterVelocity: origin,
-      size3D: false,
-      startSizeY: constant(1),
-      rotation3D: false,
-      startRotationX: constant(0),
-      startRotationY: constant(0),
-      startRotation: constant(0),
-      randomizeRotationDirection: 0,
-      gravityModifier: constant(0),
-      startLifetime: constant(0.04),
-      startSize: constant(1),
-      startSpeed: constant(1),
-      startColor: { minMaxState: 0, minColor: white, maxColor: white },
-    },
-    EmissionModule: {
-      rateOverTime: constant(0),
-      rateOverDistance: constant(0),
-      m_Bursts: [
-        { time: 0, countCurve: constant(1), cycleCount: 1, probability: 1 },
-      ],
-    },
-    ShapeModule: {
-      type: 4,
-      length: 0,
-      angle: 0,
-      radius: { value: 0 },
-      radiusThickness: 1,
-      arc: { value: 360, mode: 0, spread: 0 },
-      m_Position: origin,
-      m_Rotation: origin,
-      m_Scale: { x: 1, y: 1, z: 1 },
-      m_Texture: null,
-      alignToDirection: false,
-      randomDirectionAmount: 0,
-      sphericalDirectionAmount: 0,
-      randomPositionAmount: 0,
-    },
-    ColorModule: {
-      gradient: {
-        minMaxState: 1,
-        maxGradient: {
-          m_Mode: 0,
-          m_NumColorKeys: 1,
-          m_NumAlphaKeys: 2,
-          key0: { ...white, a: 0 },
-          key1: white,
-          ctime0: 0,
-          atime0: 0,
-          atime1: 65535,
-        },
-      },
-    },
-  };
-}
+import {
+  constant,
+  burstSettings,
+  localBurst,
+} from "../helpers/particleFixture";
 
 function burst(settings = burstSettings()) {
   return createParticleSystem(settings, () => ({
@@ -126,7 +51,7 @@ function burst(settings = burstSettings()) {
 
 function emitter(position = vec(), angles = vec()) {
   const local = { position, rotation: euler(angles), scale: vec(1, 1, 1) };
-  return { local, world: world(local), visible: true };
+  return { local, world: world(local), activeInHierarchy: true };
 }
 
 function particleFixture(
@@ -760,27 +685,15 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
   node.world = emitter(vec(0, 0, -10)).world;
   advance(0.01);
   expect(order()).toEqual(["mesh", "particles"]);
-  node.visible = false;
+  node.activeInHierarchy = false;
   advance(0.02);
-  node.visible = true;
+  node.activeInHierarchy = true;
   advance(0.005);
   expect(batch.mesh.visible).toBe(false);
   advance(0.01);
   expect(batch.mesh.visible).toBe(true);
   expect(order()).toEqual(["mesh", "particles"]);
 });
-
-function localBurst() {
-  const s = burstSettings();
-  delete s.ShapeModule;
-  delete s.ColorModule;
-  s.moveWithTransform = 0;
-  s.InitialModule.startLifetime = constant(1);
-  s.InitialModule.startSpeed = constant(0);
-  s.InitialModule.size3D = true;
-  s.InitialModule.startSize = constant(2);
-  return s;
-}
 
 function drawParticle(
   node: ReturnType<typeof emitter>,
@@ -827,10 +740,10 @@ it("drops emitter motion history on reactivation during a delay", () => {
   const node = emitter();
   const draw = drawParticle(node, s, billboard);
   draw.advance(0.005);
-  node.visible = false;
+  node.activeInHierarchy = false;
   draw.advance(0.016);
   node.world = emitter(vec(90)).world;
-  node.visible = true;
+  node.activeInHierarchy = true;
   draw.advance(0.09);
   const p = draw.batch.mesh.geometry.positions;
   expect((p[0] + p[4]) / 2).toBeCloseTo(90, 3);
@@ -1757,7 +1670,7 @@ function delayedEffect({
           active: animateParent,
           local,
           delay: bladeDelay,
-          system,
+          particle: { mode: "simulate", system },
           draws: [billboardDraw(flip)],
         },
       ],
@@ -1791,8 +1704,8 @@ it("simulates two playbacks of one prefab independently without a scene", () => 
   const first = createEffectSimulation(input, asset);
   expect(first.nodes[2].world.position).toEqual(vec(3, 0));
   const second = createEffectSimulation(input, asset);
-  const a = first.nodes[2].particle!;
-  const b = second.nodes[2].particle!;
+  const a = first.nodes[2].particle!.emitter!;
+  const b = second.nodes[2].particle!.emitter!;
   first.advanceTime(0.125);
   expect(a.particles).toHaveLength(1);
   expect(b.particles).toHaveLength(0);
@@ -1894,6 +1807,43 @@ it("preserves the pending child callback when a parent toggles during its wait",
   expect(advance(1 / 32)).toBe(true);
 });
 
+it.each([1 / 8, 5 / 32])(
+  "runs the pending child Invoke before the Animator restores the parent at %s s",
+  (restore) => {
+    const advance = delayedEmitter({
+      animateParent: true,
+      activation: [
+        [0, 1],
+        [1 / 16, 0],
+        [restore, 1],
+      ],
+    });
+    expect(advance(0)).toBe(false);
+    expect(advance(1 / 16)).toBe(false);
+    // The pending child callback sees an inactive parent. OnEnable runs
+    // later on this very frame and schedules a second 125 ms wait.
+    expect(advance(restore - 1 / 16)).toBe(false);
+    expect(advance(1 / 16)).toBe(false);
+    expect(advance(1 / 16)).toBe(true);
+  },
+);
+
+it("lets the Animator reactivate the same object during its pending FxDelay", () => {
+  const advance = delayedEmitter({
+    activation: [
+      [0, 0],
+      [1 / 32, 1],
+      [2 / 32, 0],
+      [3 / 32, 1],
+    ],
+  });
+  expect(advance(0)).toBe(false);
+  expect(advance(1 / 32)).toBe(false);
+  expect(advance(1 / 32)).toBe(false);
+  // OnEnable sees m_isWaiting and leaves the Animator's SetActive(true) intact.
+  expect(advance(1 / 32)).toBe(true);
+});
+
 it("starts a fresh wait if the callback ran while the parent was inactive", () => {
   const advance = delayedEmitter({
     animateParent: true,
@@ -1961,6 +1911,17 @@ it("waits for the parent, then FxDelay, then the particle start delay", () => {
   expect(advance(1 / 32)).toBe(false);
   expect(advance(1 / 64)).toBe(true);
 });
+
+// SimulateParticles (0xAD3F00) keeps ring-buffer particles alive beyond
+// one lifetime. The ordinary free-list path must not claim these modes.
+it.each([1, 2])(
+  "rejects unsupported ring buffer mode %i before simulation",
+  (ringBufferMode) => {
+    expect(unsupportedModule({ ...localBurst(), ringBufferMode })).toBe(
+      "ParticleSystem ring buffer",
+    );
+  },
+);
 
 it.each([4, 8])(
   "keeps forward velocity when shape %i collapses the entire direction",
@@ -2341,7 +2302,7 @@ function bindWeather(system: ParticleSystem) {
     { objects, root, schemaVersion: 1, key: "background/weather" },
     "https://example.org/background/weather.avgfx.tar",
   );
-  const bound = prefab.nodes[0].system!;
+  const bound = prefab.nodes[0].particle!.system;
   expect(prefab.fadeSystems.has(bound)).toBe(true);
   return bound;
 }
@@ -3627,9 +3588,9 @@ it("prewarms sunlight before the initial fade and uses the current cap on reacti
   advance(0.016, 0);
   expect(batch.mesh.visible).toBe(true);
 
-  node.visible = false;
+  node.activeInHierarchy = false;
   advance(0.016, 0);
-  node.visible = true;
+  node.activeInHierarchy = true;
   advance(0.016, 0);
   expect(batch.mesh.visible).toBe(false);
   advance(1, 1);
@@ -3736,9 +3697,9 @@ it("keeps the whole rate group when a procedural burst fills the last slot", () 
   expect(particles).toHaveLength(64);
   for (const p of particles.slice(59)) expect(p.agePercent).toBeCloseTo(50, 3);
   const node = emitter();
-  node.visible = false;
+  node.activeInHierarchy = false;
   const draw = drawParticle(node, s, billboard);
-  node.visible = true;
+  node.activeInHierarchy = true;
   draw.advance(0);
   const positions = draw.batch.mesh.geometry.positions;
   expect(positions[63 * 8]).toBeCloseTo(-100);
@@ -4132,7 +4093,7 @@ function drawTimedEffect(
         active: true,
         local: emitter().local,
         delay: nodeDelay,
-        system,
+        particle: { mode: "simulate", system },
         draws: [billboardDraw()],
       },
     ],
