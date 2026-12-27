@@ -1,4 +1,4 @@
-import { Container } from "pixi.js";
+import { Container, type Mesh } from "pixi.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
@@ -6,8 +6,11 @@ import {
   setSceneDepth,
 } from "@/widgets/StoryPlayer/engine/rendering/core/LayerGraph";
 import { propertyId } from "@/widgets/StoryPlayer/engine/rendering/effects/animation";
+import type { EffectAsset } from "@/widgets/StoryPlayer/engine/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
+import { createEffectSimulation } from "@/widgets/StoryPlayer/engine/rendering/effects/effectSimulation";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
+import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
   sample,
   unsupportedModule,
@@ -22,6 +25,7 @@ import {
   vec,
   world,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/transform";
+import type { BattleEffectInput } from "@/widgets/StoryPlayer/engine/types";
 
 function constant(scalar: number): Curve {
   return {
@@ -117,7 +121,23 @@ function emitter(position = vec(), angles = vec()) {
   return { local, world: world(local), visible: true };
 }
 
-function drawBurst(particles: ReturnType<typeof createParticleRenderer>) {
+function particleFixture(
+  node: ReturnType<typeof emitter>,
+  system: ParticleSystem,
+  renderer: Parameters<typeof createParticleRenderer>[1],
+) {
+  const simulation = createParticleEmitter(node, system);
+  const view = createParticleRenderer(simulation.frame, renderer);
+  return {
+    ...view,
+    advanceTime(seconds: number) {
+      simulation.advanceTime(seconds);
+      view.prepare?.();
+    },
+  };
+}
+
+function drawBurst(particles: ReturnType<typeof particleFixture>) {
   const root = new Container();
   const batch = geometryBatch(
     root,
@@ -155,7 +175,7 @@ const stretch = {
 };
 const billboard = { ...stretch, m_RenderMode: 0 };
 
-function drawBesideMesh(particles: ReturnType<typeof createParticleRenderer>) {
+function drawBesideMesh(particles: ReturnType<typeof particleFixture>) {
   const { root, batch, advance } = drawBurst(particles);
   const layers = new LayerGraph();
   layers.attach(new Container());
@@ -177,7 +197,7 @@ function drawBesideMesh(particles: ReturnType<typeof createParticleRenderer>) {
 }
 
 it("projects a stretched quad and preserves alpha above one through the vertex buffer", () => {
-  const particles = createParticleRenderer(
+  const particles = particleFixture(
     emitter(vec(), vec(0, 90)),
     burstSettings(),
     { ...stretch, m_LengthScale: -2 },
@@ -371,7 +391,7 @@ it("scales the entire local trajectory and quad with the current emitter, exclud
   node.local.scale = vec(0.4008517, 0.4008517, 0.4008517);
   node.world = world(node.local, parent);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(node, settings, stretch),
+    particleFixture(node, settings, stretch),
   );
   const { positions } = batch.mesh.geometry;
   advance(0.016);
@@ -403,7 +423,7 @@ it("transforms local velocity before projecting the stretch direction", () => {
   node.local.scale = vec(2, 3, 4);
   node.world = world(node.local);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(node, settings, stretch),
+    particleFixture(node, settings, stretch),
   );
   advance(0.016);
   advance(0.016);
@@ -438,7 +458,7 @@ it.each([
   node.local.scale = vec(2, 3, 4);
   node.world = world(node.local);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(node, settings, billboard),
+    particleFixture(node, settings, billboard),
   );
   advance(0.016);
   node.local.scale = vec(1, 1, 1);
@@ -460,7 +480,7 @@ it("projects a local blade from its pivot and follows the animated rotation with
   settings.InitialModule.startSpeed = constant(0);
   expect(unsupportedModule(settings)).toBeUndefined();
   const node = emitter(vec(10, 20));
-  const particles = createParticleRenderer(node, settings, {
+  const particles = particleFixture(node, settings, {
     ...billboard,
     m_RenderAlignment: 2,
     m_Pivot: vec(0.5, 0),
@@ -494,7 +514,7 @@ it("projects a Local billboard's Z pivot along its rotated normal using the orig
   settings.InitialModule.size3D = true;
   settings.InitialModule.startSize = constant(2);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(emitter(vec(), vec(0, -60)), settings, {
+    particleFixture(emitter(vec(), vec(0, -60)), settings, {
       ...billboard,
       m_RenderAlignment: 2,
       m_Pivot: vec(0.5, 0, 1),
@@ -531,7 +551,7 @@ it.each([
     node.local.scale = scale;
     node.world = world(node.local);
     const { root, batch, advance } = drawBurst(
-      createParticleRenderer(node, settings, {
+      particleFixture(node, settings, {
         ...billboard,
         m_Pivot: vec(0.5, 0),
         m_MinParticleSize: 0.25,
@@ -552,7 +572,7 @@ it("captures the world position at emission and keeps a View billboard facing th
   const settings = burstSettings();
   settings.startDelay = constant(0.02);
   const node = emitter();
-  const particles = createParticleRenderer(node, settings, billboard);
+  const particles = particleFixture(node, settings, billboard);
   const { root, batch, advance } = drawBurst(particles);
   advance(0.01);
   expect(batch.mesh.visible).toBe(false);
@@ -579,7 +599,7 @@ it.each([
     s.InitialModule.startSpeed = constant(speed);
     expect(unsupportedModule(s)).toBeUndefined();
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(emitter(), s, billboard),
+      particleFixture(emitter(), s, billboard),
     );
     advance(0.016);
     expect(order(meshZ)).toEqual(expected);
@@ -607,7 +627,7 @@ it.each([
       vec(0, (Math.asin(0.6) * 180) / Math.PI),
     );
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(node, settings, stretch),
+      particleFixture(node, settings, stretch),
     );
     advance(0.016);
     // Travel midpoint at 5 + 0.8 * 2 px, or live tail midpoint at 5 - 0.8 * 15 px.
@@ -625,7 +645,7 @@ it.each([
     // main_14-11_end: spark_add_02 and the blade's d3 share a sorting order.
     const node = emitter(vec(0, 0, 30), vec(0, 90));
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(node, burstSettings(), {
+      particleFixture(node, burstSettings(), {
         ...stretch,
         m_SortingFudge: fudge,
       }),
@@ -665,7 +685,7 @@ it.each([
     onTestFinished(() => random.mockRestore());
     const node = emitter(vec(0, 0, -10), vec(45, 45));
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(node, settings, billboard),
+      particleFixture(node, settings, billboard),
     );
     advance(0.016);
     // The full cone is centered on the emitter. Only the dynamic path uses
@@ -710,7 +730,7 @@ it.each([
   };
   expect(unsupportedModule(s)).toBeUndefined();
   const { advance, order } = drawBesideMesh(
-    createParticleRenderer(emitter(), s, billboard),
+    particleFixture(emitter(), s, billboard),
   );
   advance(0.016);
   expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
@@ -723,7 +743,7 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
   settings.startDelay = constant(0.01);
   settings.InitialModule.startSpeed = constant(0);
   const node = emitter(vec(0, 0, 10));
-  const particles = createParticleRenderer(node, settings, billboard);
+  const particles = particleFixture(node, settings, billboard);
   const { batch, advance, order } = drawBesideMesh(particles);
   advance(0.005);
   expect(batch.mesh.visible).toBe(false);
@@ -757,9 +777,9 @@ function localBurst() {
 function drawParticle(
   node: ReturnType<typeof emitter>,
   s: ParticleSystem,
-  renderer: Parameters<typeof createParticleRenderer>[2],
+  renderer: Parameters<typeof particleFixture>[2],
 ) {
-  const draw = drawBurst(createParticleRenderer(node, s, renderer));
+  const draw = drawBurst(particleFixture(node, s, renderer));
   onTestFinished(() => draw.root.destroy({ children: true }));
   return draw;
 }
@@ -1606,7 +1626,8 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
   expect(order()).toEqual([7, 1, 5, 3, 6]);
 });
 
-function delayedEmitter({
+function delayedEffect({
+  flip = vec(),
   parentDelay = 0,
   bladeDelay = 0.125,
   startDelay = 0,
@@ -1617,14 +1638,12 @@ function delayedEmitter({
     [0.625, 0],
     [0.75, 1],
   ],
-} = {}) {
+} = {}): [BattleEffectInput, EffectAsset] {
   const system = localBurst();
   system.startDelay = constant(startDelay);
   const local = emitter().local;
-  const root = new Container();
-  onTestFinished(() => root.destroy({ children: true }));
   const url = "https://test.invalid/battle/late.avgfx.tar";
-  const advance = instantiateEffect(
+  return [
     {
       url,
       x: 0,
@@ -1697,10 +1716,12 @@ function delayedEmitter({
           active: animateParent,
           local,
           delay: bladeDelay,
+          system,
           draws: [
             {
               renderer: {
                 ...billboard,
+                m_Flip: flip,
                 m_Enabled: true,
                 m_SortingOrder: 0,
                 m_Materials: [],
@@ -1710,20 +1731,87 @@ function delayedEmitter({
                 m_UseCustomVertexStreams: false,
               },
               surface: { shader: "Additive", maps: {}, colors: {}, floats: {} },
-              system,
               part: 0,
             },
           ],
         },
       ],
     },
-    root,
-  );
+  ];
+}
+
+function delayedPlayback(options: Parameters<typeof delayedEffect>[0]) {
+  const root = new Container();
+  const playback = instantiateEffect(...delayedEffect(options), root);
+  onTestFinished(playback.dispose);
+  return { root, playback };
+}
+
+function delayedEmitter(options: Parameters<typeof delayedEffect>[0] = {}) {
+  const { root, playback } = delayedPlayback(options);
   return (seconds: number) => {
-    advance(seconds);
+    playback.advanceTime(seconds);
+    playback.draw();
     return root.children[0].visible;
   };
 }
+
+it("simulates two playbacks of one prefab independently without a scene", () => {
+  const [input, asset] = delayedEffect({
+    animateParent: true,
+    activation: [[0, 1]],
+  });
+  asset.nodes[1].local = emitter(vec(2, 0)).local;
+  asset.nodes[2].local = emitter(vec(1, 0)).local;
+  const first = createEffectSimulation(input, asset);
+  expect(first.nodes[2].world.position).toEqual(vec(3, 0));
+  const second = createEffectSimulation(input, asset);
+  const a = first.nodes[2].particle!;
+  const b = second.nodes[2].particle!;
+  first.advanceTime(0.125);
+  expect(a.particles).toHaveLength(1);
+  expect(b.particles).toHaveLength(0);
+  second.advanceTime(0.0625);
+  expect(b.particles).toHaveLength(0);
+  second.advanceTime(0.0625);
+  expect(b.particles).toHaveLength(1);
+  expect(b.particles[0]).not.toBe(a.particles[0]);
+  const age = b.particles[0].agePercent;
+  first.advanceTime(0.016);
+  expect(a.particles[0].agePercent).toBeGreaterThan(age);
+  expect(b.particles[0].agePercent).toBe(age);
+});
+
+it("allows skipped and repeated draws without advancing particles or sampling flips", () => {
+  const { root, playback } = delayedPlayback({
+    animateParent: true,
+    activation: [[0, 1]],
+    flip: vec(0.5, 0.5),
+  });
+  const mesh = root.children[0] as Mesh;
+  playback.advanceTime(0.0625);
+  playback.draw();
+  expect(mesh.visible).toBe(false);
+  playback.advanceTime(0.0625);
+  playback.advanceTime(0.016);
+  expect(mesh.visible).toBe(false);
+  const random = vi.spyOn(Math, "random");
+  onTestFinished(() => random.mockRestore());
+  playback.draw();
+  expect(mesh.visible).toBe(true);
+  const uv = mesh.geometry.uvs.slice();
+  const positions = mesh.geometry.positions.slice();
+  playback.draw();
+  expect(mesh.geometry.uvs).toEqual(uv);
+  expect(mesh.geometry.positions).toEqual(positions);
+  expect(random).not.toHaveBeenCalled();
+  playback.dispose();
+  expect(root.destroyed).toBe(true);
+  expect(mesh.destroyed).toBe(true);
+  playback.advanceTime(0.016);
+  playback.draw();
+  playback.dispose();
+});
 
 // The 125 ms Invoke callback runs before ParticleSystem::BeginUpdate.
 // Only the system's own startDelay consumes part of that frame's delta.

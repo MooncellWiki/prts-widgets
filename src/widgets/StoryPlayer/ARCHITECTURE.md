@@ -138,6 +138,8 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 
 ## PC 2801 特效移植记录
 
+[BattleEffectView](engine/rendering/panels/BattleEffectView.ts) 决定实例何时创建、挂层和销毁。[effectSimulation](engine/rendering/effects/effectSimulation.ts) 为每个实例保留独立时钟、节点和[发射器](engine/rendering/effects/particleEmitter.ts)，无需 Pixi 场景即可按动画、激活与变换、粒子的顺序推进。[effectInstance](engine/rendering/effects/effectInstance.ts) 在 `advanceTime` 中推进模拟并准备随机 UV 翻转，`draw` 只将当前帧写入几何。跳过或重复绘制都不会改变粒龄或消耗新的随机数。
+
 **1 · 网格特效与单状态动画**　[EffectPrefab](engine/rendering/effects/effectPrefab.ts) 保留层级和组件，按实例隔离 Transform 与动画属性。按 Animator 的相对路径和属性 ID 绑定 StreamedClip、ConstantClip，支持单状态、网格、顶点色、AlphaBlend 及溶解材质。用拳击和四款斩击验证，曲线绑定见 [animation.ts](engine/rendering/effects/animation.ts)。
 
 **2 · 本地空间粒子和直线刀光**　直线刀光的 MeshRenderer 与粒子共享实例时钟。加入本地空间、ConeVolume、无 Shape、发射延迟、非等轴大小和 View / Local Billboard。渲染器按单次爆发数量预分配几何，延迟发射的粒子也在实例创建时加入场景排序。
