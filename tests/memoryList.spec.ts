@@ -790,4 +790,87 @@ describe("Memory & MemoryList 组件渲染", () => {
       newOpCard!.querySelectorAll(".ml-memory__medal-trigger"),
     ).toHaveLength(0);
   });
+
+  it("搜索输入防抖 300ms 后生效，组件卸载后不残留回调", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    stubFetch({
+      "光荣之路/data": () => new Response(JSON.stringify({ medal: {} })),
+      "干员密录一览/time": () => new Response(JSON.stringify({})),
+      cargoquery: () =>
+        new Response(
+          JSON.stringify({
+            cargoquery: [
+              {
+                title: makeCargoRow({
+                  page: "阿米娅",
+                  charID: "1",
+                  storySetName: "回忆",
+                }),
+              },
+              {
+                title: makeCargoRow({
+                  page: "九色鹿",
+                  charID: "219",
+                  storySetName: "大慈恻隐",
+                }),
+              },
+            ],
+          }),
+        ),
+    });
+
+    const host = mountWidget(MemoryList);
+    await settle();
+    expect(host.querySelectorAll(".ml-card")).toHaveLength(2);
+
+    vi.useFakeTimers();
+    try {
+      const input = host.querySelector<HTMLInputElement>(
+        ".ml-toolbar__search input",
+      );
+      expect(input).not.toBeNull();
+
+      input!.value = "九色";
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextTick();
+
+      // 尚未到 300ms，不立即过滤
+      vi.advanceTimersByTime(200);
+      await nextTick();
+      expect(host.querySelectorAll(".ml-card")).toHaveLength(2);
+
+      // 连续输入应重置防抖计时
+      input!.value = "九色鹿";
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextTick();
+      vi.advanceTimersByTime(200);
+      await nextTick();
+      expect(host.querySelectorAll(".ml-card")).toHaveLength(2);
+
+      // 满 300ms 后完成过滤
+      vi.advanceTimersByTime(100);
+      await nextTick();
+      const cards = Array.from(host.querySelectorAll(".ml-card"));
+      expect(cards).toHaveLength(1);
+      expect(cards[0].textContent).toContain("九色鹿");
+
+      // 触发新的防抖后立刻卸载，待执行的防抖定时器应立即取消
+      input!.value = "阿米娅";
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextTick();
+      expect(vi.getTimerCount()).toBe(1);
+      apps.pop()!.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(500);
+      await nextTick();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

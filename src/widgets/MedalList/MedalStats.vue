@@ -89,10 +89,10 @@ const { theme } = useTheme();
       </div>
     </NConfigProvider>
     <template #footer>
-      <p class="my-0">
+      <div class="my-0">
         <span class="mdi mdi-information-variant-circle" />
         可能包含暂未实装进入游戏的蚀刻章
-      </p>
+      </div>
     </template>
   </AkCard>
 </template>

@@ -88,14 +88,14 @@ const originRest = (char: Char) => {
 
 .ol-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: var(--ak-space-2);
 }
 
 .ol-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ak-space-2);
   min-width: 0;
   padding: 10px;
   background: var(--ak-bg-surface);
@@ -171,7 +171,7 @@ const originRest = (char: Char) => {
   }
 
   .ak-tags {
-    gap: 4px;
+    gap: var(--ak-space-1);
   }
 }
 

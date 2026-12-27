@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, reactive, ref, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  onScopeDispose,
+  reactive,
+  ref,
+  useTemplateRef,
+  watch,
+} from "vue";
 
 import {
   AkButton,
@@ -8,10 +15,10 @@ import {
   AkSpinner,
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
-import { useElementSize } from "@vueuse/core";
-import { debounce } from "lodash-es";
+import { useDebounceFn } from "@vueuse/core";
 
 import { useHostTheme } from "@/utils/useHostTheme";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import Memory from "./Memory.vue";
 import PagerBar from "./PagerBar.vue";
@@ -36,13 +43,7 @@ const failed = computed(() => status.value === "error" && !isLoading.value);
 
 /* 排布看内容区自己的宽度，不看视口：窄了分页条另起一行、卡片文字收小 */
 const root = useTemplateRef<HTMLElement>("root");
-// 挂载前（含外壳预渲染）是 +∞：先按最宽的排布出
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
-const narrow = computed(() => width.value < 640);
+const { narrow } = useWidgetLayout(root);
 
 const compareDate = (mmrx: CharMemory, mmry: CharMemory) => {
   const [datex, datey] = [mmrx, mmry].map((mmr) => {
@@ -86,7 +87,8 @@ function _calcMemory() {
     .sort(compareDate);
   pagination.page = 1;
 }
-const calcMemory = debounce(_calcMemory, 300);
+const calcMemory = useDebounceFn(_calcMemory, 300);
+onScopeDispose(() => calcMemory.cancel());
 
 const pagination = reactive({
   page: 1,

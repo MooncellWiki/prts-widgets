@@ -92,7 +92,7 @@ const label = (entry: Entry) =>
 <style scoped lang="scss">
 .sae-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
   gap: var(--ak-space-3);
   margin: 0;
   padding: 0;
@@ -104,17 +104,17 @@ const label = (entry: Entry) =>
   }
 
   &--wide {
-    grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr));
   }
 
   // 手机上方图一行三格
   .sae--narrow & {
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr));
     gap: var(--ak-space-2);
   }
 
   .sae--narrow &--wide {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
   }
 }
 
@@ -171,7 +171,7 @@ const label = (entry: Entry) =>
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 6px 8px 8px;
+    padding: 6px var(--ak-space-2) var(--ak-space-2);
     min-width: 0;
   }
 
@@ -193,7 +193,7 @@ const label = (entry: Entry) =>
   &__meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 0 8px;
+    gap: 0 var(--ak-space-2);
     font-size: var(--ak-fs-xs);
     color: var(--ak-fg-muted);
 
@@ -205,6 +205,8 @@ const label = (entry: Entry) =>
   }
 
   &__face {
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--ak-fg);
     font-weight: 600;
   }

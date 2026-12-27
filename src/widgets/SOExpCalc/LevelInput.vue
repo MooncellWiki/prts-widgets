@@ -63,7 +63,7 @@ const handleExpUpdate = (value: number | null) => {
         v-model:value="exp"
         :min="0"
         :max="levelMaxExp"
-        class="w-12em text-center"
+        class="max-w-full w-12em text-center"
         :keyboard="{ ArrowUp: true, ArrowDown: true }"
         placeholder="1"
         button-placement="both"
@@ -80,7 +80,7 @@ const handleExpUpdate = (value: number | null) => {
         placeholder="MAX"
         button-placement="both"
         :disabled="true"
-        class="w-12em text-center"
+        class="max-w-full w-12em text-center"
       />
       <slot>[ ---% ] </slot>
     </div>

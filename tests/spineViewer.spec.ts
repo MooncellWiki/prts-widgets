@@ -1,4 +1,4 @@
-import { h, render } from "vue";
+import { h, nextTick, render } from "vue";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -111,6 +111,101 @@ describe("Transport 帧数与时间", () => {
       for (const pad of pads)
         expect(pad.getAttribute("aria-hidden")).toBe("true");
     }
+  });
+
+  it("导出按钮提示响应非触屏悬停、键盘聚焦与 Esc，忽略触屏指针", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    onTestFinished(() => {
+      render(null, host);
+      host.remove();
+    });
+    render(
+      h(Transport, {
+        anim: anim("Idle", 1),
+        t: 0,
+        playing: false,
+        canWebm: true,
+        transparent: false,
+        loop: false,
+        chain: false,
+        speed: 1,
+      }),
+      host,
+    );
+    await nextTick();
+
+    const buttons = Array.from(
+      host.querySelectorAll<HTMLButtonElement>(".sv__export button"),
+    );
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+      "PNG",
+      "WebM",
+      "GIF",
+      "GIF 2x",
+    ]);
+
+    const [pngBtn, , , gif2xBtn] = buttons;
+    const pointerEvent = (
+      type: string,
+      pointerType: string,
+      relatedTarget: EventTarget | null = null,
+    ) => {
+      const ev = new Event(type, { bubbles: true }) as PointerEvent;
+      Object.defineProperty(ev, "pointerType", { value: pointerType });
+      Object.defineProperty(ev, "relatedTarget", { value: relatedTarget });
+      return ev;
+    };
+
+    // 触屏指针不弹提示
+    gif2xBtn.dispatchEvent(pointerEvent("pointerover", "touch"));
+    await nextTick();
+    expect(host.querySelector(".sv__export-tip")).toBeNull();
+
+    // 鼠标悬停显示提示并关联 aria-describedby，测量完成后可见
+    gif2xBtn.dispatchEvent(pointerEvent("pointerover", "mouse"));
+    await nextTick();
+    await nextTick();
+    const tip = host.querySelector<HTMLElement>(".sv__export-tip");
+    expect(tip?.style.visibility).toBe("visible");
+    expect(tip?.textContent?.trim()).toContain("导出文件大小约为 GIF 的 3 倍");
+    expect(gif2xBtn.getAttribute("aria-describedby")).toBe(tip?.id);
+
+    // 鼠标移出隐藏
+    gif2xBtn.dispatchEvent(pointerEvent("pointerout", "mouse", null));
+    await nextTick();
+    expect(host.querySelector(".sv__export-tip")).toBeNull();
+    expect(gif2xBtn.getAttribute("aria-describedby")).toBeNull();
+
+    // 键盘 :focus-visible 触发显示，Escape 收起后移出鼠标或按钮内移动不再重新弹出
+    const origMatches = pngBtn.matches.bind(pngBtn);
+    vi.spyOn(pngBtn, "matches").mockImplementation((sel) =>
+      sel === ":focus-visible" ? true : origMatches(sel),
+    );
+    pngBtn.focus();
+    pngBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    await nextTick();
+    const focusTip = host.querySelector<HTMLElement>(".sv__export-tip");
+    expect(focusTip?.style.visibility).toBe("visible");
+    expect(focusTip?.textContent?.trim()).toContain("尺寸：");
+
+    gif2xBtn.dispatchEvent(pointerEvent("pointerover", "mouse", null));
+    await nextTick();
+    await nextTick();
+    expect(
+      host.querySelector(".sv__export-tip")?.textContent?.trim(),
+    ).toContain("导出文件大小约为 GIF 的 3 倍");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await nextTick();
+    expect(host.querySelector(".sv__export-tip")).toBeNull();
+
+    // Escape 后按钮内部移动或移出按钮组不再复活提示
+    gif2xBtn.dispatchEvent(pointerEvent("pointerover", "mouse", gif2xBtn));
+    gif2xBtn.dispatchEvent(pointerEvent("pointerout", "mouse", null));
+    await nextTick();
+    expect(host.querySelector(".sv__export-tip")).toBeNull();
   });
 });
 

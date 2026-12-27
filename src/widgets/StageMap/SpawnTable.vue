@@ -309,6 +309,10 @@ const sections = computed(() => {
 }
 
 .sm-table {
+  // 外层 .sm-spawns 已负责滚动，保持原生 table 布局确保表头吸顶在 Minerva / Vector 窄屏下也不失效
+  display: table;
+  margin: 0;
+  overflow: visible;
   border: 0;
   font-variant-numeric: tabular-nums;
 

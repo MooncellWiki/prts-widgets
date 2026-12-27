@@ -125,15 +125,18 @@ async function copyLink() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--ak-space-2) var(--ak-space-3);
   margin: 0 0 var(--ak-space-3);
   min-height: 32px;
 
   &__num {
-    flex: none;
+    flex: 0 1 auto;
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: var(--ak-space-1);
+    min-width: 0;
+    max-width: 100%;
   }
 
   &__count {
@@ -152,10 +155,23 @@ async function copyLink() {
   &__active {
     flex: 1 1 200px;
     min-width: 0;
+    max-width: 100%;
     align-items: center;
 
     .ak-tag {
-      height: 24px;
+      box-sizing: border-box;
+      min-width: 0;
+      max-width: 100%;
+      height: auto;
+      min-height: 24px;
+      padding-block: 3px;
+      line-height: 1.35;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    :deep(.ak-tag__remove) {
+      flex: none;
     }
 
     :deep(.ak-tag__remove:focus-visible) {
@@ -167,7 +183,7 @@ async function copyLink() {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--ak-space-2);
     margin-left: auto;
 
     .ak-select {

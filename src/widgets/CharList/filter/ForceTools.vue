@@ -50,7 +50,7 @@ const store = useCharListStore();
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 6px var(--ak-space-3);
   font-size: var(--ak-fs-xs);
 
   .ak-switch {

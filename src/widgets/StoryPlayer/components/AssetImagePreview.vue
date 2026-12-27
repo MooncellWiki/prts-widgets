@@ -100,6 +100,23 @@ function movePan(event: PointerEvent): void {
   viewport.value.scrollTop = pan.top + pan.y - event.clientY;
 }
 
+function matchesFocusVisible(el: HTMLElement): boolean {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
+
+function ensureFocusedActionVisible(event: FocusEvent): void {
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !matchesFocusVisible(target)) return;
+  const group = target.closest<HTMLElement>(".ak-btn-group");
+  if (!group || target === group || group.scrollWidth <= group.clientWidth)
+    return;
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 async function downloadImage(): Promise<void> {
   downloading.value = true;
   downloadError.value = false;
@@ -154,7 +171,7 @@ async function downloadImage(): Promise<void> {
     >
 
     <template #footer>
-      <div class="asset-image-actions">
+      <div class="asset-image-actions" @focusin="ensureFocusedActionVisible">
         <AkButtonGroup size="sm">
           <AkButton :disabled="!imageReady" @click="resize(1 / 1.4)"
             >缩小</AkButton
@@ -191,15 +208,6 @@ async function downloadImage(): Promise<void> {
 </template>
 
 <style scoped>
-.asset-image-dialog {
-  box-sizing: border-box;
-  max-width: min(56rem, calc(100vw - 2 * var(--ak-space-3)));
-}
-
-.asset-image-dialog :deep(.ak-dialog__title) {
-  overflow-wrap: anywhere;
-}
-
 .asset-image-viewport {
   position: relative;
   display: flex;
@@ -236,9 +244,36 @@ async function downloadImage(): Promise<void> {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--ak-space-2);
+  max-width: 100%;
+}
+
+.asset-image-actions :deep(.ak-btn-group) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.asset-image-actions :deep(.ak-btn-group > .ak-btn:focus-visible) {
+  outline-offset: -3px;
 }
 
 .asset-image-error {
   margin-top: var(--ak-space-3);
+}
+</style>
+
+<style>
+/* AkDialog 在 0.1.40 下是多根 Fragment，scoped data-v 属性落不到 <dialog> 上；用非 scoped 选择器约束弹窗宽度与标题断行 */
+dialog.asset-image-dialog {
+  box-sizing: border-box;
+  max-width: min(56rem, calc(100vw - 2 * var(--ak-space-3)));
+}
+
+dialog.asset-image-dialog .ak-dialog__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+dialog.asset-image-dialog .ak-dialog__head > .ak-btn {
+  flex: none;
 }
 </style>

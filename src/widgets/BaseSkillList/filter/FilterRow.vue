@@ -165,7 +165,8 @@ const groupLabel = computed(
     align-items: baseline;
     align-content: start;
     gap: 10px;
-    padding: 12px var(--ak-space-4) 8px var(--ak-space-3);
+    padding: var(--ak-space-3) var(--ak-space-4) var(--ak-space-2)
+      var(--ak-space-3);
     border-left: var(--ak-bar-w) solid transparent;
     font-weight: 600;
     font-size: var(--ak-fs-sm);
@@ -206,7 +207,7 @@ const groupLabel = computed(
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding: 8px var(--ak-space-3) 8px 0;
+    padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2) 0;
     min-width: 0;
   }
 
@@ -216,12 +217,13 @@ const groupLabel = computed(
 
     &__label {
       align-items: center;
-      padding: 8px var(--ak-space-3) 0 8px;
+      padding: var(--ak-space-2) var(--ak-space-3) 0 var(--ak-space-2);
       white-space: normal;
     }
 
     &__opts {
-      padding: 8px var(--ak-space-3) 10px calc(8px + var(--ak-bar-w));
+      padding: var(--ak-space-2) var(--ak-space-3) 10px
+        calc(var(--ak-space-2) + var(--ak-bar-w));
     }
 
     // 青条接着往下画满一行
@@ -312,7 +314,7 @@ const groupLabel = computed(
 .rs-chip-rarity {
   font-family: var(--ak-font-label);
   font-weight: 700;
-  gap: 4px;
+  gap: var(--ak-space-1);
 }
 
 .rs-star {

@@ -69,13 +69,13 @@ const kinds = (enemy: Enemy) =>
 
 .el-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: var(--ak-space-2);
 }
 
 .el-card {
   align-content: start;
-  gap: 8px 12px;
+  gap: var(--ak-space-2) var(--ak-space-3);
   min-width: 0;
 
   &__id {
@@ -111,8 +111,8 @@ const kinds = (enemy: Enemy) =>
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 4px;
-      padding: 5px 8px;
+      gap: var(--ak-space-1);
+      padding: 5px var(--ak-space-2);
       background: var(--ak-bg-surface);
 
       &.is-sorted {

@@ -8,6 +8,7 @@ import { visualizer } from "rollup-plugin-visualizer";
 import UnoCSS from "unocss/vite";
 import { defineConfig, type Plugin } from "vite";
 
+import { channelAssets } from "./scripts/dev/channel-assets.ts";
 import { devWidgetLinks } from "./scripts/dev/vite-plugin.ts";
 import { gateTemplate, LEGACY_WIDGETS } from "./scripts/legacy/index.ts";
 
@@ -123,6 +124,7 @@ export default defineConfig(({ command }) => {
       ],
     },
     plugins: [
+      channelAssets(),
       devWidgetLinks(
         templates
           .filter((name) => name.endsWith(".html"))
@@ -211,6 +213,8 @@ export default defineConfig(({ command }) => {
                   if (id.includes("pixi")) return "pixi";
                   if (id.includes("node_modules/pinyin-pro/"))
                     return "pinyin-pro";
+                  // 只有动态频道的背景会按需加载 three，别并进各页都加载的 vendor
+                  if (id.includes("node_modules/three/")) return "three";
                   // 这些重依赖只在特定小部件或动态 import 时用到，别并进各页都加载的 vendor
                   if (
                     id.includes("@zumer/snapdom") ||

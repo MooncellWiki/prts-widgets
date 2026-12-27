@@ -539,6 +539,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   }
 
   &__stage {
+    box-sizing: border-box;
     // 透明图垫棋盘格，看得出哪里是透明的
     background: repeating-conic-gradient(
         var(--ak-bg-surface-3) 0 25%,
@@ -583,7 +584,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   &__links {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 16px;
+    gap: var(--ak-space-1) var(--ak-space-4);
     font-size: var(--ak-fs-sm);
 
     a {
@@ -605,7 +606,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 .sae-kv {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 12px;
+  gap: 6px var(--ak-space-3);
   margin: 0;
   font-size: var(--ak-fs-sm);
 
@@ -626,7 +627,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 
   code {
     font: 12px / 1.5 var(--ak-font-mono);
-    padding: 1px 4px;
+    padding: 1px var(--ak-space-1);
     background: var(--ak-bg-surface-2);
     border: 1px solid var(--ak-border-subtle);
   }
@@ -636,9 +637,9 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 .sae-strip__title {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ak-space-2);
   margin: 0 0 var(--ak-space-2);
-  padding-left: 8px;
+  padding: 0 0 0 var(--ak-space-2);
   border-left: var(--ak-bar-w, 3px) solid var(--ak-accent);
   font-size: var(--ak-fs-body);
   font-weight: 700;
@@ -655,7 +656,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 .sae-strip__list {
   display: grid;
   grid-template-columns: repeat(auto-fill, 64px);
-  gap: 4px;
+  gap: var(--ak-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -729,7 +730,7 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
   position: absolute;
   right: 0;
   bottom: 0;
-  padding: 0 4px;
+  padding: 0 var(--ak-space-1);
   font: 600 11px / 16px var(--ak-font-body);
   font-variant-numeric: tabular-nums;
   background: var(--ak-bg-inverse);
@@ -772,12 +773,33 @@ const faceThumb = (url: string) => cdnImageUrl(url, "resize,l_128", webp.value);
 <style lang="scss">
 // 对话框本身（AkDialog 的根是 <dialog>，scoped 样式够不着它的子元素布局）：正文高一些、作容器给上面的 @container 用
 dialog.sae-detail {
-  // 设计系统的 --lg 只写了 max-width: 900px，手机上会比视口宽出两道边框
+  // 线上皮肤升级 prts-design >= 0.1.41 前兜底：补 box-sizing 与标题/空状态断行，避免窄屏超宽
+  box-sizing: border-box;
   max-width: min(900px, calc(100vw - 16px));
+
+  .ak-dialog__title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .ak-dialog__head > .ak-btn {
+    flex: none;
+  }
 
   .ak-dialog__body {
     max-height: min(78vh, 900px);
     container: sae-detail / inline-size;
+  }
+
+  .ak-empty > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .ak-message__body {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 }
 </style>

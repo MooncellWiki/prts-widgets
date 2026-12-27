@@ -46,7 +46,7 @@ const { pageList } = storeToRefs(useItemListStore());
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 10px 4px 8px;
+  padding: 10px var(--ak-space-1) var(--ak-space-2);
   color: var(--ak-fg-secondary);
   text-decoration: none;
 
@@ -69,7 +69,7 @@ const { pageList } = storeToRefs(useItemListStore());
   }
 
   .il--narrow & {
-    padding: 8px 2px 6px;
+    padding: var(--ak-space-2) 2px 6px;
 
     .ak-item {
       --_s: 64px;

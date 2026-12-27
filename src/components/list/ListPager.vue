@@ -37,6 +37,8 @@ defineEmits<{ "update:page": [page: number] }>();
   &--narrow {
     display: flex;
     flex: 1 0 100%;
+    min-width: 0;
+    max-width: 100%;
     justify-content: center;
 
     // 设计系统的页码格是 content-box、靠 min-width: 32px 撑宽，收不动：换成 flex-basis，一行放不下时才收窄，不超框

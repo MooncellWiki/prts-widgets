@@ -191,11 +191,6 @@ function openImage(asset: AssetListItem): void {
 </template>
 
 <style scoped>
-.story-asset-dialog {
-  box-sizing: border-box;
-  max-width: min(56rem, calc(100vw - 2 * var(--ak-space-3)));
-}
-
 .asset-count {
   margin-left: var(--ak-space-2);
   color: var(--ak-fg-muted);
@@ -274,5 +269,22 @@ function openImage(asset: AssetListItem): void {
 
 .asset-faces {
   margin-top: var(--ak-space-2);
+}
+</style>
+
+<style>
+/* AkDialog 在 0.1.40 下是多根 Fragment，scoped data-v 属性落不到 <dialog> 上；用非 scoped 选择器约束弹窗宽度与标题断行 */
+dialog.story-asset-dialog {
+  box-sizing: border-box;
+  max-width: min(56rem, calc(100vw - 2 * var(--ak-space-3)));
+}
+
+dialog.story-asset-dialog .ak-dialog__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+dialog.story-asset-dialog .ak-dialog__head > .ak-btn {
+  flex: none;
 }
 </style>

@@ -10,12 +10,13 @@ import {
   AkTabs,
   AkToastProvider,
 } from "@mooncellwiki/prts-design-vue";
-import { isClient, useElementSize, useEventListener } from "@vueuse/core";
+import { isClient, useEventListener } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
 import ListPager from "@/components/list/ListPager.vue";
 import { useHostTheme } from "@/utils/useHostTheme";
 import { useHoverTip } from "@/utils/useHoverTip";
+import { useWidgetLayout } from "@/utils/useWidgetLayout";
 
 import ResourceDetail from "./components/ResourceDetail.vue";
 import ResultBar from "./components/ResultBar.vue";
@@ -61,12 +62,7 @@ const theme = useHostTheme();
 
 /* 排布看结果区自己的宽度，不看视口：< 640 是手机排布 */
 const root = useTemplateRef<HTMLElement>("root");
-const { width } = useElementSize(
-  root,
-  { width: Number.POSITIVE_INFINITY, height: 0 },
-  { box: "border-box" },
-);
-const narrow = computed(() => width.value < 640);
+const { narrow } = useWidgetLayout(root);
 
 const activeType = computed({
   get: () => state.type,
@@ -204,7 +200,15 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 }
 
 .sae-tabs {
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: var(--ak-space-3);
+
+  :deep(.ak-tabs) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
 
   :deep(.ak-tab small) {
     font-variant-numeric: tabular-nums;
@@ -218,6 +222,13 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
   .skin-arknights & {
     scroll-margin-top: calc(var(--ak-header-h) + var(--ak-space-3));
+  }
+
+  // 线上皮肤升级 prts-design >= 0.1.41 前兜底，防止带长搜索词的空状态撑宽整页
+  :deep(.ak-empty > *) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   // 响应慢时才压暗旧结果，快的时候不闪；恢复不走动画
@@ -239,6 +250,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
 
 // 小图的提示：按视口定位，资源名是等宽字
 .sae-tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   max-width: min(340px, calc(100vw - 16px));
   white-space: pre-line;

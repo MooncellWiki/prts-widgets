@@ -62,7 +62,7 @@ const link = () => store.shareLink();
       </span>
       <span
         v-else-if="status === 'error' && pageList.length > 0"
-        class="sae-loading"
+        class="sae-error"
         role="alert"
       >
         读取失败（{{ error }}）
@@ -79,9 +79,22 @@ const link = () => store.shareLink();
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: 8px;
+  margin-left: var(--ak-space-2);
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
   white-space: nowrap;
+}
+
+.sae-error {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: var(--ak-space-1);
+  font-size: var(--ak-fs-xs);
+  color: var(--ak-fg-muted);
+  overflow-wrap: anywhere;
 }
 </style>

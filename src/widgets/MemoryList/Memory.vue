@@ -147,6 +147,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 }
 
 .ml-memory__avatar-img {
+  display: block; // 去掉行内图片基线空隙，避免跨皮肤高度差
   margin: 2px;
   cursor: pointer;
 }
@@ -158,6 +159,7 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 .ml-memory__body {
   display: flex;
   flex: 0 1 80%;
+  min-width: 0;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -220,10 +222,12 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 
 .ml-memory__name-row {
   display: flex;
+  flex: 1 1 100%;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
   margin: 0 0.25rem;
+  overflow-wrap: anywhere;
 }
 
 .ml-memory__medal-trigger {
@@ -253,6 +257,8 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
 
 .ml-memory__intro {
   flex-basis: 83.3333%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ml-memory__play {
@@ -261,6 +267,10 @@ const srcplay = getImagePath("情报处理室_播放按钮.png");
   justify-content: center;
   flex-basis: 16.6667%;
   min-width: 4.5em;
+
+  img {
+    display: block;
+  }
 }
 
 // 奖章弹出卡：AkPopover 自己给表面 / 顶边主色条，这里只排图、名、说明

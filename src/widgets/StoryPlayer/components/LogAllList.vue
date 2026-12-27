@@ -375,11 +375,11 @@ function rowSeekProps(lineIndex: number, audience: number) {
 }
 
 .log-narration,
-.log-note {
+p.log-note {
   color: var(--ak-fg-muted);
 }
 
-.log-note {
+p.log-note {
   margin: var(--ak-space-1) 0 0;
   font-size: var(--ak-fs-xs);
 }

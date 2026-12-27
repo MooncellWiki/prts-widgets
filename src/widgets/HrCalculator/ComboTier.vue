@@ -82,8 +82,8 @@ const listId = useId();
     align-self: stretch;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 12px;
+    gap: var(--ak-space-1);
+    padding: 0 var(--ak-space-3);
     background: var(--ak-r, var(--ak-gray-500));
     color: #1d1f20;
     font: 700 var(--ak-fs-body) / 1 var(--ak-font-label);
@@ -159,7 +159,7 @@ button.hr-tier__head {
 
   &--grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
     overflow: hidden;
   }
 }

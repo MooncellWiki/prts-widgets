@@ -3,6 +3,8 @@ import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
 
 import { useEventListener } from "@vueuse/core";
 
+import { positionTip } from "@/utils/useHoverTip";
+
 import { GLOSS, groupAnims, type AnimSummary } from "../engine/anims";
 
 /**
@@ -69,19 +71,15 @@ async function showTip(el: HTMLElement, focus = false) {
   tip.value = { text: el.dataset.tip ?? "", left: -9999, top: -9999 };
   await nextTick();
   if (!tip.value || !bubble.value || !el.isConnected) return;
-  const r = el.getBoundingClientRect();
-  const w = bubble.value.offsetWidth;
-  const h = bubble.value.offsetHeight;
-  tip.value = {
-    text: tip.value.text,
-    left: Math.round(
-      Math.min(
-        Math.max(8, r.left + r.width / 2 - w / 2),
-        document.documentElement.clientWidth - w - 8,
-      ),
-    ),
-    top: Math.round(r.top - h - 6 < 8 ? r.bottom + 6 : r.top - h - 6),
-  };
+  const { clientWidth, clientHeight } = document.documentElement;
+  const { left, top } = positionTip(
+    el.getBoundingClientRect(),
+    bubble.value.offsetWidth,
+    bubble.value.offsetHeight,
+    clientWidth,
+    clientHeight,
+  );
+  tip.value = { text: tip.value.text, left, top };
 }
 const hitOf = (e: Event) =>
   e.target instanceof Element
@@ -179,8 +177,8 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px 8px 14px;
+  gap: var(--ak-space-2);
+  padding: 10px var(--ak-space-3) var(--ak-space-2) 14px;
   border-bottom: 1px solid var(--ak-border-subtle);
 
   b {
@@ -194,15 +192,15 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px 0;
+  padding: var(--ak-space-1) 0;
   scrollbar-width: thin;
 }
 
 .sv__group {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px 4px 14px;
+  gap: var(--ak-space-2);
+  padding: 10px var(--ak-space-3) var(--ak-space-1) 14px;
 
   &::after {
     content: "";
@@ -216,9 +214,9 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   box-sizing: border-box;
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ak-space-2);
   width: 100%;
-  padding: 6px 12px 6px 11px;
+  padding: 6px var(--ak-space-3) 6px 11px;
   border-left: 3px solid transparent;
   cursor: pointer;
   font: 700 13px/1.3 var(--ak-font-label);
@@ -266,7 +264,7 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
   // 判定次数：悬停出判定帧提示（.sv__tip），虚线下划线同设计系统的术语提示 .ak-term
   em {
     font-style: normal;
-    margin-right: 8px;
+    margin-right: var(--ak-space-2);
     color: var(--ak-fg);
     border-bottom: 1px dashed currentColor;
     cursor: help;
@@ -287,10 +285,12 @@ useEventListener(document, "keydown", (e: KeyboardEvent) => {
 
 // 判定帧提示：列表是滚动容器，CSS 版 [data-ak-tip] 会被裁掉，改按视口定位（同干员一览的 .ol-tip）
 .sv__tip.ak-tooltip {
+  box-sizing: border-box;
   position: fixed;
   max-width: min(340px, calc(100vw - 16px));
   white-space: pre-line;
   line-height: 1.55;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 
