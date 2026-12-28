@@ -2,8 +2,13 @@ import { STORY_WIDTH } from "../../types";
 import { setSceneDepth } from "../core/LayerGraph";
 
 import { proceduralBoundsCenter } from "./particleBounds";
+import {
+  cameraZ,
+  pixelsPerUnit,
+  planeDistance,
+  type ParticleFrame,
+} from "./particleEmitter";
 import { sortParticles } from "./particleSort";
-import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
   eulerRadians,
@@ -15,10 +20,10 @@ import {
   type Quaternion,
 } from "./transform";
 
-import type { EffectNode } from "./effectInstance";
 import type { Renderer } from "./effectPrefab";
 import type { geometryBatch, paint } from "./material";
-import type { ParticleSystem, Vector3 } from "./particleModules";
+import type { Vector3 } from "./particleModules";
+import type { Particle } from "./particleSystem";
 
 type Batch = ReturnType<typeof geometryBatch>;
 type Style = ReturnType<typeof paint>;
@@ -43,18 +48,13 @@ interface QuadBatch {
   firstUV: (particle: Particle) => FlipUV;
 }
 
-// PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
-// half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
-const pixelsPerUnit = 100;
-const cameraZ = -10;
 const nearClip = Math.fround(0.3);
-const planeDistance = 100;
 
 // ParticleSystemRenderer::Sort (0xABD820) uses the same depth key for
 // Distance and Depth with an orthographic camera. The camera position
 // and view axis both use the inverse emitter transform in local simulation.
 function drawOrder(
-  particles: Particle[],
+  particles: readonly Particle[],
   mode: number,
   local: boolean,
   rotation: Quaternion,
@@ -107,16 +107,20 @@ function drawOrder(
 function quadUVs({ x, y }: Vector3 = vec()) {
   if ((x === 0 || x === 1) && (y === 0 || y === 1)) {
     const uv = { u: x, v: 1 - y };
-    return () => uv;
+    return { firstUV: () => uv };
   }
   const flips = new WeakMap<Particle, FlipUV>();
-  return (particle: Particle) => {
-    let uv = flips.get(particle);
-    if (!uv) {
-      uv = { u: Math.random() < x ? 1 : 0, v: Math.random() < y ? 0 : 1 };
-      flips.set(particle, uv);
-    }
-    return uv;
+  return {
+    // Prepare once, even if rendering this frame is skipped or repeated.
+    prepare(particles: readonly Particle[]) {
+      for (const p of particles)
+        if (p.alive && !flips.has(p))
+          flips.set(p, {
+            u: Math.random() < x ? 1 : 0,
+            v: Math.random() < y ? 0 : 1,
+          });
+    },
+    firstUV: (p: Particle) => flips.get(p)!,
   };
 }
 
@@ -260,33 +264,17 @@ function billboardQuad(
 // Allocate one fixed batch before the scene attaches its renderers, even for
 // delayed bursts. Only the simulation restarts when the Animator reactivates it.
 export function createParticleRenderer(
-  node: Pick<EffectNode, "local" | "world" | "visible">,
-  system: ParticleSystem,
+  frame: ParticleFrame,
   renderer: ParticleRenderer,
 ) {
+  const { node, system, origin, toWorldVector } = frame;
   const local = system.moveWithTransform === 0;
   const fixedCenter = proceduralBoundsCenter(system);
   // PrepareForRender (0xABB770) forces Local alignment for a directional
   // Shape, even when the renderer specifies View and simulation is in World.
   const localBillboard =
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
-  const origin = () =>
-    add(
-      mul(node.world.position, 1 / pixelsPerUnit),
-      vec(0, 0, cameraZ + planeDistance),
-    );
-  // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
-  // Apply the emitter's own scale at birth for world shapes and at draw
-  // time for local particles. Neither inherits the parent's scale.
-  const toWorldVector = (v: Vector3) =>
-    rotate(node.world.rotation, scale(v, node.local.scale));
-  const emitter = () => ({
-    position: local ? vec() : origin(),
-    transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
-    rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
-  });
-  let instance: ReturnType<typeof createParticleSystem> | undefined;
-  const firstUV = quadUVs(renderer.m_Flip);
+  const { firstUV, prepare } = quadUVs(renderer.m_Flip);
   const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
@@ -296,14 +284,7 @@ export function createParticleRenderer(
   return {
     vertexCount: count * 4,
     indices,
-    advanceTime(seconds: number) {
-      if (!node.visible) {
-        instance = undefined;
-        return;
-      }
-      instance ??= createParticleSystem(system, emitter);
-      instance.advanceTime(seconds);
-    },
+    prepare: prepare && (() => prepare(frame.particles)),
     draw(batch: Batch, style: Style) {
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
@@ -332,7 +313,7 @@ export function createParticleRenderer(
       }
       let used = 0;
       const particles = drawOrder(
-        instance?.particles ?? [],
+        frame.particles,
         renderer.m_SortMode,
         local,
         rotation,

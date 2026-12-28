@@ -4,7 +4,7 @@ import type { Particle } from "./particleSystem";
 // Equal keys exchange places during partitioning, which affects alpha blending.
 // Use descending keys for both directions and leave simulation slots untouched.
 export function sortParticles(
-  particles: Particle[],
+  particles: readonly Particle[],
   key: (p: Particle) => number,
 ) {
   const entries: { particle: Particle; key: number }[] = [];
