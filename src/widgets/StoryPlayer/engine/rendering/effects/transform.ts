@@ -55,6 +55,7 @@ export interface World extends Pose {
   right: Vector3;
   up: Vector3;
   forward: Vector3;
+  rotationSigns?: Vector3;
 }
 export function direction(w: World, v: Vector3) {
   return add(add(mul(w.right, v.x), mul(w.up, v.y)), mul(w.forward, v.z));
@@ -85,6 +86,20 @@ export function hierarchyScale({ right, up, forward, rotation }: World) {
 export function point(w: World, v: Vector3) {
   return add(w.position, direction(w, v));
 }
+
+// PC 2801 (0x0FD510) flips each child quaternion component by the
+// product of the other two scale signs. Accumulate those signs for
+// descendants separately from the basis, which already carries the scale.
+function rotationSigns(s: Vector3, inherited?: Vector3) {
+  const sign = (n: number) => (n < 0 || Object.is(n, -0) ? -1 : 1);
+  const x = sign(s.x),
+    y = sign(s.y),
+    z = sign(s.z);
+  if (x === y && y === z) return inherited;
+  const signs = vec(y * z, z * x, x * y);
+  return inherited ? scale(inherited, signs) : signs;
+}
+
 export function world(local: Pose, parent?: World): World {
   const column = (v: Vector3) => {
     const axis = rotate(local.rotation, v);
@@ -94,14 +109,17 @@ export function world(local: Pose, parent?: World): World {
     up = column(vec(0, local.scale.y)),
     forward = column(vec(0, 0, local.scale.z));
   const length = (v: Vector3) => Math.hypot(v.x, v.y, v.z);
+  const signs = parent?.rotationSigns;
+  const rotation = signs
+    ? { ...scale(local.rotation, signs), w: local.rotation.w }
+    : local.rotation;
   return {
     right,
     up,
     forward,
     position: parent ? point(parent, local.position) : local.position,
-    rotation: parent
-      ? compose(parent.rotation, local.rotation)
-      : local.rotation,
+    rotation: parent ? compose(parent.rotation, rotation) : rotation,
+    rotationSigns: rotationSigns(local.scale, signs),
     scale: vec(length(right), length(up), length(forward)),
   };
 }

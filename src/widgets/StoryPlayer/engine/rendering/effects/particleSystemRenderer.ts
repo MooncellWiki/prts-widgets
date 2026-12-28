@@ -9,6 +9,7 @@ import {
   type ParticleFrame,
 } from "./particleEmitter";
 import { particleCapacity, type Vector3 } from "./particleModules";
+import { flipSamples } from "./particleRandom";
 import { sortParticles } from "./particleSort";
 import {
   add,
@@ -103,11 +104,13 @@ function quadUVs({ x, y }: Vector3 = vec()) {
     // Prepare once, even if rendering this frame is skipped or repeated.
     prepare(particles: readonly Particle[]) {
       for (const p of particles)
-        if (p.alive && !flips.has(p))
+        if (p.alive && !flips.has(p)) {
+          const fixed = p.seed === undefined ? undefined : flipSamples(p.seed);
           flips.set(p, {
-            u: Math.random() < x ? 1 : 0,
-            v: Math.random() < y ? 0 : 1,
+            u: (fixed?.u ?? Math.random()) < x ? 1 : 0,
+            v: (fixed?.v ?? Math.random()) < y ? 0 : 1,
           });
+        }
     },
     firstUV: (p: Particle) => flips.get(p)!,
   };

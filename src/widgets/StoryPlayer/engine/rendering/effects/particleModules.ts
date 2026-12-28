@@ -75,6 +75,8 @@ export interface ParticleSystem {
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
   lengthInSec: number;
   stopAction?: number;
+  autoRandomSeed?: boolean;
+  randomSeed?: number;
   looping: boolean;
   prewarm: boolean;
   playOnAwake: boolean;
@@ -187,11 +189,14 @@ function overLifetime(curve: Curve) {
 // VelocityModule::Update and UpdateProcedural (0xF85940, 0xF86210)
 // dispatch all three axes together. A mismatch skips only linear velocity.
 export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
-  return v &&
-    v.x.minMaxState === v.y.minMaxState &&
-    v.y.minMaxState === v.z.minMaxState
-    ? v
-    : undefined;
+  if (!v) return;
+  const { x, y, z } = v;
+  if (x.minMaxState !== y.minMaxState || y.minMaxState !== z.minMaxState)
+    return;
+  // 0xF85D07 tests the three optimization flags before selecting one
+  // Update kernel. Each axis still uses its own random sample.
+  const optimized = !startValue(x) && [x, y, z].every(usesOptimizedCurves);
+  return { x, y, z, optimized };
 }
 
 // EmitOverTime (0xAF19F0) gates sampling on the serialized scalar, even
@@ -294,8 +299,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   if (
     shape &&
     (![4, 5, 8].includes(shape.type) ||
-      shape.arc.mode !== 0 ||
-      shape.arc.spread !== 0 ||
+      (shape.type !== 5 && (shape.arc.mode !== 0 || shape.arc.spread !== 0)) ||
       shape.m_Texture ||
       shape.randomDirectionAmount ||
       shape.sphericalDirectionAmount ||
@@ -377,18 +381,41 @@ function mixFloat(low: number, high: number, t: number) {
   return f32(low + f32(f32(high - low) * t));
 }
 
+interface CurveCache {
+  segment?: {
+    start: number;
+    end: number;
+    coefficients: ReturnType<typeof hermiteCoefficients>;
+  };
+}
+
+// Each emitter owns its rate history, even when the prefab is shared.
+export function createRateSampler(curve: Curve) {
+  const keyed = !startValue(curve);
+  const optimized = keyed && usesOptimizedCurves(curve);
+  const cache = keyed && !optimized ? { min: {}, max: {} } : undefined;
+  return (t: number, random: number) =>
+    sample(curve, t, random, optimized, cache);
+}
+
 /** Sample a constant, a Hermite curve, or a range between two of either. */
-export function sample(curve: Curve, t = 0, random?: number): number {
+export function sample(
+  curve: Curve,
+  t = 0,
+  random?: number,
+  optimized?: boolean,
+  cache?: { min: CurveCache; max: CurveCache },
+): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
     return mixFloat(curve.minScalar, curve.scalar, random ?? Math.random());
   // Segment and wrap comparisons use the same float time as the polynomial.
   t = f32(t);
-  const optimized = usesOptimizedCurves(curve);
-  const max = evaluate(curve.maxCurve, t, optimized, curve.scalar);
+  optimized ??= usesOptimizedCurves(curve);
+  const max = evaluate(curve.maxCurve, t, optimized, curve.scalar, cache?.max);
   return curve.minMaxState === 2
     ? mixFloat(
-        evaluate(curve.minCurve, t, optimized, curve.scalar),
+        evaluate(curve.minCurve, t, optimized, curve.scalar, cache?.min),
         max,
         random ?? Math.random(),
       )
@@ -456,6 +483,7 @@ function evaluate(
   t: number,
   optimized: boolean,
   scale: number,
+  cache?: CurveCache,
 ) {
   const keys = curve.m_Curve;
   if (keys.length < 2) return f32((keys[0]?.value ?? 0) * scale);
@@ -469,14 +497,23 @@ function evaluate(
       ? interpolate(middle, last, t - middle.time, scale)
       : interpolate(first, middle, t, scale);
   }
+  // 0x48BEC7 tests the previous half-open interval before wrapping.
+  const segment = cache?.segment;
+  if (segment && t >= segment.start && t < segment.end)
+    return f32(
+      evaluatePolynomial(segment.coefficients, t - segment.start) * scale,
+    );
+  const input = t;
   // AnimationCurveTpl<float>::Evaluate (0x48BE80) wraps over the authored
   // interval. Loop maps the last key back to the first, PingPong reverses.
   if (t < first.time || t >= last.time) {
     const before = t < first.time;
     const mode = before ? curve.m_PreInfinity : curve.m_PostInfinity;
     const span = f32(last.time - first.time);
-    if (!repeats(mode) || span <= 0)
+    if (!repeats(mode) || span <= 0) {
+      if (cache) cache.segment = undefined;
       return f32((before ? first.value : last.value) * scale);
+    }
     // Loop (0x48BFE2, 0x48C0CE) rounds the quotient before floor.
     // A double quotient can select the previous cycle for 0.5 / 0.1f.
     const period = mode === 0 ? 2 * span : span;
@@ -484,7 +521,8 @@ function evaluate(
     const cycles = Math.floor(f32(elapsed / period));
     const offset = f32(elapsed - f32(cycles * period));
     if (mode === 0) {
-      // PingPong (0x48F8B0) reflects the offset about the midpoint.
+      // PingPong (0x48F8B0) reflects the offset without caching a segment.
+      cache = undefined;
       t = f32(first.time + f32(span - Math.abs(f32(offset - span))));
     } else {
       t = f32(first.time + offset);
@@ -496,8 +534,16 @@ function evaluate(
       b = keys[i];
     // At a key, the following segment determines which endpoint is held.
     if (t >= b.time) continue;
-    return f32(interpolate(a, b, t - a.time) * scale);
+    if (!cache) return f32(interpolate(a, b, t - a.time) * scale);
+    // 0x48A9C0 shifts each key by the difference between the input and
+    // wrapped times. Rounding the two endpoints can change the next lookup.
+    const shift = f32(input - t);
+    const start = f32(a.time + shift);
+    const coefficients = hermiteCoefficients(a, b);
+    cache.segment = { start, end: f32(b.time + shift), coefficients };
+    return f32(evaluatePolynomial(coefficients, input - start) * scale);
   }
+  if (cache) cache.segment = undefined;
   return f32(last.value * scale);
 }
 

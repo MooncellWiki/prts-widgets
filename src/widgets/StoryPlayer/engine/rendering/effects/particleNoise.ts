@@ -1,3 +1,5 @@
+import { randomVector } from "./particleRandom";
+
 import type { Vector3 } from "./particleModules";
 
 // PC 2801, UnityPlayer RVA 0xEF0780 and 0xEEFA80. Improved Perlin noise
@@ -77,18 +79,8 @@ const f32 = Math.fround;
 
 // NoiseModule::CalculateNoise (0xEE2C50) picks one 3D offset per system.
 export function noiseOffset(seed: number): Vector3 {
-  function nextState(value: number) {
-    return Math.imul(value, 0x6c078965) + 1;
-  }
-  const b = nextState(seed),
-    c = nextState(b);
-  let last = nextState(c);
-  function axis(value: number) {
-    const t = value ^ (value << 11);
-    last = last ^ (last >>> 19) ^ t ^ (t >>> 8);
-    return f32(100 * f32((last & 0x7fffff) * f32(1 / 0x7fffff)));
-  }
-  return { x: axis(seed), y: axis(b), z: axis(c) };
+  const { x, y, z } = randomVector(seed);
+  return { x: f32(100 * x), y: f32(100 * y), z: f32(100 * z) };
 }
 
 // NoiseModule::CalculateNoiseJob (0xEECBF0), High quality, one octave.

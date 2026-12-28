@@ -18,6 +18,7 @@ import {
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleCurveRange";
 import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
+  createRateSampler,
   sample,
   unsupportedModule,
   type Curve,
@@ -28,6 +29,7 @@ import { createParticleSystem } from "@/widgets/StoryPlayer/engine/rendering/eff
 import { createParticleRenderer } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystemRenderer";
 import {
   euler,
+  hierarchyScale,
   vec,
   world,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/transform";
@@ -2015,6 +2017,19 @@ it("integrates each velocity curve across its own keys and clamped tails", () =>
   expect(curveIntegral(curve, 0.75, 0.5)).toBeCloseTo(0.03125, 6);
 });
 
+// avg_snow_02 #23 retains a burst arc on a Box. DetermineSupportsProcedural
+// (0xACA0E0) ignores arc settings for this shape.
+it("ignores unused arc settings when admitting a Box and computing bounds", () => {
+  const s = localBurst();
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    arc: { value: 360, mode: 3, spread: 0.25 },
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect(proceduralBoundsCenter(s)).toEqual(vec());
+});
+
 it("projects a rotated box's full size and keeps partial cone arcs procedural", () => {
   const s = localBurst();
   s.InitialModule.startSpeed = constant(2);
@@ -2610,6 +2625,166 @@ it("reverses angular velocity with the initial rotation direction", () => {
   expect(system.particles[0].rotation).toBeCloseTo(-2.016, 6);
 });
 
+function fixedBurst(randomSeed = 1111111) {
+  const s = localBurst();
+  s.autoRandomSeed = false;
+  s.randomSeed = randomSeed;
+  s.InitialModule.maxNumParticles = 10;
+  return s;
+}
+
+function randomRange(minScalar: number, scalar: number): Curve {
+  return { ...constant(scalar), minScalar, minMaxState: 3 };
+}
+
+// ResetSeeds -> InitialModule::Start, PC 2801. The 3D case uses the emission
+// and lifetime settings from avg_blood_fire_01. Even constant Y/Z consume draws.
+it.each([
+  { seed: 1111111, size3D: true, expected: [1.84828138, 1.70544446] },
+  {
+    seed: 1111111,
+    size3D: false,
+    expected: [1.84828138, 2.72693563, 1.26402509],
+  },
+  { seed: 0, size3D: true, expected: [1.96518588, 3.36405611, 3.15149665] },
+  { seed: -807552711, size3D: true, expected: [1.45739305, 2.19212699] },
+])(
+  "replays seed $seed with size3D=$size3D independently",
+  ({ seed, size3D, expected }) => {
+    const s = fixedBurst(seed);
+    s.lengthInSec = 2;
+    s.InitialModule.size3D = size3D;
+    s.InitialModule.startLifetime = randomRange(
+      Math.fround(0.1),
+      Math.fround(0.8),
+    );
+    s.EmissionModule.rateOverTime = constant(5);
+    expect(unsupportedModule(s)).toBeUndefined();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    onTestFinished(() => random.mockRestore());
+    const first = burst(s);
+    first.advanceTime(1 / 32);
+    const replay = burst(s);
+    for (let i = 0; i < 13; i++) {
+      if (i > 0) first.advanceTime(1 / 32);
+      replay.advanceTime(1 / 32);
+    }
+    expect(random).not.toHaveBeenCalled();
+    expect(first.particles).toEqual(replay.particles);
+    const live = first.particles.filter((p) => p.alive);
+    expect(live).toHaveLength(expected.length);
+    live.forEach((p, i) =>
+      expect(p.inverseLifetime).toBeCloseTo(expected[i], 5),
+    );
+  },
+);
+
+it("advances fixed birth seeds in groups of four and separates the shape stream", () => {
+  const s = fixedBurst();
+  s.ShapeModule = { ...burstSettings().ShapeModule!, type: 5 };
+  s.EmissionModule.m_Bursts[0].countCurve = constant(5);
+  const range = randomRange(0, 1);
+  Object.assign(s.InitialModule, {
+    startSize: range,
+    startSizeY: range,
+    startSpeed: range,
+    startRotation: range,
+    randomizeRotationDirection: 0.5,
+  });
+  const sim = burst(s);
+  sim.advanceTime(1 / 32);
+  const [first, , third, , fifth] = sim.particles;
+  expect(first.position.x).toBeCloseTo(-0.021260679, 6);
+  expect(first.position.y).toBeCloseTo(-0.130061686, 6);
+  expect(first.position.z).toBeCloseTo(0.356278777, 6);
+  expect(first.velocity.z).toBeCloseTo(0.20194724, 6);
+  expect(first.sizeX).toBeCloseTo(0.52126068, 6);
+  expect(first.sizeY).toBeCloseTo(0.02307677, 6);
+  expect(third.rotation).toBeCloseTo(-0.46367675, 6);
+  expect(fifth.sizeX).toBeCloseTo(0.39687377, 6);
+});
+
+it("uses one emission draw per step, including before a ranged burst", () => {
+  const s = fixedBurst();
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(1, 7);
+  const initial = burst(s);
+  initial.advanceTime(1 / 32);
+  expect(initial.particles).toHaveLength(7);
+
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = randomRange(0, 100);
+  const sim = burst(s);
+  const counts = Array.from({ length: 6 }, () => {
+    sim.advanceTime(1 / 32);
+    return sim.particles.length;
+  });
+  expect(counts).toEqual([0, 2, 4, 4, 6, 7]);
+});
+
+it("keeps automatic seeds independent of the serialized seed", () => {
+  const s = fixedBurst();
+  s.autoRandomSeed = true;
+  s.InitialModule.startSize = randomRange(1, 2);
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.25);
+  onTestFinished(() => random.mockRestore());
+  const first = burst(s);
+  first.advanceTime(0.01);
+  random.mockReturnValue(0.75);
+  const next = burst(s);
+  next.advanceTime(0.01);
+  expect([first.particles[0].sizeX, next.particles[0].sizeX]).toEqual([
+    1.25, 1.75,
+  ]);
+});
+
+it("derives UV flips from each fixed particle seed", () => {
+  const s = fixedBurst();
+  s.EmissionModule.m_Bursts[0].countCurve = constant(4);
+  const draw = drawParticle(emitter(), s, {
+    ...billboard,
+    m_Flip: vec(0.5, 0.5),
+  });
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  onTestFinished(() => random.mockRestore());
+  draw.advance(0.016);
+  const { uvs } = draw.batch.mesh.geometry;
+  expect([0, 8, 16, 24].map((i) => [uvs[i], uvs[i + 1]])).toEqual([
+    [0, 1],
+    [1, 0],
+    [0, 1],
+    [1, 0],
+  ]);
+  expect(random).not.toHaveBeenCalled();
+});
+
+it("frees the single slot for the second birth at a 14 ms lifetime", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.startLifetime = constant(Math.fround(0.014));
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(100);
+  const sim = burst(s);
+  sim.advanceTime(0.011);
+  sim.advanceTime(0.013);
+  expect(sim.particles[0].agePercent).toBeCloseTo(28.571434, 4);
+});
+
+it("clips a negative burst count to available slots as an unsigned request", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.lengthInSec = Math.fround(0.05);
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.m_Bursts[0].countCurve = keyedCurve(
+    4,
+    { ...curveKey(0, 0.25), outSlope: -2 },
+    { ...curveKey(1, 0.25), inSlope: 2 },
+  );
+  expect(unsupportedModule(s)).toBeUndefined();
+  const sim = burst(s);
+  sim.advanceTime(0.025);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(8);
+});
+
 it("truncates fractional burst curve counts in AccumulateBurst (0xAF0B80)", () => {
   const s = localBurst();
   s.InitialModule.maxNumParticles = 4;
@@ -2682,6 +2857,32 @@ it("keeps hierarchy shear when transforming a local shape offset", () => {
   expect(p[2] - p[0]).toBeCloseTo(300, 3);
 });
 
+it("preserves a rotated emitter's signed width under a mirrored parent", () => {
+  const parent = world({ ...emitter().local, scale: vec(-1, 1, 1) });
+  const child = world(emitter(vec(), vec(0, 0, 45)).local, parent);
+  expect(child.right.x).toBeCloseTo(-Math.SQRT1_2, 6);
+  expect(child.right.y).toBeCloseTo(Math.SQRT1_2, 6);
+  expect(child.rotation.z).toBeCloseTo(-0.38268346, 6);
+  expect(hierarchyScale(child).x).toBeCloseTo(-1, 6);
+});
+
+it("combines the reflection signs of all ancestors before rotating a child", () => {
+  const root = world({ ...emitter().local, scale: vec(-1, 1, 1) });
+  const pivot = world(
+    { ...emitter(vec(), vec(0, 30)).local, scale: vec(1, -1, 1) },
+    root,
+  );
+  const child = world(emitter(vec(), vec(45)).local, pivot);
+  // PC 2801, UpdateLocalToWorldMatrixAndScales (0xAD9400).
+  expect(child.rotation.x).toBeCloseTo(-0.36964381, 6);
+  expect(child.rotation.y).toBeCloseTo(-0.23911762, 6);
+  expect(child.rotation.z).toBeCloseTo(-0.09904576, 6);
+  const size = hierarchyScale(child);
+  expect(size.x).toBeCloseTo(-1, 6);
+  expect(size.y).toBeCloseTo(-1, 6);
+  expect(size.z).toBeCloseTo(1, 6);
+});
+
 it("uses the inverse hierarchy basis for gravity under shear", () => {
   const s = localBurst();
   s.scalingMode = 0;
@@ -2698,6 +2899,31 @@ it("uses the inverse hierarchy basis for gravity under shear", () => {
   expect((p[0] + p[4]) / 2).toBeCloseTo(0, 4);
   expect((p[1] + p[5]) / 2).toBeCloseTo(0.251136, 4);
 });
+
+// 0xF85D07 requires every axis to support optimized evaluation. Adding
+// two zero keys on Y forces X to wrap the interval before its first key.
+it.each([
+  { times: [0, 1], expected: 0 },
+  { times: [0, 0.25, 0.5, 1], expected: 0.0125 },
+])(
+  "selects the velocity path for all axes with Y keys $times",
+  ({ times, expected }) => {
+    const s = localBurst();
+    s.moveWithTransform = 1;
+    s.InitialModule.maxNumParticles = 10;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = constant(80);
+    const x = keyedCurve(1, curveKey(Math.fround(0.00009), 0), curveKey(1, 1));
+    x.maxCurve.m_PreInfinity = x.maxCurve.m_PostInfinity = 1;
+    const y = keyedCurve(1, ...times.map((t) => curveKey(t, 0)));
+    const z = keyedCurve(1, curveKey(0, 0), curveKey(1, 0));
+    s.VelocityModule = localVelocity(x, y, z);
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.025);
+    expect(system.particles[1].position.x).toBeCloseTo(expected, 6);
+  },
+);
 
 // VelocityModule::Update (0xF85940) skips linear velocity on a mode mismatch.
 it("does not add linear velocity when the three curve modes disagree", () => {
@@ -2838,6 +3064,50 @@ it.each([
     return system.particles.filter((p) => p.alive).length;
   });
   expect(counts).toEqual(expected);
+});
+
+function loopRate(scalar: number) {
+  const rate = keyedCurve(
+    scalar,
+    curveKey(Math.fround(0.1), 0, 10),
+    curveKey(Math.fround(0.14), 1, 10),
+  );
+  rate.maxCurve.m_PreInfinity = rate.maxCurve.m_PostInfinity = 1;
+  return rate;
+}
+
+// PC 2801 Update1b (0xAD7530). At 20 ms the first system is still inside
+// the segment cached at 10 ms. A fresh lookup rounds to the next cycle.
+it("retains a Loop rate segment for one emitter only", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 10;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = loopRate(100);
+  expect(unsupportedModule(s)).toBeUndefined();
+
+  const warm = burst(s);
+  warm.advanceTime(0.01);
+  expect(warm.particles).toHaveLength(0);
+  const cold = burst(s);
+  cold.advanceTime(0.02);
+  expect(cold.particles).toHaveLength(0);
+  warm.advanceTime(0.01);
+  expect(warm.particles).toHaveLength(1);
+  expect(warm.particles[0].agePercent).toBeCloseTo(0.80624968, 6);
+});
+
+it("caches the two rate curves independently and excludes the right endpoint", () => {
+  const minCurve = loopRate(1).maxCurve;
+  for (const key of minCurve.m_Curve) {
+    key.value *= 0.5;
+    key.inSlope = key.outSlope = 0;
+  }
+  const rate = createRateSampler({ ...loopRate(1), minMaxState: 2, minCurve });
+  expect(rate(0.01, 1)).toBeCloseTo(0.80624974, 7);
+  expect(rate(0.02, 0)).toBeCloseTo(0.49999997, 7);
+  expect(rate(0.02, 1)).toBeCloseTo(0.99999976, 7);
+  expect(rate(0.020000003278255463, 1)).toBe(0);
 });
 
 // PC 2801 SizeModule (0xB07BC0), VelocityModule (0xF85940) and
