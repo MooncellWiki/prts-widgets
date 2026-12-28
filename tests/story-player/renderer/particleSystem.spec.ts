@@ -18,13 +18,14 @@ import {
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleCurveRange";
 import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
-  createRateSampler,
+  createCurveSampler,
   sample,
   unsupportedModule,
   type Curve,
   type ParticleSystem,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleModules";
 import * as noise from "@/widgets/StoryPlayer/engine/rendering/effects/particleNoise";
+import * as particleRandom from "@/widgets/StoryPlayer/engine/rendering/effects/particleRandom";
 import { createParticleSystem } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystem";
 import { createParticleRenderer } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystemRenderer";
 import {
@@ -122,6 +123,21 @@ function burst(settings = burstSettings()) {
     transformVector: (v) => v,
     rotate: (v) => v,
   }));
+}
+
+// Geometry and sorting fixtures specify only the birth attributes they need.
+const { createParticleRandom } = particleRandom;
+function mockBirths(...samples: Partial<particleRandom.BirthSamples>[]) {
+  const spy = vi
+    .spyOn(particleRandom, "createParticleRandom")
+    .mockImplementationOnce((system) => {
+      const rng = createParticleRandom(system);
+      return {
+        ...rng,
+        birth: (index) => ({ ...rng.birth(index), ...samples[index] }),
+      };
+    });
+  onTestFinished(() => spy.mockRestore());
 }
 
 function emitter(position = vec(), angles = vec()) {
@@ -361,8 +377,7 @@ it("samples cone volume depth before applying the shape transform", () => {
     m_Position: vec(1, 2, 3),
   };
   expect(unsupportedModule(settings)).toBeUndefined();
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
-  onTestFinished(() => random.mockRestore());
+  mockBirths({ shapeC: 0.5 });
   const system = burst(settings);
   system.advanceTime(0.016);
   const { position, velocity } = system.particles[0];
@@ -380,8 +395,7 @@ it("normalizes the cone direction after collapsing a shape axis", () => {
     angle: 30,
     m_Scale: vec(0, 1, 1),
   });
-  const random = vi.spyOn(Math, "random").mockReturnValue(0);
-  onTestFinished(() => random.mockRestore());
+  mockBirths({ shapeA: 0, shapeB: 0 });
   const system = burst(settings);
   system.advanceTime(0.016);
   expect(system.particles[0].velocity).toEqual(vec(0, 0, 1));
@@ -460,8 +474,7 @@ it.each([
   { name: "no Shape", shape: undefined, x: 1.6, y: 0 },
 ])("captures world-space scale at emission with $name", ({ shape, x, y }) => {
   const settings = { ...burstSettings(), ShapeModule: shape };
-  const random = vi.spyOn(Math, "random").mockReturnValue(0);
-  onTestFinished(() => random.mockRestore());
+  mockBirths({ shapeA: 0, shapeC: 0 });
   const node = emitter(vec(), vec(0, 90));
   node.local.scale = vec(2, 3, 4);
   node.world = world(node.local);
@@ -686,11 +699,8 @@ it.each([
     settings.ShapeModule!.radius.value = 1;
     settings.ShapeModule!.radiusThickness = 0;
     settings.ClampVelocityModule = limit;
-    // One system seed, then azimuth and radius for (+X, +Y, -X).
-    const random = vi.spyOn(Math, "random");
-    for (const value of [0, 0, 0, 0.25, 0, 0.5, 0])
-      random.mockReturnValueOnce(value);
-    onTestFinished(() => random.mockRestore());
+    // Azimuths of +X, +Y, -X on the rim of the cone.
+    mockBirths({ shapeA: 0 }, { shapeA: 0.25 }, { shapeA: 0.5 });
     const node = emitter(vec(0, 0, -10), vec(45, 45));
     const { advance, order } = drawBesideMesh(
       particleFixture(node, settings, billboard),
@@ -1029,7 +1039,8 @@ it("mirrors local billboard U coordinates when flip X is certain", () => {
 });
 
 it("keeps a surviving stretch particle's UV flips when it changes slots", () => {
-  const s = localBurst();
+  // Seed 3687 gives opposite flips and lifetimes of 11.6 ms and 405 ms.
+  const s = fixedBurst(3687);
   s.InitialModule.maxNumParticles = 2;
   s.EmissionModule.m_Bursts[0].countCurve = constant(2);
   s.InitialModule.startSpeed = constant(1);
@@ -1042,11 +1053,6 @@ it("keeps a surviving stretch particle's UV flips when it changes slots", () => 
     ...stretch,
     m_Flip: vec(0.5, 0.5),
   });
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.9);
-  onTestFinished(() => random.mockRestore());
-  // Noise seed, two lifetimes, then a U/V pair for each particle.
-  for (const r of [0, 0, 0.9, 0.1, 0.9, 0.9, 0.1])
-    random.mockReturnValueOnce(r);
   draw.advance(0.016);
   const { uvs } = draw.batch.mesh.geometry;
   expect(Array.from(uvs.slice(0, 2))).toEqual([1, 1]);
@@ -1059,7 +1065,7 @@ it("keeps a surviving stretch particle's UV flips when it changes slots", () => 
 // The first noise sample sees the frame-end origin. Emitter motion is applied
 // after the modules have updated the particle's velocity.
 it("samples birth noise before rewinding the moving emitter", () => {
-  const s = localBurst();
+  const s = fixedBurst(195);
   s.moveWithTransform = 1;
   s.startDelay = constant(0.03);
   s.NoiseModule = {
@@ -1084,8 +1090,6 @@ it("samples birth noise before rewinding the moving emitter", () => {
   expect(unsupportedModule(s)).toBeUndefined();
   const node = emitter();
   const draw = drawParticle(node, s, billboard);
-  const random = vi.spyOn(Math, "random").mockReturnValue(195 / 0x100000000);
-  onTestFinished(() => random.mockRestore());
   draw.advance(0.01);
   node.world = emitter(vec(90)).world;
   draw.advance(0.09);
@@ -1143,16 +1147,13 @@ it("reverses all three start angles when reversal is certain", () => {
 });
 
 it("samples one reversal per particle and keeps its sign across frames", () => {
-  const s = localBurst();
+  const s = fixedBurst(2);
   s.InitialModule.maxNumParticles = 2;
   s.EmissionModule.m_Bursts[0].countCurve = constant(2);
   s.InitialModule.randomizeRotationDirection = 0.5;
   s.InitialModule.startRotation = constant(1);
   s.InitialModule.rotation3D = true;
   s.InitialModule.startRotationX = constant(0.5);
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.75);
-  onTestFinished(() => random.mockRestore());
-  random.mockReturnValueOnce(0).mockReturnValueOnce(0.25);
   const system = burst(s);
   for (let i = 0; i < 2; i++) {
     system.advanceTime(0.016);
@@ -1201,11 +1202,8 @@ it("adds cone angles before shape scaling, rotation and speed", () => {
   s.InitialModule.startRotationY = constant(-0.61);
   s.InitialModule.startRotation = constant(1.11);
   s.InitialModule.startSpeed = constant(-1);
-  // Noise seed, then the arc, radius and depth samples from PC 2801.
-  const random = vi.spyOn(Math, "random");
-  onTestFinished(() => random.mockRestore());
-  for (const r of [0, 0.36893897, 0.77185878, 0.3852704])
-    random.mockReturnValueOnce(r);
+  // Arc, radius and depth samples from PC 2801.
+  mockBirths({ shapeA: 0.36893897, shapeB: 0.77185878, shapeC: 0.3852704 });
   const system = burst(s);
   system.advanceTime(0.016);
   const p = system.particles[0];
@@ -1257,12 +1255,12 @@ it.each([1, 4])(
     const node = emitter();
     node.local.scale = vec(1, 1, 4);
     node.world = world(node.local);
-    const draw = drawParticle(node, s, { ...billboard, m_SortMode });
-    const random = vi.spyOn(Math, "random").mockReturnValue(0);
-    onTestFinished(() => random.mockRestore());
     // Size identifies the particles at (0, 1, 0.25) and (1, 0, 0.75).
-    for (const r of [0, 0, 0.25, 0, 0.25, 0.9, 0, 0, 0.75])
-      random.mockReturnValueOnce(r);
+    mockBirths(
+      { size: 0, shapeA: 0.25, shapeC: 0.25 },
+      { size: 0.9, shapeA: 0, shapeC: 0.75 },
+    );
+    const draw = drawParticle(node, s, { ...billboard, m_SortMode });
     draw.advance(0.016);
     const p = draw.batch.mesh.geometry.positions;
     expect(p[2] - p[0]).toBeCloseTo(190, 3);
@@ -1288,12 +1286,12 @@ it.each([
       minScalar: 0.125,
       minMaxState: 3,
     };
+    mockBirths(
+      { lifetime: 0.5, size: 0 },
+      { lifetime: 0.75, size: 0.5 },
+      { lifetime: 0.25, size: 0.25 },
+    );
     const draw = drawParticle(emitter(), s, { ...billboard, m_SortMode: mode });
-    const random = vi.spyOn(Math, "random");
-    onTestFinished(() => random.mockRestore());
-    // One seed, then lifetime and size per particle. All three share a birth time.
-    for (const r of [0, 0.5, 0, 0.75, 0.5, 0.25, 0.25])
-      random.mockReturnValueOnce(r);
     const p = draw.batch.mesh.geometry.positions;
     const sizes = () => [0, 8, 16].map((i) => p[i + 2] - p[i]);
     draw.advance(0.016);
@@ -1316,14 +1314,13 @@ function sortedSlots(
       minScalar: 0.5,
       minMaxState: 3,
     };
+  mockBirths(
+    ...Array.from({ length: count }, (_, i) => ({
+      lifetime: (i % 2) / 2,
+      size: i / count,
+    })),
+  );
   const draw = drawParticle(emitter(), s, { ...billboard, m_SortMode });
-  const random = vi.spyOn(Math, "random").mockReturnValue(0);
-  onTestFinished(() => random.mockRestore());
-  random.mockReturnValueOnce(0); // Noise seed
-  for (let i = 0; i < count; i++) {
-    if (alternateLifetimes) random.mockReturnValueOnce((i % 2) / 2);
-    random.mockReturnValueOnce(i / count);
-  }
   draw.advance(0.016);
   const p = draw.batch.mesh.geometry.positions;
   return Array.from({ length: count }, (_, i) =>
@@ -1363,15 +1360,11 @@ it.each([
   ({ z, length }) => {
     const s = sortedBurst(2);
     s.ShapeModule = { ...burstSettings().ShapeModule!, type: 8, length };
+    mockBirths({ size: 0, shapeC: 0.25 }, { size: 0.5, shapeC: 0.75 });
     const draw = drawParticle(emitter(vec(0, 0, z)), s, {
       ...billboard,
       m_SortMode: 4,
     });
-    const random = vi.spyOn(Math, "random");
-    onTestFinished(() => random.mockRestore());
-    // One seed, then size, azimuth, radius and depth for each particle.
-    for (const r of [0, 0, 0, 0, 0.25, 0.5, 0, 0, 0.75])
-      random.mockReturnValueOnce(r);
     draw.advance(0.016);
     const p = draw.batch.mesh.geometry.positions;
     expect([p[2] - p[0], p[10] - p[8]]).toEqual([100, 150]);
@@ -1594,12 +1587,12 @@ it("keeps the compacted draw order after the first particle expires in mode 0", 
     minMaxState: 3,
   };
   expect(unsupportedModule(s)).toBeUndefined();
+  mockBirths(
+    { lifetime: 0, size: 0 },
+    { lifetime: 0.5, size: 0.25 },
+    { lifetime: 0.75, size: 0.75 },
+  );
   const draw = drawParticle(emitter(), s, billboard);
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
-  onTestFinished(() => random.mockRestore());
-  // One seed followed by three pairs of lifetime and width samples.
-  for (const r of [0, 0, 0, 0.5, 0.25, 0.75, 0.75])
-    random.mockReturnValueOnce(r);
   const p = draw.batch.mesh.geometry.positions;
   const widths = () => [0, 8, 16].map((i) => p[i + 2] - p[i]);
   draw.advance(0.016);
@@ -1618,11 +1611,8 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
     minScalar: 0.01,
     minMaxState: 3,
   };
-  const random = vi.spyOn(Math, "random");
-  onTestFinished(() => random.mockRestore());
-  random.mockReturnValueOnce(0); // Noise seed
-  for (const r of [0, 0.75, 0, 0.75, 0, 0.75, 0.75, 0.75, 0, 0.25])
-    random.mockReturnValueOnce(r);
+  const lifetimes = [0, 0.75, 0, 0.75, 0, 0.75, 0.75, 0.75, 0, 0.25];
+  mockBirths(...lifetimes.map((lifetime) => ({ lifetime })));
   const system = burst(s);
   system.advanceTime(0.016);
   const original = [...system.particles];
@@ -2721,21 +2711,33 @@ it("uses one emission draw per step, including before a ranged burst", () => {
   expect(counts).toEqual([0, 2, 4, 4, 6, 7]);
 });
 
-it("keeps automatic seeds independent of the serialized seed", () => {
-  const s = fixedBurst();
-  s.autoRandomSeed = true;
-  s.InitialModule.startSize = randomRange(1, 2);
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.25);
-  onTestFinished(() => random.mockRestore());
-  const first = burst(s);
-  first.advanceTime(0.01);
-  random.mockReturnValue(0.75);
-  const next = burst(s);
-  next.advanceTime(0.01);
-  expect([first.particles[0].sizeX, next.particles[0].sizeX]).toEqual([
-    1.25, 1.75,
-  ]);
-});
+it.each([true, undefined])(
+  "chooses one fresh seed per activation with autoRandomSeed=%s",
+  (autoRandomSeed) => {
+    const s = fixedBurst();
+    s.autoRandomSeed = autoRandomSeed;
+    s.InitialModule.startSize = randomRange(1, 2);
+    s.EmissionModule.m_Bursts[0].countCurve = randomRange(3, 7);
+    const random = vi.spyOn(Math, "random");
+    onTestFinished(() => random.mockRestore());
+    const node = emitter();
+    const sim = createParticleEmitter(node, s);
+    for (const seed of [1111109, 573051754]) {
+      random.mockReturnValueOnce(seed / 0x100000000);
+      node.visible = true;
+      const replay = burst({ ...s, autoRandomSeed: false, randomSeed: seed });
+      for (let i = 0; i < 2; i++) {
+        sim.advanceTime(0.01);
+        replay.advanceTime(0.01);
+        expect(sim.frame.particles).toEqual(replay.particles);
+      }
+      node.visible = false;
+      sim.advanceTime(0.01);
+    }
+    expect(random).toHaveBeenCalledTimes(2);
+    expect(s.randomSeed).toBe(1111111);
+  },
+);
 
 it("derives UV flips from each fixed particle seed", () => {
   const s = fixedBurst();
@@ -2818,22 +2820,15 @@ it("evaluates burst counts at the interval end, including the tail of a loop", (
 });
 
 it.each([
-  { draw: 0.3, expected: 3 },
-  { draw: 0.5, expected: 4 },
-  { draw: 0.7, expected: 5 },
+  { seed: 3, expected: 3 },
+  { seed: 0, expected: 4 },
+  { seed: 2, expected: 5 },
 ])(
-  "selects equal-width integer burst buckets at $draw",
-  ({ draw, expected }) => {
-    const s = localBurst();
-    s.InitialModule.maxNumParticles = 8;
-    s.EmissionModule.m_Bursts[0].countCurve = {
-      ...constant(5),
-      minMaxState: 3,
-      minScalar: 3,
-    };
+  "selects from the inclusive integer burst range for seed $seed",
+  ({ seed, expected }) => {
+    const s = fixedBurst(seed);
+    s.EmissionModule.m_Bursts[0].countCurve = randomRange(3, 5);
     const system = burst(s);
-    const random = vi.spyOn(Math, "random").mockReturnValue(draw);
-    onTestFinished(() => random.mockRestore());
     system.advanceTime(0.016);
     expect(system.particles).toHaveLength(expected);
   },
@@ -2957,8 +2952,7 @@ it.each([
 ])(
   "keeps only $count burst births when rate scalar is $scalar",
   ({ scalar, count }) => {
-    const s = localBurst();
-    s.InitialModule.maxNumParticles = 8;
+    const s = fixedBurst();
     s.EmissionModule.m_Bursts.length = count;
     s.EmissionModule.rateOverTime = {
       ...constant(scalar),
@@ -2966,8 +2960,6 @@ it.each([
       minScalar: 100,
     };
     expect(unsupportedModule(s)).toBeUndefined();
-    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
-    onTestFinished(() => random.mockRestore());
     const system = burst(s);
     system.advanceTime(1 / 32);
     expect(system.particles.filter((p) => p.alive)).toHaveLength(count);
@@ -2993,9 +2985,7 @@ it("retains the fractional birth below 1 on the first 20 ms frame at 5x", () => 
 
 // InitialModule::GetGravity (0xB0FF00) checks the scalar before sampling.
 it("skips a two-constant gravity modifier with zero scalar", () => {
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
-  onTestFinished(() => random.mockRestore());
-  const s = localBurst();
+  const s = fixedBurst();
   s.InitialModule.gravityModifier = {
     ...constant(0),
     minMaxState: 3,
@@ -3103,7 +3093,7 @@ it("caches the two rate curves independently and excludes the right endpoint", (
     key.value *= 0.5;
     key.inSlope = key.outSlope = 0;
   }
-  const rate = createRateSampler({ ...loopRate(1), minMaxState: 2, minCurve });
+  const rate = createCurveSampler({ ...loopRate(1), minMaxState: 2, minCurve });
   expect(rate(0.01, 1)).toBeCloseTo(0.80624974, 7);
   expect(rate(0.02, 0)).toBeCloseTo(0.49999997, 7);
   expect(rate(0.02, 1)).toBeCloseTo(0.99999976, 7);
@@ -3151,5 +3141,149 @@ it.each([3, 4])(
     system.advanceTime(0.01);
     expect.soft(p.position.x).toBeCloseTo(0.01, 6);
     expect(p.rotation).toBeCloseTo(0.01, 6);
+  },
+);
+
+// First four lanes of battle/avg_dunji_01_large, object 27. ResetSeeds
+// (0xAD0CF0) initializes both Rand4 streams from one automatic seed.
+it("shares the initial cone radius and lifetime sample with automatic seeds", () => {
+  const s = burstSettings();
+  s.autoRandomSeed = true;
+  s.randomSeed = 0;
+  s.moveWithTransform = 0;
+  s.InitialModule.maxNumParticles = 1000;
+  s.InitialModule.startLifetime = randomRange(
+    Math.fround(0.15),
+    Math.fround(0.45),
+  );
+  s.InitialModule.startSize = randomRange(0.5, 1);
+  s.InitialModule.startSpeed = randomRange(5, 10);
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(5, 6);
+  s.ShapeModule!.angle = 90;
+  s.ShapeModule!.radius.value = 1.5;
+  // The PC probe selected seed 1111109 and emitted six particles.
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(1111109 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(6);
+  expect(1 / sim.particles[0].inverseLifetime).toBeCloseTo(0.23715165, 7);
+  for (const p of sim.particles.slice(0, 4)) {
+    const dt = p.agePercent / p.inverseLifetime / 100;
+    const r = Math.hypot(
+      p.position.x - p.velocity.x * dt,
+      p.position.y - p.velocity.y * dt,
+    );
+    const q = (1 / p.inverseLifetime - 0.15) / 0.3;
+    expect((1 - (r / 1.5) ** 2) / 0.99).toBeCloseTo(q, 5);
+  }
+});
+
+// PC 2801 StartModules (0xAD5990) scans the aligned batch before its
+// logical length is committed. Slot zero expires and takes slot three.
+it("replaces an expired newborn from the padded end of a SIMD group", () => {
+  const s = fixedBurst(6);
+  s.looping = true;
+  s.moveWithTransform = 1;
+  s.InitialModule.size3D = false;
+  s.InitialModule.startLifetime = randomRange(
+    Math.fround(0.001),
+    Math.fround(0.05),
+  );
+  s.EmissionModule.rateOverTime = constant(80);
+  s.EmissionModule.m_Bursts = [];
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(1 / 32);
+  expect(sim.particles.map((p) => p.seed)).toEqual([3730019879]);
+  sim.advanceTime(0.017);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(0);
+});
+
+// EmitOverTime samples the wrapped endpoint before the previous cycle's
+// tail (0xAF1AFD, 0xAF1B4A), even when the first sample covers zero time.
+it("refreshes the rate curve cache before sampling the end of the cycle", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.moveWithTransform = 1;
+  s.lengthInSec = 0.5;
+  s.InitialModule.maxNumParticles = 100;
+  s.InitialModule.startLifetime = constant(5);
+  s.EmissionModule.m_Bursts = [];
+  const rate = keyedCurve(
+    100,
+    curveKey(Math.fround(0.1), 0, 10),
+    curveKey(Math.fround(0.2), 1, 10),
+  );
+  rate.maxCurve.m_PreInfinity = rate.maxCurve.m_PostInfinity = 1;
+  s.EmissionModule.rateOverTime = rate;
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 15; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(21);
+  sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(21);
+});
+
+// RCPPS plus two refinements in StartParticles (0xAD5A86) selects the
+// segment immediately to the left of this step on Intel CPUs.
+it("samples the lifetime just before a 10% step at 27 ms", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.lengthInSec = Math.fround(0.27);
+  s.InitialModule.startLifetime = keyedCurve(
+    1,
+    { ...curveKey(0, 1), outSlope: "Infinity" },
+    curveKey(Math.fround(0.1), 2),
+    curveKey(1, 2),
+  );
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.027);
+  expect(sim.particles[0].inverseLifetime).toBe(1);
+});
+
+// PC 2801 Update1b. A four-particle burst with identical ages keeps the
+// previously selected segment in both velocity and angular velocity.
+it("retains the Loop segment across motion updates at two percent age", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.InitialModule.size3D = false;
+  s.InitialModule.maxNumParticles = 100;
+  s.EmissionModule.m_Bursts[0].countCurve = constant(4);
+  s.VelocityModule = localVelocity(loopRate(100), loopRate(0), loopRate(0));
+  s.RotationModule = {
+    curve: loopRate(100),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.0001);
+  sim.advanceTime(0.02);
+  expect(sim.particles[0].agePercent).toBe(2);
+  sim.advanceTime(0.02);
+  expect.soft(sim.particles[0].position.x).toBeCloseTo(2.99999905, 5);
+  expect(sim.particles[0].rotation).toBeCloseTo(2.99999905, 5);
+});
+
+// PC 2801 Update1Incremental (0xAD705F). A step chosen above ten
+// seconds persists until the backlog falls to five seconds or less.
+it.each([
+  { frame: 0.3, speed: 20, duration: 0.1, count: 49 },
+  { frame: 0.2, speed: 50, duration: 1, count: 11 },
+  { frame: 0.2, speed: 60, duration: 1, count: 6 },
+])(
+  "coarsens a $frame s frame at $speed times speed for a $duration s loop",
+  ({ frame, speed, duration, count }) => {
+    const s = localBurst();
+    s.moveWithTransform = 1;
+    s.looping = true;
+    s.simulationSpeed = speed;
+    s.lengthInSec = Math.fround(duration);
+    s.InitialModule.maxNumParticles = 100;
+    s.InitialModule.startLifetime = constant(20);
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(frame);
+    expect(sim.particles.filter((p) => p.alive)).toHaveLength(count);
   },
 );

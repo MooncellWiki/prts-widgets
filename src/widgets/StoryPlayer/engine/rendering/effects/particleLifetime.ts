@@ -1,10 +1,14 @@
 const f32 = Math.fround;
 
-// InitialModule::Start (PC 2801, 0xB11801). One ULP can decide whether a
-// particle releases its slot. Intel RCPPS estimates 1/x at the midpoint of
-// an 11-bit mantissa bin and rounds the result to 12 fraction bits.
+// InitialModule::Start clamps lifetime before computing its reciprocal.
 export function inverseLifetime(lifetime: number) {
-  const x = f32(Math.max(1e-5, lifetime));
+  return particleReciprocal(f32(Math.max(1e-5, lifetime)));
+}
+
+// PC 2801 StartParticles (0xAD5A86) and InitialModule::Start (0xB11801).
+// For a positive float32, Intel RCPPS estimates 1/x at the midpoint of
+// an 11-bit mantissa bin and rounds the result to 12 fraction bits.
+export function particleReciprocal(x: number) {
   if (x >= 2 ** 126) return 0; // RCPPS flushes subnormal results to zero.
   const scale = 2 ** Math.floor(Math.log2(x));
   const midpoint = (Math.floor((x / scale) * 2048) + 0.5) / 2048;

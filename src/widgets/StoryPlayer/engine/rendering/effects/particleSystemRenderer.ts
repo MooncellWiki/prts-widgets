@@ -105,11 +105,8 @@ function quadUVs({ x, y }: Vector3 = vec()) {
     prepare(particles: readonly Particle[]) {
       for (const p of particles)
         if (p.alive && !flips.has(p)) {
-          const fixed = p.seed === undefined ? undefined : flipSamples(p.seed);
-          flips.set(p, {
-            u: (fixed?.u ?? Math.random()) < x ? 1 : 0,
-            v: (fixed?.v ?? Math.random()) < y ? 0 : 1,
-          });
+          const { u, v } = flipSamples(p.seed);
+          flips.set(p, { u: u < x ? 1 : 0, v: v < y ? 0 : 1 });
         }
     },
     firstUV: (p: Particle) => flips.get(p)!,

@@ -66,11 +66,13 @@ function birthLane(
 
 export type BirthSamples = ReturnType<ReturnType<typeof birthLane>>;
 
-// ResetSeeds (0xAD0CF0, 0x492E80). Each batch starts on lane zero.
-// A partial group still advances all four lanes before the next batch.
-export function fixedRandom(system: ParticleSystem) {
-  if (system.autoRandomSeed !== false) return;
-  const seed = system.randomSeed ?? 0;
+// ResetSeeds (0xAD0CF0) picks one seed per activation. Initial and Shape
+// start independent streams from that same seed, even in automatic mode.
+export function createParticleRandom(system: ParticleSystem) {
+  const seed =
+    system.autoRandomSeed === false
+      ? (system.randomSeed ?? 0)
+      : Math.floor(Math.random() * 0x100000000);
   const lanes = Array.from({ length: 4 }, (_, i) =>
     birthLane(seed + 0x16f * i, system),
   );
@@ -79,6 +81,7 @@ export function fixedRandom(system: ParticleSystem) {
     seed,
     delay: unit(first(seed)),
     emission: stream(seed),
+    // Each batch starts on lane zero. Partial groups advance all four lanes.
     birth(index: number) {
       const lane = index & 3;
       if (lane === 0) {

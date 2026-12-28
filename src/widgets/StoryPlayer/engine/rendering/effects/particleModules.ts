@@ -196,7 +196,11 @@ export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
   // 0xF85D07 tests the three optimization flags before selecting one
   // Update kernel. Each axis still uses its own random sample.
   const optimized = !startValue(x) && [x, y, z].every(usesOptimizedCurves);
-  return { x, y, z, optimized };
+  return {
+    x: createCurveSampler(x, optimized),
+    y: createCurveSampler(y, optimized),
+    z: createCurveSampler(z, optimized),
+  };
 }
 
 // EmitOverTime (0xAF19F0) gates sampling on the serialized scalar, even
@@ -389,11 +393,14 @@ interface CurveCache {
   };
 }
 
-// Each emitter owns its rate history, even when the prefab is shared.
-export function createRateSampler(curve: Curve) {
-  const keyed = !startValue(curve);
-  const optimized = keyed && usesOptimizedCurves(curve);
-  const cache = keyed && !optimized ? { min: {}, max: {} } : undefined;
+// Each emitter, module and axis has its own curve history, even if the
+// prefab shares curve objects. Only the generic path caches segments.
+export function createCurveSampler(
+  curve: Curve,
+  optimized = !startValue(curve) && usesOptimizedCurves(curve),
+) {
+  const cache =
+    !startValue(curve) && !optimized ? { min: {}, max: {} } : undefined;
   return (t: number, random: number) =>
     sample(curve, t, random, optimized, cache);
 }
