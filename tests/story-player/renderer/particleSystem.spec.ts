@@ -3513,3 +3513,552 @@ it("mixes the two optimized shuihua ramps at 75 percent lifetime", () => {
   const { r, g, b, a } = p.color;
   expect([r, g, b, a]).toEqual([143, 227, 255, 159].map((c) => c / 255));
 });
+
+it("prewarms continuous emission with a zero-count burst and preserves live particles at wrap", () => {
+  const s = localBurst();
+  s.looping = s.prewarm = true;
+  s.lengthInSec = 1;
+  s.InitialModule.startLifetime = constant(2);
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.rateOverTime = constant(2);
+  s.EmissionModule.m_Bursts[0].countCurve = constant(0);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  // ComputePrewarmStartParameters uses two seconds of lifetime with the 2801 fixed step.
+  expect(system.particles).toHaveLength(3);
+  const first = system.particles[0];
+  const age = first.agePercent;
+  expect(age).toBeCloseTo(75, 2);
+  system.advanceTime(0.5);
+  expect(system.particles).toHaveLength(4);
+  expect(system.particles[0]).toBe(first);
+  expect(first.agePercent).toBeGreaterThan(age);
+});
+
+// DetermineSupportsProcedural (0xACA0E0) permits boxes and constant velocity.
+it.each([
+  { extraSpeed: 0, depth: 100 },
+  { extraSpeed: 2, depth: 200 },
+])(
+  "sorts a local box by the full trajectory with added Z speed $extraSpeed",
+  ({ extraSpeed, depth }) => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    onTestFinished(() => random.mockRestore());
+    const s = localBurst();
+    s.InitialModule.startSpeed = constant(2);
+    s.ShapeModule = { ...burstSettings().ShapeModule!, type: 5 };
+    s.VelocityModule = {
+      x: constant(0),
+      y: constant(0),
+      z: constant(extraSpeed),
+      inWorldSpace: false,
+      speedModifier: constant(1),
+      orbitalX: constant(0),
+      orbitalY: constant(0),
+      orbitalZ: constant(0),
+      radial: constant(0),
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const { advance, order } = drawBesideMesh(
+      particleFixture(emitter(), s, billboard),
+    );
+    advance(0.016);
+    expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
+    expect(order(depth + 0.01)).toEqual(["mesh", "particles"]);
+  },
+);
+
+it("prewarms the five-second xx lifetime across the four-second loop", () => {
+  const s = localBurst();
+  s.prewarm = s.looping = true;
+  s.lengthInSec = 4;
+  s.InitialModule.maxNumParticles = 1000;
+  s.InitialModule.startLifetime = constant(5);
+  s.EmissionModule.rateOverTime = constant(20);
+  s.EmissionModule.m_Bursts = [];
+  const system = burst(s);
+  expect(system.particles).toHaveLength(99);
+  expect(system.particles[0].agePercent).toBeCloseTo(99, 2);
+  system.advanceTime(0.016);
+  expect(system.particles).toHaveLength(100);
+});
+
+// PC 2801. SetActive(true) precedes AVGEffectItem._ProcessTween (0x184302DB0).
+it("prewarms sunlight before the initial fade and uses the current cap on reactivation", () => {
+  const s = localBurst();
+  s.looping = s.prewarm = true;
+  s.lengthInSec = 5;
+  s.InitialModule.maxNumParticles = 1000;
+  s.InitialModule.startLifetime = constant(5);
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(1);
+  const node = emitter();
+  const { advance, batch } = drawParticle(node, s, billboard);
+  advance(0.016, 0);
+  expect(batch.mesh.visible).toBe(true);
+
+  node.visible = false;
+  advance(0.016, 0);
+  node.visible = true;
+  advance(0.016, 0);
+  expect(batch.mesh.visible).toBe(false);
+  advance(1, 1);
+  expect(batch.mesh.visible).toBe(true);
+});
+
+function prewarmed(rate: Curve, capacity: number) {
+  const s = localBurst();
+  s.prewarm = true;
+  s.looping = true;
+  s.InitialModule.maxNumParticles = capacity;
+  s.EmissionModule.rateOverTime = rate;
+  s.EmissionModule.m_Bursts = [];
+  return s;
+}
+
+// 0xAC7B10 evaluates the last polynomial at 1 as 0.99999988f.
+// Prewarm starts just after the burst, leaving room for continuous emission.
+it("excludes the burst just before the float32 prewarm window", () => {
+  const s = prewarmed(constant(8), 5);
+  s.lengthInSec = 2;
+  s.InitialModule.startLifetime = keyedCurve(
+    1,
+    curveKey(0, Math.fround(0.1)),
+    curveKey(1, 1),
+  );
+  s.EmissionModule.m_Bursts = [
+    { time: 1, countCurve: constant(5), cycleCount: 1, probability: 1 },
+  ];
+  expect(curveRange(s.InitialModule.startLifetime)[1]).toBe(0.9999998807907104);
+  const system = burst(bindWeather(s));
+  const count = () => system.particles.filter((p) => p.alive).length;
+  const atStart = count();
+  system.advanceTime(1 / 60);
+  expect([atStart, count()]).toEqual([3, 4]);
+});
+
+// 2801 Update1Incremental -> StartParticlesProcedural -> UpdateProcedural.
+// Only the incremental path can reuse expired slots during the warm-up.
+it.each([
+  { space: 0, capacity: 2, survivors: 0 },
+  { space: 0, capacity: 4, survivors: 1 },
+  { space: 0, capacity: 16, survivors: 4 },
+  { space: 1, capacity: 2, survivors: 2 },
+])(
+  "prewarms space $space with $capacity slots",
+  ({ space, capacity, survivors }) => {
+    const s = prewarmed(constant(8), capacity);
+    s.moveWithTransform = space;
+    s.InitialModule.startLifetime = linearRamp(1);
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(survivors);
+  },
+);
+
+it("retains 100% lanes in a partially expired procedural group until the next step", () => {
+  const s = prewarmed(constant(150), 4);
+  const life = linearRamp(1);
+  Object.assign(life.maxCurve.m_Curve[0], { value: 0.982, outSlope: 0 });
+  life.maxCurve.m_Curve[1].inSlope = 0;
+  s.InitialModule.startLifetime = life;
+  const system = burst(s);
+  expect(system.particles.map((p) => Math.round(p.agePercent * 100))).toEqual([
+    9911, 9979, 10000, 10000,
+  ]);
+  system.advanceTime(0.001);
+  expect(system.particles.filter((p) => p.alive)).toHaveLength(3);
+});
+
+it("records a burst before rate births and samples their speed at the same endpoint", () => {
+  const s = prewarmed(constant(120), 4);
+  s.EmissionModule.m_Bursts = [
+    { time: 0, countCurve: constant(2), cycleCount: 1, probability: 1 },
+  ];
+  s.InitialModule.startSpeed = linearRamp(30);
+  const { particles } = burst(s);
+  expect(particles.map((p) => Math.round(p.agePercent * 100))).toEqual([
+    10000, 10000, 9750, 9833,
+  ]);
+  for (const p of particles) expect(p.velocity.z).toBeCloseTo(1, 4);
+});
+
+// UpdateProcedural (0xADAD10) reconstructs speed from the record time.
+it("keeps the prewarm speed phase separate from initial size and lifetime", () => {
+  const s = prewarmed(constant(6), 32);
+  s.lengthInSec = 7;
+  s.InitialModule.startLifetime = constant(3);
+  s.InitialModule.startSize = steppedCurve(0.6);
+  s.InitialModule.startSpeed = steppedCurve(0.6);
+  const { particles } = burst(bindWeather(s));
+  expect(particles).toHaveLength(17);
+  expect(particles[0].sizeX).toBe(0);
+  expect(particles[0].velocity.z).toBe(10);
+  expect(particles[0].position.z).toBeCloseTo(28.333303, 4);
+});
+
+// 0xAD5BF0 sees 59 recorded births when the burst and four rate births coincide.
+it("keeps the whole rate group when a procedural burst fills the last slot", () => {
+  const s = prewarmed(constant(120), 60);
+  s.EmissionModule.m_Bursts = [
+    { time: 0.5, countCurve: constant(1), cycleCount: 1, probability: 1 },
+  ];
+  const { particles } = burst(s);
+  expect(particles).toHaveLength(64);
+  for (const p of particles.slice(59)) expect(p.agePercent).toBeCloseTo(50, 3);
+  const node = emitter();
+  node.visible = false;
+  const draw = drawParticle(node, s, billboard);
+  node.visible = true;
+  draw.advance(0);
+  const positions = draw.batch.mesh.geometry.positions;
+  expect(positions[63 * 8]).toBeCloseTo(-100);
+});
+
+// VelocityModule::UpdateProcedural (0xF86210) integrates y = 12t.
+it("integrates the velocity curve up to each procedural particle's age", () => {
+  const s = prewarmed(constant(2), 16);
+  s.VelocityModule = localVelocity(
+    linearRamp(0),
+    linearRamp(12),
+    linearRamp(0),
+  );
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  const p = system.particles[0];
+  expect(p.agePercent).toBeCloseTo(50, 3);
+  expect(p.position.y).toBeCloseTo(1.5, 4);
+  expect(p.velocity.y).toBeCloseTo(6, 4);
+  system.advanceTime(0.016);
+  expect(p.position.y).toBeCloseTo(1.596, 4);
+});
+
+it("integrates signed rotation and constant local force during prewarm", () => {
+  const s = prewarmed(constant(2), 4);
+  s.InitialModule.startRotation = constant(2);
+  s.InitialModule.randomizeRotationDirection = 1;
+  s.RotationModule = {
+    separateAxes: false,
+    x: constant(0),
+    y: constant(0),
+    curve: linearRamp(12),
+  };
+  s.ForceModule = {
+    inWorldSpace: false,
+    randomizePerFrame: false,
+    x: constant(0),
+    y: constant(0),
+    z: constant(4),
+  };
+  const p = burst(s).particles[0];
+  expect(p.rotation).toBeCloseTo(-3.5, 4);
+  expect(p.position.z).toBeCloseTo(0.5, 4);
+  expect(p.velocity.z).toBeCloseTo(2, 4);
+});
+
+// Update1Incremental (0xAD6F40) consumes 26 long steps then 144 fixed steps.
+it.each([0, 1])(
+  "takes larger steps in a ten-second prewarm in space %i",
+  (space) => {
+    const s = prewarmed(linearRamp(10), 128);
+    s.moveWithTransform = space;
+    s.lengthInSec = 5;
+    s.InitialModule.startLifetime = constant(10);
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(51);
+  },
+);
+
+it("retains the one-second prewarm step until the last five seconds", () => {
+  const s = prewarmed(linearRamp(10), 128);
+  s.lengthInSec = 5;
+  s.InitialModule.startLifetime = constant(15);
+  expect(burst(s).particles).toHaveLength(85);
+});
+
+// ParticleSystem::Play (0xACF090) skips CalculateStartDelay on prewarm.
+it("does not subtract start delay from a looping prewarm", () => {
+  const s = prewarmed(constant(8), 16);
+  s.startDelay = constant(0.5);
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(7);
+});
+
+// avg_50_sunlight_01 / xx, with the lifetime fixed at the upper endpoint.
+it("keeps the two three-particle records at the start of sunlight prewarm", () => {
+  const s = prewarmed(constant(15), 1000);
+  s.lengthInSec = 5;
+  s.InitialModule.startLifetime = constant(10);
+  const live = burst(s).particles.filter((p) => p.alive);
+  expect(live).toHaveLength(149);
+  expect(live.slice(0, 6).map((p) => Math.round(p.agePercent * 10))).toEqual([
+    980, 987, 993, 960, 967, 973,
+  ]);
+});
+
+// avg_snowstorm_01 / chenai_da (2). Keep the five-key rate and the
+// 1.5 s prewarm, fixing lifetime at its upper bound to isolate emission.
+it("keeps the snowstorm birth on frame 2758 at 50 fps", () => {
+  const s = prewarmed(
+    keyedCurve(
+      100,
+      curveKey(0, 0.41147613525390625),
+      curveKey(0.19290891289710999, 0.29547548294067383, -1.5631318092346191),
+      curveKey(0.5047537088394165, 0.28983449935913086),
+      curveKey(0.7551270723342896, 0.20821034908294678, 0.9103057384490967),
+      curveKey(1, 0.4002113342285156),
+    ),
+    1000,
+  );
+  s.lengthInSec = 10;
+  s.InitialModule.startLifetime = constant(1.5);
+  const system = burst(bindWeather(s));
+  const dt = 1 / 50;
+  for (let i = 0; i < 2755; i++) system.advanceTime(dt);
+  // StartParticles (0xAD5A00), frames 2756 through 2760.
+  const births = Array.from({ length: 5 }, () => {
+    system.advanceTime(dt);
+    return system.particles.filter(
+      (p) => p.alive && p.agePercent < (100 * dt) / 1.5,
+    ).length;
+  });
+  expect(births).toEqual([0, 1, 1, 0, 1]);
+});
+
+// avg_043_yanchen_01 / smoke_02 (1). Both sides use the midpoint lifetime.
+it("keeps the oldest 18 dust births before culling expired particles", () => {
+  const s = prewarmed(
+    keyedCurve(
+      9,
+      curveKey(0, 0.9051742553710938, 0.47739526629447937),
+      curveKey(0.3950357437133789, 1, -0.19840480387210846),
+      curveKey(1, 0.8228217363357544, 0),
+    ),
+    18,
+  );
+  s.lengthInSec = 5;
+  s.InitialModule.startLifetime = {
+    ...constant(2),
+    minMaxState: 3,
+    minScalar: 3,
+  };
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  onTestFinished(() => random.mockRestore());
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const live = system.particles.filter((p) => p.alive);
+  const ages = live.map((p) => p.agePercent / 100 / p.inverseLifetime);
+  expect.soft(live).toHaveLength(14);
+  expect(Math.min(...ages)).toBeCloseTo(0.856343, 5);
+});
+
+// InitialModule::GenerateProcedural (0xB0EBA0) normalizes remaining lifetime
+// before subtracting from one. A single float step changes the expiry tick.
+it("releases the boundary lane on the second frame after prewarm", () => {
+  const s = prewarmed(constant(120), 11);
+  s.InitialModule.startLifetime = constant(2);
+  const system = burst(s);
+  const active = () => system.particles.filter((p) => p.alive);
+  expect(active()).toHaveLength(11);
+  expect.soft(active()[10].agePercent).toBe(Math.fround(96.66657257080078));
+  system.advanceTime(1 / 30);
+  expect(active()).toHaveLength(11);
+  system.advanceTime(1 / 30);
+  expect.soft(active()).toHaveLength(10);
+  expect.soft(active()[2].agePercent).toBeCloseTo(1.2499993, 5);
+});
+
+// CurvesSupportProcedural (0xAC9F70) also checks the infinity modes
+// when a velocity curve ends before normalized time 1.
+it.each([
+  { post: 2, survivors: 0 },
+  { post: 1, survivors: 2 },
+  { post: 0, survivors: 2 },
+])(
+  "prewarms a partial velocity curve with post-infinity $post",
+  ({ post, survivors }) => {
+    const s = prewarmed(constant(8), 2);
+    s.InitialModule.startLifetime = linearRamp(1);
+    const y = linearRamp(12);
+    y.maxCurve.m_Curve[1].time = 0.5;
+    y.maxCurve.m_PostInfinity = post;
+    s.VelocityModule = localVelocity(linearRamp(0), y, linearRamp(0));
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(survivors);
+  },
+);
+
+it.each([
+  { start: 0.25, survivors: 2 },
+  { start: 0, survivors: 0 },
+])(
+  "checks the lower rotation curve's looping prefix at $start",
+  ({ start, survivors }) => {
+    const s = prewarmed(constant(8), 2);
+    s.InitialModule.startLifetime = linearRamp(1);
+    const minCurve = linearRamp(1).maxCurve;
+    minCurve.m_Curve[0].time = start;
+    minCurve.m_PreInfinity = 1;
+    s.RotationModule = {
+      separateAxes: false,
+      x: constant(0),
+      y: constant(0),
+      curve: { ...linearRamp(1), minMaxState: 2, minCurve },
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(survivors);
+  },
+);
+
+it("reserves no continuous slots for a disabled rate alongside a burst", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.rateOverTime = {
+    ...constant(0),
+    minMaxState: 3,
+    minScalar: 100,
+  };
+  const vertices = () => particleFixture(emitter(), s, billboard).vertexCount;
+  expect.soft(vertices()).toBe(4);
+  s.looping = s.prewarm = true;
+  expect(vertices()).toBe(32);
+});
+
+// ComputePrewarmStartParameters (0xAC8CC0) rounds 7.5 / 0.06f to 125
+// before ceilf. Check both endpoints of the burst interval.
+it.each([
+  { end: false, count: 83 },
+  { end: true, count: 124 },
+])(
+  "starts prewarm at phase zero with burst at end = $end",
+  ({ end, count }) => {
+    const s = prewarmed(constant(0), 200);
+    s.lengthInSec = Math.fround(0.06);
+    s.InitialModule.startLifetime = constant(7.5);
+    s.EmissionModule.m_Bursts = localBurst().EmissionModule.m_Bursts;
+    s.EmissionModule.m_Bursts[0].time = end ? s.lengthInSec : 0;
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+// Play (0xACF090) tests prewarm before testing looping.
+it("skips start delay even when prewarm is set on a non-looping emitter", () => {
+  const s = localBurst();
+  s.prewarm = true;
+  s.startDelay = constant(0.5);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  expect(system.particles).toHaveLength(0);
+  system.advanceTime(0.016);
+  expect(system.particles).toHaveLength(1);
+});
+
+// FindMinMaxIntegrated (0xACC7E0) uses the generic polynomial curve
+// for five keys. Its last segment extends to 1.01f (0x4908B0).
+it("sorts by the full integrated bounds of a five-key Z velocity curve", () => {
+  const z = linearRamp(10);
+  const key = z.maxCurve.m_Curve[0];
+  z.maxCurve.m_Curve = [0, 0.25, 0.5, 0.75, 1].map((time) => ({
+    ...key,
+    time,
+    value: time,
+  }));
+  const s = localBurst();
+  s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const { advance, order } = drawBesideMesh(
+    particleFixture(emitter(), s, billboard),
+  );
+  advance(0.016);
+  expect(order(252)).toEqual(["particles", "mesh"]);
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2.55025, 4);
+});
+
+// ComputePrewarmStartParameters (0xAC8CC0) takes the upper bound from
+// FindMinMax (0xACC4B0). A stepped polynomial ends at its left value.
+it("excludes a terminal lifetime jump from the prewarm span", () => {
+  const s = prewarmed(constant(16), 4);
+  const life = linearRamp(1);
+  const [a, b] = life.maxCurve.m_Curve;
+  Object.assign(a, { value: 0.25, inSlope: 0, outSlope: Infinity });
+  b.inSlope = b.outSlope = 0;
+  s.InitialModule.startLifetime = life;
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect.soft(curveRange(life)).toEqual([0.25, 0.25]);
+  const system = burst(s);
+  expect.soft(system.particles.filter((p) => p.alive)).toHaveLength(3);
+  system.advanceTime(0.016);
+  const live = system.particles.filter((p) => p.alive);
+  expect(live.map((p) => Math.round(p.agePercent * 10))).toEqual([
+    814, 564, 314, 64,
+  ]);
+});
+
+// FindMinMax (0xACC4B0) stops at the last key even when the Hermite
+// coefficient builder (0x48A9C0) had to widen the segment to 0.0001f.
+it("prewarms from the reachable part of a short final lifetime segment", () => {
+  const s = prewarmed(constant(16), 4);
+  const life = linearRamp(1);
+  life.maxCurve.m_Curve = [0, Math.fround(0.99999), 1].map((time) => ({
+    time,
+    value: time === 1 ? 1 : 0.25,
+    inSlope: 0,
+    outSlope: 0,
+    weightedMode: 0,
+  }));
+  s.InitialModule.startLifetime = life;
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect.soft(curveRange(life)[1]).toBeCloseTo(0.27105504, 6);
+  expect.soft(sample(life, 1)).toBeCloseTo(0.27105504, 6);
+  expect.soft(curveIntegral(life, 1, 0)).toBeCloseTo(0.25000007, 7);
+  const live = burst(s).particles.filter((p) => p.alive);
+  expect(live.map((p) => Math.round(p.agePercent * 100))).toEqual([
+    8167, 5667, 3167, 667,
+  ]);
+});
+
+// FindMinMax (0xAC7B10) visits the initial key, derivative roots and
+// segment ends. A jump followed by a straight descent has no root at zero.
+it("excludes an interior lifetime jump followed by a nonzero slope", () => {
+  const s = prewarmed(constant(16), 4);
+  const life = linearRamp(1);
+  const [first, last] = life.maxCurve.m_Curve;
+  const down = { ...last, inSlope: -1, outSlope: -1 };
+  life.maxCurve.m_Curve = [
+    { ...first, value: 0.25, outSlope: Infinity },
+    { ...down, time: 0.5 },
+    { ...down, value: 0.5 },
+  ];
+  s.InitialModule.startLifetime = life;
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect.soft(curveRange(life)).toEqual([0.25, 0.5]);
+  expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(4);
+});
+
+// Torappu writes signed infinities as JSON strings. The coefficient
+// builder (0x48A9C0) gives a positive infinity precedence over a negative.
+it.each([
+  { outgoing: "-Infinity", incoming: 0, held: 1 },
+  { outgoing: 0, incoming: -Infinity, held: 1 },
+  { outgoing: "-Infinity", incoming: "Infinity", held: 0.25 },
+] as const)(
+  "holds the correct endpoint for slopes $outgoing and $incoming",
+  ({ outgoing, incoming, held }) => {
+    const life = linearRamp(1);
+    const [first, last] = life.maxCurve.m_Curve;
+    first.value = 0.25;
+    first.outSlope = outgoing;
+    last.inSlope = incoming;
+    expect.soft(sample(life, 0)).toBe(held);
+    expect.soft(sample(life, 0.25)).toBe(held);
+    expect.soft(curveIntegral(life, 0.25, 0)).toBe(held * 0.25);
+    expect.soft(curveRange(life)).toEqual([0.25, held]);
+    const s = prewarmed(constant(16), 4);
+    s.InitialModule.startLifetime = life;
+    expect(unsupportedModule(s)).toBeUndefined();
+    expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(
+      held === 1 ? 4 : 3,
+    );
+  },
+);
