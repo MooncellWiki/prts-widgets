@@ -33,7 +33,7 @@ function toLocal(v: Vector3, rotation: Quaternion, scale: Vector3) {
 interface EmitterNode {
   local: Pose;
   world: World;
-  visible: boolean;
+  activeInHierarchy: boolean;
 }
 
 // One lifetime per active interval, independent of how many passes draw it.
@@ -58,7 +58,9 @@ export function createParticleEmitter(
     hierarchy
       ? inverseDirection(node.world, v)
       : toLocal(v, node.world.rotation, node.local.scale);
+  let stopped = false;
   const emitter = () => ({
+    stopped,
     position: local ? vec() : origin(),
     // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
     gravity: local ? toLocalVector(vec(0, -9.81)) : undefined,
@@ -70,11 +72,19 @@ export function createParticleEmitter(
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
   // lowers the cap. Delayed activations below use the cap at that time.
   let instance =
-    node.visible && system.looping && system.prewarm ? create() : undefined;
+    node.activeInHierarchy && system.looping && system.prewarm
+      ? create()
+      : undefined;
   return {
     frame: {
       node,
       system,
+      get totalBorn() {
+        return instance?.totalBorn ?? 0;
+      },
+      get liveCount() {
+        return instance?.liveCount ?? 0;
+      },
       origin,
       toWorldVector,
       toLocalVector,
@@ -86,8 +96,10 @@ export function createParticleEmitter(
     advanceTime(
       seconds: number,
       capacity = system.InitialModule.maxNumParticles,
+      stopEmitting = false,
     ) {
-      if (!node.visible) {
+      stopped = stopEmitting;
+      if (!node.activeInHierarchy) {
         instance = undefined;
         return;
       }

@@ -41,6 +41,7 @@ const birthFraction = f32(1e-6);
 const minLengthSq = Math.fround(1e-30);
 
 export interface EmitterSpace {
+  stopped?: boolean;
   position: Vector3;
   gravity?: Vector3;
   transformVector: (v: Vector3) => Vector3;
@@ -527,7 +528,9 @@ export function createParticleSystem(
   const particles: State[] = [];
   const births: State[] = [];
   let liveCount = 0;
+  let totalBorn = 0;
   let carry = 0;
+  let stopped = false;
   // Play (0xACF090) skips CalculateStartDelay on the prewarm flag alone.
   let delay = system.prewarm ? 0 : f32(sample(system.startDelay));
   let systemTime = 0;
@@ -674,7 +677,9 @@ export function createParticleSystem(
       p.agePercent = f32(f32(dt * 100) * p.inverseLifetime);
       births[i] = p;
     }
+    const previous = liveCount;
     commitBirths(born);
+    totalBorn += liveCount - previous;
   }
 
   function updateAppearance() {
@@ -693,6 +698,7 @@ export function createParticleSystem(
     if (delta <= 0 || (!liveCount && !system.looping && systemTime >= duration))
       return;
     const space = emitter();
+    stopped = !!space.stopped;
     if (system.moveWithTransform === 1) trackEmitter(space.position, seconds);
     if (delta < minParticleStep) return;
     const frame = {
@@ -741,7 +747,7 @@ export function createParticleSystem(
 
       if (!procedural) updateExisting(frame, phase, active);
       // Update1Incremental (0xAD6F40) stops emitting on the terminal tick.
-      if (!system.looping && systemTime >= duration) continue;
+      if (stopped || (!system.looping && systemTime >= duration)) continue;
 
       // Update1Incremental nudges the left endpoint when a step spans an
       // entire cycle, distinguishing a wrap from an empty interval.
@@ -765,6 +771,7 @@ export function createParticleSystem(
         const p = createParticle(space, phase, speedPhase, lifetime);
         integrateProcedural(system, p, frame, age, remainingLifetime);
         particles[liveCount++] = p;
+        totalBorn++;
       },
     );
     updateAppearance();
@@ -790,5 +797,17 @@ export function createParticleSystem(
   ) {
     simulate(seconds, capacity, false);
   }
-  return { particles, advanceTime };
+  return {
+    particles,
+    advanceTime,
+    get totalBorn() {
+      return totalBorn;
+    },
+    get liveCount() {
+      return liveCount;
+    },
+    get stopped() {
+      return stopped || (!system.looping && systemTime >= duration);
+    },
+  };
 }

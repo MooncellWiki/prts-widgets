@@ -98,6 +98,7 @@ export interface ParticleSystem {
 
   lengthInSec: number;
   stopAction?: number;
+  ringBufferMode?: number;
   looping: boolean;
   prewarm: boolean;
   playOnAwake: boolean;
@@ -298,10 +299,23 @@ export function particleCapacity(system: ParticleSystem) {
 
 /** Return the missing Unity behavior, independent of prefab or object name. */
 export function unsupportedModule(system: ParticleSystem): string | undefined {
+  return unsupportedVisual(system) ?? unsupportedSimulation(system);
+}
+
+// Neither module changes an AVG parent's particle positions or births.
+// Keep the missing draw capability explicit even for a disabled renderer.
+const visualModules = new Set(["TrailModule", "CustomDataModule"]);
+export function unsupportedVisual(system: ParticleSystem) {
+  return Object.keys(system).find((k) => visualModules.has(k));
+}
+export function unsupportedSimulation(
+  system: ParticleSystem,
+): string | undefined {
   const extra = Object.keys(system).find(
-    (k) => k.endsWith("Module") && !modules.has(k),
+    (k) => k.endsWith("Module") && !modules.has(k) && !visualModules.has(k),
   );
   if (extra) return extra;
+  if (system.ringBufferMode) return "ParticleSystem ring buffer";
   if (
     !(system.lengthInSec > 0) ||
     !system.playOnAwake ||
