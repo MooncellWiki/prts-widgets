@@ -1,5 +1,8 @@
 import { FPS, summarize, type AnimSummary } from "./anims";
+import { AnimationBounds, type Bounds } from "./bounds";
 import spine from "./runtime/spine-webgl";
+
+export type { Bounds } from "./bounds";
 
 export interface AnimInfo extends AnimSummary {
   anim: spine.Animation;
@@ -16,13 +19,6 @@ export interface View {
   x: number;
   y: number;
   z: number;
-}
-
-export interface Bounds {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
 }
 
 /** 取景框：舞台正中的正方形（CSS 像素，自舞台左上角），导出的就是它 */
@@ -72,7 +68,6 @@ export class Stage {
   private readonly cache: Record<string, Loaded> = {};
   /** 各动作的包围盒（没有动作时以骨骼为键，存初始姿态的） */
   private readonly boxes = new WeakMap<object, Bounds>();
-  private readonly verts: number[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -179,43 +174,18 @@ export class Stage {
 
     const sx = sk.scaleX;
     sk.scaleX = 1;
-    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const bounds = new AnimationBounds();
     const frames = anim ? Math.round(anim.duration * FPS) : 0;
     const step = Math.max(1, Math.ceil(frames / SAMPLES));
     for (let f = 0; f <= frames; f += step) {
       this.pose(anim, f / FPS);
-      this.extend(sk, b);
+      bounds.addPose(sk);
     }
     sk.scaleX = sx;
+    const b = bounds.value;
     const out = Number.isFinite(b.x0) && b.x1 > b.x0 ? b : FALLBACK;
     this.boxes.set(key, out);
     return out;
-  }
-
-  private extend(sk: spine.Skeleton, b: Bounds): void {
-    const v = this.verts;
-    for (const slot of sk.drawOrder) {
-      if (!slot.bone.active || slot.color.a < 0.02) continue;
-      const att = slot.getAttachment();
-      let n = 0;
-      if (att instanceof spine.RegionAttachment) {
-        if (att.color.a < 0.02) continue;
-        n = 8;
-        spine.Utils.setArraySize(v, n, 0);
-        att.computeWorldVertices(slot.bone, v, 0, 2);
-      } else if (att instanceof spine.MeshAttachment) {
-        if (att.color.a < 0.02) continue;
-        n = att.worldVerticesLength;
-        spine.Utils.setArraySize(v, n, 0);
-        att.computeWorldVertices(slot, 0, n, v, 0, 2);
-      }
-      for (let i = 0; i < n; i += 2) {
-        b.x0 = Math.min(b.x0, v[i]);
-        b.x1 = Math.max(b.x1, v[i]);
-        b.y0 = Math.min(b.y0, v[i + 1]);
-        b.y1 = Math.max(b.y1, v[i + 1]);
-      }
-    }
   }
 
   /** 取景框：舞台正中、边长取宽高里短的那个；舞台本身是正方形时就是整块舞台 */

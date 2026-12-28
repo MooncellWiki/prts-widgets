@@ -13,6 +13,7 @@ import {
   sortSkins,
   summarize,
 } from "@/apps/SpineViewer/engine/anims";
+import { AnimationBounds } from "@/apps/SpineViewer/engine/bounds";
 import {
   hexToHsv,
   hsvToHex,
@@ -59,6 +60,80 @@ describe("Spine 骨骼下载", () => {
       }
     },
   );
+});
+
+describe("Spine 动作取景", () => {
+  function region(left: number, right: number) {
+    const att = new spine.RegionAttachment("region");
+    att.offset = [left, 2, left, 6, right, 6, right, 2];
+    return att;
+  }
+
+  function scene(withEndSlot = true) {
+    const data = new spine.SkeletonData();
+    const root = new spine.BoneData(0, "root", null!);
+    data.bones.push(root);
+    for (const name of ["mask", "background", "end", "foreground"]) {
+      data.slots.push(new spine.SlotData(data.slots.length, name, root));
+    }
+    const sk = new spine.Skeleton(data);
+    sk.updateWorldTransform();
+    const [mask, background, end, foreground] = sk.slots;
+    const clip = new spine.ClippingAttachment("mask");
+    clip.vertices = [0, 0, 0, 10, 10, 10, 10, 0];
+    clip.worldVerticesLength = clip.vertices.length;
+    if (withEndSlot) clip.endSlot = end.data;
+    mask.setAttachment(clip);
+    return { sk, mask, background, end, foreground };
+  }
+
+  it("只合并遮罩内的背景，遮罩结束插槽本身也要裁剪", () => {
+    const { sk, mask, background, end } = scene();
+    mask.color.a = 0;
+    background.setAttachment(region(7000, 7100));
+    end.setAttachment(region(2, 15));
+    const bounds = new AnimationBounds();
+    bounds.addPose(sk);
+    background.setAttachment(region(-4500, -4400));
+    bounds.addPose(sk);
+    expect(bounds.value).toEqual({
+      x0: expect.closeTo(2),
+      y0: expect.closeTo(2),
+      x1: expect.closeTo(10),
+      y1: expect.closeTo(6),
+    });
+  });
+
+  it("按网格三角形与遮罩的交集取景，空的结束插槽仍然解除遮罩", () => {
+    const { sk, background, foreground } = scene();
+    const mesh = new spine.MeshAttachment("mesh");
+    mesh.vertices = [-5, 0, 5, 0, -5, 10];
+    mesh.worldVerticesLength = mesh.vertices.length;
+    mesh.triangles = [0, 1, 2];
+    mesh.uvs = [0, 0, 1, 0, 0, 1];
+    background.setAttachment(mesh);
+    foreground.setAttachment(region(20, 25));
+    const bounds = new AnimationBounds();
+    bounds.addPose(sk);
+    expect(bounds.value).toEqual({
+      x0: expect.closeTo(0),
+      y0: expect.closeTo(0),
+      x1: expect.closeTo(25),
+      y1: expect.closeTo(6),
+    });
+  });
+
+  it("遮罩没有结束插槽时只持续到当帧末尾", () => {
+    const { sk, background } = scene(false);
+    background.setAttachment(region(2, 12));
+    const bounds = new AnimationBounds();
+    bounds.addPose(sk);
+    sk.setSlotsToSetupPose();
+    background.setAttachment(region(-20, -10));
+    bounds.addPose(sk);
+    expect(bounds.value.x0).toBeCloseTo(-20);
+    expect(bounds.value.x1).toBeCloseTo(10);
+  });
 });
 
 describe("summarize", () => {
