@@ -4,7 +4,7 @@ import {
   colorByte,
   emitsOverTime,
   linearVelocity,
-  mix,
+  hasOrbitalVelocity,
   normalizedAge,
   prepareLifetimeColor,
   sample,
@@ -22,9 +22,11 @@ import {
   supportsProcedural,
 } from "./particleProcedural";
 import { lifetimeSamples } from "./particleRandom";
+import { sampleShape } from "./particleShape";
 import {
   vec,
   add,
+  cross,
   scale,
   mul,
   rotate,
@@ -46,6 +48,8 @@ export interface EmitterSpace {
   stopped?: boolean;
   position: Vector3;
   gravity?: Vector3;
+  // Supplied by a parent particle in the child's simulation space.
+  velocity?: Vector3;
   worldToLocal?: (v: Vector3) => Vector3;
   transformVector: (v: Vector3) => Vector3;
   rotate: (v: Vector3) => Vector3;
@@ -68,32 +72,8 @@ export interface Particle {
   alive: boolean;
 }
 
-// ShapeModule::Start -> StartCone (0xEFC190) -> EmitterStoreData (0xF0D6B0).
-// The radial sample interpolates squared radii, with a 0.01 floor even at
-// full thickness. Normalize the direction AFTER scaling its XY components.
-function startCone(
-  shape: NonNullable<ParticleSystem["ShapeModule"]>,
-  arcSample: number,
-  radiusSample: number,
-) {
-  const azimuth = (arcSample * shape.arc.value * Math.PI) / 180;
-  const r = Math.sqrt(
-    mix(1, Math.max(0.01, 1 - shape.radiusThickness), radiusSample),
-  );
-  const x = r * Math.cos(azimuth);
-  const y = r * Math.sin(azimuth);
-  const angle = (shape.angle * Math.PI) / 180;
-  const sin = Math.sin(angle),
-    cos = Math.cos(angle);
-  const norm = Math.hypot(r * sin, cos);
-  return {
-    position: { x: shape.radius.value * x, y: shape.radius.value * y, z: 0 },
-    direction: { x: (x * sin) / norm, y: (y * sin) / norm, z: cos / norm },
-  };
-}
-
 interface State extends Particle {
-  forceZ: number;
+  force?: Vector3;
   rotationSign: 1 | -1;
   startColor: Color;
   baseVelocity: Vector3;
@@ -124,6 +104,10 @@ function spawn(
     1e-5,
     f32(sample(system.InitialModule.startLifetime, phase)),
   ),
+  emitterVelocity?: Vector3,
+  birthIndex = 0,
+  birthCount = 1,
+  arcTurns = 0,
 ): State {
   const initial = system.InitialModule;
   // InitialModule::Start (0xB11010) bounds the sampled lifetime and sizes.
@@ -136,22 +120,14 @@ function spawn(
     direction: Vector3;
   let alignX = 0,
     alignY = 0;
+  let meshColor: Color | undefined;
   if (shape && shapeRotation) {
-    const cone =
-      shape.type === 5
-        ? {
-            position: vec(
-              Math.random() - 0.5,
-              Math.random() - 0.5,
-              Math.random() - 0.5,
-            ),
-            direction: vec(0, 0, 1),
-          }
-        : startCone(shape, Math.random(), Math.random());
+    const point = sampleShape(shape, birthIndex, birthCount, arcTurns);
+    meshColor = point.color;
     // EmitterStoreData (0xF0D6B0) adds the untransformed cone angles to
     // the initial rotation, even when only the Z start curve is enabled.
     if (shape.alignToDirection) {
-      const { x, y, z } = cone.direction;
+      const { x, y, z } = point.direction;
       alignX = -Math.atan2(y, Math.hypot(x, z));
       alignY = Math.atan2(x, -z);
     }
@@ -161,12 +137,12 @@ function spawn(
       shape.m_Position,
       rotate(
         shapeRotation,
-        scale(add(cone.position, mul(cone.direction, depth)), shape.m_Scale),
+        scale(add(point.position, mul(point.direction, depth)), shape.m_Scale),
       ),
     );
     // EmitterStoreData (0xF0D6B0) normalizes in shape space. StartParticles
     // (0xAD5A00) supplies the full emitter basis for world-space shapes.
-    const axis = rotate(shapeRotation, scale(cone.direction, shape.m_Scale));
+    const axis = rotate(shapeRotation, scale(point.direction, shape.m_Scale));
     const lengthSq = axis.x * axis.x + axis.y * axis.y + axis.z * axis.z;
     // A collapsed direction falls back to +Z before the emitter transform.
     const shapeDirection =
@@ -181,15 +157,45 @@ function spawn(
     : sizeX;
 
   const force = system.ForceModule;
-  const forceZ = force ? sample(force.z) : 0;
+  // Preserve the existing Z draw for spark prefabs. Disabled X/Y axes
+  // serialized as a zero-width range need no additional random draw.
+  const acceleration = force
+    ? vec(
+        force.x.scalar || force.x.minScalar ? sample(force.x) : 0,
+        force.y.scalar || force.y.minScalar ? sample(force.y) : 0,
+        sample(force.z),
+      )
+    : undefined;
   const startColor = initialColor(initial.startColor, phase);
-  const baseVelocity = mul(direction, speed);
+  if (meshColor) {
+    startColor.r *= meshColor.r;
+    startColor.g *= meshColor.g;
+    startColor.b *= meshColor.b;
+    startColor.a *= meshColor.a;
+  }
+  let baseVelocity = mul(direction, speed);
+  // InheritVelocityModule, Initial. Snapshot the birth velocity once.
+  // A child has the parent's instantaneous velocity even on its first tick.
+  const inherit = system.InheritVelocityModule;
+  if (inherit?.m_Mode === 0) {
+    // Frame-to-frame emitter motion is measured in world units. A parent
+    // sample has already been mapped into the child's simulation space.
+    const source =
+      space.velocity ??
+      (emitterVelocity &&
+        (space.worldToLocal?.(emitterVelocity) ?? emitterVelocity));
+    if (source)
+      baseVelocity = add(
+        baseVelocity,
+        mul(source, sample(inherit.m_Curve, phase)),
+      );
+  }
   const position = add(space.position, offset);
   // InitialModule::Start picks one sign for all three start angles (radians).
   const reverse = initial.randomizeRotationDirection;
   const sign = reverse > 0 && Math.random() < reverse ? -1 : 1;
   return {
-    forceZ,
+    force: acceleration,
     rotationSign: sign,
     startColor,
     baseVelocity,
@@ -241,7 +247,7 @@ function limitVelocity(
 interface SimulationFrame {
   space: EmitterSpace;
   noiseOrigin: Vector3;
-  forceAxis: Vector3;
+  orbital: ParticleSystem["VelocityModule"];
   gravity: Vector3;
   linear: ParticleSystem["VelocityModule"];
 }
@@ -251,7 +257,7 @@ interface SimulationFrame {
 function integrateProcedural(
   system: ParticleSystem,
   p: State,
-  { gravity, forceAxis, linear }: SimulationFrame,
+  { gravity, linear }: SimulationFrame,
   age: number,
   remainingLifetime: number,
 ) {
@@ -260,7 +266,7 @@ function integrateProcedural(
   p.agePercent = f32(100 * t);
   const g = system.InitialModule.gravityModifier.scalar;
   for (const axis of ["x", "y", "z"] as const) {
-    const acceleration = gravity[axis] * g + forceAxis[axis] * p.forceZ;
+    const acceleration = gravity[axis] * g + (p.force?.[axis] ?? 0);
     const delta = acceleration * age;
     p.position[axis] += (p.baseVelocity[axis] + 0.5 * delta) * age;
     p.baseVelocity[axis] += delta;
@@ -281,6 +287,13 @@ function integrateProcedural(
       p.random.rotation,
     );
     p.rotation += (p.rotationSign * angle) / p.inverseLifetime;
+    if (system.RotationModule.separateAxes) {
+      const factor = p.rotationSign / p.inverseLifetime;
+      p.rotationX +=
+        factor * curveIntegral(system.RotationModule.x, t, p.random.rotation);
+      p.rotationY +=
+        factor * curveIntegral(system.RotationModule.y, t, p.random.rotation);
+    }
   }
 }
 
@@ -289,27 +302,63 @@ function integrateProcedural(
 function integrate(
   system: ParticleSystem,
   particle: State,
-  { space, noiseOrigin, forceAxis, gravity, linear: v }: SimulationFrame,
+  { space, noiseOrigin, orbital, gravity, linear: v }: SimulationFrame,
   phase: number,
   dt: number,
   scroll: number,
 ) {
-  const { baseVelocity, forceZ, random } = particle;
+  const { baseVelocity, force, random } = particle;
   const { position, velocity } = particle;
   const t = normalizedAge(particle.agePercent);
   const noise = system.NoiseModule;
   const limit = system.ClampVelocityModule;
-  const frequency = noise ? Math.max(noise.frequency, 1e-6) : 1;
-  const drift = noise
-    ? curlNoise(
-        position,
-        noiseOrigin,
-        scroll,
-        frequency,
-        sample(noise.strength, t, random.noise) /
-          (noise.damping ? frequency : 1),
-      )
-    : { x: 0, y: 0, z: 0 };
+  let drift = vec();
+  if (noise) {
+    const frequency = Math.max(noise.frequency, 1e-6);
+    const strength = noise.separateAxes
+      ? 1
+      : sample(noise.strength, t, random.noise);
+    drift = curlNoise(
+      position,
+      noiseOrigin,
+      scroll,
+      frequency,
+      strength / (noise.damping ? frequency : 1),
+    );
+    // Two-octave high-quality noise in the lightning assets. Reuse the
+    // same per-system offset and damp each octave at its own frequency.
+    if (noise.octaves === 2) {
+      const high = Math.max(frequency * noise.octaveScale!, 1e-6);
+      drift = add(
+        drift,
+        curlNoise(
+          position,
+          noiseOrigin,
+          scroll,
+          high,
+          (strength * noise.octaveMultiplier!) / (noise.damping ? high : 1),
+        ),
+      );
+    }
+    if (noise.separateAxes) {
+      drift.x *= sample(noise.strength, t, random.noise);
+      drift.y *= sample(noise.strengthY!, t, random.noise);
+      drift.z *= sample(noise.strengthZ!, t, random.noise);
+    }
+  }
+  if (orbital) {
+    // AVG kirashow uses emitter-local angular velocities in turns/s,
+    // with zero orbital offset. Add their tangent for this substep.
+    const omega = mul(
+      vec(
+        sample(orbital.orbitalX, t, random.x),
+        sample(orbital.orbitalY, t, random.y),
+        sample(orbital.orbitalZ, t, random.z),
+      ),
+      2 * Math.PI,
+    );
+    drift = add(drift, cross(omega, add(position, mul(space.position, -1))));
+  }
   if (v) {
     // VelocityModule::Update (0xF85940) maps local velocity to simulation
     // space. Noise is already in that space.
@@ -334,22 +383,52 @@ function integrate(
     baseVelocity.z += gravity.z * g;
   }
   // RotationModule::Update (0xB01C10) reuses the initial direction.
-  if (system.RotationModule)
-    particle.rotation +=
-      particle.rotationSign *
-      sample(system.RotationModule.curve, t, random.rotation) *
-      dt;
-  const impulse = forceZ * dt;
-  velocity.x = baseVelocity.x + forceAxis.x * impulse + drift.x;
-  velocity.y = baseVelocity.y + forceAxis.y * impulse + drift.y;
-  velocity.z = baseVelocity.z + forceAxis.z * impulse + drift.z;
-  if (limit)
+  const rotation = system.RotationModule;
+  if (rotation) {
+    const step = particle.rotationSign * dt;
+    particle.rotation += sample(rotation.curve, t, random.rotation) * step;
+    if (rotation.separateAxes) {
+      particle.rotationX += sample(rotation.x, t, random.rotation) * step;
+      particle.rotationY += sample(rotation.y, t, random.rotation) * step;
+    }
+  }
+  // ForceModule::Update (0xAF2C90) transforms the force each step.
+  // Random constants belong to each particle, not to each update.
+  const module = system.ForceModule;
+  if (force && module) {
+    for (const axis of ["x", "y", "z"] as const) {
+      if (module[axis].minMaxState === 1) force[axis] = sample(module[axis], t);
+    }
+    const acceleration = module.inWorldSpace
+      ? (space.worldToLocal?.(force) ?? force)
+      : space.transformVector(force);
+    baseVelocity.x += acceleration.x * dt;
+    baseVelocity.y += acceleration.y * dt;
+    baseVelocity.z += acceleration.z * dt;
+  }
+  velocity.x = baseVelocity.x + drift.x;
+  velocity.y = baseVelocity.y + drift.y;
+  velocity.z = baseVelocity.z + drift.z;
+  if (limit) {
     limitVelocity(
       velocity,
       sample(limit.magnitude, t, random.limit),
       limit.dampen,
       dt,
     );
+    // Web approximation for the fire assets. Drag acts on the clamped
+    // speed and cannot reverse the velocity on a long step.
+    let drag = sample(limit.drag, t, random.limit);
+    if (drag) {
+      if (limit.multiplyDragByParticleSize) drag *= particle.sizeX;
+      if (limit.multiplyDragByParticleVelocity)
+        drag *= Math.hypot(velocity.x, velocity.y, velocity.z);
+      const factor = Math.max(0, 1 - drag * dt);
+      velocity.x *= factor;
+      velocity.y *= factor;
+      velocity.z *= factor;
+    }
+  }
   baseVelocity.x = velocity.x - drift.x;
   baseVelocity.y = velocity.y - drift.y;
   baseVelocity.z = velocity.z - drift.z;
@@ -516,6 +595,9 @@ export function createParticleSystem(
       system.SizeModule?.curve,
       system.SizeModule?.y,
       system.NoiseModule?.strength,
+      system.NoiseModule?.strengthY,
+      system.NoiseModule?.strengthZ,
+      system.ClampVelocityModule?.drag,
       system.ClampVelocityModule?.magnitude,
     ].some((curve) => curve && curve.minMaxState >= 2);
   // Dead slots stay behind the compacted live prefix until the next emission.
@@ -530,6 +612,10 @@ export function createParticleSystem(
   let systemTime = 0;
   let pending = 0;
   let scroll = 0;
+  const arc = system.ShapeModule?.arc;
+  const arcSpeed = arc?.mode === 1 ? arc.speed?.scalar : undefined;
+  let arcTurns = 0,
+    previousTurns = 0;
   let previousPosition: Vector3 | undefined;
   let emitterVelocity: Vector3 | undefined;
   // A caller supplying an existing transform can move it before the first tick.
@@ -599,8 +685,22 @@ export function createParticleSystem(
     phase: number,
     birthPhase: number,
     lifetime?: number,
+    index = 0,
+    count = 1,
+    turns = 0,
   ) {
-    const p = spawn(system, space, phase, birthPhase, shapeRotation, lifetime);
+    const p = spawn(
+      system,
+      space,
+      phase,
+      birthPhase,
+      shapeRotation,
+      lifetime,
+      emitterVelocity,
+      index,
+      count,
+      turns,
+    );
     if (randomize)
       p.random = lifetimeSamples(Math.floor(Math.random() * 0x100000000));
     return p;
@@ -629,12 +729,22 @@ export function createParticleSystem(
       const offset = Math.min(1, f32(f32(i + carry) * spacing));
       const fraction =
         i < continuous ? Math.max(birthFraction, offset) : birthFraction;
+      // Loop arcs interpolate the whole batch, including its burst lanes.
+      const turns = arcTurns * (1 - offset) + previousTurns * offset;
       const dt = f32(active * fraction);
       const birthPhase = Math.max(
         0,
         Math.min(1, f32(initialPhase + f32(phaseDelta * fraction))),
       );
-      const p = createParticle(frame.space, initialPhase, birthPhase);
+      const p = createParticle(
+        frame.space,
+        initialPhase,
+        birthPhase,
+        undefined,
+        i,
+        born,
+        turns,
+      );
       integrate(system, p, frame, phase, dt, scroll);
       if (emitterVelocity && system.moveWithTransform === 1) {
         const rewind = (active * (rest + fraction)) / system.simulationSpeed;
@@ -659,6 +769,19 @@ export function createParticleSystem(
     }
   }
 
+  function simulationFrame(space: EmitterSpace): SimulationFrame {
+    return {
+      space,
+      linear,
+      noiseOrigin,
+      gravity: space.gravity ?? vec(0, -9.81),
+      orbital:
+        system.VelocityModule && hasOrbitalVelocity(system.VelocityModule)
+          ? system.VelocityModule
+          : undefined,
+    };
+  }
+
   function simulate(frameSeconds: number, capacity: number, fixed: boolean) {
     // Update1b (0xAD7530) reads a float before multiplying by simulationSpeed.
     const seconds = f32(frameSeconds);
@@ -667,18 +790,14 @@ export function createParticleSystem(
       return;
     const space = emitter();
     stopped = !!space.stopped;
-    if (system.moveWithTransform === 1 || distance)
+    if (
+      system.moveWithTransform === 1 ||
+      distance ||
+      system.InheritVelocityModule
+    )
       trackEmitter(space.worldPosition ?? space.position, seconds);
     if (delta < minParticleStep) return;
-    const frame = {
-      space,
-      linear,
-      noiseOrigin,
-      gravity: space.gravity ?? vec(0, -9.81),
-      forceAxis: system.ForceModule
-        ? space.transformVector(vec(0, 0, 1))
-        : vec(),
-    };
+    const frame = simulationFrame(space);
     // EmitOverDistance (0xAF1840) sees the full frame before any expiry
     // or delay consumption. Distance births participate in the first old range.
     if (
@@ -729,6 +848,11 @@ export function createParticleSystem(
       const remaining = f32(pending - elapsed);
       if (remaining === pending) break;
       pending = remaining;
+      // ShapeModule::Update (0xF10E30) runs even while waiting for startDelay.
+      if (arcSpeed !== undefined) {
+        previousTurns = arcTurns;
+        arcTurns += f32(arcSpeed * elapsed);
+      }
       const active = f32(elapsed - delay);
       delay = Math.max(0, -active);
       if (active <= 0) continue;

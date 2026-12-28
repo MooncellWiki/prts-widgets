@@ -96,6 +96,7 @@ export interface NodeData {
   clip?: Clip;
   unscaledAnimation?: boolean;
   particle?: ParticleBinding;
+  shape?: GeometryData;
   draws: {
     renderer: Renderer;
     surface: Surface;
@@ -202,7 +203,16 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
     };
     byObject.set(ref.$ref, node);
     const system = get<ParticleSystem>("ParticleSystem");
-    if (system) node.particle = bindParticle(system);
+    if (system) {
+      node.particle = bindParticle(system);
+      const shape = system.ShapeModule;
+      if (
+        node.particle.mode === "simulate" &&
+        shape?.type === 6 &&
+        shape.m_Mesh
+      )
+        node.shape = read<GeometryData>(shape.m_Mesh, "Mesh");
+    }
     const index = nodes.push(node) - 1;
     for (const { type, data } of components) {
       if (type === "MonoBehaviour") {

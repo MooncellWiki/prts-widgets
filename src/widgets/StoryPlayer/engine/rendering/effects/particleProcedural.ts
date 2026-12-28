@@ -1,6 +1,7 @@
 import { curveRange } from "./particleCurveRange";
 import {
   emitsOverTime,
+  hasOrbitalVelocity,
   repeats,
   sample,
   type Curve,
@@ -77,13 +78,25 @@ export function supportsProcedural(system: ParticleSystem) {
     ShapeModule: shape,
     VelocityModule: velocity,
     RotationModule: rotation,
+    ForceModule: force,
   } = system;
   return !(
     system.moveWithTransform !== 0 ||
     emitsOverTime(system.EmissionModule.rateOverDistance) ||
     system.stopAction ||
-    (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
-    (rotation && !procedural(rotation.curve)) ||
+    system.InheritVelocityModule ||
+    (velocity &&
+      (hasOrbitalVelocity(velocity) ||
+        ![velocity.x, velocity.y, velocity.z].every(procedural))) ||
+    (rotation &&
+      (!procedural(rotation.curve) ||
+        (rotation.separateAxes &&
+          ![rotation.x, rotation.y].every(procedural)))) ||
+    (force &&
+      (force.inWorldSpace ||
+        [force.x, force.y, force.z].some(
+          (c) => c.minMaxState === 1 || c.minMaxState === 2,
+        ))) ||
     (shape && shape.arc.mode !== 0) ||
     system.NoiseModule ||
     system.ClampVelocityModule ||

@@ -1,3 +1,7 @@
+import { supportsShape } from "./particleShape";
+
+import type { MeshShape } from "./meshShape";
+
 // Torappu v1 serializes enabled Unity modules only. Check their modes when
 // binding the prefab, before decoding textures or allocating any particles.
 export interface Vector3 {
@@ -44,12 +48,20 @@ export interface Gradient {
 }
 
 interface Shape {
+  m_Mesh?: { $ref: number };
+  placementMode?: number;
+  m_MeshSpawn?: { mode: number; spread: number };
+  m_MeshNormalOffset?: number;
+  m_UseMeshMaterialIndex?: boolean;
+  m_UseMeshColors?: boolean;
+  mesh?: MeshShape;
+  boxThickness?: Vector3;
   type: number;
   angle: number;
   length: number;
   radius: { value: number };
   radiusThickness: number;
-  arc: { value: number; mode: number; spread: number };
+  arc: { value: number; mode: number; spread: number; speed?: Curve };
   m_Position: Vector3;
   m_Rotation: Vector3;
   m_Scale: Vector3;
@@ -80,6 +92,9 @@ export interface ParticleSystem {
     orbitalX: Curve;
     orbitalY: Curve;
     orbitalZ: Curve;
+    orbitalOffsetX?: Curve;
+    orbitalOffsetY?: Curve;
+    orbitalOffsetZ?: Curve;
     radial: Curve;
   };
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
@@ -143,7 +158,10 @@ export interface ParticleSystem {
     dampen: number;
     separateAxis: boolean;
     drag: Curve;
+    multiplyDragByParticleSize?: boolean;
+    multiplyDragByParticleVelocity?: boolean;
   };
+  InheritVelocityModule?: { m_Mode: number; m_Curve: Curve };
   ForceModule?: {
     x: Curve;
     y: Curve;
@@ -154,9 +172,13 @@ export interface ParticleSystem {
   NoiseModule?: {
     quality: number;
     octaves: number;
+    octaveScale?: number;
+    octaveMultiplier?: number;
     separateAxes: boolean;
     remapEnabled: boolean;
     strength: Curve;
+    strengthY?: Curve;
+    strengthZ?: Curve;
     frequency: number;
     damping: boolean;
     scrollSpeed: Curve;
@@ -209,6 +231,7 @@ const modules = new Set<string>([
   "ForceModule",
   "NoiseModule",
   "ClampVelocityModule",
+  "InheritVelocityModule",
   "SizeModule",
   "ColorModule",
 ]);
@@ -239,8 +262,9 @@ function supportedColor(curve: ColorCurve) {
     case 2:
       return true;
     case 1:
-    case 4:
       return curve.maxGradient.m_Mode === 0;
+    case 4:
+      return curve.maxGradient.m_Mode === 0 || curve.maxGradient.m_Mode === 1;
     case 3:
       return curve.minGradient.m_Mode === 0 && curve.maxGradient.m_Mode === 0;
     default:
@@ -278,6 +302,16 @@ export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
     v.y.minMaxState === v.z.minMaxState
     ? v
     : undefined;
+}
+
+export function hasOrbitalVelocity(
+  v: NonNullable<ParticleSystem["VelocityModule"]>,
+) {
+  return (
+    !constant(v.orbitalX, 0) ||
+    !constant(v.orbitalY, 0) ||
+    !constant(v.orbitalZ, 0)
+  );
 }
 
 // EmitOverTime (0xAF19F0) gates sampling on the serialized scalar, even
@@ -382,50 +416,63 @@ export function unsupportedSimulation(
     )
   )
     return "EmissionModule";
+  const inherit = system.InheritVelocityModule;
+  // AVG Birth links use Initial. Current needs a fresh emitter sample
+  // on every substep, not just the velocity passed at birth.
+  if (inherit && (inherit.m_Mode !== 0 || !startValue(inherit.m_Curve)))
+    return "InheritVelocityModule";
   const velocity = system.VelocityModule;
   if (
     velocity &&
     (velocity.inWorldSpace ||
       ![velocity.x, velocity.y, velocity.z].every(overLifetime) ||
-      ![
-        velocity.orbitalX,
-        velocity.orbitalY,
-        velocity.orbitalZ,
-        velocity.radial,
-      ].every((curve) => constant(curve, 0)) ||
+      (hasOrbitalVelocity(velocity) &&
+        (system.moveWithTransform !== 0 ||
+          ![velocity.orbitalX, velocity.orbitalY, velocity.orbitalZ].every(
+            overLifetime,
+          ) ||
+          ![
+            velocity.orbitalOffsetX,
+            velocity.orbitalOffsetY,
+            velocity.orbitalOffsetZ,
+          ].every((curve) => !curve || constant(curve, 0)))) ||
+      !constant(velocity.radial, 0) ||
       !constant(velocity.speedModifier, 1))
   )
     return "VelocityModule";
   const rotation = system.RotationModule;
-  if (rotation && (rotation.separateAxes || !overLifetime(rotation.curve)))
+  if (
+    rotation &&
+    (!overLifetime(rotation.curve) ||
+      (rotation.separateAxes && ![rotation.x, rotation.y].every(overLifetime)))
+  )
     return "RotationModule";
   const uv = system.UVModule;
   if (uv && !supportedSheet(uv)) return "UVModule";
-  if (
-    shape &&
-    (![4, 5, 8].includes(shape.type) ||
-      shape.arc.mode !== 0 ||
-      shape.arc.spread !== 0 ||
-      shape.m_Texture ||
-      shape.randomDirectionAmount ||
-      shape.sphericalDirectionAmount ||
-      shape.randomPositionAmount)
-  )
-    return "ShapeModule";
+  if (shape && !supportsShape(shape)) return "ShapeModule";
   if (
     force &&
-    (force.inWorldSpace ||
-      force.randomizePerFrame ||
-      !constant(force.x, 0) ||
-      !constant(force.y, 0) ||
-      !startValue(force.z))
+    (force.randomizePerFrame ||
+      ![force.x, force.y, force.z].every(
+        (curve) =>
+          startValue(curve) || (curve.minMaxState === 1 && overLifetime(curve)),
+      ))
   )
     return "ForceModule";
   if (
     noise &&
     (noise.quality !== 2 ||
-      noise.octaves !== 1 ||
-      noise.separateAxes ||
+      !(
+        noise.octaves === 1 ||
+        (noise.octaves === 2 &&
+          Number.isFinite(noise.octaveScale) &&
+          Number.isFinite(noise.octaveMultiplier))
+      ) ||
+      (noise.separateAxes &&
+        (!noise.strengthY ||
+          !noise.strengthZ ||
+          !overLifetime(noise.strengthY) ||
+          !overLifetime(noise.strengthZ))) ||
       noise.remapEnabled ||
       !overLifetime(noise.strength) ||
       !overLifetime(noise.scrollSpeed) ||
@@ -437,7 +484,7 @@ export function unsupportedSimulation(
   if (
     limit &&
     (limit.separateAxis ||
-      !constant(limit.drag, 0) ||
+      !overLifetime(limit.drag) ||
       !overLifetime(limit.magnitude))
   )
     return "ClampVelocityModule";
@@ -630,6 +677,7 @@ function channel(gradient: Gradient, name: keyof Color, time: number): number {
     const start = gradient[`${prefix}${i - 1}`];
     const a = gradient[`key${i - 1}`][name];
     const b = gradient[`key${i}`][name];
+    if (gradient.m_Mode === 1) return time <= start ? a : b;
     const t = f32(Math.max(0, f32(time - start)) / Math.max(1, end - start));
     return f32(a + f32(f32(b - a) * t));
   }

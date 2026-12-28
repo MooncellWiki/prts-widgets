@@ -54,6 +54,10 @@ function shapeCenter(
 // Undefined selects UpdateBounds' live-particle path.
 export function proceduralBoundsCenter(system: ParticleSystem) {
   if (!supportsProcedural(system)) return;
+  // Only box and cone have verified procedural bounds. Other shapes use
+  // the live positions rather than the unrelated serialized cone angle.
+  if (system.ShapeModule && ![4, 5, 8].includes(system.ShapeModule.type))
+    return;
   const {
     InitialModule: initial,
     ShapeModule: shape,
@@ -81,8 +85,11 @@ export function proceduralBoundsCenter(system: ParticleSystem) {
   if (force) {
     // ForceModule::CalculateProceduralBounds (0xAF1330) adds the range
     // of 0.5 * acceleration * lifetime², including zero displacement.
-    const [min, max] = curveRange(force.z);
-    center.z += ((Math.min(0, min) + Math.max(0, max)) * lifetime ** 2) / 4;
+    for (const axis of ["x", "y", "z"] as const) {
+      const [min, max] = curveRange(force[axis]);
+      center[axis] +=
+        ((Math.min(0, min) + Math.max(0, max)) * lifetime ** 2) / 4;
+    }
   }
   return center;
 }
