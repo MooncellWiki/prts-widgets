@@ -22,15 +22,7 @@ import {
   type BirthSamples,
   type RandomStream,
 } from "./particleRandom";
-import {
-  vec,
-  add,
-  scale,
-  mul,
-  rotate,
-  euler,
-  type Quaternion,
-} from "./transform";
+import { vec, add, scale, mul, rotate, euler } from "./transform";
 
 const f32 = Math.fround;
 const defaultSamples = lifetimeSamples(0);
@@ -107,22 +99,42 @@ function initialColor(
   return { r: start("r"), g: start("g"), b: start("b"), a: start("a") };
 }
 
+// InitialModule::Start (0xB11010) keeps a segment per property across
+// batches. Two instances of the same prefab can be on different segments.
+function prepareBirth({
+  InitialModule: initial,
+  ShapeModule: shape,
+}: ParticleSystem) {
+  return {
+    lifetime: createCurveSampler(initial.startLifetime),
+    size: createCurveSampler(initial.startSize),
+    sizeY: initial.size3D ? createCurveSampler(initial.startSizeY) : undefined,
+    rotation: createCurveSampler(initial.startRotation),
+    speed: createCurveSampler(initial.startSpeed),
+    shapeRotation: shape && euler(shape.m_Rotation),
+  };
+}
+
 function spawn(
   system: ParticleSystem,
   space: EmitterSpace,
   phase: number,
   birthPhase: number,
-  shapeRotation: Quaternion | undefined,
+  start: ReturnType<typeof prepareBirth>,
   samples: BirthSamples,
 ): State {
   const initial = system.InitialModule;
-  const lifetime = sample(initial.startLifetime, phase, samples.lifetime);
+  const lifetime = start.lifetime(phase, samples.lifetime);
   // InitialModule::Start (0xB11010) bounds the sampled lifetime and sizes.
-  const sizeX = Math.max(0, sample(initial.startSize, phase, samples.size));
+  const sizeX = Math.max(0, start.size(phase, samples.size));
+  const sizeY = start.sizeY
+    ? Math.max(0, start.sizeY(phase, samples.sizeY))
+    : sizeX;
   // StartModules (0xAD5320) gives InitialModule the step endpoint.
   // Only StartVelocity (0xAD5F10) gets the interpolated birth phase.
-  const speed = sample(initial.startSpeed, birthPhase, samples.speed);
+  const speed = start.speed(birthPhase, samples.speed);
   const shape = system.ShapeModule;
+  const { shapeRotation } = start;
   let offset = vec(),
     direction: Vector3;
   let alignX = 0,
@@ -168,9 +180,6 @@ function spawn(
     offset = space.transformVector(offset);
     direction = space.transformVector(shapeDirection);
   } else direction = space.rotate(vec(0, 0, 1));
-  const sizeY = initial.size3D
-    ? Math.max(0, sample(initial.startSizeY, phase, samples.sizeY))
-    : sizeX;
 
   const force = system.ForceModule;
   const forceZ = force ? sample(force.z, 0, forceSamples(samples.seed).z) : 0;
@@ -205,7 +214,7 @@ function spawn(
       (initial.rotation3D
         ? sign * sample(initial.startRotationY, 0, samples.rotationY)
         : 0),
-    rotation: sign * sample(initial.startRotation, phase, samples.rotation),
+    rotation: sign * start.rotation(phase, samples.rotation),
     color: { ...startColor },
     alive: true,
   };
@@ -236,13 +245,16 @@ function limitVelocity(
   velocity.z *= ratio;
 }
 
+type CurveSampler = ReturnType<typeof createCurveSampler>;
+
 interface SimulationFrame {
   space: EmitterSpace;
   noiseOrigin: Vector3;
   forceAxis: Vector3;
   gravity: Vector3;
+  gravityModifier: CurveSampler | undefined;
   linear: ReturnType<typeof linearVelocity>;
-  angular: ReturnType<typeof createCurveSampler> | undefined;
+  angular: CurveSampler | undefined;
 }
 
 // UpdateModulesPreSimulationIncremental (0xADAA50). Only base velocity
@@ -255,6 +267,7 @@ function integrate(
     noiseOrigin,
     forceAxis,
     gravity,
+    gravityModifier,
     linear: v,
     angular,
   }: SimulationFrame,
@@ -288,11 +301,8 @@ function integrate(
     drift.y += extra.y;
     drift.z += extra.z;
   }
-  // InitialModule::GetGravity (0xB0FF00) checks scalar before sampling
-  // on the system clock, even for a two-constant range.
-  const modifier = system.InitialModule.gravityModifier;
-  if (modifier.scalar !== 0) {
-    const g = sample(modifier, phase, random.gravity) * dt;
+  if (gravityModifier) {
+    const g = gravityModifier(phase, random.gravity) * dt;
     baseVelocity.x += gravity.x * g;
     baseVelocity.y += gravity.y * g;
     baseVelocity.z += gravity.z * g;
@@ -335,10 +345,51 @@ function updateSize(
   particle.sizeY = particle.startSizeY * yFactor;
 }
 
+// SimulateParticles (0xAD3F00) saturates at the next float after 100.
+// Expired slots can still be sampled as padding on a subsequent step.
+function nextAge(age: number, dtPercent: number, inverseLifetime: number) {
+  return Math.min(100 + 2 ** -17, f32(age + f32(dtPercent * inverseLifetime)));
+}
+
+// UpdateModulesPreSimulationIncremental (0xADAA50) visits whole groups of
+// four. Only the last group can have unused lanes. Preserve their ages
+// independently of any copies moved into the live prefix.
+function createMotionPadding(
+  linear: SimulationFrame["linear"],
+  angular: SimulationFrame["angular"],
+) {
+  const curves = [linear?.x, linear?.y, linear?.z, angular].filter(
+    (curve): curve is CurveSampler => !!curve?.usesLoopCache,
+  );
+  if (!curves.length) return;
+  const ages = new Float32Array(4);
+  const inverseLifetimes = new Float32Array(4);
+  return {
+    save(index: number, p: Particle) {
+      const lane = index & 3;
+      ages[lane] = p.agePercent;
+      inverseLifetimes[lane] = p.inverseLifetime;
+    },
+    advance(count: number, dtPercent: number) {
+      for (let i = count; i % 4 !== 0; i++) {
+        const lane = i & 3;
+        const t = normalizedAge(ages[lane]);
+        // Both bounds are evaluated before the random blend. Discard its value.
+        for (const curve of curves) curve(t, 0);
+        ages[lane] = nextAge(ages[lane], dtPercent, inverseLifetimes[lane]);
+      }
+    },
+  };
+}
+
 // KillParticles (0xAC0550) scans four slots at a time, highest index first.
 // KillParticle (0xABA7F0) fills each hole from the tail. Check the group
 // again because a replacement may also have expired on this step.
-function compactParticles(particles: Particle[], liveCount: number) {
+function compactParticles(
+  particles: Particle[],
+  liveCount: number,
+  padding: ReturnType<typeof createMotionPadding>,
+) {
   let first = 0;
   while (first < liveCount) {
     const before = liveCount;
@@ -346,6 +397,8 @@ function compactParticles(particles: Particle[], liveCount: number) {
       const p = particles[i];
       if (p.alive) continue;
       liveCount--;
+      // CopyParticle (0xADCEF0) leaves the source slot intact.
+      padding?.save(liveCount, particles[liveCount]);
       particles[i] = particles[liveCount];
       particles[liveCount] = p;
     }
@@ -378,15 +431,20 @@ export function createParticleSystem(
   const burst = m_Bursts[0];
   const duration = f32(system.lengthInSec);
   const inverseDuration = particleReciprocal(duration);
+  const start = prepareBirth(system);
+  // InitialModule::GetGravity (0xB0FF00) checks scalar before sampling
+  // on the system clock, even for a two-constant range.
+  const modifier = system.InitialModule.gravityModifier;
+  const gravityModifier =
+    modifier.scalar !== 0 ? createCurveSampler(modifier) : undefined;
   const linear = linearVelocity(system);
   const angular =
     system.RotationModule && createCurveSampler(system.RotationModule.curve);
+  const padding = createMotionPadding(linear, angular);
   const updateColor =
     system.ColorModule &&
     prepareGradient(system.ColorModule.gradient.maxGradient);
   const noiseOrigin = noiseOffset(streams.seed);
-  const shapeRotation =
-    system.ShapeModule && euler(system.ShapeModule.m_Rotation);
   // Sample randomized lifetime curves once per particle, never once per frame.
   const randomize =
     system.RotationModule ||
@@ -464,22 +522,21 @@ export function createParticleSystem(
     phase: number,
     active: number,
   ) {
-    // Update1Incremental (0xAD6F40) frees expired slots before AddNewParticles.
+    // 0xAD9E4E updates motion before 0xAD9E7D advances age and kills
+    // particles. Even the last step of a dying particle can change a cache.
     let expired = false;
+    const dtPercent = f32(active * 100);
     for (let i = 0; i < liveCount; i++) {
       const p = particles[i];
-      const age = f32(
-        p.agePercent + f32(f32(active * 100) * p.inverseLifetime),
-      );
-      if (age > 100) {
+      integrate(system, p, frame, phase, active, scroll);
+      p.agePercent = nextAge(p.agePercent, dtPercent, p.inverseLifetime);
+      if (p.agePercent > 100) {
         p.alive = false;
         expired = true;
-        continue;
       }
-      integrate(system, p, frame, phase, active, scroll);
-      p.agePercent = age;
     }
-    if (expired) liveCount = compactParticles(particles, liveCount);
+    padding?.advance(liveCount, dtPercent);
+    if (expired) liveCount = compactParticles(particles, liveCount, padding);
   }
 
   function commitBirths(survivors: number) {
@@ -493,10 +550,14 @@ export function createParticleSystem(
     }
     // 0xAC98D0 fills the gap before the aligned batch from its tail.
     const gap = Math.min(survivors, -liveCount & 3);
-    for (let i = survivors - gap; i < survivors; i++)
+    const remaining = survivors - gap;
+    // If the births fit in the gap, the previous tail stays in place.
+    if (padding) {
+      for (let i = remaining; i % 4 !== 0; i++) padding.save(i, births[i]);
+    }
+    for (let i = remaining; i < survivors; i++)
       particles[liveCount++] = births[i];
-    for (let i = 0; i < survivors - gap; i++)
-      particles[liveCount++] = births[i];
+    for (let i = 0; i < remaining; i++) particles[liveCount++] = births[i];
     births.length = 0;
   }
 
@@ -511,7 +572,7 @@ export function createParticleSystem(
       space,
       phase,
       birthPhase,
-      shapeRotation,
+      start,
       streams.birth(index),
     );
     if (randomize) p.random = lifetimeSamples(p.seed);
@@ -536,7 +597,11 @@ export function createParticleSystem(
     // AddNewParticles (0xAC66A0) reserves whole SIMD groups. StartModules
     // checks all rate lanes for expiry, even if capacity clipped the count.
     const aligned = Math.ceil(born / 4) * 4;
-    let lanes = Math.min(aligned, Math.max(born, continuous));
+    // Padded lanes also sample StartVelocity at their own birth phase.
+    let lanes =
+      padding || start.speed.usesLoopCache
+        ? aligned
+        : Math.min(aligned, Math.max(born, continuous));
     for (let i = 0; i < lanes; i++) {
       // StartModules (0xAD5320) lays out rate births newest first, then
       // clamps the separate burst group to the end of the step.
@@ -557,10 +622,10 @@ export function createParticleSystem(
         p.position.y -= emitterVelocity.y * rewind;
         p.position.z -= emitterVelocity.z * rewind;
       }
-      p.agePercent = f32(f32(dt * 100) * p.inverseLifetime);
+      p.agePercent = nextAge(0, f32(dt * 100), p.inverseLifetime);
       births[i] = p;
       // 0xAD5990 fills a hole from the aligned tail before truncation.
-      // Only materialize the remaining padding if a replacement is needed.
+      // Even without curve history a replacement needs the full batch.
       if (p.agePercent > 100) lanes = aligned;
     }
     commitBirths(born);
@@ -592,6 +657,7 @@ export function createParticleSystem(
       angular,
       noiseOrigin,
       gravity: space.gravity ?? vec(0, -9.81),
+      gravityModifier,
       forceAxis: system.ForceModule
         ? space.transformVector(vec(0, 0, 1))
         : vec(),

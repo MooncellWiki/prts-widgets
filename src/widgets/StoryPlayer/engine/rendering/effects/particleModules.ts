@@ -393,6 +393,10 @@ interface CurveCache {
   };
 }
 
+function loops(curve: AnimationCurve) {
+  return curve.m_PreInfinity === 1 || curve.m_PostInfinity === 1;
+}
+
 // Each emitter, module and axis has its own curve history, even if the
 // prefab shares curve objects. Only the generic path caches segments.
 export function createCurveSampler(
@@ -401,8 +405,15 @@ export function createCurveSampler(
 ) {
   const cache =
     !startValue(curve) && !optimized ? { min: {}, max: {} } : undefined;
-  return (t: number, random: number) =>
+  const sampler = (t: number, random: number) =>
     sample(curve, t, random, optimized, cache);
+  // Only Loop shifts cached endpoints. Clamp and PingPong give the same
+  // next sample whether or not a padded SIMD lane visited this curve.
+  sampler.usesLoopCache =
+    !!cache &&
+    (loops(curve.maxCurve) ||
+      (curve.minMaxState === 2 && loops(curve.minCurve)));
+  return sampler;
 }
 
 /** Sample a constant, a Hermite curve, or a range between two of either. */

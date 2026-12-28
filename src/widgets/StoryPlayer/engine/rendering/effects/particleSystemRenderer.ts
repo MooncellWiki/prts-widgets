@@ -14,7 +14,6 @@ import { sortParticles } from "./particleSort";
 import {
   add,
   eulerRadians,
-  hierarchyScale,
   mul,
   normalize,
   rotate,
@@ -263,7 +262,6 @@ export function createParticleRenderer(
   // Shape, even when the renderer specifies View and simulation is in World.
   const localBillboard =
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
-  const hierarchy = system.scalingMode === 0;
   const { firstUV, prepare } = quadUVs(renderer.m_Flip);
   const count = particleCapacity(system);
   const indices = new Uint32Array(count * 6);
@@ -279,7 +277,7 @@ export function createParticleRenderer(
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
-      const s = hierarchy ? hierarchyScale(node.world) : node.local.scale;
+      const s = frame.sizeScale;
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)

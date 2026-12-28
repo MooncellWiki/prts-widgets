@@ -2841,7 +2841,8 @@ it("keeps hierarchy shear when transforming a local shape offset", () => {
   s.ShapeModule = { ...burstSettings().ShapeModule!, m_Position: vec(1) };
   expect(unsupportedModule(s)).toBeUndefined();
   const node = emitter(vec(), vec(0, 0, 45));
-  const parent = world({ ...emitter().local, scale: vec(2, 1, 1) });
+  // The parent maps one local unit to 200 horizontal or 100 vertical pixels.
+  const parent = world({ ...emitter().local, scale: vec(200, 100, 100) });
   node.world = world(node.local, parent);
   const draw = drawParticle(node, s, billboard);
   draw.advance(0.016);
@@ -2850,6 +2851,22 @@ it("keeps hierarchy shear when transforming a local shape offset", () => {
   expect((p[1] + p[5]) / 2).toBeCloseTo(-70.7107, 3);
   // The diagonal of the rotated scale matrix gives 1.5 on X.
   expect(p[2] - p[0]).toBeCloseTo(300, 3);
+});
+
+it("converts hierarchy vectors and sizes at the EffectCanvas boundary", () => {
+  const s = localBurst();
+  s.scalingMode = 0;
+  const node = emitter(vec(), vec(0, 0, 45));
+  node.world = world(
+    node.local,
+    world({ ...emitter().local, scale: vec(2, 1, 1) }),
+  );
+  const { frame } = createParticleEmitter(node, s);
+  const right = frame.toWorldVector(vec(1));
+  expect(right.x).toBeCloseTo(0.01414214, 7);
+  expect(right.y).toBeCloseTo(0.00707107, 7);
+  expect(frame.sizeScale.x).toBeCloseTo(0.015, 7);
+  expect(frame.toLocalVector(vec(0, 0, 1)).z).toBeCloseTo(100, 5);
 });
 
 it("preserves a rotated emitter's signed width under a mirrored parent", () => {
@@ -3056,14 +3073,14 @@ it.each([
   expect(counts).toEqual(expected);
 });
 
-function loopRate(scalar: number) {
-  const rate = keyedCurve(
+function loopCurve(scalar: number, start = 0.1, end = 0.14) {
+  const curve = keyedCurve(
     scalar,
-    curveKey(Math.fround(0.1), 0, 10),
-    curveKey(Math.fround(0.14), 1, 10),
+    curveKey(Math.fround(start), 0, 10),
+    curveKey(Math.fround(end), 1, 10),
   );
-  rate.maxCurve.m_PreInfinity = rate.maxCurve.m_PostInfinity = 1;
-  return rate;
+  curve.maxCurve.m_PreInfinity = curve.maxCurve.m_PostInfinity = 1;
+  return curve;
 }
 
 // PC 2801 Update1b (0xAD7530). At 20 ms the first system is still inside
@@ -3073,7 +3090,7 @@ it("retains a Loop rate segment for one emitter only", () => {
   s.looping = true;
   s.InitialModule.maxNumParticles = 10;
   s.EmissionModule.m_Bursts = [];
-  s.EmissionModule.rateOverTime = loopRate(100);
+  s.EmissionModule.rateOverTime = loopCurve(100);
   expect(unsupportedModule(s)).toBeUndefined();
 
   const warm = burst(s);
@@ -3088,12 +3105,16 @@ it("retains a Loop rate segment for one emitter only", () => {
 });
 
 it("caches the two rate curves independently and excludes the right endpoint", () => {
-  const minCurve = loopRate(1).maxCurve;
+  const minCurve = loopCurve(1).maxCurve;
   for (const key of minCurve.m_Curve) {
     key.value *= 0.5;
     key.inSlope = key.outSlope = 0;
   }
-  const rate = createCurveSampler({ ...loopRate(1), minMaxState: 2, minCurve });
+  const rate = createCurveSampler({
+    ...loopCurve(1),
+    minMaxState: 2,
+    minCurve,
+  });
   expect(rate(0.01, 1)).toBeCloseTo(0.80624974, 7);
   expect(rate(0.02, 0)).toBeCloseTo(0.49999997, 7);
   expect(rate(0.02, 1)).toBeCloseTo(0.99999976, 7);
@@ -3250,9 +3271,9 @@ it("retains the Loop segment across motion updates at two percent age", () => {
   s.InitialModule.size3D = false;
   s.InitialModule.maxNumParticles = 100;
   s.EmissionModule.m_Bursts[0].countCurve = constant(4);
-  s.VelocityModule = localVelocity(loopRate(100), loopRate(0), loopRate(0));
+  s.VelocityModule = localVelocity(loopCurve(100), loopCurve(0), loopCurve(0));
   s.RotationModule = {
-    curve: loopRate(100),
+    curve: loopCurve(100),
     x: constant(0),
     y: constant(0),
     separateAxes: false,
@@ -3285,5 +3306,135 @@ it.each([
     const sim = burst(bindWeather(s));
     sim.advanceTime(frame);
     expect(sim.particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+function fixedRate(rate: number, capacity = 10, burstCount = 0) {
+  const s = fixedBurst();
+  s.looping = true;
+  s.InitialModule.size3D = false;
+  s.InitialModule.maxNumParticles = capacity;
+  if (burstCount)
+    s.EmissionModule.m_Bursts[0].countCurve = constant(burstCount);
+  else s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(rate);
+  return s;
+}
+
+// PC 2801 Update1b (0xAD7530). Use a second instance to distinguish the
+// first lookup at 20 ms from a lookup after the 10 ms birth.
+it("preserves the initial lifetime segment across consecutive births", () => {
+  const s = fixedRate(100);
+  s.InitialModule.startLifetime = loopCurve(1);
+  const bound = bindWeather(s);
+  const warm = burst(bound);
+  warm.advanceTime(0.01);
+  const cold = burst(bound);
+  cold.advanceTime(0.02);
+  expect(cold.particles[0].inverseLifetime).toBeCloseTo(100000, 0);
+  warm.advanceTime(0.01);
+  expect.soft(warm.particles[1].inverseLifetime).toBeCloseTo(1.00000024, 5);
+  warm.advanceTime(0.01);
+  expect(warm.particles.filter((p) => p.alive).map((p) => p.seed)).toEqual([
+    3868353909, 3199382966, 3138832562,
+  ]);
+});
+
+it("retains the Loop segments for start size, angle and gravity at 20 ms", () => {
+  const s = fixedRate(100);
+  s.InitialModule.size3D = true;
+  s.InitialModule.startSize = loopCurve(1);
+  s.InitialModule.startSizeY = loopCurve(2);
+  s.InitialModule.startRotation = loopCurve(1);
+  s.InitialModule.gravityModifier = loopCurve(100);
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.01);
+  sim.advanceTime(0.01);
+  const [first, second] = sim.particles;
+  expect.soft(second.startSizeX).toBeCloseTo(0.99999976, 5);
+  expect.soft(second.startSizeY).toBeCloseTo(1.99999952, 5);
+  expect.soft(second.rotation).toBeCloseTo(0.99999976, 5);
+  expect(first.velocity.y).toBeCloseTo(-9.81000614, 4);
+});
+
+// StartVelocity (0xAD5F10) visits two rate lanes, then two padded lanes
+// at the step endpoint. The last one restores the segment ending at 0.5f.
+it("includes padding in the start speed history without emitting extra particles", () => {
+  const s = fixedRate(64, 32);
+  s.InitialModule.startSpeed = loopCurve(100);
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 16; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(32);
+  expect(sim.particles[30].velocity.z).toBeCloseTo(99.99997711, 5);
+});
+
+// At capacity two, padded lanes restore the first particle's segment.
+// At capacity four, the third birth refreshes both curves at age zero.
+// At capacity five, the second batch spans the old gap and a new group.
+it.each([
+  { cap: 2, rate: 32, firstValue: 7.19205809 },
+  { cap: 4, rate: 32, firstValue: 4.06705761 },
+  { cap: 5, rate: 96, firstValue: 4.06705761 },
+])(
+  "retains the motion segment selected by the last SIMD lane at capacity $cap",
+  ({ cap, rate, firstValue }) => {
+    const s = fixedRate(rate, cap);
+    s.moveWithTransform = 1;
+    s.InitialModule.startLifetime = constant(25 / 32);
+    const motion = (scalar: number) => loopCurve(scalar, 0.5, 0.57);
+    s.VelocityModule = localVelocity(motion(100), motion(0), motion(0));
+    s.RotationModule = {
+      curve: motion(100),
+      x: constant(0),
+      y: constant(0),
+      separateAxes: false,
+    };
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(0.125);
+    const [first] = sim.particles;
+    expect(sim.particles).toHaveLength(cap);
+    expect.soft(first.position.x).toBeCloseTo(firstValue, 5);
+    expect(first.rotation).toBeCloseTo(firstValue, 5);
+  },
+);
+
+it("samples padded lanes when only the lower rotation curve loops", () => {
+  const s = fixedRate(32, 2);
+  s.moveWithTransform = 1;
+  s.InitialModule.startLifetime = constant(25 / 32);
+  const upper = loopCurve(100, 0.5, 0.57);
+  upper.maxCurve.m_PreInfinity = upper.maxCurve.m_PostInfinity = 2;
+  s.RotationModule = {
+    curve: {
+      ...upper,
+      minMaxState: 2,
+      minCurve: loopCurve(100, 0.5, 0.57).maxCurve,
+    },
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.125);
+  expect(sim.particles[0].rotation).toBeCloseTo(2.57169843, 5);
+});
+
+// 0xAD9E4E samples the dying lane before KillParticles (0xAC0550).
+// Copying the last survivor into its place leaves a clock at the old slot.
+it.each([
+  { rate: 400, cap: 9, steps: 14, seed: 3957892192, x: 5.19999838 },
+  { rate: 32, cap: 5, steps: 16, seed: 3138832562, x: 5.19999504 },
+])(
+  "retains the Loop segment across compaction at $rate particles/s",
+  ({ rate, cap, steps, seed, x }) => {
+    const s = fixedRate(rate, cap, 2);
+    s.moveWithTransform = 1;
+    s.InitialModule.startLifetime = constant(0.125);
+    const zero = loopCurve(0, 0, 0.1);
+    s.VelocityModule = localVelocity(loopCurve(100, 0, 0.1), zero, zero);
+    const sim = burst(bindWeather(s));
+    for (let i = 0; i < steps; i++) sim.advanceTime(0.01);
+    expect(sim.particles[0].seed).toBe(seed);
+    expect(sim.particles[0].position.x).toBeCloseTo(x, 5);
   },
 );

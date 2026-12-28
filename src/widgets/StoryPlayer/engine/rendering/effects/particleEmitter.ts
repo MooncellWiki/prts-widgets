@@ -2,6 +2,7 @@ import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
   direction,
+  hierarchyScale,
   inverseDirection,
   mul,
   rotate,
@@ -49,14 +50,16 @@ export function createParticleEmitter(
     );
   // UpdateLocalToWorldMatrixAndScales (0xAD9400). Only Hierarchy inherits
   // parent scale. Local simulation defers the transform until draw time.
+  // The prefab world basis, like its origin, is in canvas pixels. Local
+  // scaling uses the dimensionless scale of the emitter alone.
   const hierarchy = system.scalingMode === 0;
   const toWorldVector = (v: Vector3) =>
     hierarchy
-      ? direction(node.world, v)
+      ? mul(direction(node.world, v), 1 / pixelsPerUnit)
       : rotate(node.world.rotation, scale(v, node.local.scale));
   const toLocalVector = (v: Vector3) =>
     hierarchy
-      ? inverseDirection(node.world, v)
+      ? inverseDirection(node.world, mul(v, pixelsPerUnit))
       : toLocal(v, node.world.rotation, node.local.scale);
   const emitter = () => ({
     position: local ? vec() : origin(),
@@ -70,6 +73,11 @@ export function createParticleEmitter(
     frame: {
       node,
       system,
+      get sizeScale() {
+        return hierarchy
+          ? mul(hierarchyScale(node.world), 1 / pixelsPerUnit)
+          : node.local.scale;
+      },
       origin,
       toWorldVector,
       toLocalVector,
