@@ -1,11 +1,14 @@
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
+  direction,
+  inverseDirection,
   mul,
   rotate,
   scale,
   vec,
   type Pose,
+  type Quaternion,
   type World,
 } from "./transform";
 
@@ -16,6 +19,16 @@ import type { ParticleSystem, Vector3 } from "./particleModules";
 export const pixelsPerUnit = 100;
 export const cameraZ = -10;
 export const planeDistance = 100;
+
+function toLocal(v: Vector3, rotation: Quaternion, scale: Vector3) {
+  const { x, y, z, w } = rotation;
+  const r = rotate({ x: -x, y: -y, z: -z, w }, v);
+  return vec(
+    scale.x ? r.x / scale.x : 0,
+    scale.y ? r.y / scale.y : 0,
+    scale.z ? r.z / scale.z : 0,
+  );
+}
 
 interface EmitterNode {
   local: Pose;
@@ -34,13 +47,21 @@ export function createParticleEmitter(
       mul(node.world.position, 1 / pixelsPerUnit),
       vec(0, 0, cameraZ + planeDistance),
     );
-  // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
-  // Apply the emitter's own scale at birth for world shapes and at draw
-  // time for local particles. Neither inherits the parent's scale.
+  // UpdateLocalToWorldMatrixAndScales (0xAD9400). Only Hierarchy inherits
+  // parent scale. Local simulation defers the transform until draw time.
+  const hierarchy = system.scalingMode === 0;
   const toWorldVector = (v: Vector3) =>
-    rotate(node.world.rotation, scale(v, node.local.scale));
+    hierarchy
+      ? direction(node.world, v)
+      : rotate(node.world.rotation, scale(v, node.local.scale));
+  const toLocalVector = (v: Vector3) =>
+    hierarchy
+      ? inverseDirection(node.world, v)
+      : toLocal(v, node.world.rotation, node.local.scale);
   const emitter = () => ({
     position: local ? vec() : origin(),
+    // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
+    gravity: local ? toLocalVector(vec(0, -9.81)) : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
@@ -51,18 +72,22 @@ export function createParticleEmitter(
       system,
       origin,
       toWorldVector,
+      toLocalVector,
       // A borrowed view of the current slots, valid until the next update.
       get particles(): readonly Particle[] {
         return instance?.particles ?? [];
       },
     },
-    advanceTime(seconds: number) {
+    advanceTime(
+      seconds: number,
+      capacity = system.InitialModule.maxNumParticles,
+    ) {
       if (!node.visible) {
         instance = undefined;
         return;
       }
       instance ??= createParticleSystem(system, emitter);
-      instance.advanceTime(seconds);
+      instance.advanceTime(seconds, capacity);
     },
   };
 }

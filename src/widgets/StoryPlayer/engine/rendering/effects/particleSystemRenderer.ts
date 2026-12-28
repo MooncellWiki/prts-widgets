@@ -8,10 +8,12 @@ import {
   planeDistance,
   type ParticleFrame,
 } from "./particleEmitter";
+import { particleCapacity, type Vector3 } from "./particleModules";
 import { sortParticles } from "./particleSort";
 import {
   add,
   eulerRadians,
+  hierarchyScale,
   mul,
   normalize,
   rotate,
@@ -22,7 +24,6 @@ import {
 
 import type { Renderer } from "./effectPrefab";
 import type { geometryBatch, paint } from "./material";
-import type { Vector3 } from "./particleModules";
 import type { Particle } from "./particleSystem";
 
 type Batch = ReturnType<typeof geometryBatch>;
@@ -56,9 +57,7 @@ const nearClip = Math.fround(0.3);
 function drawOrder(
   particles: readonly Particle[],
   mode: number,
-  local: boolean,
-  rotation: Quaternion,
-  scale: Vector3,
+  toSimulation: ((v: Vector3) => Vector3) | undefined,
   offset: Vector3,
 ) {
   if (!mode || particles.length < 2) return particles;
@@ -74,21 +73,11 @@ function drawOrder(
 
   let axis = vec(0, 0, 1);
   let fromCamera = vec(0, 0, -cameraZ);
-  if (local) {
-    const { x, y, z, w } = rotation;
-    const inverse = { x: -x, y: -y, z: -z, w };
-    function toLocal(v: Vector3) {
-      const r = rotate(inverse, v);
-      return vec(
-        scale.x ? r.x / scale.x : 0,
-        scale.y ? r.y / scale.y : 0,
-        scale.z ? r.z / scale.z : 0,
-      );
-    }
-    const view = toLocal(axis);
+  if (toSimulation) {
+    const view = toSimulation(axis);
     const length = Math.hypot(view.x, view.y, view.z);
     axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
-    fromCamera = toLocal(add(fromCamera, offset));
+    fromCamera = toSimulation(add(fromCamera, offset));
   }
   // Unity compares the unsigned bits of negative float depths. Use their
   // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
@@ -267,15 +256,16 @@ export function createParticleRenderer(
   frame: ParticleFrame,
   renderer: ParticleRenderer,
 ) {
-  const { node, system, origin, toWorldVector } = frame;
+  const { node, system, origin, toLocalVector, toWorldVector } = frame;
   const local = system.moveWithTransform === 0;
   const fixedCenter = proceduralBoundsCenter(system);
   // PrepareForRender (0xABB770) forces Local alignment for a directional
   // Shape, even when the renderer specifies View and simulation is in World.
   const localBillboard =
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
+  const hierarchy = system.scalingMode === 0;
   const { firstUV, prepare } = quadUVs(renderer.m_Flip);
-  const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
+  const count = particleCapacity(system);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;
@@ -289,7 +279,7 @@ export function createParticleRenderer(
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
-      const s = node.local.scale;
+      const s = hierarchy ? hierarchyScale(node.world) : node.local.scale;
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
@@ -315,9 +305,7 @@ export function createParticleRenderer(
       const particles = drawOrder(
         frame.particles,
         renderer.m_SortMode,
-        local,
-        rotation,
-        s,
+        local ? toLocalVector : undefined,
         offset,
       );
       for (const p of particles) {
