@@ -75,6 +75,7 @@ export interface ParticleSystem {
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
   lengthInSec: number;
   stopAction?: number;
+  ringBufferMode?: number;
   autoRandomSeed?: boolean;
   randomSeed?: number;
   looping: boolean;
@@ -227,6 +228,9 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     (k) => k.endsWith("Module") && !modules.has(k),
   );
   if (extra) return extra;
+  // AddNewParticles (0xAC66A0) clips only mode 0. Other modes revisit
+  // occupied slots with a ring cursor when committing births (0xAC98D0).
+  if ((system.ringBufferMode ?? 0) !== 0) return "ParticleSystem ring buffer";
   if (
     system.prewarm ||
     !(system.lengthInSec > 0) ||
@@ -501,6 +505,26 @@ function interpolate(a: Keyframe, b: Keyframe, elapsed: number, scale = 1) {
   return evaluatePolynomial(hermiteCoefficients(a, b, scale), elapsed);
 }
 
+// After a PingPong reflection, 0x48F030 uses the Hermite basis directly.
+// The actual key span and float operation order both affect burst truncation.
+function interpolateReflected(a: Keyframe, b: Keyframe, t: number) {
+  const held = stepValue(a, b);
+  if (held !== undefined) return held;
+  const span = f32(b.time - a.time);
+  if (span === 0) return a.value;
+  const u = f32(f32(t - a.time) / span);
+  const u2 = f32(u * u);
+  const u3 = f32(u2 * u);
+  const h01 = f32(f32(3 * u2) - 2 * u3);
+  const h00 = f32(1 - h01);
+  const h10 = f32(f32(u3 - 2 * u2) + u);
+  const h11 = f32(u3 - u2);
+  const left = f32(span * Number(a.outSlope));
+  const right = f32(span * Number(b.inSlope));
+  const start = f32(f32(h10 * left) + f32(h00 * a.value));
+  return f32(f32(start + f32(h11 * right)) + f32(h01 * b.value));
+}
+
 function evaluate(
   curve: AnimationCurve,
   t: number,
@@ -527,6 +551,7 @@ function evaluate(
       evaluatePolynomial(segment.coefficients, t - segment.start) * scale,
     );
   const input = t;
+  let reflected = false;
   // AnimationCurveTpl<float>::Evaluate (0x48BE80) wraps over the authored
   // interval. Loop maps the last key back to the first, PingPong reverses.
   if (t < first.time || t >= last.time) {
@@ -545,8 +570,10 @@ function evaluate(
     const offset = f32(elapsed - f32(cycles * period));
     if (mode === 0) {
       // PingPong (0x48F8B0) reflects the offset without caching a segment.
-      cache = undefined;
-      t = f32(first.time + f32(span - Math.abs(f32(offset - span))));
+      reflected = true;
+      const distance = f32(span - Math.abs(f32(offset - span)));
+      // Rounding across many short periods can put the result before the first key.
+      t = f32(first.time + Math.max(0, distance));
     } else {
       t = f32(first.time + offset);
       if (!before) t = Math.max(first.time, Math.min(t, last.time));
@@ -557,6 +584,7 @@ function evaluate(
       b = keys[i];
     // At a key, the following segment determines which endpoint is held.
     if (t >= b.time) continue;
+    if (reflected) return f32(interpolateReflected(a, b, t) * scale);
     if (!cache) return f32(interpolate(a, b, t - a.time) * scale);
     // 0x48A9C0 shifts each key by the difference between the input and
     // wrapped times. Rounding the two endpoints can change the next lookup.
@@ -566,7 +594,7 @@ function evaluate(
     cache.segment = { start, end: f32(b.time + shift), coefficients };
     return f32(evaluatePolynomial(coefficients, input - start) * scale);
   }
-  if (cache) cache.segment = undefined;
+  if (cache && !reflected) cache.segment = undefined;
   return f32(last.value * scale);
 }
 

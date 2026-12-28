@@ -348,17 +348,12 @@ function integrate(
   position.z += velocity.z * dt;
 }
 
-function updateSize(
-  particle: State,
-  x: CurveSampler,
-  y: CurveSampler | undefined,
-) {
-  const t = normalizedAge(particle.agePercent);
+function sizeFactor(particle: State, curve: CurveSampler) {
   // SizeModule::Update (0xB07BC0) clamps after curve interpolation.
-  const xFactor = Math.max(0, x(t, particle.random.size));
-  const yFactor = y ? Math.max(0, y(t, particle.random.size)) : xFactor;
-  particle.sizeX = particle.startSizeX * xFactor;
-  particle.sizeY = particle.startSizeY * yFactor;
+  return Math.max(
+    0,
+    curve(normalizedAge(particle.agePercent), particle.random.size),
+  );
 }
 
 // SimulateParticles (0xAD3F00) saturates at the next float after 100.
@@ -476,6 +471,10 @@ export function createParticleSystem(
   };
   const sizeX = size && createCurveSampler(size.curve);
   const sizeY = size?.separateAxes ? createCurveSampler(size.y) : undefined;
+  // InitialModule.size3D enables all three axes (0xAC69C2) even with one
+  // shared size curve. Only Loop can change the result of a second pass.
+  const sharedSize3D =
+    system.InitialModule.size3D && !sizeY && sizeX?.usesLoopCache;
   const noise =
     system.NoiseModule && prepareNoise(system.NoiseModule, streams.seed);
   const padding = createCurvePadding(
@@ -685,9 +684,25 @@ export function createParticleSystem(
   function updateAppearance() {
     for (let i = 0; i < liveCount; i++) {
       const p = particles[i];
-      if (sizeX) updateSize(p, sizeX, sizeY);
+      if (sizeX) {
+        const x = sizeFactor(p, sizeX);
+        p.sizeX = p.startSizeX * x;
+        if (!sharedSize3D)
+          p.sizeY = p.startSizeY * (sizeY ? sizeFactor(p, sizeY) : x);
+      }
       updateColor?.(p.agePercent, p.startColor, p.color);
     }
+    padding?.updateAppearance(liveCount);
+    if (!sharedSize3D) return;
+    // SizeModule::Update finishes each axis, including its padded lanes,
+    // before the next one. Z only contributes to the next frame's cache.
+    for (let i = 0; i < liveCount; i++) {
+      const p = particles[i];
+      p.sizeY = p.startSizeY * sizeFactor(p, sizeX);
+    }
+    padding?.updateAppearance(liveCount);
+    for (let i = 0; i < liveCount; i++)
+      sizeX(normalizedAge(particles[i].agePercent), 0);
     padding?.updateAppearance(liveCount);
   }
 

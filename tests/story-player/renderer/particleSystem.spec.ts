@@ -3387,6 +3387,25 @@ function fixedRate(rate: number, capacity = 10, burstCount = 0) {
   return s;
 }
 
+// AddNewParticles (0xAC66A0) only clips births in mode 0.
+it.each([1, 2])("rejects ringBufferMode %i when binding the prefab", (mode) => {
+  const s = fixedRate(32, 1);
+  s.ringBufferMode = mode;
+  expect(() => bindWeather(s)).toThrow("ParticleSystem ring buffer");
+});
+
+it("keeps the live particle at capacity when the ring buffer is disabled", () => {
+  const s = fixedRate(32, 1);
+  s.ringBufferMode = 0;
+  s.moveWithTransform = 1;
+  s.InitialModule.startSpeed = constant(10);
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 3; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(1);
+  expect(sim.particles[0].seed).toBe(3868353909);
+  expect(sim.particles[0].position.z).toBeCloseTo(0.625, 5);
+});
+
 // PC 2801 Update1b (0xAD7530). Use a second instance to distinguish the
 // first lookup at 20 ms from a lookup after the 10 ms birth.
 it("preserves the initial lifetime segment across consecutive births", () => {
@@ -3524,6 +3543,49 @@ it("retains a burst count segment across consecutive loops", () => {
   expect(sim.particles.filter((p) => p.alive)).toHaveLength(9);
 });
 
+// PC 2801, Update1b (0xAD7530) in world space with no shape or emitter motion.
+// The reflected branch uses 0x48F030, including for intervals shorter than 0.0001f.
+it.each([
+  { start: 0.1, end: 0.2, scale: 6, dt: 1 / 60, count: 4 },
+  { start: 0.1, end: 0.2, scale: 6, dt: 0.02, count: 4 },
+  { start: 0.01, end: 0.01005, scale: 10, dt: 0.00996, count: 8 },
+  { start: 0.01, end: 0.01005, scale: 10, dt: 0.010065, count: 7 },
+])(
+  "counts a reflected PingPong burst at $dt",
+  ({ start, end, scale, dt, count }) => {
+    const s = fixedRate(0, 12, 1);
+    s.moveWithTransform = 1;
+    const curve = loopCurve(scale, start, end);
+    curve.maxCurve.m_PreInfinity = curve.maxCurve.m_PostInfinity = 0;
+    s.EmissionModule.m_Bursts[0].countCurve = curve;
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(dt);
+    expect(sim.particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+// 0x48F8B0 rounds the elapsed period product above the input at 0.809f.
+it("keeps a reflected PingPong sample at the first key after rounding", () => {
+  const c = keyedCurve(
+    1,
+    curveKey(Math.fround(0.06), 0),
+    curveKey(Math.fround(0.06001), 1),
+  );
+  c.maxCurve.m_PostInfinity = 0;
+  expect(sample(c, 0.809)).toBe(0);
+});
+
+// 0x48BE80 keeps the previous Loop segment even at the PingPong endpoint.
+it("preserves the pre-infinity Loop cache across PingPong samples", () => {
+  const curve = loopCurve(1);
+  curve.maxCurve.m_PostInfinity = 0;
+  const value = createCurveSampler(curve);
+  expect(value(0.01, 0)).toBeCloseTo(0.80624974, 7);
+  expect(value(0.14, 0)).toBe(1);
+  expect(value(0.15, 0)).toBeCloseTo(0.80624992, 7);
+  expect(value(0.02, 0)).toBeCloseTo(0.99999976, 7);
+});
+
 function rangedLoop(scalar: number, start = 0.5, end = 0.57): Curve {
   const minCurve = loopCurve(1, start, end).maxCurve;
   for (const k of minCurve.m_Curve) {
@@ -3547,6 +3609,56 @@ it("keeps both size curve segments at eight percent age", () => {
   expect(sim.particles[0].agePercent).toBeCloseTo(8, 4);
   expect(sim.particles[0].sizeX).toBeCloseTo(0.339706, 5);
 });
+
+// 0xAC69C2 enables three size axes from InitialModule.size3D alone.
+// SizeModule::Update (0xB07BC0) visits the complete live range per axis.
+it.each([
+  { capacity: 1, x: 2, y: 0 },
+  { capacity: 4, x: 2, y: 0 },
+  { capacity: 8, x: 2, y: 2 },
+  { capacity: 12, x: 0, y: 2 },
+])(
+  "samples a shared 3D Loop size curve in axis order at capacity $capacity",
+  ({ capacity, x, y }) => {
+    const s = fixedRate(200, capacity);
+    s.moveWithTransform = 1;
+    s.InitialModule.size3D = true;
+    s.InitialModule.startSizeY = constant(2);
+    s.SizeModule = { curve: loopCurve(1), y: constant(1), separateAxes: false };
+    const sim = burst(bindWeather(s));
+    for (let i = 0; i < 22; ++i) sim.advanceTime(0.02);
+    const p = sim.particles[0];
+    expect(p.seed).toBe(3868353909);
+    expect(p.agePercent).toBe(42);
+    expect.soft(p.sizeX).toBeCloseTo(x, 5);
+    expect(p.sizeY).toBeCloseTo(y, 5);
+  },
+);
+
+// After two 1/32 s frames the last size pass reads [4, 0, 4, 4]% ages.
+// Its padding keeps the interval for X at 8% on frame three.
+it.each([
+  { capacity: 2, y: 0.339706 },
+  { capacity: 3, y: 0 },
+])(
+  "finishes every axis of a shared size range at capacity $capacity",
+  ({ capacity, y }) => {
+    const s = fixedRate(32, capacity);
+    s.moveWithTransform = 1;
+    s.InitialModule.size3D = true;
+    s.InitialModule.startSizeY = constant(2);
+    s.InitialModule.startLifetime = constant(25 / 32);
+    s.SizeModule = {
+      curve: rangedLoop(1),
+      y: constant(1),
+      separateAxes: false,
+    };
+    const sim = burst(bindWeather(s));
+    for (let i = 0; i < 3; i++) sim.advanceTime(1 / 32);
+    expect(sim.particles[0].sizeX).toBeCloseTo(0.339706, 5);
+    expect(sim.particles[0].sizeY).toBeCloseTo(y, 5);
+  },
+);
 
 // PC 2801 ClampVelocityModule::Update (0xB01470) samples the previous age.
 it("keeps a ranged speed limit across the eight percent boundary", () => {
