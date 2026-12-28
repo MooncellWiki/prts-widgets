@@ -1,5 +1,8 @@
+import { dotweenDefaultEase } from "../core/DotweenEase";
+
 import { bindClip, propertyId, type AnimatedNode } from "./animation";
 import { createParticleEmitter, type ParticleFrame } from "./particleEmitter";
+import { linearVelocity } from "./particleModules";
 import { world, euler, vec, type World } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
@@ -11,6 +14,13 @@ export interface EffectNode extends AnimatedNode {
   visible: boolean;
   path: string;
   particle?: ParticleFrame;
+}
+
+interface EffectFrame {
+  unscaledSeconds?: number;
+  capacity?: number;
+  sinceSpawn?: number;
+  scaledTime?: number;
 }
 
 function updateVisibility(
@@ -27,7 +37,7 @@ function updateVisibility(
   if (active) {
     // FxDelay.OnEnable (2801 VA 0x1805D9570) schedules Invoke from this
     // frame's clock, even if the parent's callback was overdue (RVA 0x355560).
-    if (node.visibleAt === Infinity) node.visibleAt = time + delay;
+    if (node.visibleAt === Infinity) node.visibleAt = time + Math.fround(delay);
   } else if (time >= node.visibleAt) {
     // A parent toggle cannot cancel a pending _DelayFunc (0x1805D96B0).
     // If it fires while hidden, the next enable starts a fresh wait.
@@ -36,10 +46,12 @@ function updateVisibility(
   node.visible = active && time >= node.visibleAt;
 }
 
-// A prefab can be shared. Each playback owns its clock, node poses and particles.
+// Each instance owns its clocks, node state and particle slots.
 export function createEffectSimulation(
   input: BattleEffectInput,
-  asset: Pick<EffectPrefab, "nodes">,
+  asset: Pick<EffectPrefab, "nodes" | "fadeSystems">,
+  warn?: (message: string) => void,
+  createdAt = 0,
 ) {
   const placement = world({
     position: vec(input.x, input.y),
@@ -47,8 +59,14 @@ export function createEffectSimulation(
     scale: vec(1, 1, 1),
   });
   const nodes: EffectNode[] = [];
-  const animations: ((time: number) => void)[] = [];
-  const emitters: ReturnType<typeof createParticleEmitter>[] = [];
+  let time = 0;
+  let unscaledTime = 0;
+  const animations: (() => void)[] = [];
+  const systems: ((
+    seconds: number,
+    unscaledSeconds: number,
+    capacity: number,
+  ) => void)[] = [];
   for (const n of asset.nodes) {
     const parent = nodes[n.parent];
     const node: EffectNode = {
@@ -60,44 +78,90 @@ export function createEffectSimulation(
       visible: false,
       path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",
     };
-    updateVisibility(node, parent, n.delay, 0);
+    updateVisibility(node, parent, n.delay, createdAt);
     nodes.push(node);
   }
   asset.nodes.forEach((n, i) => {
     const node = nodes[i];
+    // _GenEffect (2801 VA 0x184246C8A) skips _ProcessTimescale when
+    // BattleController.hasInstance is false. Standalone stories keep
+    // the prefab clocks for both Effect and BgEffect.
     if (n.clip) {
       const targets = new Map<number, EffectNode>([[0, node]]);
       const prefix = node.path ? `${node.path}/` : "";
       for (const child of nodes)
         if (child.path.startsWith(prefix) && child !== node)
           targets.set(propertyId(child.path.slice(prefix.length)), child);
-      animations.push(bindClip(n.clip, targets));
+      const animate = bindClip(n.clip, targets);
+      const unscaled = n.unscaledAnimation;
+      animations.push(() => animate(unscaled ? unscaledTime : time));
     }
-    if (n.system) {
-      const emitter = createParticleEmitter(node, n.system);
-      node.particle = emitter.frame;
-      emitters.push(emitter);
-    }
+    const system = n.system;
+    if (!system) return;
+    if (system.VelocityModule && !linearVelocity(system))
+      warn?.(
+        `Particle Velocity curves must all be in the same mode (${input.url}, ${n.name})`,
+      );
+    const emitter = createParticleEmitter(node, system);
+    node.particle = emitter.frame;
+    const maximum = system.InitialModule.maxNumParticles;
+    const tween = asset.fadeSystems.has(system);
+    // AVGEffectItem._UpdateParticleCount (0x1843030E0) truncates the
+    // scaled limit of each listed system. Prefabs are shared across instances.
+    systems.push((seconds, unscaledSeconds, capacity) => {
+      emitter.advanceTime(
+        system.useUnscaledTime ? unscaledSeconds : seconds,
+        tween ? Math.trunc(Math.fround(maximum * capacity)) : undefined,
+      );
+    });
   });
-  let time = 0;
+  function advanceTime(
+    seconds: number,
+    {
+      unscaledSeconds = seconds,
+      capacity = 1,
+      sinceSpawn,
+      scaledTime,
+    }: EffectFrame = {},
+  ) {
+    time += seconds;
+    unscaledTime += unscaledSeconds;
+    // Material time stays scaled. DOLocalMove uses DOTween's float
+    // elapsed time. Invoke uses the scaled frame clock.
+    const elapsed = sinceSpawn ?? time;
+    const now = scaledTime ?? createdAt + time;
+    // Both commands use DOLocalMove with the default DOTween ease. Move
+    // the emitter itself so that world-space particles keep their positions.
+    const move = input.move;
+    // DoUpdateDelay (0x1848AD120) waits for positive time past the delay,
+    // even for an instantaneous move.
+    if (move && elapsed > move.delay) {
+      const t =
+        move.duration > 0
+          ? Math.min(1, (elapsed - move.delay) / move.duration)
+          : 1;
+      const progress = dotweenDefaultEase(t);
+      placement.position.x = input.x + (move.x - input.x) * progress;
+      placement.position.y = input.y + (move.y - input.y) * progress;
+    }
+    for (const animate of animations) animate();
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i],
+        n = asset.nodes[i],
+        parent = nodes[n.parent];
+      updateVisibility(node, parent, n.delay, now);
+      node.world = parent ? world(node.local, parent.world) : placement;
+    }
+    // Invoke and animation update the hierarchy before BeginUpdateAll (0xAC76F0).
+    // A newly activated system gets the full frame, including its startDelay.
+    for (const simulate of systems)
+      simulate(seconds, unscaledSeconds, capacity);
+  }
   return {
     nodes,
     get time() {
       return time;
     },
-    advanceTime(seconds: number) {
-      time += seconds;
-      for (const animate of animations) animate(time);
-      for (let i = 0; i < nodes.length; i++) {
-        const node = nodes[i],
-          n = asset.nodes[i],
-          parent = nodes[n.parent];
-        updateVisibility(node, parent, n.delay, time);
-        node.world = parent ? world(node.local, parent.world) : placement;
-      }
-      // DelayedCallManager (0x3583D0) runs before BeginUpdateAll (0xAC76F0).
-      // Reactivated systems receive the full frame, including startDelay.
-      for (const emitter of emitters) emitter.advanceTime(seconds);
-    },
+    advanceTime,
   };
 }

@@ -4,7 +4,7 @@ import { linearEase, type EaseCurve } from "./DotweenEase";
 
 type SubscribeFrame = (update: (deltaMs: number) => void) => () => void;
 
-/** Maximum Allowed Timestep in the 2791 PC TimeManager, in milliseconds. */
+/** Maximum Allowed Timestep in the 2791 and 2801 PC TimeManager, in milliseconds. */
 export const MAX_SCALED_FRAME_DELTA_MS = Math.fround(1 / 3) * 1000;
 
 /** Optional timing and easing behaviour for {@link TweenRunner.run}. */

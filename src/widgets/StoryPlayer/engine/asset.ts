@@ -5,7 +5,7 @@ import {
   toString,
 } from "./commandParams";
 
-import type { StoryCommandArgs } from "./types";
+import type { EffectKind, StoryCommandArgs } from "./types";
 
 const TORAPPU_ORIGIN = "https://torappu.prts.wiki";
 
@@ -137,10 +137,17 @@ export function battleEffectName(
     variables,
     "exact",
   );
-  return nativeBundleKey(boxedParamString(value));
+  // _ExcuteBgEffect (0x184245440) tests this name before bundle lookup.
+  // Only an empty parameter clears a layer. A missing asset leaves it alone.
+  return boxedParamString(value);
 }
 
-export function battleEffectUrl(name: string): string | null {
-  if (!/^[a-z0-9_-]+$/.test(name)) return null;
-  return `${TORAPPU_ORIGIN}/assets/avg/effects/battle/${name}.avgfx.tar`;
+export function battleEffectUrl(
+  rawName: string,
+  kind: EffectKind,
+): string | null {
+  const name = nativeBundleKey(rawName);
+  // 2801 $eb_transition resolves to avg_066_fool's_transition.
+  if (!/^[a-z0-9_'-]+$/.test(name)) return null;
+  return `${TORAPPU_ORIGIN}/assets/avg/effects/${kind}/${name}.avgfx.tar`;
 }

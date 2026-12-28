@@ -3,56 +3,88 @@ import { battleEffectName, battleEffectUrl } from "../asset";
 import {
   convertStoryParameter,
   exactArg,
+  hasTweenDuration,
+  tryConvertToBoolean,
   tryConvertToInt32,
   tryConvertToSingle,
 } from "../commandParams";
 
-import type { StoryRenderer } from "../types";
+import type { EffectKind, StoryRenderer } from "../types";
 
 /** AVGBattleEffectPanel._ExecuteEffect (PC 2801 @ 0x1842461F0). */
 export class BattleEffectPanel extends ExecutorComponent {
   constructor(
     private readonly renderer: StoryRenderer,
     private readonly variables: Readonly<Record<string, unknown>> | undefined,
+    private readonly quick: () => boolean,
     private readonly warnUnsupported: (name: string) => void,
   ) {
     super();
   }
 
   protected getExecutors(): PanelExecutors {
-    return {
-      effect: ({ args }) => {
-        if (Object.keys(args).length === 0) {
-          this.renderer.resetBattleEffects();
+    const run =
+      (kind: EffectKind): PanelExecutors[string] =>
+      ({ args }) => {
+        const name = battleEffectName(args, this.variables);
+        const param = (key: string) =>
+          convertStoryParameter(exactArg(args, key), this.variables, "exact");
+        const number = (key: string, fallback = 0) => {
+          const value = param(key);
+          const n = value === undefined ? null : tryConvertToSingle(value);
+          return n !== null && Number.isFinite(n) ? n : fallback;
+        };
+        const layer =
+          tryConvertToInt32(param("layer")) ?? (kind === "battle" ? 0 : -1);
+        const background = kind === "background";
+        const fadeTime = background ? number("fadetime") : 0;
+        const fadeMs = hasTweenDuration(fadeTime) ? fadeTime * 1000 : 0;
+        if (!name && (background || Object.keys(args).length === 0)) {
+          // _ExcuteBgEffect (0x184245440) checks NeedSkipEffectFade only on exit.
+          this.renderer.resetBattleEffects(
+            kind,
+            layer,
+            background && layer >= 0 && !this.quick() ? fadeMs : 0,
+          );
           return "continue";
         }
-        const name = battleEffectName(args, this.variables);
-        const url = battleEffectUrl(name);
+        const url = battleEffectUrl(name, kind);
         if (!url) {
           this.warnUnsupported(name || "missing name");
           return "continue";
         }
-        const param = (key: string) =>
-          convertStoryParameter(exactArg(args, key), this.variables, "exact");
-        const number = (key: string) => {
-          const value = param(key);
-          const n = value === undefined ? null : tryConvertToSingle(value);
-          return n !== null && Number.isFinite(n) ? n : 0;
-        };
         const flip = tryConvertToInt32(param("flip"));
+        // Both commands read Int32 targets (0x18425EA40) before
+        // _EffectMove (0x184245370) checks the two -1 sentinels.
+        const xto = tryConvertToInt32(param("xto")) ?? -1,
+          yto = tryConvertToInt32(param("yto")) ?? -1;
+        const move =
+          xto !== -1 && yto !== -1
+            ? {
+                x: xto,
+                y: yto,
+                delay: Math.max(0, number("movedelay")),
+                duration: Math.max(0, number("movetime")),
+              }
+            : undefined;
+        const fade = background && !!tryConvertToBoolean(param("fade"));
         this.renderer.showBattleEffect({
+          move,
           url,
           x: number("x"),
           y: number("y"),
-          rotationX: number("rox") + (flip === 2 ? 180 : 0),
-          rotationY: number("roy") + (flip === 1 ? 180 : 0),
-          rotationZ: number("roz"),
-          layer: tryConvertToInt32(param("layer")) ?? 0,
+          rotationX: (background ? 0 : number("rox")) + (flip === 2 ? 180 : 0),
+          rotationY: (background ? 0 : number("roy")) + (flip === 1 ? 180 : 0),
+          rotationZ: background ? 0 : number("roz"),
+          layer,
+          kind,
+          fade,
+          fadeMs: fade ? fadeMs : 0,
           delayMs: Math.max(0, number("delay") * 1000),
           durationMs: number("duration") * 1000,
         });
         return "continue";
-      },
-    };
+      };
+    return { effect: run("battle"), bgeffect: run("background") };
   }
 }

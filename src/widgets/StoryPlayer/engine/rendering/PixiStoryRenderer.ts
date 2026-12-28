@@ -923,8 +923,12 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.battleEffects.show(input);
   }
 
-  resetBattleEffects(): void {
-    this.battleEffects.clear();
+  resetBattleEffects(
+    kind?: BattleEffectInput["kind"],
+    layer?: number,
+    fadeMs?: number,
+  ): void {
+    this.battleEffects.clear(kind, layer, fadeMs);
   }
 
   showCgItem(input: CgItemInput, onComplete?: () => void) {
