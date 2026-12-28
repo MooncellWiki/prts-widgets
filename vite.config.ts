@@ -12,6 +12,7 @@ import {
   BROWSER_TARGET,
   FIXED_ENTRIES,
   isolateFixedEntries,
+  PRODUCTION_BASE,
 } from "./scripts/build/fixed-entries.ts";
 import { channelAssets } from "./scripts/dev/channel-assets.ts";
 import { devWidgetLinks } from "./scripts/dev/vite-plugin.ts";
@@ -115,7 +116,7 @@ export default defineConfig(({ command }) => {
   const useHtmlMode = command === "build";
 
   return {
-    base: useHtmlMode ? "https://static.prts.wiki/widgets/production" : "/",
+    base: useHtmlMode ? PRODUCTION_BASE : "/",
     resolve: {
       alias: [
         { find: "@", replacement: path.resolve(BASE_DIR, "./src") },
@@ -178,7 +179,7 @@ export default defineConfig(({ command }) => {
           ? { ...templatesInput, ...pagesInput }
           : { ...input, ...pagesInput },
         output: {
-          sourcemapBaseUrl: "https://static.prts.wiki/widgets/production/",
+          sourcemapBaseUrl: PRODUCTION_BASE,
           codeSplitting: {
             groups: [
               {

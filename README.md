@@ -99,8 +99,9 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 这些产物必须自包含（不 import 任何带 hash 的 chunk）：站内引用的是固定 URL，CDN 和浏览器
 会缓存旧版，而 `pnpm run prune` 会把 OSS 上不在本次 `dist/` 里的文件删掉，一旦它们依赖了
 带 hash 的 chunk，缓存里的旧产物就会指向已经被删掉的文件。反过来，带 hash 的 chunk 也不能 import 它们，否则
-固定入口更新后导出对不上，旧页面会白屏。两个方向都由 `isolateFixedEntries` 插件在构建时检查，
-违反时构建失败。
+固定入口更新后导出对不上，旧页面会白屏。两个方向都由 `isolateFixedEntries` 插件在构建时检查
+（覆盖同次构建的 chunk 依赖、指向发布目录的显式 URL 引用及误被并入的固定入口源码；运行时拼接的动态 URL 或
+`@vite-ignore` 不在静态检查范围内），违反时构建失败。
 
 `sentry.js` 和小部件会用到同样的编译 helper，所以由 `vite.config.sentry.ts` 单独构建，
 `pnpm build` 会在主构建之后自动执行。
