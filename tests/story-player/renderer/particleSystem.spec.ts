@@ -20,6 +20,7 @@ import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/ef
 import {
   sample,
   unsupportedModule,
+  type ColorCurve,
   type Curve,
   type ParticleSystem,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleModules";
@@ -1519,24 +1520,33 @@ it.each([1, -1])(
 // intermediate alpha key. Start Color32 = (128, 51, 204, 127).
 it("merges RGB and alpha keys before multiplying by the initial color", () => {
   const s = burstSettings();
-  s.InitialModule.startColor.maxColor = {
-    r: 0.5,
-    g: 0.2,
-    b: 0.8,
-    a: 127 / 255,
+  s.InitialModule.startColor = {
+    minMaxState: 0,
+    minColor: { r: 1, g: 1, b: 1, a: 1 },
+    maxColor: {
+      r: 0.5,
+      g: 0.2,
+      b: 0.8,
+      a: 127 / 255,
+    },
   };
-  s.ColorModule!.gradient.maxGradient = {
-    m_Mode: 0,
-    m_NumColorKeys: 2,
-    m_NumAlphaKeys: 3,
-    key0: { r: 0, g: 1, b: 0.5, a: 0 },
-    key1: { r: 1, g: 0, b: 1, a: 1 },
-    key2: { r: 0, g: 0, b: 0, a: 0 },
-    ctime0: 0,
-    ctime1: 65535,
-    atime0: 0,
-    atime1: 16384,
-    atime2: 65535,
+  s.ColorModule = {
+    gradient: {
+      minMaxState: 1,
+      maxGradient: {
+        m_Mode: 0,
+        m_NumColorKeys: 2,
+        m_NumAlphaKeys: 3,
+        key0: { r: 0, g: 1, b: 0.5, a: 0 },
+        key1: { r: 1, g: 0, b: 1, a: 1 },
+        key2: { r: 0, g: 0, b: 0, a: 0 },
+        ctime0: 0,
+        ctime1: 65535,
+        atime0: 0,
+        atime1: 16384,
+        atime2: 65535,
+      },
+    },
   };
   const system = burst(s);
   system.advanceTime(0.01);
@@ -2883,3 +2893,623 @@ it.each([3, 4])(
     expect(p.rotation).toBeCloseTo(0.01, 6);
   },
 );
+
+it("flips the UVs inside the selected weather tile", () => {
+  const s = localBurst();
+  s.UVModule = {
+    tilesX: 2,
+    tilesY: 2,
+    cycles: 1,
+    startFrame: constant(0.25),
+    frameOverTime: constant(0),
+    animationType: 0,
+    rowMode: 1,
+    rowIndex: 0,
+  };
+  const draw = drawParticle(emitter(), s, { ...billboard, m_Flip: vec(1) });
+  draw.advance(0.016);
+  expect(Array.from(draw.batch.mesh.geometry.uvs)).toEqual([
+    1, 1, 0.5, 1, 0.5, 0.5, 1, 0.5,
+  ]);
+});
+
+// UVModule::Update -> billboard jobs -> texture coordinates (0xED0B10).
+it.each([
+  {
+    tilesX: 2,
+    tilesY: 6,
+    animationType: 0,
+    rowIndex: 0,
+    progress: 5 / 12,
+    expected: 5,
+  },
+  {
+    tilesX: 5,
+    tilesY: 2,
+    animationType: 0,
+    rowIndex: 0,
+    progress: 0.7,
+    expected: 7,
+  },
+  {
+    tilesX: 5,
+    tilesY: 5,
+    animationType: 1,
+    rowIndex: 1,
+    progress: 0.5,
+    expected: 2,
+  },
+  {
+    tilesX: 6,
+    tilesY: 2,
+    animationType: 1,
+    rowIndex: 1,
+    progress: 5 / 6,
+    expected: 11,
+  },
+])(
+  "rounds the scaled $tilesX by $tilesY sheet position before selecting a tile",
+  ({ tilesX, tilesY, animationType, rowIndex, progress, expected }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      tilesX,
+      tilesY,
+      animationType,
+      rowIndex,
+      cycles: 1,
+      frameOverTime: constant(Math.fround(progress)),
+    };
+    const draw = drawParticle(emitter(), bindWeather(s), billboard);
+    draw.advance(0.016);
+    const [u, v] = draw.batch.mesh.geometry.uvs;
+    expect(u).toBeCloseTo((expected % tilesX) / tilesX, 6);
+    expect(v).toBeCloseTo(1 - Math.floor(expected / tilesX) / tilesY, 6);
+  },
+);
+
+// PC 2801 avg_066_leaves_falling, yezi_z and yezi_z (1).
+it("rounds the random frame product before adding the lower sheet bound", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(8768020 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  s.UVModule = {
+    ...grid(),
+    tilesX: 3,
+    tilesY: 6,
+    cycles: 1,
+    rowMode: 1,
+    frameOverTime: {
+      ...constant(Math.fround(1 / 3)),
+      minMaxState: 3,
+      minScalar: Math.fround(2 / 9),
+    },
+  };
+  const draw = drawParticle(emitter(), bindWeather(s), billboard);
+  draw.advance(0.016);
+  const [u, v] = draw.batch.mesh.geometry.uvs;
+  expect(u).toBeCloseTo(2 / 3, 6);
+  expect(v).toBeCloseTo(5 / 6, 6);
+});
+
+// UVModule::Update (0xF40C90) with the random rows from the 068 CG sheets.
+it.each([
+  { node: "leaf_end", tilesY: 3, expected: 8 },
+  { node: "yudi_middle", tilesY: 2, expected: 5 },
+])(
+  "keeps the last column of $node at a float boundary",
+  ({ tilesY, expected }) => {
+    const random = vi
+      .spyOn(Math, "random")
+      .mockReturnValue(9053514 / 0x100000000);
+    onTestFinished(() => random.mockRestore());
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      tilesX: 3,
+      tilesY,
+      cycles: 1,
+      animationType: 1,
+      rowMode: 1,
+      frameOverTime: {
+        ...constant(Math.fround(0.9999)),
+        minMaxState: 3,
+        minScalar: 0,
+      },
+    };
+    const system = burst(bindWeather(s));
+    system.advanceTime(0.016);
+    system.advanceTime(0.25);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+it.each([0, 2, 1, -1])(
+  "respects the UV0 bit of sheet channel mask %i",
+  (uvChannelMask) => {
+    const s = localBurst();
+    const sheet = { ...grid(), cycles: 1, uvChannelMask };
+    s.UVModule = sheet;
+    const draw = drawParticle(emitter(), bindWeather(s), billboard);
+    draw.advance(0.016);
+    expect(Array.from(draw.batch.mesh.geometry.uvs)).toEqual(
+      uvChannelMask & 1
+        ? [0, 0.5, 0.5, 0.5, 0.5, 0.25, 0, 0.25]
+        : [0, 1, 1, 1, 1, 0, 0, 0],
+    );
+  },
+);
+
+// UVModule::Transfer (0xF12960) clamps settings before Update.
+it.each([
+  {
+    field: "cycles",
+    settings: { cycles: -1, frameOverTime: constant(0.25) },
+    expected: 0,
+  },
+  { field: "fps", settings: { timeMode: 2 as const, fps: -8 }, expected: 0 },
+  {
+    field: "speed range",
+    settings: { timeMode: 1 as const, speedRange: { x: -1, y: 1 } },
+    expected: 0,
+  },
+  { field: "column count", settings: { tilesX: 0 }, expected: 2 },
+])("bounds the sheet $field on load", ({ settings, expected }) => {
+  const s = localBurst();
+  s.UVModule = { ...grid(), cycles: 1, ...settings };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  system.advanceTime(0.25);
+  expect(system.particles[0].frame).toBe(expected);
+});
+
+it("samples velocity axes independently and keeps the samples stable", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValueOnce(0)
+    .mockReturnValueOnce(2986698944 / 0x100000000)
+    .mockReturnValue(0.1);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const range = (): Curve => ({ ...constant(1), minMaxState: 3, minScalar: 0 });
+  s.VelocityModule = {
+    x: range(),
+    y: range(),
+    z: range(),
+    inWorldSpace: false,
+    orbitalX: constant(0),
+    orbitalY: constant(0),
+    orbitalZ: constant(0),
+    radial: constant(0),
+    speedModifier: constant(1),
+  };
+  s.RotationModule = {
+    curve: range(),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  s.UVModule = {
+    tilesX: 2,
+    tilesY: 4,
+    cycles: 1,
+    startFrame: range(),
+    frameOverTime: range(),
+    animationType: 1,
+    rowMode: 1,
+    rowIndex: 0,
+  };
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const particle = system.particles[0];
+  const initial = { ...particle.velocity };
+  expect(initial.x).toBeCloseTo(0.8959688, 6);
+  expect(initial.y).toBeCloseTo(0.4217107, 6);
+  expect(initial.z).toBeCloseTo(0.411657, 6);
+  // UVModule: start 0.0766088 + frame 0.547111, random row 2.
+  expect(particle.frame).toBe(5);
+  system.advanceTime(0.016);
+  expect(particle.velocity).toEqual(initial);
+  expect(particle.rotation).toBeCloseTo(0.3269636 * 0.016, 6);
+});
+
+// StartModules (0xAD5320) passes distinct clocks to InitialModule and StartVelocity.
+it("samples initial values once per tick while interpolating the start speed", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(64);
+  s.InitialModule.startSpeed = linearRamp(64);
+  s.InitialModule.startLifetime = linearRamp(64);
+  s.InitialModule.startSize = linearRamp(64);
+  s.InitialModule.startRotation = linearRamp(64);
+  s.InitialModule.startColor = burstSettings().ColorModule!.gradient;
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(1 / 32);
+  const { particles } = system;
+  expect(particles.map((p) => Math.round(p.velocity.z))).toEqual([2, 1]);
+  expect(
+    particles.map((p) => [
+      p.inverseLifetime,
+      p.startSizeX,
+      p.rotation,
+      Math.round(p.color.a * 255),
+    ]),
+  ).toEqual([
+    [0.5, 2, 2, 8],
+    [0.5, 2, 2, 8],
+  ]);
+});
+
+function grid() {
+  return {
+    mode: 0,
+    tilesX: 2,
+    tilesY: 4,
+    cycles: 3,
+    startFrame: constant(0),
+    frameOverTime: constant(0.5),
+    animationType: 0,
+    rowMode: 0,
+    rowIndex: 0,
+  };
+}
+
+it.each([
+  { animationType: 0, rowIndex: 0, start: 0, expected: 2 },
+  { animationType: 0, rowIndex: 0, start: 0.25, expected: 4 },
+  { animationType: 1, rowIndex: 2, start: 0, expected: 4 },
+  { animationType: 1, rowIndex: 2, start: 0.5, expected: 5 },
+])(
+  "advances an 8 fps sheet in seconds with row $rowIndex and start $start",
+  ({ animationType, rowIndex, start, expected }) => {
+    const s = localBurst();
+    s.InitialModule.startLifetime = constant(2);
+    s.UVModule = {
+      ...grid(),
+      timeMode: 2,
+      fps: 8,
+      animationType,
+      rowIndex,
+      startFrame: constant(start),
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    system.advanceTime(0.26);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+it.each([
+  { speed: 0, x: 1, y: 5, expected: 0 },
+  { speed: 3, x: 1, y: 5, expected: 3 },
+  { speed: 29.375, x: 28, y: 39, expected: 1 },
+  { speed: 6, x: 1, y: 5, expected: 7 },
+  { speed: 2, x: 5, y: 1, expected: 5 },
+  { speed: 2, x: 0, y: 0, expected: 0 },
+])(
+  "maps speed $speed in [$x, $y] to a sheet frame",
+  ({ speed, x, y, expected }) => {
+    const s = localBurst();
+    s.InitialModule.startSpeed = constant(speed);
+    s.UVModule = { ...grid(), timeMode: 1, speedRange: { x, y }, cycles: 1 };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+it("rejects non-grid sheets or missing frame rates before binding", () => {
+  const s = localBurst();
+  s.UVModule = { ...grid(), mode: 1 };
+  expect(unsupportedModule(s)).toBe("UVModule");
+  s.UVModule = { ...grid(), timeMode: 2, fps: NaN };
+  expect(unsupportedModule(s)).toBe("UVModule");
+});
+
+// UVModule::UpdateSheetTpl<0> (0xF141F0) wraps time before evaluating the curve.
+it("restarts the frame curve on the second lifetime cycle", () => {
+  const s = localBurst();
+  s.UVModule = {
+    ...grid(),
+    timeMode: 0,
+    cycles: 2,
+    frameOverTime: linearRamp(0.5),
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(1 / 64);
+  for (let i = 0; i < 25; i++) system.advanceTime(1 / 32);
+  expect(system.particles[0].agePercent).toBeCloseTo(78.125, 3);
+  expect(system.particles[0].frame).toBe(2);
+});
+
+it.each([
+  { animationType: 0, expected: 6 },
+  { animationType: 1, expected: 0 },
+])(
+  "applies the constant sheet shortcut for animation type $animationType",
+  ({ animationType, expected }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      animationType,
+      cycles: 2,
+      frameOverTime: constant(0.375),
+    };
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+// UVModule::UpdateSheetTpl<0> (0xF141F0), single row, billboard.
+it.each([
+  { rowMode: 0, rowIndex: -1, frame: 0 },
+  { rowMode: 0, rowIndex: 1, frame: 2 },
+  { rowMode: 0, rowIndex: 5, frame: 6 },
+  { rowMode: 2, rowIndex: 1, frame: 0 },
+])(
+  "selects a valid tile for row mode $rowMode and index $rowIndex",
+  ({ rowMode, rowIndex, frame }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      timeMode: 0,
+      animationType: 1,
+      cycles: 1,
+      frameOverTime: constant(0),
+      rowMode,
+      rowIndex,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].frame).toBe(frame);
+  },
+);
+
+// UVModule::Transfer (0xF12960) validates the two scalars separately
+// via 0x1CEF90, before UpdateSheetTpl<0> adds and wraps them.
+it.each([
+  { start: 1, frame: 0, expected: 7 },
+  { start: 0, frame: 1, expected: 7 },
+  { start: -0.25, frame: 0, expected: 0 },
+  { start: 1, frame: 0.5, expected: 3 },
+  { start: 0.5, frame: 0.5, expected: 0 },
+  { start: Math.fround(0.9999), frame: 0, expected: 7 },
+])(
+  "validates frame $frame and start $start before wrapping the sheet",
+  ({ start, frame, expected }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      cycles: 1,
+      startFrame: constant(start),
+      frameOverTime: constant(frame),
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles[0].frame).toBe(expected);
+  },
+);
+
+function randomColorCurve(mode: number, red = 1): ColorCurve {
+  const black = { r: 0, g: 0, b: 0, a: 0 };
+  const high = { r: red, g: 1, b: 1, a: 1 };
+  const ramp = (key0: typeof high, key1: typeof high) => ({
+    m_Mode: 0,
+    m_NumAlphaKeys: 2,
+    m_NumColorKeys: 2,
+    ctime0: 0,
+    ctime1: 65535,
+    atime0: 0,
+    atime1: 65535,
+    key0,
+    key1,
+  });
+  if (mode === 2) return { minMaxState: 2, minColor: black, maxColor: high };
+  if (mode === 3)
+    return {
+      minMaxState: 3,
+      minGradient: ramp(black, black),
+      maxGradient: ramp(high, high),
+    };
+  return { minMaxState: 4, maxGradient: ramp(black, high) };
+}
+
+// PC 2801 avg_035_sandfall_01 / lizi. Gradient::EvaluateHDR (0xF8E50)
+// multiplies the random time by 65535 in float before interpolation.
+it("samples the sandfall start gradient at a float32 tick", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(Math.fround(1772857 / 0x7fffff));
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  s.InitialModule.startColor = {
+    minMaxState: 4,
+    maxGradient: {
+      m_Mode: 0,
+      m_NumAlphaKeys: 2,
+      m_NumColorKeys: 2,
+      atime0: 0,
+      atime1: 65535,
+      ctime0: 0,
+      ctime1: 29105,
+      key0: {
+        r: 0.7839999794960022,
+        g: 0.7244808673858643,
+        b: 0.6491519808769226,
+        a: 1,
+      },
+      key1: {
+        r: 0.5910000205039978,
+        g: 0.5002550482749939,
+        b: 0.4414770305156708,
+        a: 1,
+      },
+    },
+  };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  const { r, g, b, a } = system.particles[0].color;
+  expect([r, g, b, a].map((x) => Math.round(x * 255))).toEqual([
+    176, 158, 140, 255,
+  ]);
+});
+
+// InitialModule::Start -> 0xAE1D00 -> 0xAE2E40 packs each ramp
+// independently before mixing with a truncated byte weight.
+it.each([1, 3])(
+  "packs each start gradient before mixing a red value of %s",
+  (red) => {
+    const random = vi
+      .spyOn(Math, "random")
+      .mockReturnValue(Math.fround(4194304 / 0x7fffff));
+    onTestFinished(() => random.mockRestore());
+    const s = localBurst();
+    s.InitialModule.startColor = randomColorCurve(3, red);
+    const system = burst(bindWeather(s));
+    system.advanceTime(0.016);
+    const { r, g, b, a } = system.particles[0].color;
+    expect([r, g, b, a].map((x) => Math.round(x * 255))).toEqual([
+      127, 127, 127, 127,
+    ]);
+  },
+);
+
+// ColorModule::Update (0xAF2BC0) uses 0x591BC05C in the RandN seed.
+// For two gradients 0xAECE10 truncates the random weight to a byte.
+it.each([
+  { mode: 2, seed: 2986698944, byte: 82 },
+  { mode: 2, seed: 42, byte: 134 },
+  { mode: 3, seed: 42, byte: 132 },
+  { mode: 4, seed: 42, byte: 134 },
+])("samples ColorModule mode $mode with seed $seed", ({ mode, seed, byte }) => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValueOnce(0)
+    .mockReturnValue(seed / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  s.ColorModule = { gradient: randomColorCurve(mode) };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  for (let i = 0; i < 2; i++) {
+    system.advanceTime(0.016);
+    const { r, g, b, a } = system.particles[0].color;
+    expect([r, g, b, a]).toEqual(Array(4).fill(byte / 255));
+  }
+});
+
+// ColorModule::Update (0xAF2BC0) and the start tint (0xAE1D00) use
+// single-precision interpolation before conversion to Color32.
+it("rounds a two-color lifetime tint before packing it", () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(118491 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  s.ColorModule = {
+    gradient: {
+      minMaxState: 2,
+      minColor: { ...white, r: 0.5 },
+      maxColor: white,
+    },
+  };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  expect(system.particles[0].color.r).toBe(184 / 255);
+});
+
+// avg_035_sandfall_01, smoke. Isolate its descending red interval.
+it("rounds the sandfall start tint before packing it", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(Math.fround(6790969 / 0x7fffff));
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  s.InitialModule.startColor = {
+    minMaxState: 2,
+    minColor: { ...white, r: 0.4632353186607361 },
+    maxColor: { ...white, r: 0.21799999475479126 },
+  };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  expect(system.particles[0].color.r).toBe(67 / 255);
+});
+
+// ColorModule::Update (0xAEDB60) packs the sampled color, then multiplies
+// it into the start Color32 with an integer round-to-nearest.
+it("quantizes a constant lifetime tint before multiplying start color", () => {
+  const s = localBurst();
+  const start = { r: 127 / 255, g: 1, b: 1, a: 1 };
+  const tint = { r: 0.5, g: 0.25, b: 0.75, a: 0.8 };
+  s.InitialModule.startColor = {
+    minMaxState: 0,
+    minColor: start,
+    maxColor: start,
+  };
+  s.ColorModule = {
+    gradient: { minMaxState: 0, minColor: tint, maxColor: tint },
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  const { r, g, b, a } = system.particles[0].color;
+  expect([r, g, b, a]).toEqual([64, 64, 191, 204].map((c) => c / 255));
+});
+
+// PC 2801 background/avg_shuihua_01, shuihua. Isolate its ColorModule
+// with a white start color and a fixed particle seed.
+it("mixes the two optimized shuihua ramps at 75 percent lifetime", () => {
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValueOnce(0)
+    .mockReturnValue(42 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const s = localBurst();
+  const alpha = {
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 4,
+    atime0: 0,
+    atime1: 12058,
+    atime2: 39321,
+    atime3: 65535,
+    key2: { r: 0, g: 0, b: 0, a: 1 },
+    key3: { r: 0, g: 0, b: 0, a: 0 },
+  };
+  s.ColorModule = {
+    gradient: {
+      minMaxState: 3,
+      minGradient: {
+        ...alpha,
+        ctime0: 0,
+        ctime1: 65535,
+        key0: { r: 1, g: 1, b: 1, a: 0 },
+        key1: { r: 1, g: 1, b: 1, a: 1 },
+      },
+      maxGradient: {
+        ...alpha,
+        ctime0: 7550,
+        ctime1: 48024,
+        key0: { r: 0.654411792755127, g: 0.9284989237785339, b: 1, a: 0 },
+        key1: { r: 0.15441179275512695, g: 0.7900607585906982, b: 1, a: 1 },
+      },
+    },
+  };
+  const system = burst(s);
+  system.advanceTime(0.016);
+  for (let i = 0; i < 24; i++) system.advanceTime(1 / 32);
+  const p = system.particles[0];
+  expect(p.agePercent).toBe(75);
+  const { r, g, b, a } = p.color;
+  expect([r, g, b, a]).toEqual([143, 227, 255, 159].map((c) => c / 255));
+});

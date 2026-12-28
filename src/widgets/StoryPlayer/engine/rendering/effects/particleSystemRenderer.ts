@@ -8,7 +8,11 @@ import {
   planeDistance,
   type ParticleFrame,
 } from "./particleEmitter";
-import { particleCapacity, type Vector3 } from "./particleModules";
+import {
+  particleCapacity,
+  type ParticleSystem,
+  type Vector3,
+} from "./particleModules";
 import { sortParticles } from "./particleSort";
 import {
   add,
@@ -47,6 +51,7 @@ interface QuadBatch {
   style: Style;
   sizeScale: Vector3;
   firstUV: (particle: Particle) => FlipUV;
+  uv: ParticleSystem["UVModule"];
 }
 
 const nearClip = Math.fround(0.3);
@@ -114,7 +119,7 @@ function quadUVs({ x, y }: Vector3 = vec()) {
 }
 
 function writeQuad(
-  { batch, style, firstUV }: QuadBatch,
+  { batch, style, firstUV, uv }: QuadBatch,
   first: number,
   particle: Particle,
   a: Vector3,
@@ -123,11 +128,19 @@ function writeQuad(
   d: Vector3,
 ) {
   const { u, v } = firstUV(particle);
-  const { color } = particle;
-  batch.vertex(first, a, u, v, color, style);
-  batch.vertex(first + 1, b, 1 - u, v, color, style);
-  batch.vertex(first + 2, c, 1 - u, 1 - v, color, style);
-  batch.vertex(first + 3, d, u, 1 - v, color, style);
+  const { color, frame } = particle;
+  const columns = uv?.tilesX ?? 1;
+  const rows = uv?.tilesY ?? 1;
+  const x = frame % columns;
+  const y = rows - 1 - Math.floor(frame / columns);
+  const u0 = (x + u) / columns,
+    u1 = (x + 1 - u) / columns;
+  const v0 = (y + v) / rows,
+    v1 = (y + 1 - v) / rows;
+  batch.vertex(first, a, u0, v0, color, style);
+  batch.vertex(first + 1, b, u1, v0, color, style);
+  batch.vertex(first + 2, c, u1, v1, color, style);
+  batch.vertex(first + 3, d, u0, v1, color, style);
 }
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
@@ -289,6 +302,7 @@ export function createParticleRenderer(
         renderer,
         style,
         firstUV,
+        uv: system.UVModule,
         sizeScale: vec(s.x, s.z, s.y),
       };
       const min = vec(Infinity, Infinity, Infinity);
