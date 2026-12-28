@@ -32,7 +32,7 @@ export function prewarmBurstPadding(system: ParticleSystem) {
     !system.prewarm ||
     !emitsOverTime(rateOverTime) ||
     !m_Bursts.length ||
-    curveRange(m_Bursts[0].countCurve)[1] <= 0
+    !m_Bursts.some((burst) => curveRange(burst.countCurve)[1] > 0)
   )
     return 0;
   const rate = curveRange(rateOverTime)[1];
@@ -80,6 +80,7 @@ export function supportsProcedural(system: ParticleSystem) {
   } = system;
   return !(
     system.moveWithTransform !== 0 ||
+    emitsOverTime(system.EmissionModule.rateOverDistance) ||
     system.stopAction ||
     (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
     (rotation && !procedural(rotation.curve)) ||
