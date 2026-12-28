@@ -119,7 +119,7 @@ const selectedStage = ref(stages[0].value);
   width: 100%;
   max-width: 1000px;
   height: 600px;
-  margin: 8px 0;
+  margin: var(--ak-space-2) 0;
   border: 2px solid #ccc;
   border-radius: 8px;
   box-shadow: 0 0 10px rgba(0, 0, 0, 0.18);
