@@ -7,9 +7,9 @@ import {
   mul,
   rotate,
   scale,
+  scaledBasis,
   vec,
   type Pose,
-  type Quaternion,
   type World,
 } from "./transform";
 
@@ -20,16 +20,6 @@ import type { ParticleSystem, Vector3 } from "./particleModules";
 export const pixelsPerUnit = 100;
 export const cameraZ = -10;
 export const planeDistance = 100;
-
-function toLocal(v: Vector3, rotation: Quaternion, scale: Vector3) {
-  const { x, y, z, w } = rotation;
-  const r = rotate({ x: -x, y: -y, z: -z, w }, v);
-  return vec(
-    scale.x ? r.x / scale.x : 0,
-    scale.y ? r.y / scale.y : 0,
-    scale.z ? r.z / scale.z : 0,
-  );
-}
 
 interface EmitterNode {
   local: Pose;
@@ -59,14 +49,16 @@ export function createParticleEmitter(
       : rotate(node.world.rotation, scale(v, node.local.scale));
   const toLocalVector = (v: Vector3) =>
     hierarchy
-      ? inverseDirection(node.world, mul(v, pixelsPerUnit))
-      : toLocal(v, node.world.rotation, node.local.scale);
+      ? inverseDirection(node.world, v, 1 / pixelsPerUnit)
+      : inverseDirection(scaledBasis(node.world.rotation, node.local.scale), v);
   const emitter = () => ({
     position: local ? vec() : origin(),
     // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
-    gravity: local ? toLocalVector(vec(0, -9.81)) : undefined,
+    gravity:
+      local && system.InitialModule.gravityModifier.scalar !== 0
+        ? toLocalVector(vec(0, -9.81))
+        : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
-    rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
   let instance: ReturnType<typeof createParticleSystem> | undefined;
   return {

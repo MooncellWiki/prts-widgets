@@ -393,6 +393,8 @@ interface CurveCache {
   };
 }
 
+type CurveCaches = { min: CurveCache; max: CurveCache };
+
 function loops(curve: AnimationCurve) {
   return curve.m_PreInfinity === 1 || curve.m_PostInfinity === 1;
 }
@@ -403,10 +405,13 @@ export function createCurveSampler(
   curve: Curve,
   optimized = !startValue(curve) && usesOptimizedCurves(curve),
 ) {
-  const cache =
+  const cache: CurveCaches | undefined =
     !startValue(curve) && !optimized ? { min: {}, max: {} } : undefined;
   const sampler = (t: number, random: number) =>
     sample(curve, t, random, optimized, cache);
+  sampler.reset = () => {
+    if (cache) cache.min.segment = cache.max.segment = undefined;
+  };
   // Only Loop shifts cached endpoints. Clamp and PingPong give the same
   // next sample whether or not a padded SIMD lane visited this curve.
   sampler.usesLoopCache =
@@ -422,7 +427,7 @@ export function sample(
   t = 0,
   random?: number,
   optimized?: boolean,
-  cache?: { min: CurveCache; max: CurveCache },
+  cache?: CurveCaches,
 ): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)

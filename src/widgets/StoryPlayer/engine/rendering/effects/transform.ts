@@ -1,5 +1,7 @@
 import type { Vector3 } from "./particleModules";
 
+const f32 = Math.fround;
+
 export interface Quaternion extends Vector3 {
   w: number;
 }
@@ -49,12 +51,14 @@ export function eulerRadians({ x, y, z }: Vector3): Quaternion {
     ),
   );
 }
-// Keep the three basis columns. A rotated descendant of a nonuniformly
-// scaled parent can be sheared, so a single TRS cannot represent world space.
-export interface World extends Pose {
+interface Basis {
   right: Vector3;
   up: Vector3;
   forward: Vector3;
+}
+// Keep the three basis columns. A rotated descendant of a nonuniformly
+// scaled parent can be sheared, so a single TRS cannot represent world space.
+export interface World extends Pose, Basis {
   rotationSigns?: Vector3;
 }
 export function direction(w: World, v: Vector3) {
@@ -63,16 +67,65 @@ export function direction(w: World, v: Vector3) {
 function dot(a: Vector3, b: Vector3) {
   return a.x * b.x + a.y * b.y + a.z * b.z;
 }
+
+// Round the rotation matrix before applying scale. Near the inverse
+// threshold even a unit quaternion can produce a determinant just below 1.
+export function scaledBasis(q: Quaternion, s: Vector3): Basis {
+  const x = f32(q.x),
+    y = f32(q.y),
+    z = f32(q.z),
+    w = f32(q.w);
+  const xx = f32(2 * x * x),
+    yy = f32(2 * y * y),
+    zz = f32(2 * z * z);
+  const xy = f32(2 * x * y),
+    xz = f32(2 * x * z),
+    yz = f32(2 * y * z);
+  const wx = f32(2 * w * x),
+    wy = f32(2 * w * y),
+    wz = f32(2 * w * z);
+  const column = (a: number, b: number, c: number, k: number) =>
+    vec(f32(f32(a) * k), f32(f32(b) * k), f32(f32(c) * k));
+  return {
+    right: column(1 - f32(yy + zz), xy + wz, xz - wy, s.x),
+    up: column(xy - wz, 1 - f32(xx + zz), yz + wx, s.y),
+    forward: column(xz + wy, yz - wx, 1 - f32(xx + yy), s.z),
+  };
+}
+
+// The affine inverse (2801 RVA 0x483CE0) accumulates the six
+// products in this order. A one-ULP change can switch the entire inverse
+// between zero and a nonzero matrix at 0x483D94.
+function determinant(a: Vector3, b: Vector3, c: Vector3) {
+  const product = (x: number, y: number, z: number) => f32(f32(x * y) * z);
+  let d = product(a.x, b.y, c.z);
+  d = f32(d + product(a.y, b.z, c.x));
+  d = f32(d + product(a.z, b.x, c.y));
+  d = f32(d - product(a.z, b.y, c.x));
+  d = f32(d - product(a.y, b.x, c.z));
+  return f32(d - product(a.x, b.z, c.y));
+}
+
 // Invert the three basis columns together, retaining shear and reflections.
-export function inverseDirection({ right, up, forward }: World, v: Vector3) {
-  const x = cross(up, forward);
-  const det = dot(right, x);
-  if (!det) return vec();
-  return vec(
-    dot(v, x) / det,
-    dot(v, cross(forward, right)) / det,
-    dot(v, cross(right, up)) / det,
-  );
+export function inverseDirection(w: Basis, v: Vector3, basisScale = 1) {
+  // Round each column in world units before testing the determinant.
+  const s = f32(basisScale);
+  const column = ({ x, y, z }: Vector3) =>
+    vec(f32(x * s), f32(y * s), f32(z * s));
+  const right = column(w.right),
+    up = column(w.up),
+    forward = column(w.forward);
+  const det = determinant(right, up, forward);
+  // The squared float is promoted for comparison with a double at 0x17D1880.
+  if (f32(det * det) < 1e-25) return vec();
+  const inv = f32(1 / det);
+  const minor = (a: number, b: number, c: number, d: number) =>
+    f32(f32(f32(a * b) - f32(c * d)) * inv);
+  const project = (a: Vector3, b: Vector3) =>
+    v.x * minor(a.y, b.z, a.z, b.y) +
+    v.y * minor(a.z, b.x, a.x, b.z) +
+    v.z * minor(a.x, b.y, a.y, b.x);
+  return vec(project(up, forward), project(forward, right), project(right, up));
 }
 // CalculateGlobalSM (0x3553D0) removes the world rotation before Unity
 // reads the diagonal of the remaining scale matrix for particle sizes.
@@ -101,13 +154,11 @@ function rotationSigns(s: Vector3, inherited?: Vector3) {
 }
 
 export function world(local: Pose, parent?: World): World {
-  const column = (v: Vector3) => {
-    const axis = rotate(local.rotation, v);
-    return parent ? direction(parent, axis) : axis;
-  };
-  const right = column(vec(local.scale.x)),
-    up = column(vec(0, local.scale.y)),
-    forward = column(vec(0, 0, local.scale.z));
+  const basis = scaledBasis(local.rotation, local.scale);
+  const column = (v: Vector3) => (parent ? direction(parent, v) : v);
+  const right = column(basis.right),
+    up = column(basis.up),
+    forward = column(basis.forward);
   const length = (v: Vector3) => Math.hypot(v.x, v.y, v.z);
   const signs = parent?.rotationSigns;
   const rotation = signs
