@@ -2,6 +2,7 @@ import { Assets, type Texture, type Container } from "pixi.js";
 
 import { setSceneDepth } from "../core/LayerGraph";
 
+import { attachBlur } from "./backdrop";
 import { EffectLifetime } from "./effectLifetime";
 import { createEffectSimulation } from "./effectSimulation";
 import { geometryBatch, paint, white } from "./material";
@@ -24,6 +25,7 @@ export function instantiateEffect(
   const prepare: (() => void)[] = [];
   asset.nodes.forEach((n, i) => {
     const node = simulation.nodes[i];
+    if (n.blur) draws.push(attachBlur(instanceRoot, node, n.blur));
     for (const { mesh, part, surface, renderer } of n.draws) {
       const rank = asset.ranks.get(renderer.m_SortingOrder)!;
       if (mesh) {

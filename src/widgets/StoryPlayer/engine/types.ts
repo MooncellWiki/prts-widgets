@@ -782,8 +782,14 @@ export interface StoryRenderer {
   resetCameraEffects: () => void;
   clearAvgDisplays: () => Promise<void> | void;
   clearAnimTexts: () => Promise<void> | void;
+  setCharacterGlitch?: (
+    slot: string,
+    from: string,
+    to: string,
+    durationMs: number,
+  ) => void;
   setCameraEffect: (
-    effect: "Colorinverse" | "Grayscale",
+    effect: "Colorinverse" | "Grayscale" | "Chaos",
     amount: number,
     durationMs: number,
     block: boolean,

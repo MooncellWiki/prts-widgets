@@ -135,7 +135,7 @@ export class FakeRenderer implements StoryRenderer {
   private onVideoEnd: (() => void) | null = null;
 
   setCameraEffect(
-    effect: "Colorinverse" | "Grayscale",
+    effect: "Colorinverse" | "Grayscale" | "Chaos",
     amount: number,
     durationMs: number,
     block: boolean,

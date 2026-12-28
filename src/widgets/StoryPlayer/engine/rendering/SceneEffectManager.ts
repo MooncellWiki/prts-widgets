@@ -15,6 +15,7 @@ import {
   type FocusFrame,
   type FocusImagePair,
 } from "./SceneFocusOut";
+import { chaosFilter } from "./core/ChaosFilter";
 import { buildColorEffectMatrix } from "./core/ColorEffectMatrix";
 import { dotweenDefaultEase } from "./core/DotweenEase";
 import {
@@ -58,6 +59,9 @@ export class SceneEffectManager {
   private readonly sceneCamera: Container;
   private focusActive = false;
   private focusFilter?: SceneFocusFilter;
+  private chaos?: ReturnType<typeof chaosFilter>;
+  private chaosTween?: ExecutionHandle;
+  private chaosActive = false;
   private grayscaleAmount = 0;
   private inverseAmount = 0;
   private sceneColorFilter?: ColorMatrixFilter;
@@ -72,6 +76,7 @@ export class SceneEffectManager {
     this.sceneCamera.onRender = (renderer) => this.prepareFocus(renderer);
     this.sceneCamera.once("destroyed", () => {
       this.focusFilter?.destroy();
+      this.chaos?.destroy();
       this.sceneColorFilter?.destroy();
       this.ghosts.clear();
     });
@@ -82,7 +87,7 @@ export class SceneEffectManager {
   }
 
   setCameraEffect(
-    effect: "Colorinverse" | "Grayscale",
+    effect: "Colorinverse" | "Grayscale" | "Chaos",
     amount: number,
     durationMs: number,
     block: boolean,
@@ -90,6 +95,34 @@ export class SceneEffectManager {
     initialAmount?: number,
     onComplete?: () => void,
   ): ExecutionHandle | void {
+    if (effect === "Chaos") {
+      // 0x18424A2B0 configures the two profiles independently of the
+      // channel amount. Interruptions start at the last rendered state.
+      this.chaosTween?.end("force_end");
+      const animation = createExecutionHandle(false);
+      this.chaosTween = animation;
+      const chaos = (this.chaos ??= chaosFilter());
+      const transition = chaos.transition(initialAmount, amount, keep);
+      void this.tween(
+        durationMs,
+        (progress) => {
+          if (this.chaosTween !== animation) return;
+          this.chaosActive = transition(progress);
+          this.updateFilters();
+        },
+        () => {
+          if (this.chaosTween !== animation) return;
+          this.chaosTween = undefined;
+          animation.end();
+        },
+        {
+          deferZeroDuration: true,
+          ease: (t) => t * t * (3 - 2 * t),
+          isAlive: () => this.chaosTween === animation,
+        },
+      );
+      return animation;
+    }
     if (effect === "Colorinverse") {
       this.inverseAmount = amount;
       this.updateSceneColor();
@@ -174,6 +207,10 @@ export class SceneEffectManager {
   }
 
   reset(): void {
+    this.chaosTween?.end("reset");
+    this.chaosTween = undefined;
+    this.chaosActive = false;
+    this.chaos?.reset();
     for (const tween of this.grayscaleTweens) tween.end("reset");
     this.grayscaleTweens.clear();
     this.grayscaleAmount = 0;
@@ -253,6 +290,8 @@ export class SceneEffectManager {
   private updateFilters(): void {
     const filters = [];
     if (this.focusActive && this.focusFilter) filters.push(this.focusFilter);
+    // 2801 0x184298070 orders sceneCamera effects before the UI camera.
+    if (this.chaosActive && this.chaos) filters.push(...this.chaos.filters);
     if (this.grayscaleAmount !== 0 || this.inverseAmount !== 0) {
       // AVGSceneEffectManager.EFFECT_ORDER (2791 @ 0x1841D4F00) places
       // AVGSceneGrayScale after the focusout composite on the same camera.

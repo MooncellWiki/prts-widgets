@@ -36,7 +36,7 @@ export class CharacterslotPanel extends ExecutorComponent {
   constructor(
     private readonly renderer: Pick<
       StoryRenderer,
-      "clearCharacters" | "setCharacterSlot"
+      "clearCharacters" | "setCharacterSlot" | "setCharacterGlitch"
     >,
     private readonly playback: CharacterCommandContext,
   ) {
@@ -44,7 +44,22 @@ export class CharacterslotPanel extends ExecutorComponent {
   }
 
   protected getExecutors(): PanelExecutors {
-    return { charslot: (line) => this.update(line) };
+    return {
+      charslot: (line) => this.update(line),
+      glitchtween: ({ args }) => {
+        // AVGCharacterslotPanel (2801 0x184268150) writes the current
+        // foreground holder. Glitch is independent of the slot sequence.
+        const slot = this.parseCharacterSlot(args.slot);
+        if (slot)
+          this.renderer.setCharacterGlitch?.(
+            slot,
+            toString(args.glitchfrom),
+            toString(args.glitchto),
+            this.playback.calculateFadeMs(args.duration, 0),
+          );
+        return "continue";
+      },
+    };
   }
 
   private update(line: ParsedCommandLine): ExecutorResult {

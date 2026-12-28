@@ -11,6 +11,7 @@ import {
 } from "./particleModules";
 
 import type { Clip } from "./animation";
+import type { VolumeBlur } from "./backdrop";
 import type { Pose } from "./transform";
 
 export { EffectFade } from "./effectTiming";
@@ -103,6 +104,7 @@ export interface NodeData {
   unscaledAnimation?: boolean;
   particle?: ParticleBinding & { id?: number };
   shape?: GeometryData;
+  blur?: VolumeBlur;
   volumeScript?: number;
   draws: {
     renderer: Renderer;
@@ -234,6 +236,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           _effectDuration?: number;
           _meshRenderers?: (Ref | null)[];
           _effectAnimator?: Ref | null;
+          sharedProfile?: Ref;
+          weight?: number;
           _rotationY?: Ref;
           _rotationZ?: Ref;
           _fadeType?: number;
@@ -260,7 +264,32 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
                 fadeSystems.add(read<ParticleSystem>(ref, "ParticleSystem"));
           }
         } else if (name === "FxDelay") node.delay = s._delayTime ?? 0;
-        else if (name === "ParticleEffect") {
+        else if (name === "PostProcessLayer") continue;
+        else if (name === "PostProcessVolume" && s.sharedProfile) {
+          node.volumeScript = s.m_Script.$ref;
+          for (const setting of read<{ settings: Ref[] }>(
+            s.sharedProfile,
+            "MonoBehaviour",
+          ).settings) {
+            const v = read<{
+              m_Name: string;
+              active: number;
+              enabled: { value: number };
+              blurSpread: { value: number };
+              blurDegree: { value: number };
+              quality?: { value: number; overrideState: number };
+              resMode?: { value: number; overrideState: number };
+            }>(setting, "MonoBehaviour");
+            if (v.m_Name === "HGMobileBlur" && v.active && v.enabled.value)
+              node.blur = {
+                weight: s.weight ?? 1,
+                resMode: v.resMode?.overrideState ? v.resMode.value : 0,
+                quality: v.quality?.overrideState ? v.quality.value : 0,
+                spread: v.blurSpread.value,
+                degree: v.blurDegree.value,
+              };
+          }
+        } else if (name === "ParticleEffect") {
           if (s._rotationY)
             overrides.y = read<Transform>(
               s._rotationY,
@@ -352,6 +381,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           "ParticleSystem",
           "MeshCollider",
           "BoxCollider",
+          "Camera",
+          "FlareLayer",
         ].includes(type)
       )
         throw new UnsupportedEffect(type);
@@ -373,7 +404,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       throw new UnsupportedEffect(error.message);
     throw error;
   }
-  if (!nodes.some((n) => n.draws.length))
+  if (!nodes.some((n) => n.draws.length || n.blur))
     throw new UnsupportedEffect("Effect renderer");
   // GameObjectUtil.ShrinkSortingOrders (0x186A79D60) assigns consecutive
   // ranks to distinct sorting orders within each prefab.
