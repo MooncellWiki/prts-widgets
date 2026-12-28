@@ -318,6 +318,8 @@ export function sample(curve: Curve, t = 0, random?: number): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
     return mixFloat(curve.minScalar, curve.scalar, random ?? Math.random());
+  // Segment and wrap comparisons use the same float time as the polynomial.
+  t = f32(t);
   const optimized = usesOptimizedCurves(curve);
   const max = evaluate(curve.maxCurve, t, optimized, curve.scalar);
   return curve.minMaxState === 2
@@ -408,13 +410,22 @@ function evaluate(
   if (t < first.time || t >= last.time) {
     const before = t < first.time;
     const mode = before ? curve.m_PreInfinity : curve.m_PostInfinity;
-    const span = last.time - first.time;
+    const span = f32(last.time - first.time);
     if (!repeats(mode) || span <= 0)
       return f32((before ? first.value : last.value) * scale);
+    // Loop (0x48BFE2, 0x48C0CE) rounds the quotient before floor.
+    // A double quotient can select the previous cycle for 0.5 / 0.1f.
     const period = mode === 0 ? 2 * span : span;
-    const elapsed = t - first.time;
-    const offset = elapsed - Math.floor(elapsed / period) * period;
-    t = first.time + (offset > span ? period - offset : offset);
+    const elapsed = f32(t - first.time);
+    const cycles = Math.floor(f32(elapsed / period));
+    const offset = f32(elapsed - f32(cycles * period));
+    if (mode === 0) {
+      // PingPong (0x48F8B0) reflects the offset about the midpoint.
+      t = f32(first.time + f32(span - Math.abs(f32(offset - span))));
+    } else {
+      t = f32(first.time + offset);
+      if (!before) t = Math.max(first.time, Math.min(t, last.time));
+    }
   }
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],

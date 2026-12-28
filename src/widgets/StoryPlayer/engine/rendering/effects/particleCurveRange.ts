@@ -67,12 +67,20 @@ export function curveIntegral(curve: Curve, t: number, random: number) {
 // In 0x490E30 a zero cube-root term leads to division by zero and
 // no usable roots. Only the integrated bounds use this solver. Keep
 // integrating the actual velocity even if the bounds miss its reversal.
-function dropsCubicRoots({ a, b, c, d, span }: ReturnType<typeof segment>) {
-  // The native solver tests the cubic coefficient in time coordinates.
-  if (Math.abs(a) < f32(1e-4) * span ** 3) return false;
-  const shift = b / a / 3;
-  const p = c / a / 3 - shift * shift;
-  const q = shift ** 3 - (shift * (c / a)) / 2 + d / a / 2;
+function dropsCubicRoots(
+  left: Keys[number],
+  right: Keys[number],
+  scalar: number,
+) {
+  // The solver sees the scaled float polynomial in time coordinates.
+  // Integration (0x492040, 0x492060) multiplies c2 by 1/3f. Differentiating
+  // for the solver (0x491980, 0x491CA0) multiplies it by 3, rounding again.
+  const { c3: a, c2, c1: c, c0: d } = hermiteCoefficients(left, right, scalar);
+  if (Math.abs(a) < f32(1e-4)) return false;
+  const b = f32(f32(c2 * f32(1 / 3)) * 3);
+  const shift = (b / a) * (1 / 3);
+  const p = (c / a) * (1 / 3) - shift * shift;
+  const q = shift * shift * shift - (shift * (c / a)) / 2 + d / a / 2;
   return q >= 0 && Math.sqrt(q * q + p * p * p) === q;
 }
 
@@ -83,7 +91,8 @@ function includeExtrema(keys: Keys, include: (value: number) => void) {
   for (let i = 1; i < keys.length; i++) {
     const left = keys[i - 1],
       right = keys[i];
-    if (right.time <= left.time) continue;
+    // Even coincident keys contribute the polynomial at elapsed time zero.
+    if (right.time < left.time) continue;
     const polynomial = hermiteCoefficients(left, right);
     const a = f32(3 * polynomial.c3);
     const b = f32(2 * polynomial.c2);
@@ -165,7 +174,7 @@ export function curveRange(curve: Curve, integrate = false) {
         right === last && (optimized || last.time === 1) ? end : right.time;
       const limit = (endTime - startTime) / span;
       const turns = roots.filter((x) => x >= 0 && x < limit);
-      if (dropsCubicRoots(part)) {
+      if (dropsCubicRoots(left, right, scalar)) {
         area = integral(limit);
         include(area);
         continue;

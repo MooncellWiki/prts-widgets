@@ -2059,6 +2059,36 @@ it.each([
   },
 );
 
+// PC 2801 SizeModule::Update (0xB07BC0) -> AnimationCurve::Evaluate
+// (0x48BE80). At age 10%, 10 * 0.01f is one float below the end key
+// 0.1f. At age 50%, the quotient 0.5f / 0.1f rounds to exactly 5.
+it.each([
+  { start: 0.1, end: 0.14, age: 2, size: 0 },
+  { start: 0, end: 0.1, age: 10, size: 0.9999999403953552 },
+  { start: 0, end: 0.1, age: 50, size: 0 },
+])(
+  "samples the looping size curve at age $age%",
+  ({ start, end, age, size }) => {
+    const settings = burstSettings();
+    settings.InitialModule.startLifetime = constant(1);
+    const curve = keyedCurve(
+      1,
+      curveKey(Math.fround(start), 0, 10),
+      curveKey(Math.fround(end), 1, 10),
+    );
+    curve.maxCurve.m_PreInfinity = 1;
+    curve.maxCurve.m_PostInfinity = 1;
+    settings.SizeModule = { curve, y: curve, separateAxes: false };
+    expect(unsupportedModule(settings)).toBeUndefined();
+    const system = burst(settings);
+    system.advanceTime(0.0001);
+    for (let i = 0; i < age / 2; i++) system.advanceTime(0.02);
+    expect(system.particles[0].agePercent).toBe(age);
+    expect(system.particles[0].sizeX).toBe(size);
+    expect(sample(curve, end)).toBe(0);
+  },
+);
+
 it("keeps optimized velocity bounds at 1 and extends a discontinuous last step", () => {
   const ramp = linearRamp(10);
   expect(curveRange(ramp, true)).toEqual([0, 5]);
@@ -2133,6 +2163,17 @@ it("includes the new value when a lifetime jump starts another segment", () => {
   expect(curveRange(life)).toEqual([0.25, 1]);
 });
 
+// FindMinMax (0xACC4B0 -> 0xAC7B10) visits even a zero-width segment.
+it("counts a held lifetime peak at two coincident end keys", () => {
+  const life = keyedCurve(
+    1,
+    { ...curveKey(0, 1), outSlope: "Infinity" },
+    curveKey(1, 3),
+    curveKey(1, 1),
+  );
+  expect(curveRange(life)).toEqual([1, 3]);
+});
+
 // MinMaxCurve::FindMinMax (0xACC4B0) scales the two slots after finding
 // the extrema. CalculateProceduralBounds (0xF0BF90) uses them differently.
 it("keeps the two speed slots in native order for a negative multiplier", () => {
@@ -2144,6 +2185,18 @@ it("keeps the two speed slots in native order for a negative multiplier", () => 
     m_Position: vec(0, 0, 5),
   };
   expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2.75, 5);
+});
+
+// 0xACC7E0 -> 0x491980 -> 0x490E30. With unit scale the solver
+// loses the root. Scaling to 0.8f changes the rounded coefficients.
+it("decides whether the cubic root survives after scaling the velocity", () => {
+  const z = keyedCurve(1, curveKey(0, -1, 6), curveKey(1, 1, 6));
+  expect(curveRange(z, true)).toEqual([0, 0]);
+  z.scalar = Math.fround(0.8);
+  const s = localBurst();
+  s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(-0.05, 6);
+  expect(curveRange(z, true)[0]).toBeCloseTo(-0.1, 6);
 });
 
 // The 2801 cubic solver (0x490E30) can return no finite roots. This
