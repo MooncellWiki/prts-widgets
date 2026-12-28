@@ -155,5 +155,11 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 - Billboard 几何任务（0xEA8E10、0xEA4C10）用原始宽高计算锚点，Z 轴锚点沿法线按原始宽度偏移。粒子的三轴初始角以弧度记录，按 Z、X、Y 顺序取负角旋转，Local 模式随后应用发射器旋转。普通 Billboard 和 Stretch 按 `m_Flip.x/y` 分别翻转 U、V（0xED1490）。Web 为每个粒子独立采样，存活期间保持不变。
 - `KillParticles`（0xAC0550）每个子步按四个槽位一组检查过期粒子，组内从后向前用末尾粒子补位，再复查这一组。`ParticleSystemRenderer::Sort`（0xABD820）按 `m_SortMode` 调整批内绘制顺序。0 沿用补位后的顺序，1 和 4 在正交相机下都沿模拟空间的观察方向从远到近绘制，2、3 分别按剩余寿命由长到短、由短到长绘制。
 - [批内排序](engine/rendering/effects/particleSort.ts)使用单精度键。深度从模拟空间的相机位置沿归一化观察方向计算，扣除近裁剪距离后下限为 1e-6。非零模式沿用 `QSort`（0xAB1890、0xAB1C00）的交换顺序。少于 32 个存活粒子时插入排序保留同键顺序，从 32 个开始分区会交换同键粒子，影响半透明叠色。
-- `DetermineSupportsProcedural`（0xACA0E0）决定 `UpdateBounds`（0xAD7C30）能否[预计算局部包围盒中心](engine/rendering/effects/particleBounds.ts)。符合条件的本地系统用最长寿命、初速范围和局部力计算整段运动的范围。单常量与零组成区间，双常量用两端值。`ShapeModule::CalculateProceduralBounds`（0xF0BF90）对锥体发射范围应用 Shape 的缩放、旋转和平移，对方向范围只应用旋转。粒子尺寸和 Stretch 的对称扩张不改变中心。
+- [`DetermineSupportsProcedural`](engine/rendering/effects/particleProcedural.ts)（0xACA0E0）决定 `UpdateBounds`（0xAD7C30）能否[预计算局部包围盒中心](engine/rendering/effects/particleBounds.ts)。符合条件的本地系统用最长寿命、初速范围和局部力计算整段运动的范围。单常量与零组成区间，双常量用两端值。`ShapeModule::CalculateProceduralBounds`（0xF0BF90）对锥体发射范围应用 Shape 的缩放、旋转和平移，对方向范围只应用旋转。粒子尺寸和 Stretch 的对称扩张不改变中心。
 - 世界空间、启用噪声或限速、非零 `stopAction` 等系统在模拟空间合并存活粒子中心和 Stretch 尾端，尾端沿速度反向偏移 `lengthScale × startSizeX`。两条路径都用 `CalculateWorldBounds`（0xAC8410）将中心变换到世界空间。正交相机下，Web 将 `m_SortingFudge` 加到中心相对画布的 Z，再换算为像素，仅用于同层排序。[回归测试](../../../tests/story-player/renderer/particleSystem.spec.ts)
+
+**3 · 粒子模块**
+
+- 曲线采样（0xACBFE0、0xACC270）按单精度构造系数并逐次舍入乘积与和。优化路径（0x490B00）将倍率乘入各个系数，通用路径在每条曲线求值后乘倍率。双曲线、双常量和双色模式分别对差值、乘积和加法结果做单精度舍入。舍入顺序会影响发射余量、图集选格和 Color32 量化。
+- `FindMinMax`（0xACC4B0、0xAC7B10）从首键值开始，按相对左键的时间求每段末值和段内导数零点的值，再乘倍率。末值由单精度多项式重新求出，可能与右键值略有差异，影响预热起点是否包含一次爆发。导数零点可以位于段首。阶跃后直接下降时，中间键的峰值可能不计入预热寿命。初速倍率为负时保留相乘后的端点顺序，形状包围盒分别使用这两个端点。
+- `FindMinMaxIntegrated`（0xACC7E0）对双曲线共用优化判定（0xAC7A80、0x490B00）。优化路径最多容纳两个多项式段，积分终点为 1。通用路径（0x4908B0）将包围盒的末段延伸到 1.01f，末键早于 1 时延伸常量尾段。三次方程求根（0x490E30）因立方根项为零而没有有限解时，包围盒只计入该段端点。粒子实际位移仍按自身粒龄积分。

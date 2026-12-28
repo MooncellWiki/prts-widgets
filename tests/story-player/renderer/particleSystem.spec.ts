@@ -10,6 +10,11 @@ import type { EffectAsset } from "@/widgets/StoryPlayer/engine/rendering/effects
 import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
 import { createEffectSimulation } from "@/widgets/StoryPlayer/engine/rendering/effects/effectSimulation";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
+import { proceduralBoundsCenter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleBounds";
+import {
+  curveIntegral,
+  curveRange,
+} from "@/widgets/StoryPlayer/engine/rendering/effects/particleCurveRange";
 import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
   sample,
@@ -1952,5 +1957,264 @@ it.each([billboard, stretch])(
     // Reference size 1e-6, original width 1e-7, screen minimum 100 px.
     const p = draw.batch.mesh.geometry.positions;
     expect(Math.abs(p[1] - p[7])).toBeCloseTo(10, 3);
+  },
+);
+
+function curveKey(time: number, value: number, slope = 0) {
+  return { time, value, inSlope: slope, outSlope: slope, weightedMode: 0 };
+}
+
+function keyedCurve(
+  scalar: number,
+  ...keys: Curve["maxCurve"]["m_Curve"]
+): Curve {
+  return { ...constant(scalar), minMaxState: 1, maxCurve: { m_Curve: keys } };
+}
+
+function linearRamp(scalar: number): Curve {
+  return keyedCurve(scalar, curveKey(0, 0, 1), curveKey(1, 1, 1));
+}
+
+function localVelocity(x: Curve, y: Curve, z: Curve) {
+  return {
+    x,
+    y,
+    z,
+    inWorldSpace: false,
+    orbitalX: constant(0),
+    orbitalY: constant(0),
+    orbitalZ: constant(0),
+    radial: constant(0),
+    speedModifier: constant(1),
+  };
+}
+
+it("takes Hermite extrema for lifetime and integrated displacement for velocity", () => {
+  const peak = linearRamp(1);
+  Object.assign(peak.maxCurve.m_Curve[0], { value: 1, outSlope: 4 });
+  Object.assign(peak.maxCurve.m_Curve[1], { value: 1, inSlope: -4 });
+  expect(curveRange(peak)).toEqual([1, 2]);
+  expect(curveIntegral(peak, 0.5, 0)).toBeCloseTo(5 / 6, 6);
+  const reversing = linearRamp(2);
+  reversing.maxCurve.m_Curve[0].value = -0.5;
+  reversing.maxCurve.m_Curve[1].value = 0.5;
+  expect(curveRange(reversing, true)[0]).toBeCloseTo(-0.25, 6);
+});
+
+it("integrates each velocity curve across its own keys and clamped tails", () => {
+  const minCurve = linearRamp(1).maxCurve;
+  Object.assign(minCurve.m_Curve[0], {
+    time: 0.25,
+    value: -1,
+    outSlope: Infinity,
+  });
+  Object.assign(minCurve.m_Curve[1], { time: 0.5, value: 1 });
+  const curve: Curve = { ...linearRamp(2), minMaxState: 2, minCurve };
+  // At 0.75 the unscaled areas are -0.25 and 0.28125.
+  expect(curveIntegral(curve, 0.75, 0.5)).toBeCloseTo(0.03125, 6);
+});
+
+it("projects a rotated box's full size and keeps partial cone arcs procedural", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(2);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    m_Position: vec(10, 2, 3),
+    m_Rotation: vec(0, 35, 0),
+    m_Scale: vec(4, 3, 9),
+  };
+  const center = proceduralBoundsCenter(s)!;
+  expect(center.x).toBeCloseTo(7.68327585, 5);
+  expect(center.y).toBeCloseTo(1.75, 5);
+  expect(center.z).toBeCloseTo(3.8191522, 5);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    angle: 30,
+    radius: { value: 1 },
+    arc: { mode: 0, value: 60, spread: 0 },
+  };
+  expect(proceduralBoundsCenter(s)).toEqual(vec(0, 0, 1));
+});
+
+// AnimationCurveTpl<float>::Evaluate (0x48BE80), keys at 0.25 and 0.625.
+// Loop repeats at the end key itself. PingPong reaches it before reversing.
+it.each([
+  { pre: 0, post: 1, before: 1, end: 0, after: 2, later: 1 },
+  { pre: 1, post: 0, before: 2, end: 3, after: 1, later: 2 },
+  { pre: 2, post: 2, before: 0, end: 3, after: 3, later: 3 },
+])(
+  "samples particle curve tails independently (pre $pre, post $post)",
+  ({ pre, post, before, end, after, later }) => {
+    const c = linearRamp(1);
+    const [a, b] = c.maxCurve.m_Curve;
+    Object.assign(a, { time: 0.25, outSlope: 8 });
+    Object.assign(b, { time: 0.625, value: 3, inSlope: 8 });
+    c.maxCurve.m_PreInfinity = pre;
+    c.maxCurve.m_PostInfinity = post;
+    expect(sample(c, 0.125)).toBeCloseTo(before, 5);
+    expect(sample(c, 0.625)).toBeCloseTo(end, 5);
+    expect(sample(c, 0.875)).toBeCloseTo(after, 5);
+    expect(sample(c, 1.5)).toBeCloseTo(later, 5);
+  },
+);
+
+// PC 2801 SizeModule::Update (0xB07BC0) -> AnimationCurve::Evaluate
+// (0x48BE80). At age 10%, 10 * 0.01f is one float below the end key
+// 0.1f. At age 50%, the quotient 0.5f / 0.1f rounds to exactly 5.
+it.each([
+  { start: 0.1, end: 0.14, age: 2, size: 0 },
+  { start: 0, end: 0.1, age: 10, size: 0.9999999403953552 },
+  { start: 0, end: 0.1, age: 50, size: 0 },
+])(
+  "samples the looping size curve at age $age%",
+  ({ start, end, age, size }) => {
+    const settings = burstSettings();
+    settings.InitialModule.startLifetime = constant(1);
+    const curve = keyedCurve(
+      1,
+      curveKey(Math.fround(start), 0, 10),
+      curveKey(Math.fround(end), 1, 10),
+    );
+    curve.maxCurve.m_PreInfinity = 1;
+    curve.maxCurve.m_PostInfinity = 1;
+    settings.SizeModule = { curve, y: curve, separateAxes: false };
+    expect(unsupportedModule(settings)).toBeUndefined();
+    const system = burst(settings);
+    system.advanceTime(0.0001);
+    for (let i = 0; i < age / 2; i++) system.advanceTime(0.02);
+    expect(system.particles[0].agePercent).toBe(age);
+    expect(system.particles[0].sizeX).toBe(size);
+    expect(sample(curve, end)).toBe(0);
+  },
+);
+
+it("keeps optimized velocity bounds at 1 and extends a discontinuous last step", () => {
+  const ramp = linearRamp(10);
+  expect(curveRange(ramp, true)).toEqual([0, 5]);
+  const keys = ramp.maxCurve.m_Curve;
+  keys.splice(1, 0, { ...keys[0], time: 0.5, value: 0.5 });
+  expect(curveRange(ramp, true)).toEqual([0, 5]);
+  keys[2].inSlope = Infinity;
+  // 10 * (0.125 + 0.51 * 0.5). Actual particle motion still ends at t=1.
+  expect(curveRange(ramp, true)[1]).toBeCloseTo(3.8, 5);
+  expect(curveIntegral(ramp, 1, 0)).toBeCloseTo(3.75, 5);
+});
+
+it("uses the generic bounds for both curves when only one needs a clamped tail", () => {
+  const minCurve = linearRamp(1).maxCurve;
+  for (const key of minCurve.m_Curve)
+    Object.assign(key, { value: -1, inSlope: 0, outSlope: 0 });
+  minCurve.m_Curve[1].time = 0.75;
+  const pair: Curve = { ...linearRamp(2), minMaxState: 2, minCurve };
+  const [min, max] = curveRange(pair, true);
+  expect(min).toBeCloseTo(-2.02, 5);
+  expect(max).toBeCloseTo(1.0201, 5);
+});
+
+it("includes the velocity zero crossing between 1 and 1.01 in generic bounds", () => {
+  const v = linearRamp(10);
+  const key = v.maxCurve.m_Curve[0];
+  v.maxCurve.m_Curve = [0, 0.25, 0.5, 1].map((time) => ({
+    ...key,
+    time,
+    value: time - 1.005,
+  }));
+  expect(curveRange(v, true)[0]).toBeCloseTo(-5.050125, 5);
+});
+
+// 0xACBFE0 limits the slot lookup to 0.99999f, while the selected
+// polynomial still sees the full time. Equal key times use a 1e-4 span.
+it.each([
+  { split: 1, expected: 0.25 },
+  { split: Math.fround(0.99999), expected: 0.27105504 },
+])(
+  "selects the native polynomial at a late split of $split",
+  ({ split, expected }) => {
+    const c = linearRamp(1);
+    const keys = c.maxCurve.m_Curve;
+    keys[0].outSlope = keys[1].inSlope = 0;
+    keys.splice(1, 0, { ...keys[0], time: split, value: 0.25, inSlope: 0 });
+    expect(sample(c, 1)).toBeCloseTo(expected, 6);
+  },
+);
+
+// 0xACBFE0 and 0xAC0020 share the optimization flag for the two curves.
+it("wraps both rate curves if the lower curve needs the generic path", () => {
+  const { maxCurve } = linearRamp(1);
+  maxCurve.m_PostInfinity = 1;
+  const minCurve = { ...maxCurve };
+  const pair: Curve = { ...linearRamp(1), minMaxState: 2, minCurve, maxCurve };
+  expect(sample(pair, 1, 0.5)).toBe(1);
+  minCurve.m_Curve = [0, 0.25, 0.75, 1].map((time) => ({
+    ...maxCurve.m_Curve[0],
+    time,
+    value: time,
+  }));
+  expect(sample(pair, 1, 0.5)).toBe(0);
+});
+
+it("includes the new value when a lifetime jump starts another segment", () => {
+  const life = linearRamp(1);
+  const [a, b] = life.maxCurve.m_Curve;
+  Object.assign(a, { value: 0.25, inSlope: 0, outSlope: Infinity });
+  Object.assign(b, { value: 0.5, inSlope: 0, outSlope: 0 });
+  life.maxCurve.m_Curve.splice(1, 0, { ...b, time: 0.5, value: 1 });
+  expect(curveRange(life)).toEqual([0.25, 1]);
+});
+
+// FindMinMax (0xACC4B0 -> 0xAC7B10) visits even a zero-width segment.
+it("counts a held lifetime peak at two coincident end keys", () => {
+  const life = keyedCurve(
+    1,
+    { ...curveKey(0, 1), outSlope: "Infinity" },
+    curveKey(1, 3),
+    curveKey(1, 1),
+  );
+  expect(curveRange(life)).toEqual([1, 3]);
+});
+
+// MinMaxCurve::FindMinMax (0xACC4B0) scales the two slots after finding
+// the extrema. CalculateProceduralBounds (0xF0BF90) uses them differently.
+it("keeps the two speed slots in native order for a negative multiplier", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = linearRamp(-4);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    m_Position: vec(0, 0, 5),
+  };
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2.75, 5);
+});
+
+// 0xACC7E0 -> 0x491980 -> 0x490E30. With unit scale the solver
+// loses the root. Scaling to 0.8f changes the rounded coefficients.
+it("decides whether the cubic root survives after scaling the velocity", () => {
+  const z = keyedCurve(1, curveKey(0, -1, 6), curveKey(1, 1, 6));
+  expect(curveRange(z, true)).toEqual([0, 0]);
+  z.scalar = Math.fround(0.8);
+  const s = localBurst();
+  s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(-0.05, 6);
+  expect(curveRange(z, true)[0]).toBeCloseTo(-0.1, 6);
+});
+
+// The 2801 cubic solver (0x490E30) can return no finite roots. This
+// affects UpdateBounds (0xAD7C30) only, not the actual displacement.
+it.each([
+  { slope: 12, center: 1 },
+  { slope: 11.9, center: 0.9735171 },
+  { slope: 12.1, center: 0.9822193 },
+])(
+  "matches the procedural center for a reversing cubic with slope $slope",
+  ({ slope, center }) => {
+    const s = localBurst();
+    const z = linearRamp(1);
+    const [first, last] = z.maxCurve.m_Curve;
+    Object.assign(first, { value: -1, outSlope: Math.fround(slope) });
+    Object.assign(last, { value: 3, inSlope: 0 });
+    s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+    expect(curveIntegral(z, 0.09, 0)).toBeLessThan(0);
+    expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(center, 5);
   },
 );

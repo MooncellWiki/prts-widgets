@@ -1,6 +1,7 @@
 import {
   colorByte,
   mix,
+  normalizedAge,
   prepareGradient,
   sample,
   type Color,
@@ -204,7 +205,7 @@ function integrate(
 ) {
   const { baseVelocity, forceZ, particle } = state;
   const { position, velocity } = particle;
-  const t = particle.agePercent / 100;
+  const t = normalizedAge(particle.agePercent);
   const noise = system.NoiseModule;
   const limit = system.ClampVelocityModule;
   const frequency = noise ? Math.max(noise.frequency, 1e-6) : 1;
@@ -235,7 +236,7 @@ function updateSize(
   size: NonNullable<ParticleSystem["SizeModule"]>,
   particle: Particle,
 ) {
-  const t = particle.agePercent / 100;
+  const t = normalizedAge(particle.agePercent);
   const { curve, separateAxes, y } = size;
   // SizeModule::Update (0xB07BC0) clamps after curve interpolation.
   const xFactor = Math.max(0, sample(curve, t));
