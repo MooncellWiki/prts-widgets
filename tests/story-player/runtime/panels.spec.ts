@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
 import { createExecutionHandle } from "@/widgets/StoryPlayer/engine/execution";
+import { collectContextAssetUrls } from "@/widgets/StoryPlayer/engine/preload";
 import { StoryRuntime } from "@/widgets/StoryPlayer/engine/runtime";
 import type { RuntimeWarning } from "@/widgets/StoryPlayer/engine/types";
 
@@ -13,6 +14,50 @@ import {
 } from "../helpers/runtimeFakes";
 
 describe("StoryRuntime", () => {
+  it("resolves ImgEffect CGs and numeric AvgDisplay effect styles consistently with preload", async () => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const context = createContext([
+      '[ImgEffect(name="avg_distortion",image="$cg",delay=1,flip=1)]',
+      "[ImgEffect]",
+      '[avgdisplay(id="1",style=3,name="$fx",slot="bgover")]',
+      '[avgdisplay(id="2",style=4,name="$bgfx",slot="charover")]',
+      '[name="A"]ok',
+    ]);
+    context.storyVariables = { cg: "66_I09", fx: "avg_battle", bgfx: "avg_bg" };
+    const imageUrl = expect.stringContaining("/avg/images/66_i09.png");
+    const url = expect.stringContaining(
+      "/effects/image/avg_distortion.avgfx.tar",
+    );
+    expect(collectContextAssetUrls(context)).toEqual(
+      expect.arrayContaining([
+        imageUrl,
+        url,
+        expect.stringContaining("/effects/battle/avg_battle.avgfx.tar"),
+        expect.stringContaining("/effects/background/avg_bg.avgfx.tar"),
+      ]),
+    );
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+    await runtime.start();
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "image",
+        imageUrl,
+        url,
+        delayMs: 0,
+        layer: 1,
+        rotationY: 0,
+      }),
+    );
+    expect(clear).toHaveBeenCalledWith("image", 1, 0);
+    expect(renderer.avgDisplayCalls).toMatchObject([
+      { style: "effect", name: "avg_battle" },
+      { style: "bgeffect", name: "avg_bg" },
+    ]);
+    runtime.destroy();
+  });
+
   it("dispatches interlude begin and clear without resolving an unused avatar", async () => {
     const renderer = new FakeRenderer();
     const context = createContext([

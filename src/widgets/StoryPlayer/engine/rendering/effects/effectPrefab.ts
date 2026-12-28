@@ -1,3 +1,5 @@
+import { controller, type Controller } from "./controller";
+import { EffectFade } from "./effectTiming";
 import { bindParticleLinks, UnsupportedParticleLink } from "./particleLinks";
 import {
   readParticleSystem,
@@ -10,6 +12,8 @@ import {
 
 import type { Clip } from "./animation";
 import type { Pose } from "./transform";
+
+export { EffectFade } from "./effectTiming";
 
 export interface Ref {
   $ref: number;
@@ -94,10 +98,12 @@ export interface NodeData {
   active: boolean;
   local: Pose;
   delay: number;
+  controller?: ReturnType<typeof controller>;
   clip?: Clip;
   unscaledAnimation?: boolean;
   particle?: ParticleBinding & { id?: number };
   shape?: GeometryData;
+  volumeScript?: number;
   draws: {
     renderer: Renderer;
     surface: Surface;
@@ -171,9 +177,12 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   let durationMs = 0;
   let fadeType: number | undefined;
   const fadeSystems = new Set<ParticleSystem>();
+  const imageTargets = new Set<Renderer>();
+  let fadeAnimator: Ref | null | undefined;
+  const overrides: { y?: number; z?: number } = {};
+  const indices = new Map<number, number>();
   const nodes: NodeData[] = [];
   const seen = new Set<number>();
-  const byObject = new Map<number, NodeData>();
   const delays = new Map<number, number>();
   function visit(ref: Ref, parent: number) {
     if (seen.has(ref.$ref)) throw new Error("Cyclic effect hierarchy");
@@ -202,7 +211,7 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       delay: 0,
       draws: [],
     };
-    byObject.set(ref.$ref, node);
+    indices.set(ref.$ref, nodes.length);
     const particle = components.findIndex((c) => c.type === "ParticleSystem");
     if (particle >= 0) {
       const id = go.m_Component[particle].component.$ref;
@@ -223,6 +232,10 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           m_Enabled: number;
           m_Script: Ref;
           _effectDuration?: number;
+          _meshRenderers?: (Ref | null)[];
+          _effectAnimator?: Ref | null;
+          _rotationY?: Ref;
+          _rotationZ?: Ref;
           _fadeType?: number;
           _particleSystemList?: (Ref | null)[];
           _delayTime?: number;
@@ -233,16 +246,31 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           s.m_Script,
           "MonoScript",
         ).m_ClassName;
+        if (name === "AVGEffect") continue;
         if (name === "AVGEffectItem") {
-          if (parent < 0) {
+          // _TryGenEffect uses the first root component even when there are two.
+          if (parent < 0 && fadeType === undefined) {
+            for (const r of s._meshRenderers ?? [])
+              if (r) imageTargets.add(read<Renderer>(r, "MeshRenderer"));
+            fadeAnimator = s._effectAnimator;
             durationMs = (s._effectDuration ?? 0) * 1000;
-            fadeType = s._fadeType ?? 0;
+            fadeType = s._fadeType ?? EffectFade.None;
             for (const ref of s._particleSystemList ?? [])
               if (ref)
                 fadeSystems.add(read<ParticleSystem>(ref, "ParticleSystem"));
           }
         } else if (name === "FxDelay") node.delay = s._delayTime ?? 0;
         else if (name === "ParticleEffect") {
+          if (s._rotationY)
+            overrides.y = read<Transform>(
+              s._rotationY,
+              "Transform",
+            ).m_GameObject.$ref;
+          if (s._rotationZ)
+            overrides.z = read<Transform>(
+              s._rotationZ,
+              "Transform",
+            ).m_GameObject.$ref;
           for (const { transform, delayTime } of s._subFXDelayConfigs ?? []) {
             if (transform)
               delays.set(
@@ -258,15 +286,16 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           m_UpdateMode?: number;
         };
         if (a.m_Enabled && a.m_Controller) {
-          const clips = read<{ m_AnimationClips: Ref[] }>(
-            a.m_Controller,
-            "AnimatorController",
-          ).m_AnimationClips;
-          if (clips.length > 1) throw new UnsupportedEffect("Animator states");
-          if (clips.length) {
-            node.clip = read<Clip>(clips[0], "AnimationClip");
-            node.unscaledAnimation = a.m_UpdateMode === 2;
-          }
+          const c = read<Controller>(a.m_Controller, "AnimatorController");
+          node.unscaledAnimation = a.m_UpdateMode === 2;
+          if (c.m_Controller)
+            node.controller = controller(c, (r) =>
+              read<Clip>(r, "AnimationClip"),
+            );
+          else if (c.m_AnimationClips.length > 1)
+            throw new UnsupportedEffect("Animator states");
+          else if (c.m_AnimationClips[0])
+            node.clip = read<Clip>(c.m_AnimationClips[0], "AnimationClip");
         }
       } else if (type === "MeshRenderer" || type === "ParticleSystemRenderer") {
         const renderer = data as Renderer;
@@ -333,7 +362,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   visit({ $ref: root }, -1);
   // ParticleEffect can name a transform visited before the script itself.
   for (const [id, delay] of delays) {
-    const node = byObject.get(id);
+    const index = indices.get(id);
+    const node = index === undefined ? undefined : nodes[index];
     if (node && !node.delay) node.delay = delay;
   }
   try {
@@ -350,6 +380,26 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   const ranks = new Map(
     [...sortingOrders].sort((a, b) => a - b).map((order, i) => [order, i]),
   );
-  return { nodes, textures, masks, ranks, durationMs, fadeType, fadeSystems };
+  const animator =
+    fadeAnimator && read<{ m_GameObject: Ref }>(fadeAnimator, "Animator");
+  return {
+    nodes,
+    textures,
+    masks,
+    ranks,
+    durationMs,
+    fadeType,
+    fadeSystems,
+    imageTargets,
+    animatorIndex: animator
+      ? indices.get(animator.m_GameObject.$ref)
+      : undefined,
+    rotationY: indices.get(overrides.y ?? -1),
+    rotationZ: indices.get(overrides.z ?? -1),
+  };
 }
-export type EffectPrefab = ReturnType<typeof readEffectPrefab>;
+type Prefab = ReturnType<typeof readEffectPrefab>;
+type OptionalBindings =
+  "imageTargets" | "animatorIndex" | "rotationY" | "rotationZ";
+export type EffectPrefab = Omit<Prefab, OptionalBindings> &
+  Partial<Pick<Prefab, OptionalBindings>>;

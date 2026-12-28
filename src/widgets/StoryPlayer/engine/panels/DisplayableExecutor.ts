@@ -4,6 +4,7 @@ import {
   type PanelExecutors,
 } from "../ExecutorComponent";
 import { joinAnimText } from "../animText";
+import { battleEffectName } from "../asset";
 import { resolveAvgDisplaySlot, resolveAvgDisplayStyle } from "../avgDisplay";
 import {
   exactArg,
@@ -17,6 +18,7 @@ import type { AnimationPreparation, ExecutionHandle } from "../execution";
 import type { ParsedCommandLine, StoryRenderer } from "../types";
 
 interface DisplayablePlayback {
+  variables?: Readonly<Record<string, unknown>>;
   calculateFadeMs: (seconds: unknown, fallback: number) => number;
   setDisplayedLine: (lineNumber: number) => boolean;
   translateText: (text: string) => string;
@@ -136,7 +138,10 @@ export class DisplayableExecutor extends ExecutorComponent {
       entryTo: optional("entryto"),
       id: toString(exactArg(args, "id")),
       layer: Math.trunc(toNumber(exactArg(args, "layer"), 1)),
-      name: toString(exactArg(args, "name")),
+      name:
+        style === "effect" || style === "bgeffect"
+          ? battleEffectName(args, this.playback.variables)
+          : toString(exactArg(args, "name")),
       rotationX: toNumber(exactArg(args, "rox"), 0),
       rotationY: toNumber(exactArg(args, "roy"), 0),
       rotationZ: toNumber(exactArg(args, "roz"), 0),

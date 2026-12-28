@@ -6,8 +6,8 @@ import {
   sceneCanvasOrder,
   type LayerGraph,
 } from "../core/LayerGraph";
-import { MAX_SCALED_FRAME_DELTA_MS } from "../core/TweenRunner";
 import { instantiateEffect } from "../effects/effectInstance";
+import { EffectClock } from "../effects/effectTiming";
 
 import type { LoadedEffect } from "../effects/effectAsset";
 
@@ -32,7 +32,8 @@ export class BattleEffectView {
     PendingEffect | EffectInstance
   >();
   // DelayedCallManager (0x3583D0) compares absolute double scaled times.
-  private scaledTime = 0;
+  private readonly clock = new EffectClock();
+  private lastImage?: number;
   // Delayed spawns and effects finishing HideEffect do not occupy a layer.
   private readonly backgrounds = new Map<number, number>();
 
@@ -55,12 +56,29 @@ export class BattleEffectView {
       // A valid prefab still replaces its layer even if Web cannot draw it.
       if (input.kind !== "background") return;
     }
-    this.sequences.set(++this.lastId, {
+    if (input.kind === "image") {
+      // _GenImgEffect (0x184246DF0) requires a cached CG before creation.
+      if (!input.imageUrl || !Assets.cache.has(input.imageUrl)) {
+        this.warn?.(`missing effect image: ${input.imageUrl ?? input.url}`);
+        return;
+      }
+      if ("unsupported" in asset || asset.fadeType === undefined) {
+        this.warn?.(`missing AVGEffectItem: ${input.url}`);
+        return;
+      }
+    }
+    const request: PendingEffect = {
       phase: "pending",
       input,
       asset,
       elapsedSeconds: 0,
-    });
+    };
+    const id = ++this.lastId;
+    this.sequences.set(id, request);
+    // ImgEffect instantiates synchronously. A later failed lookup must
+    // leave the previous successful image available for an unnamed clear.
+    if (input.kind === "image" && this.activate(id, request))
+      this.lastImage = id;
   }
 
   private activate(id: number, { input, asset }: PendingEffect) {
@@ -79,7 +97,7 @@ export class BattleEffectView {
       asset,
       root,
       this.warn,
-      this.scaledTime,
+      this.clock.now,
     );
     // A reset during binding invalidates this request. IDs are never reused.
     if (!this.sequences.has(id)) {
@@ -104,14 +122,12 @@ export class BattleEffectView {
   advanceTime(deltaMs: number): void {
     // TimeManager::Update (0x465860) caps the scaled delta for DOTween
     // and Invoke. BeginUpdate (0xAC752A) selects the clock per system.
-    const delta = Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000;
-    this.scaledTime += delta;
-    const seconds = f32(delta);
-    const unscaledSeconds = f32(deltaMs / 1000);
+    this.clock.advance(deltaMs);
+    const { seconds, unscaledSeconds, now } = this.clock;
     // TweenManager.Update (0x18452B750) accumulates float seconds. Entries
     // registered during a callback cannot consume this same tick.
     const last = this.lastId;
-    const frame = { unscaledSeconds, deltaMs, scaledTime: this.scaledTime };
+    const frame = { unscaledSeconds, deltaMs, scaledTime: now };
     for (const [id, sequence] of this.sequences) {
       if (id > last) break;
       let instance;
@@ -135,6 +151,7 @@ export class BattleEffectView {
 
   private remove(id: number, instance: EffectInstance) {
     this.sequences.delete(id);
+    if (id === this.lastImage) this.lastImage = undefined;
     instance.dispose();
   }
 
@@ -151,6 +168,14 @@ export class BattleEffectView {
 
   // PC 2801 _ClearAllBgEffect (0x184244FF0) keeps delayed spawns.
   clear(kind?: BattleEffectInput["kind"], layer = -1, fade = 0) {
+    if (kind === "image") {
+      const id = this.lastImage;
+      if (id !== undefined) {
+        const image = this.sequences.get(id);
+        if (image?.phase === "running") this.remove(id, image);
+      }
+      return;
+    }
     if (kind === "background") {
       if (layer >= 0) this.clearLayer(layer, fade);
       else for (let i = 0; i < 5; i++) this.clearLayer(i, 0);

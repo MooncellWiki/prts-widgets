@@ -145,9 +145,12 @@ export function geometryBatch(
   order: number,
   count: number,
   indices: Uint32Array,
+  override?: Texture,
 ) {
   const main =
-    asset.textures.get(s.maps._MainTex?.m_Texture?.$ref ?? -1) ?? Texture.WHITE;
+    override ??
+    asset.textures.get(s.maps._MainTex?.m_Texture?.$ref ?? -1) ??
+    Texture.WHITE;
   const mask =
     asset.masks.get(s.maps._DissolveTex?.m_Texture?.$ref ?? -1) ??
     Texture.WHITE;

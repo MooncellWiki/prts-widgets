@@ -1,10 +1,18 @@
 import { dotweenDefaultEase } from "../core/DotweenEase";
 
-import { bindClip, propertyId, type AnimatedNode } from "./animation";
+import {
+  bindClip,
+  propertyId,
+  particleProperties,
+  type AnimatedNode,
+  type BindingGap,
+} from "./animation";
+import { bindController } from "./controller";
+import { EffectFade } from "./effectTiming";
 import { createParticleEmitter, type ParticleFrame } from "./particleEmitter";
 import { bindParticleLinks } from "./particleLinks";
 import { linearVelocity } from "./particleModules";
-import { world, euler, vec, type World } from "./transform";
+import { world, euler, compose, vec, type World } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectPrefab } from "./effectPrefab";
@@ -26,6 +34,7 @@ interface EffectFrame {
   capacity?: number;
   sinceSpawn?: number;
   scaledTime?: number;
+  exitSeconds?: number;
 }
 
 function updateActivation(
@@ -54,21 +63,34 @@ function updateActivation(
 // renderer is needed to run it, including for systems without a material.
 export function createEffectSimulation(
   input: BattleEffectInput,
-  asset: Pick<EffectPrefab, "nodes" | "fadeSystems">,
+  asset: Pick<EffectPrefab, "nodes" | "fadeSystems"> &
+    Partial<
+      Pick<
+        EffectPrefab,
+        "rotationY" | "rotationZ" | "animatorIndex" | "fadeType"
+      >
+    >,
   warn?: (message: string) => void,
   createdAt = 0,
 ) {
   const placement = world({
     position: vec(input.x, input.y),
-    rotation: euler(vec(input.rotationX, input.rotationY, input.rotationZ)),
+    rotation: euler(
+      vec(
+        input.rotationX,
+        asset.rotationY ? 0 : input.rotationY,
+        asset.rotationZ ? 0 : input.rotationZ,
+      ),
+    ),
     scale: vec(1, 1, 1),
   });
   const nodes: EffectNode[] = [];
+  const unbound: BindingGap[] = [];
   const delayed: number[] = [];
   let time = 0;
   let unscaledTime = 0;
-  const animations: (() => void)[] = [];
-  const links = bindParticleLinks(asset.nodes);
+  const animations: ((exitSeconds?: number) => boolean)[] = [];
+  const sources = asset.nodes.slice();
   const systems: ((
     seconds: number,
     unscaledSeconds: number,
@@ -77,11 +99,18 @@ export function createEffectSimulation(
   const children: typeof systems = [];
   for (const n of asset.nodes) {
     const parent = nodes[n.parent];
+    const local = { ...n.local };
+    const y = asset.rotationY === nodes.length ? input.rotationY : 0;
+    const z = asset.rotationZ === nodes.length ? input.rotationZ : 0;
+    if (parent && (y || z))
+      local.rotation = compose(euler(vec(0, y, z)), local.rotation);
     const node: EffectNode = {
-      local: { ...n.local },
-      activeSelf: n.active,
+      local,
+      activeSelf: n.parent < 0 || n.active,
       properties: new Map(),
-      world: parent ? world(n.local, parent.world) : placement,
+      volumeScript: n.volumeScript,
+      meshMaterial: n.draws.some((draw) => !!draw.mesh),
+      world: parent ? world(local, parent.world) : placement,
       activeInHierarchy: false,
       path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",
     };
@@ -94,16 +123,60 @@ export function createEffectSimulation(
     // _GenEffect (2801 VA 0x184246C8A) skips _ProcessTimescale when
     // BattleController.hasInstance is false. Standalone stories keep
     // the prefab clocks for both Effect and BgEffect.
-    if (n.clip) {
+    if (n.clip || n.controller) {
       const targets = new Map<number, EffectNode>([[0, node]]);
       const prefix = node.path ? `${node.path}/` : "";
       for (const child of nodes)
         if (child.path.startsWith(prefix) && child !== node)
           targets.set(propertyId(child.path.slice(prefix.length)), child);
-      const animate = bindClip(n.clip, targets);
-      const unscaled = n.unscaledAnimation;
-      animations.push(() => animate(unscaled ? unscaledTime : time));
+      // Clone only systems touched by animation. Resolve all links against
+      // the instance copies, including targets preceding their Animator.
+      const clips = n.controller?.states.map((state) => state.clip) ?? [n.clip];
+      for (const clip of clips)
+        for (const binding of clip?.m_ClipBindingConstant.genericBindings ??
+          []) {
+          if (binding.typeID !== 198) continue;
+          const target = targets.get(binding.path);
+          if (!target || target.particleFields) continue;
+          const index = nodes.indexOf(target);
+          const source = sources[index];
+          if (!source.particle) continue;
+          const { system, fields } = particleProperties(source.particle.system);
+          sources[index] = {
+            ...source,
+            particle: { ...source.particle, system },
+          };
+          target.particleFields = fields;
+        }
+      const clock = () => (n.unscaledAnimation ? unscaledTime : time);
+      if (n.controller) {
+        const animate = bindController(n.controller, targets, unbound);
+        const target =
+          asset.fadeType === EffectFade.Animator && asset.animatorIndex === i;
+        const entry =
+          target && input.kind === "background" && input.fade !== false
+            ? Math.fround(input.fadeMs / 1000)
+            : undefined;
+        animations.push((exitSeconds) => {
+          const ended = animate(
+            clock(),
+            target ? exitSeconds : undefined,
+            entry,
+          );
+          return target && exitSeconds !== undefined && ended;
+        });
+      } else if (n.clip) {
+        const animate = bindClip(n.clip, targets, unbound);
+        animations.push(() => {
+          animate(clock());
+          return false;
+        });
+      }
     }
+  });
+  const links = bindParticleLinks(sources);
+  sources.forEach((n, i) => {
+    const node = nodes[i];
     if (!n.particle || n.particle.mode === "unsupported") return;
     const { system, mode } = n.particle;
     if (system.VelocityModule && !linearVelocity(system))
@@ -121,7 +194,7 @@ export function createEffectSimulation(
       stopEmitting: false,
     };
     node.particle = state;
-    const tween = asset.fadeSystems.has(system);
+    const tween = asset.fadeSystems.has(asset.nodes[i].particle!.system);
     // AVGEffectItem._UpdateParticleCount (0x1843030E0) also visits listed
     // systems without EmissionModule. Do not start or seed those systems.
     if (tween || emitter)
@@ -146,6 +219,7 @@ export function createEffectSimulation(
       capacity = 1,
       sinceSpawn,
       scaledTime,
+      exitSeconds,
     }: EffectFrame = {},
   ) {
     time += seconds;
@@ -180,21 +254,35 @@ export function createEffectSimulation(
         nodes[asset.nodes[i].parent]?.activeInHierarchy ?? true;
       node.invokeAt = undefined;
     }
-    for (const animate of animations) animate();
+    let ended = false;
+    for (const animate of animations) if (animate(exitSeconds)) ended = true;
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i],
         n = asset.nodes[i],
         parent = nodes[n.parent];
       updateActivation(node, parent, n.delay, now);
+      node.activeTime = node.activeInHierarchy
+        ? (node.activeTime ?? 0) + seconds
+        : 0;
+      if (
+        node.particle &&
+        exitSeconds !== undefined &&
+        asset.fadeType === EffectFade.Emission
+      )
+        node.particle.stopEmitting = true;
       node.world = parent ? world(node.local, parent.world) : placement;
     }
     // Invoke and animation update the hierarchy before BeginUpdateAll (0xAC76F0).
     // A newly activated system gets the full frame, including its startDelay.
     for (const simulate of systems)
       simulate(seconds, unscaledSeconds, capacity);
+    return ended;
   }
   return {
     nodes,
+    // Keep offline diagnostics local to this prefab. Unmatched paths never
+    // resolve against another instance or change the following track offsets.
+    unbound,
     get time() {
       return time;
     },

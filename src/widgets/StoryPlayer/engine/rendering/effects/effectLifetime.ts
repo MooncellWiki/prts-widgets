@@ -1,4 +1,6 @@
-import { isZeroFloat } from "../../commandParams";
+import { hasTweenDuration, isZeroFloat } from "../../commandParams";
+
+import { EffectFade } from "./effectTiming";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectPrefab } from "./effectPrefab";
@@ -24,8 +26,6 @@ function battleLifetimeSeconds(prefabMs: number, overrideMs: number) {
     : override;
 }
 
-const tween = 2; // AVGEffectItem.FadeType.TWEEN
-
 // An instance can outlive its slot in AVGBattleEffectPanel. Movement,
 // destruction and the fade stopwatch start at the generation callback.
 export class EffectLifetime {
@@ -37,6 +37,8 @@ export class EffectLifetime {
     hiding: boolean;
   };
   private started = false;
+  private destroyNextUpdate = false;
+  exitSeconds?: number;
   sinceSpawn = 0;
   capacity = 1;
   finished = false;
@@ -51,7 +53,11 @@ export class EffectLifetime {
         asset.durationMs,
         input.durationMs,
       );
-    } else if (this.fadeType === tween && input.fadeMs > 0) {
+    } else if (
+      input.kind === "background" &&
+      this.fadeType === EffectFade.Tween &&
+      hasTweenDuration(input.fadeMs / 1000)
+    ) {
       this.startFade(input.fadeMs, false);
     }
   }
@@ -63,13 +69,34 @@ export class EffectLifetime {
 
   requestExit(fadeMs: number) {
     // HideEffect (0x184301610) leaves NONE alone. Only TWEEN drives the cap.
-    if (fadeMs <= 0 || this.fadeType === undefined) this.finished = true;
-    else if (this.fadeType === tween) this.startFade(fadeMs, true);
+    const seconds = f32(fadeMs / 1000);
+    if (!hasTweenDuration(seconds) || this.fadeType === undefined)
+      this.finished = true;
+    else if (this.fadeType === EffectFade.Tween) this.startFade(fadeMs, true);
+    else if (
+      this.fadeType === EffectFade.Animator ||
+      this.fadeType === EffectFade.Emission
+    ) {
+      this.exitSeconds = seconds;
+      // _ProcessEmission (0x184302940) disables spawning and starts a
+      // delayed callback. Existing particles keep their original capacity.
+      if (this.fadeType === EffectFade.Emission) this.startFade(fadeMs, true);
+    }
+  }
+
+  // The animator coroutine waits for destroy. AVGEffectItem.Update
+  // (0x184301C60) consumes its completion on the following frame.
+  animationEnded() {
+    if (this.exitSeconds !== undefined) this.destroyNextUpdate = true;
   }
 
   advanceTime(seconds: number, deltaMs: number) {
     // TweenManager.Update (0x18452B3F0) snapshots its active count before
     // the callback registers DOLocalMove and the destruction sequence.
+    if (this.destroyNextUpdate) {
+      this.finished = true;
+      return;
+    }
     if (this.started) {
       this.sinceSpawn = f32(this.sinceSpawn + seconds);
       if (
@@ -90,6 +117,7 @@ export class EffectLifetime {
       this.finished = true;
       return;
     }
+    if (this.fadeType === EffectFade.Emission) return;
     const progress = smoothStep(t);
     this.capacity = fade.hiding ? f32(1 - progress) : progress;
     if (t >= 1) this.fade = undefined;

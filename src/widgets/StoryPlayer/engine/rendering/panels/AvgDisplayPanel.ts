@@ -1,5 +1,6 @@
-import { Container, Sprite, type Texture } from "pixi.js";
+import { Assets, Container, Sprite, type Texture } from "pixi.js";
 
+import { battleEffectUrl } from "../../asset";
 import {
   createExecutionHandle,
   type AnimationPreparation,
@@ -8,11 +9,15 @@ import {
 import { STORY_HEIGHT, STORY_WIDTH, type AvgDisplayInput } from "../../types";
 import { canvasOrderForLayer, sceneCanvasOrder } from "../core/LayerGraph";
 import { Sequence } from "../core/Sequence";
+import { instantiateEffect } from "../effects/effectInstance";
+import { EffectClock } from "../effects/effectTiming";
 
 import type { TextureLoad } from "../core/TextureAsset";
 import type { TweenRunner } from "../core/TweenRunner";
+import type { LoadedEffect } from "../effects/effectAsset";
 
 interface AvgDisplayState {
+  effect?: ReturnType<typeof instantiateEffect>;
   animation?: ExecutionHandle;
   name: string;
   ready?: Promise<void>;
@@ -25,9 +30,10 @@ interface AvgDisplayState {
 /**
  * Port scope: `Torappu.AVG.AVGDisplayableExecutor._ExecuteAVGDisplayable`.
  * It retains id replacement, slot/style routing, and command timing; PIXI
- * containers and the currently supported `bg` asset are Web adaptations.
+ * containers own the background sprite or independent effect instance.
  */
 export class AvgDisplayPanel {
+  private readonly clock = new EffectClock();
   private readonly states = new Map<string, AvgDisplayState>();
 
   constructor(
@@ -37,6 +43,20 @@ export class AvgDisplayPanel {
     private readonly onWarning?: (detail: string) => void,
   ) {}
 
+  advanceTime(ms: number) {
+    this.clock.advance(ms);
+    const { seconds, now, unscaledSeconds } = this.clock;
+    for (const holder of this.states.values()) {
+      const effect = holder.effect;
+      if (!effect) continue;
+      effect.advanceTime(seconds, {
+        scaledTime: now,
+        unscaledSeconds,
+        deltaMs: ms,
+      });
+      effect.draw();
+    }
+  }
   clear(): void {
     for (const id of this.states.keys()) this.remove(id);
   }
@@ -76,7 +96,11 @@ export class AvgDisplayPanel {
       // AVGDisplayableImageHolder.GenerateContent (2791 @ 0x18424EA50) sets
       // sorting when the holder gets its content and uses the prefab layout.
       root.zIndex = canvasOrderForLayer(sceneCanvasOrder[slot], input.layer);
-      if (input.style === "bg")
+      if (
+        input.style === "bg" ||
+        input.style === "effect" ||
+        input.style === "bgeffect"
+      )
         root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
       state = {
         name: "",
@@ -106,9 +130,12 @@ export class AvgDisplayPanel {
       // intent; no production story re-names a live id without an intervening
       // destroy (`[avgdisplay(id="1")]`), so this divergence is
       // corpus-unreachable.
-      for (const child of root.removeChildren()) child.destroy();
+      holder.effect?.dispose();
+      holder.effect = undefined;
+      for (const child of root.removeChildren())
+        child.destroy({ children: true });
       holder.name = input.name;
-      const texture = this.loadContent(input);
+      const texture = this.loadContent(input, holder);
       if (texture instanceof Promise) {
         // Only the latest request for this holder may install its content.
         const ready = texture.then((loaded) => {
@@ -228,7 +255,44 @@ export class AvgDisplayPanel {
     return animation;
   }
 
-  private loadContent(input: AvgDisplayInput): TextureLoad {
+  private loadContent(
+    input: AvgDisplayInput,
+    holder: AvgDisplayState,
+  ): TextureLoad {
+    if (input.style === "effect" || input.style === "bgeffect") {
+      const kind = input.style === "effect" ? "battle" : "background",
+        url = battleEffectUrl(input.name, kind);
+      const asset =
+        url && Assets.cache.has(url) && Assets.get<LoadedEffect>(url);
+      if (url && asset && !("unsupported" in asset)) {
+        // The display holder owns its content until removal or a type
+        // change. It has no AVGBattleEffectPanel destruction timer.
+        const content = holder.root.addChild(
+          new Container({ sortableChildren: true }),
+        );
+        holder.effect = instantiateEffect(
+          {
+            kind,
+            url,
+            x: 0,
+            y: 0,
+            rotationX: input.rotationX,
+            rotationY: input.rotationY,
+            rotationZ: 0, // playFeatures rotates the holder once.
+            layer: input.layer,
+            delayMs: 0,
+            durationMs: 0,
+            fadeMs: 0,
+          },
+          { ...asset, durationMs: 0 },
+          content,
+          this.onWarning,
+          this.clock.now,
+        );
+        holder.effect.draw();
+        return null;
+      }
+    }
     if (input.style === "bg") return this.loadBackground(input.name);
     this.onWarning?.(
       `unsupported_visual avgdisplay:${input.style}:${input.name}`,
@@ -248,6 +312,7 @@ export class AvgDisplayPanel {
     if (!state) return;
     state.sessionId += 1;
     state.animation?.end("reset");
+    state.effect?.dispose();
     state.root.destroy({ children: true });
     this.states.delete(id);
   }
