@@ -65,7 +65,14 @@ interface Shape {
   m_Position: Vector3;
   m_Rotation: Vector3;
   m_Scale: Vector3;
-  m_Texture: unknown;
+  m_Texture: { $ref: number } | null;
+  m_TextureClipChannel?: number;
+  m_TextureClipThreshold?: number;
+  m_TextureUVChannel?: number;
+  m_TextureAlphaAffectsParticles?: boolean;
+  m_TextureColorAffectsParticles?: boolean;
+  m_TextureBilinearFiltering?: boolean;
+  texturePixels?: { width: number; height: number; data: Uint8ClampedArray };
   alignToDirection: boolean;
   randomDirectionAmount: number;
   sphericalDirectionAmount: number;
@@ -83,6 +90,29 @@ type SheetTiming =
   | { timeMode: 2; fps: number };
 
 export interface ParticleSystem {
+  CustomDataModule?: {
+    mode0: number;
+    mode1: number;
+    vectorComponentCount0?: number;
+    vectorComponentCount1?: number;
+    [key: `vector${number}_${number}`]: Curve;
+  };
+  TrailModule?: {
+    mode: number;
+    ratio: number;
+    lifetime: Curve;
+    minVertexDistance: number;
+    textureMode: number;
+    ribbonCount: number;
+    worldSpace: boolean;
+    dieWithParticles: boolean;
+    sizeAffectsLifetime: boolean;
+    sizeAffectsWidth: boolean;
+    inheritParticleColor: boolean;
+    colorOverLifetime: ColorCurve;
+    colorOverTrail: ColorCurve;
+    widthOverTrail: Curve;
+  };
   VelocityModule?: {
     x: Curve;
     y: Curve;
@@ -128,6 +158,7 @@ export interface ParticleSystem {
     customEmitterVelocity: Vector3;
     size3D: boolean;
     startSizeY: Curve;
+    startSizeZ?: Curve;
     rotation3D: boolean;
     startRotationX: Curve;
     startRotationY: Curve;
@@ -159,7 +190,7 @@ export interface ParticleSystem {
     }[];
   };
   ShapeModule?: Shape;
-  SizeModule?: { curve: Curve; y: Curve; separateAxes: boolean };
+  SizeModule?: { curve: Curve; y: Curve; z?: Curve; separateAxes: boolean };
   ColorModule?: { gradient: ColorCurve };
   ClampVelocityModule?: {
     magnitude: Curve;
@@ -257,7 +288,15 @@ function startValue(curve: Curve | undefined) {
 }
 function overLifetime(curve: Curve) {
   const valid = (keys: Keyframe[]) =>
-    keys.length > 0 && keys.every((key) => !key.weightedMode);
+    // Weighted handles have no effect on a held segment. The two AVG
+    // weighted size curves consist entirely of these infinite-slope steps.
+    keys.length > 0 &&
+    keys.every(
+      (key, i) =>
+        !key.weightedMode ||
+        ((!i || stepValue(keys[i - 1], key) !== undefined) &&
+          (i + 1 === keys.length || stepValue(key, keys[i + 1]) !== undefined)),
+    );
   return (
     startValue(curve) ||
     (valid(curve.maxCurve.m_Curve) &&
@@ -271,7 +310,6 @@ function supportedColor(curve: ColorCurve) {
     case 2:
       return true;
     case 1:
-      return curve.maxGradient.m_Mode === 0;
     case 4:
       return curve.maxGradient.m_Mode === 0 || curve.maxGradient.m_Mode === 1;
     case 3:
@@ -352,6 +390,28 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
 // Neither module changes an AVG parent's particle positions or births.
 // Keep the missing draw capability explicit even for a disabled renderer.
 const visualModules = new Set(["TrailModule", "CustomDataModule"]);
+export function validTrail(
+  t: ParticleSystem["TrailModule"],
+): t is NonNullable<ParticleSystem["TrailModule"]> {
+  return (
+    !!t &&
+    (t.mode === 0 || t.mode === 1) &&
+    [0, 1, 2].includes(t.textureMode) &&
+    t.ratio >= 0 &&
+    t.ratio <= 1 &&
+    Number.isFinite(t.minVertexDistance) &&
+    !!t.lifetime &&
+    !!t.widthOverTrail &&
+    !!t.colorOverLifetime &&
+    !!t.colorOverTrail &&
+    Number.isInteger(t.ribbonCount) &&
+    t.ribbonCount > 0 &&
+    overLifetime(t.lifetime) &&
+    overLifetime(t.widthOverTrail) &&
+    supportedColor(t.colorOverLifetime) &&
+    supportedColor(t.colorOverTrail)
+  );
+}
 export function unsupportedVisual(system: ParticleSystem) {
   return Object.keys(system).find((k) => visualModules.has(k));
 }
@@ -362,6 +422,7 @@ export function unsupportedSimulation(
     (k) => k.endsWith("Module") && !modules.has(k) && !visualModules.has(k),
   );
   if (extra) return extra;
+  if (system.ShapeModule?.m_Texture) return "ShapeModule";
   if (system.ringBufferMode) return "ParticleSystem ring buffer";
   if (
     !(system.lengthInSec > 0) ||
@@ -440,23 +501,38 @@ export function unsupportedSimulation(
   // on every substep, not just the velocity passed at birth.
   if (inherit && (inherit.m_Mode !== 0 || !startValue(inherit.m_Curve)))
     return "InheritVelocityModule";
+  const data = system.CustomDataModule;
+  if (data) {
+    for (const channel of [0, 1] as const) {
+      const mode = data[`mode${channel}`];
+      if (mode === 0) continue;
+      const count = data[`vectorComponentCount${channel}`] ?? 4;
+      if (mode !== 1 || !Number.isInteger(count) || count < 1 || count > 4)
+        return "CustomDataModule";
+      for (let i = 0; i < count; i++) {
+        const curve = data[`vector${channel}_${i}`];
+        if (!curve || !overLifetime(curve)) return "CustomDataModule";
+      }
+    }
+  }
   const velocity = system.VelocityModule;
   if (
     velocity &&
-    (velocity.inWorldSpace ||
-      ![velocity.x, velocity.y, velocity.z].every(overLifetime) ||
-      (hasOrbitalVelocity(velocity) &&
-        (system.moveWithTransform !== 0 ||
-          ![velocity.orbitalX, velocity.orbitalY, velocity.orbitalZ].every(
-            overLifetime,
-          ) ||
-          ![
-            velocity.orbitalOffsetX,
-            velocity.orbitalOffsetY,
-            velocity.orbitalOffsetZ,
-          ].every((curve) => !curve || constant(curve, 0)))) ||
-      !constant(velocity.radial, 0) ||
-      !constant(velocity.speedModifier, 1))
+    (![
+      velocity.x,
+      velocity.y,
+      velocity.z,
+      velocity.orbitalX,
+      velocity.orbitalY,
+      velocity.orbitalZ,
+      velocity.radial,
+      velocity.speedModifier,
+    ].every(overLifetime) ||
+      ![
+        velocity.orbitalOffsetX,
+        velocity.orbitalOffsetY,
+        velocity.orbitalOffsetZ,
+      ].every((c) => !c || overLifetime(c)))
   )
     return "VelocityModule";
   const rotation = system.RotationModule;
@@ -472,15 +548,12 @@ export function unsupportedSimulation(
   if (
     force &&
     (force.randomizePerFrame ||
-      ![force.x, force.y, force.z].every(
-        (curve) =>
-          startValue(curve) || (curve.minMaxState === 1 && overLifetime(curve)),
-      ))
+      ![force.x, force.y, force.z].every(overLifetime))
   )
     return "ForceModule";
   if (
     noise &&
-    (noise.quality !== 2 ||
+    (![0, 1, 2].includes(noise.quality) ||
       !(
         noise.octaves === 1 ||
         (noise.octaves === 2 &&
@@ -495,9 +568,9 @@ export function unsupportedSimulation(
       noise.remapEnabled ||
       !overLifetime(noise.strength) ||
       !overLifetime(noise.scrollSpeed) ||
-      !constant(noise.positionAmount, 1) ||
-      !constant(noise.rotationAmount, 0) ||
-      !constant(noise.sizeAmount, 0))
+      ![noise.positionAmount, noise.rotationAmount, noise.sizeAmount].every(
+        overLifetime,
+      ))
   )
     return "NoiseModule";
   if (
@@ -685,7 +758,11 @@ export function colorByte(value: number) {
 
 // Gradient::Evaluate (0xF8E50) samples the original RGB and alpha ramps
 // independently at each merged key. A ramp without a segment defaults to 1.
-function channel(gradient: Gradient, name: keyof Color, time: number): number {
+export function channel(
+  gradient: Gradient,
+  name: keyof Color,
+  time: number,
+): number {
   const count =
     name === "a" ? gradient.m_NumAlphaKeys : gradient.m_NumColorKeys;
   if (count < 2) return 1;
@@ -711,6 +788,15 @@ function mixByte(a: number, b: number, weight: number) {
 // Gradient::InitializeOptimized (0x482DC0). Compile once per system so all
 // four channels share a segment and a single byte weight on each update.
 function prepareGradient(gradient: Gradient) {
+  if (gradient.m_Mode === 1) {
+    // Fixed gradients switch at authored key boundaries. Interpolating a
+    // compiled byte ramp would turn a held flash into a gradual fade.
+    return (agePercent: number, out: Color) => {
+      const tick = f32(normalizedAge(agePercent) * 65535);
+      for (const name of ["r", "g", "b", "a"] as const)
+        out[name] = colorByte(channel(gradient, name, tick));
+    };
+  }
   const times = new Set<number>();
   // 2801 uses a float reciprocal for RGB times and division for alpha.
   for (let i = 0; i < gradient.m_NumColorKeys; i++)

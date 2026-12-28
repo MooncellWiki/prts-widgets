@@ -74,17 +74,20 @@ export function createParticleEmitter(
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
     rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
+  const project = (p: Vector3) =>
+    local ? add(origin(), toWorldVector(p)) : { ...p };
   const observer =
     targets &&
-    observeChildren(
-      targets,
-      system.simulationSpeed,
-      (p) => (local ? add(origin(), toWorldVector(p)) : { ...p }),
-      (v) => (local ? toWorldVector(v) : { ...v }),
+    observeChildren(targets, system.simulationSpeed, project, (v) =>
+      local ? toWorldVector(v) : { ...v },
     );
   const linked = !!incoming;
   const create = (capacity?: number) =>
-    createParticleSystem(system, emitter, capacity, { linked, observer });
+    createParticleSystem(system, emitter, capacity, {
+      linked,
+      observer,
+      project,
+    });
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
   // lowers the cap. Delayed activations below use the cap at that time.
   let instance =
@@ -99,6 +102,9 @@ export function createParticleEmitter(
       node,
       system,
       linked,
+      get trails() {
+        return instance?.trails ?? [];
+      },
       get totalBorn() {
         return instance?.totalBorn ?? 0;
       },

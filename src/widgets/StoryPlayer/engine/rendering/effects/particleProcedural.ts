@@ -85,9 +85,14 @@ export function supportsProcedural(system: ParticleSystem) {
     system.SubModule?.subEmitters.some((link) => link.emitter) ||
     emitsOverTime(system.EmissionModule.rateOverDistance) ||
     system.stopAction ||
+    system.TrailModule ||
     system.InheritVelocityModule ||
     (velocity &&
-      (hasOrbitalVelocity(velocity) ||
+      (velocity.inWorldSpace ||
+        velocity.radial.scalar !== 0 ||
+        velocity.speedModifier.scalar !== 1 ||
+        velocity.speedModifier.minMaxState !== 0 ||
+        hasOrbitalVelocity(velocity) ||
         ![velocity.x, velocity.y, velocity.z].every(procedural))) ||
     (rotation &&
       (!procedural(rotation.curve) ||
@@ -98,7 +103,7 @@ export function supportsProcedural(system: ParticleSystem) {
         [force.x, force.y, force.z].some(
           (c) => c.minMaxState === 1 || c.minMaxState === 2,
         ))) ||
-    (shape && shape.arc.mode !== 0) ||
+    (shape && (shape.arc.mode !== 0 || shape.m_Texture)) ||
     system.NoiseModule ||
     system.ClampVelocityModule ||
     initial.gravityModifier.minMaxState !== 0 ||
