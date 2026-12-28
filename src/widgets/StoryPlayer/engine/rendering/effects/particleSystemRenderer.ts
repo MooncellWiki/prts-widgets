@@ -15,10 +15,10 @@ import {
 } from "./particleModules";
 import { prewarmBurstPadding, supportsProcedural } from "./particleProcedural";
 import { sortParticles } from "./particleSort";
+import { packParticleStreams } from "./particleStreams";
 import {
   add,
   eulerRadians,
-  hierarchyScale,
   mul,
   normalize,
   rotate,
@@ -27,12 +27,13 @@ import {
   type Quaternion,
 } from "./transform";
 
+import type { MeshData } from "./effectAsset";
 import type { Renderer } from "./effectPrefab";
-import type { geometryBatch, paint } from "./material";
+import type { geometryBatch, Style } from "./material";
 import type { Particle } from "./particleSystem";
 
 type Batch = ReturnType<typeof geometryBatch>;
-type Style = ReturnType<typeof paint>;
+
 type FlipUV = { u: number; v: number };
 type ParticleRenderer = Pick<
   Renderer,
@@ -45,7 +46,13 @@ type ParticleRenderer = Pick<
   | "m_SortingFudge"
   | "m_MinParticleSize"
   | "m_MaxParticleSize"
->;
+> &
+  Partial<
+    Pick<
+      Renderer,
+      "m_VelocityScale" | "m_UseCustomVertexStreams" | "m_VertexStreams"
+    >
+  >;
 interface QuadBatch {
   batch: Batch;
   renderer: ParticleRenderer;
@@ -120,7 +127,7 @@ function quadUVs({ x, y }: Vector3 = vec()) {
 }
 
 function writeQuad(
-  { batch, style, firstUV, uv }: QuadBatch,
+  { batch, style, firstUV, uv, renderer }: QuadBatch,
   first: number,
   particle: Particle,
   a: Vector3,
@@ -138,10 +145,11 @@ function writeQuad(
     u1 = (x + 1 - u) / columns;
   const v0 = (y + v) / rows,
     v1 = (y + 1 - v) / rows;
-  batch.vertex(first, a, u0, v0, color, style);
-  batch.vertex(first + 1, b, u1, v0, color, style);
-  batch.vertex(first + 2, c, u1, v1, color, style);
-  batch.vertex(first + 3, d, u0, v1, color, style);
+  const extra = packParticleStreams(renderer, particle.custom);
+  batch.vertex(first, a, u0, v0, color, style, extra);
+  batch.vertex(first + 1, b, u1, v0, color, style, extra);
+  batch.vertex(first + 2, c, u1, v1, color, style, extra);
+  batch.vertex(first + 3, d, u0, v1, color, style, extra);
 }
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
@@ -171,7 +179,9 @@ function stretchQuad(
   const pivot = 2 * renderer.m_Pivot.y * along;
   // 0xEB8A00 takes the cross product of the two end positions. Mirroring
   // the signed length also reverses the width axis and its pivot.
-  const length = renderer.m_LengthScale * along * sizeScale.x;
+  const length =
+    renderer.m_LengthScale * along * sizeScale.x +
+    pixelsPerUnit * (renderer.m_VelocityScale ?? 0);
   // Only the width is limited. Both pivots precede the emitter's axis scales.
   const limit = billboardScale(renderer, particle, sizeScale.x);
   const halfWidth =
@@ -222,9 +232,12 @@ function billboardQuad(
   particle: Particle,
   position: Vector3,
   rotation: Quaternion | undefined,
+  velocity?: Vector3,
 ) {
   const { renderer, sizeScale } = quads;
-  const { sizeX, sizeY, rotationX, rotationY, rotation: z } = particle;
+  const { sizeX, sizeY, rotationX, rotationY } = particle;
+  const z =
+    particle.rotation - (velocity ? Math.atan2(velocity.y, velocity.x) : 0);
   // RenderJobCommon -> 0xEA4C10 -> 0xEB7310. Apply negative Z, X, Y
   // angles before the Local emitter rotation and the projected axis scales.
   const spin =
@@ -264,11 +277,72 @@ function billboardQuad(
   );
 }
 
+// All 2801 particle meshes have one submesh. Keep vertices and indices
+// in particle sort order even when adjacent particles pick different meshes.
+function writeMesh(
+  quads: QuadBatch,
+  first: number,
+  p: Particle,
+  mesh: MeshData,
+  position: Vector3,
+  rotation: Quaternion | undefined,
+  sizeScale: Vector3,
+) {
+  const { batch, style, renderer, uv: sheet } = quads;
+  const pivot = renderer.m_Pivot;
+  const { positions, uv, colors, normals } = mesh;
+  const spin = eulerRadians(vec(-p.rotationX, -p.rotationY, -p.rotation));
+  const orient = (v: Vector3) => {
+    const turned = rotate(spin, v);
+    return rotation ? rotate(rotation, turned) : turned;
+  };
+  const columns = sheet?.tilesX ?? 1,
+    rows = sheet?.tilesY ?? 1;
+  const x = p.frame % columns,
+    y = rows - 1 - Math.floor(p.frame / columns);
+  const sampleUV2 = renderer.m_VertexStreams?.includes(5);
+  const packed = sampleUV2
+    ? undefined
+    : packParticleStreams(renderer, p.custom);
+  for (let i = 0; i < mesh.count; i++) {
+    const j = 3 * i,
+      k = 4 * i;
+    const local = vec(
+      (positions[j] + pivot.x) * p.sizeX,
+      (positions[j + 1] + pivot.y) * p.sizeY,
+      (positions[j + 2] + pivot.z) * (p.sizeZ ?? p.sizeX),
+    );
+    const vertex = add(position, scale(orient(local), sizeScale));
+    const color = colors
+      ? {
+          r: p.color.r * colors[k],
+          g: p.color.g * colors[k + 1],
+          b: p.color.b * colors[k + 2],
+          a: p.color.a * colors[k + 3],
+        }
+      : p.color;
+    const normal =
+      normals && orient(vec(normals[j], normals[j + 1], normals[j + 2]));
+    batch.vertex(
+      first + i,
+      mul(vertex, pixelsPerUnit),
+      (uv[2 * i] + x) / columns,
+      (uv[2 * i + 1] + y) / rows,
+      color,
+      style,
+      sampleUV2 ? packParticleStreams(renderer, p.custom, mesh.uv2, i) : packed,
+      normal?.z,
+    );
+  }
+}
+
 // Allocate one fixed batch before the scene attaches its renderers, even for
 // delayed bursts. Only the simulation restarts when the Animator reactivates it.
 export function createParticleRenderer(
   frame: ParticleFrame,
   renderer: ParticleRenderer,
+  meshes: MeshData[] = [],
+  part = 0,
 ) {
   const { node, system, origin, toLocalVector, toWorldVector } = frame;
   const local = system.moveWithTransform === 0;
@@ -277,26 +351,49 @@ export function createParticleRenderer(
   // Shape, even when the renderer specifies View and simulation is in World.
   const localBillboard =
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
-  const hierarchy = system.scalingMode === 0;
   const { firstUV, prepare } = quadUVs(renderer.m_Flip);
-  const count = frame.linked
+  const variants =
+    meshes.length > 1 ? new WeakMap<Particle, MeshData>() : undefined;
+  const meshFor = (p: Particle) => variants?.get(p) ?? meshes[0];
+  const partIndices = (mesh: MeshData) =>
+    mesh.indices[Math.min(mesh.indices.length - 1, part)];
+  const prepareFrame =
+    prepare || variants
+      ? () => {
+          prepare?.(frame.particles);
+          if (variants)
+            for (const p of frame.particles)
+              if (p.alive && !variants.has(p))
+                variants.set(
+                  p,
+                  meshes[Math.floor(Math.random() * meshes.length)],
+                );
+        }
+      : undefined;
+  // A serialized limit is a simulation budget, not a draw size. Some
+  // looping systems allow 10 million particles but only emit two per second.
+  const capacity = frame.linked
     ? system.InitialModule.maxNumParticles
     : particleCapacity(system) +
       (supportsProcedural(system) ? prewarmBurstPadding(system) : 0);
-  const indices = new Uint32Array(count * 6);
-  for (let i = 0; i < count; i++) {
-    const v = 4 * i;
-    indices.set([v, v + 1, v + 2, v, v + 2, v + 3], 6 * i);
+  let quadsAllocated = meshes.length ? 0 : Math.min(32, Math.max(1, capacity));
+  const indices = new Uint32Array(meshes.length ? 3 : quadsAllocated * 6);
+  function indexQuads(buffer: Uint32Array) {
+    for (let i = 0; i < quadsAllocated; i++) {
+      const v = 4 * i;
+      buffer.set([v, v + 1, v + 2, v, v + 2, v + 3], 6 * i);
+    }
   }
+  indexQuads(indices);
   return {
-    vertexCount: count * 4,
+    vertexCount: meshes.length ? 1 : quadsAllocated * 4,
     indices,
-    prepare: prepare && (() => prepare(frame.particles)),
+    prepare: prepareFrame,
     draw(batch: Batch, style: Style) {
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
-      const s = hierarchy ? hierarchyScale(node.world) : node.local.scale;
+      const s = frame.sizeScale;
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
@@ -326,22 +423,66 @@ export function createParticleRenderer(
         local ? toLocalVector : undefined,
         offset,
       );
+      let meshIndices: Uint32Array | undefined;
+      let written = 0;
+      if (meshes.length) {
+        let vertices = 0,
+          indices = 0;
+        for (const p of particles) {
+          if (!p.alive) continue;
+          const mesh = meshFor(p);
+          vertices += mesh.count;
+          indices += partIndices(mesh).length;
+        }
+        if (!indices) {
+          batch.mesh.visible = false;
+          return;
+        }
+        meshIndices = batch.reserve(vertices, indices);
+      } else if (frame.liveCount > quadsAllocated) {
+        // Keep the scene leaf and grow only when this frame needs more slots.
+        quadsAllocated = 2 ** Math.ceil(Math.log2(frame.liveCount));
+        indexQuads(batch.reserve(quadsAllocated * 4, quadsAllocated * 6));
+        batch.mesh.geometry.getIndex().update();
+      }
       for (const p of particles) {
         if (!p.alive) continue;
         if (!fixedCenter) {
           // Dynamic UpdateBounds (0xAD837B) uses the initial X size for tails.
           include(p.position);
           if (renderer.m_RenderMode === 1) {
-            const length = renderer.m_LengthScale * p.startSizeX;
+            const length =
+              renderer.m_LengthScale * p.startSizeX +
+              (renderer.m_VelocityScale ?? 0) *
+                Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
             include(add(p.position, mul(normalize(p.velocity), -length)));
           }
         }
         const position = toWorld(p.position);
+        if (meshIndices) {
+          const mesh = meshFor(p);
+          writeMesh(quads, used, p, mesh, position, billboardRotation, s);
+          for (const index of partIndices(mesh))
+            meshIndices[written++] = used + index;
+          used += mesh.count;
+          continue;
+        }
         if (renderer.m_RenderMode === 1) {
           const velocity = local ? toWorldVector(p.velocity) : p.velocity;
           if (!stretchQuad(quads, used, p, position, velocity)) continue;
         } else {
-          billboardQuad(quads, used, p, position, billboardRotation);
+          billboardQuad(
+            quads,
+            used,
+            p,
+            position,
+            billboardRotation,
+            renderer.m_RenderAlignment === 4
+              ? local
+                ? toWorldVector(p.velocity)
+                : p.velocity
+              : undefined,
+          );
         }
         used += 4;
       }
@@ -356,7 +497,8 @@ export function createParticleRenderer(
       setSceneDepth(batch.mesh, depth * pixelsPerUnit);
       // Collapse unused triangles so expired particles leave no stale quads.
       batch.mesh.geometry.positions.fill(0, used * 2);
-      batch.upload();
+      if (meshIndices) batch.mesh.geometry.getIndex().update();
+      batch.upload(style);
     },
   };
 }

@@ -9,10 +9,13 @@ import {
   type Color,
   type Vector3,
 } from "./particleModules";
+import { supportsParticleStreams } from "./particleStreams";
 
 import type { Clip } from "./animation";
 import type { VolumeBlur } from "./backdrop";
+import type { TrailRenderer } from "./trails";
 import type { Pose } from "./transform";
+import type { UVScript } from "./uv";
 
 export { EffectFade } from "./effectTiming";
 
@@ -34,6 +37,13 @@ interface Transform {
 }
 export interface Renderer {
   m_Enabled: boolean;
+  m_Mesh?: Ref | null;
+  m_Mesh1?: Ref | null;
+  m_Mesh2?: Ref | null;
+  m_Mesh3?: Ref | null;
+  m_VertexStreams?: number[];
+  m_AllowRoll?: boolean;
+  m_RotateWithStretchDirection?: boolean;
   m_Materials: (Ref | null)[];
   m_SortingOrder: number;
   m_SortingFudge?: number;
@@ -61,6 +71,8 @@ interface TexEnv {
 }
 interface Material {
   m_Shader: Ref;
+  m_CustomRenderQueue?: number;
+  m_ValidKeywords?: string[];
   m_SavedProperties: {
     m_TexEnvs: [string, TexEnv][];
     m_Colors: [string, Color][];
@@ -69,6 +81,10 @@ interface Material {
 }
 export interface Surface {
   shader: string;
+  shaderName?: string;
+  keywords?: string[];
+  scripts?: UVScript[];
+  queue?: number;
   maps: Record<string, TexEnv>;
   colors: Record<string, Color>;
   floats: Record<string, number>;
@@ -104,12 +120,17 @@ export interface NodeData {
   unscaledAnimation?: boolean;
   particle?: ParticleBinding & { id?: number };
   shape?: GeometryData;
+  shapeTexture?: Sampler;
+  trail?: { renderer: TrailRenderer; surface: Surface };
+  particleTrail?: { renderer: Renderer; surface: Surface };
+  scripts?: UVScript[];
   blur?: VolumeBlur;
   volumeScript?: number;
   draws: {
     renderer: Renderer;
     surface: Surface;
     mesh?: GeometryData;
+    particleMeshes?: GeometryData[];
     part: number;
   }[];
 }
@@ -121,6 +142,22 @@ interface Manifest {
 }
 export class UnsupportedEffect extends Error {}
 const shaders = new Set([
+  "Disturb/Disturb(CustomData)",
+  "Ram/Disturb(CustomData)",
+  "Disturb/Disturb Anchor",
+  "Dissolve/Dissolve(CustomData)",
+  "Dissolve/Dissolve AB Double",
+  "Dissolve/Dissolve Add Double",
+  "Dissolve/Dissolve Add UVTween",
+  "Disturb/Disturb Origin",
+  "Disturb/Disturb GrabPass",
+  "Disturb/Disturb GrabPassOnce",
+  "Dissolve/Dissolve Add (VertexColor Major)",
+  "Dissolve/Dissolve AB (VertexColor Major)",
+  "Legacy Shaders/Particles/Alpha Blended Premultiply",
+  "Standard",
+  "Ram/VertexDisturb(CustomData)",
+  "Rim/Rim Texture (Add)",
   "Additive",
   "AlphaBlend",
   "Dissolve/Dissolve Add",
@@ -156,21 +193,29 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
   const masks = new Map<number, Sampler>();
   const sortingOrders = new Set<number>();
   function surface(ref: Ref): Surface {
-    const { m_Shader, m_SavedProperties: p } = read<Material>(ref, "Material");
-    const shader = read<{ m_Name: string }>(m_Shader, "Shader").m_Name.replace(
-      "Torappu/Particles/",
-      "",
-    );
+    const {
+      m_Shader,
+      m_SavedProperties: p,
+      m_CustomRenderQueue: queue,
+      m_ValidKeywords: keywords,
+    } = read<Material>(ref, "Material");
+    const shaderName = read<{ m_Name: string }>(m_Shader, "Shader").m_Name;
+    const shader = shaderName
+      .replace(/^Torappu\/(?:Particles(?:-L2D)?|UI)\//, "")
+      .replace("Disturb Anchor (AlphaBlend)", "Disturb Anchor");
     if (!shaders.has(shader)) throw new UnsupportedEffect(shader);
     const maps = Object.fromEntries(p.m_TexEnvs);
     for (const [name, { m_Texture: t }] of Object.entries(maps)) {
       if (!t) continue;
       // A Texture2D can be used for both color and unassociated mask data.
-      const samplers = name === "_DissolveTex" ? masks : textures;
+      const samplers = name === "_MainTex" ? textures : masks;
       samplers.set(t.$ref, read<Sampler>(t, "Texture2D"));
     }
     return {
       shader,
+      shaderName,
+      queue,
+      keywords,
       maps,
       colors: Object.fromEntries(p.m_Colors),
       floats: Object.fromEntries(p.m_Floats),
@@ -224,8 +269,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
         node.particle.mode === "simulate" &&
         shape?.type === 6 &&
         shape.m_Mesh
-      )
+      ) {
         node.shape = read<GeometryData>(shape.m_Mesh, "Mesh");
+        if (shape.m_Texture)
+          node.shapeTexture = read<Sampler>(shape.m_Texture, "Texture2D");
+      }
     }
     const index = nodes.push(node) - 1;
     for (const { type, data } of components) {
@@ -250,6 +298,12 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           s.m_Script,
           "MonoScript",
         ).m_ClassName;
+        if (
+          ["FxUVRotation", "FxUVTweener", "FxUVTweenerAdvance"].includes(name)
+        ) {
+          (node.scripts ??= []).push(data as UVScript);
+          continue;
+        }
         if (name === "AVGEffect") continue;
         if (name === "AVGEffectItem") {
           // _TryGenEffect uses the first root component even when there are two.
@@ -326,6 +380,11 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
           else if (c.m_AnimationClips[0])
             node.clip = read<Clip>(c.m_AnimationClips[0], "AnimationClip");
         }
+      } else if (type === "TrailRenderer") {
+        const r = data as TrailRenderer;
+        sortingOrders.add(r.m_SortingOrder);
+        if (r.m_Enabled && r.m_Materials[0])
+          node.trail = { renderer: r, surface: surface(r.m_Materials[0]) };
       } else if (type === "MeshRenderer" || type === "ParticleSystemRenderer") {
         const renderer = data as Renderer;
         // 2801 _GenEffect (0x184246B00) collects all child renderers,
@@ -348,30 +407,49 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
               });
           });
         } else {
-          const mat = renderer.m_Materials[0];
-          if (!mat || renderer.m_RenderMode === 5) continue;
+          const [body, tail] = renderer.m_Materials;
+          const mat = renderer.m_RenderMode === 5 ? null : body;
           const binding = node.particle;
+          const trail = tail && binding?.system.TrailModule;
+          if (!mat && !trail) continue;
           if (!binding) throw new UnsupportedEffect("Missing ParticleSystem");
           if (binding.mode === "unsupported")
             throw new UnsupportedEffect(binding.reason);
+          // A renderer does not create particles. Keep its sorting rank and
+          // fade reference, even if no enabled module can emit into it.
+          if (binding.mode === "passive") continue;
           if (binding.visualGap) throw new UnsupportedEffect(binding.visualGap);
-          if (binding.mode === "passive")
-            throw new UnsupportedEffect("EmissionModule");
+          if (tail && trail)
+            node.particleTrail = { renderer, surface: surface(tail) };
+          if (!mat) continue;
+          if (!supportsParticleStreams(renderer))
+            throw new UnsupportedEffect("Particle streams");
           if (![0, 1, 2, 3, 4].includes(renderer.m_SortMode))
             throw new UnsupportedEffect("Particle renderer sort mode");
-          const material = surface(mat);
           if (
-            ![0, 1].includes(renderer.m_RenderMode) ||
-            (renderer.m_RenderMode === 0 &&
-              ![0, 2].includes(renderer.m_RenderAlignment)) ||
-            (renderer.m_RenderMode === 1 &&
-              (renderer.m_FreeformStretching ||
-                renderer.m_VelocityScale ||
-                renderer.m_CameraVelocityScale)) ||
-            renderer.m_UseCustomVertexStreams
+            ![0, 1, 4].includes(renderer.m_RenderMode) ||
+            renderer.m_FreeformStretching ||
+            renderer.m_CameraVelocityScale ||
+            ![0, 1, 2, 4].includes(renderer.m_RenderAlignment)
           )
             throw new UnsupportedEffect("Particle renderer");
-          node.draws.push({ renderer, surface: material, part: 0 });
+          let particleMeshes: GeometryData[] | undefined;
+          if (renderer.m_RenderMode === 4) {
+            particleMeshes = [
+              renderer.m_Mesh,
+              renderer.m_Mesh1,
+              renderer.m_Mesh2,
+              renderer.m_Mesh3,
+            ].flatMap((r) => (r ? [read<GeometryData>(r, "Mesh")] : []));
+            if (!particleMeshes.length)
+              throw new UnsupportedEffect("Particle mesh");
+          }
+          node.draws.push({
+            renderer,
+            surface: surface(mat),
+            part: 0,
+            particleMeshes,
+          });
         }
       } else if (
         ![
@@ -387,6 +465,9 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       )
         throw new UnsupportedEffect(type);
     }
+    for (const draw of node.draws) draw.surface.scripts = node.scripts;
+    if (node.trail) node.trail.surface.scripts = node.scripts;
+    if (node.particleTrail) node.particleTrail.surface.scripts = node.scripts;
     for (const child of t.m_Children)
       visit(read<Transform>(child, "Transform").m_GameObject, index);
   }
@@ -404,7 +485,9 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
       throw new UnsupportedEffect(error.message);
     throw error;
   }
-  if (!nodes.some((n) => n.draws.length || n.blur))
+  if (
+    !nodes.some((n) => n.draws.length || n.trail || n.particleTrail || n.blur)
+  )
     throw new UnsupportedEffect("Effect renderer");
   // GameObjectUtil.ShrinkSortingOrders (0x186A79D60) assigns consecutive
   // ranks to distinct sorting orders within each prefab.

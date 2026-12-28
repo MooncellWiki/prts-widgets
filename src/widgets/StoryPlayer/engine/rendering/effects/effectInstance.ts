@@ -7,6 +7,7 @@ import { EffectLifetime } from "./effectLifetime";
 import { createEffectSimulation } from "./effectSimulation";
 import { geometryBatch, paint, white } from "./material";
 import { createParticleRenderer } from "./particleSystemRenderer";
+import { attachTrails } from "./trails";
 import { point, vec } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
@@ -26,7 +27,21 @@ export function instantiateEffect(
   asset.nodes.forEach((n, i) => {
     const node = simulation.nodes[i];
     if (n.blur) draws.push(attachBlur(instanceRoot, node, n.blur));
-    for (const { mesh, part, surface, renderer } of n.draws) {
+    for (const item of [n.trail, n.particleTrail]) {
+      if (!item) continue;
+      const trail = attachTrails(
+        instanceRoot,
+        asset,
+        node,
+        item.surface,
+        item.renderer,
+        asset.ranks.get(item.renderer.m_SortingOrder)!,
+        item === n.particleTrail ? node.particle?.emitter : undefined,
+      );
+      prepare.push(() => trail.prepare(simulation.time));
+      draws.push(trail.draw);
+    }
+    for (const { mesh, particleMeshes, part, surface, renderer } of n.draws) {
       const rank = asset.ranks.get(renderer.m_SortingOrder)!;
       if (mesh) {
         const data = asset.meshes.get(mesh)!;
@@ -68,9 +83,11 @@ export function instantiateEffect(
                   }
                 : white,
               style,
+              undefined,
+              data.normals?.[j * 3 + 2],
             );
           }
-          batch.upload();
+          batch.upload(style);
         });
       } else {
         const emitter = node.particle?.emitter;
@@ -78,7 +95,12 @@ export function instantiateEffect(
           throw new Error(
             `Missing particle simulation for ${input.url} (${n.name})`,
           );
-        const particles = createParticleRenderer(emitter, renderer);
+        const particles = createParticleRenderer(
+          emitter,
+          renderer,
+          particleMeshes?.map((m) => asset.meshes.get(m)!),
+          part,
+        );
         const batch = geometryBatch(
           instanceRoot,
           asset,

@@ -33,6 +33,7 @@ function pair(
     | "linked"
     | "delayed"
     | "trail"
+    | "tailOnly"
     | "visible"
     | "missing",
   delay = 0,
@@ -90,6 +91,31 @@ function pair(
     parent.EmissionModule.m_Bursts[0].countCurve = constant(2);
     child.InitialModule.maxNumParticles = 4;
   }
+  if (mode === "tailOnly") {
+    parent.ForceModule = {
+      x: constant(12),
+      y: constant(0),
+      z: constant(0),
+      inWorldSpace: false,
+      randomizePerFrame: false,
+    };
+    parent.TrailModule = {
+      mode: 0,
+      ratio: 1,
+      worldSpace: false,
+      ribbonCount: 1,
+      textureMode: 0,
+      dieWithParticles: true,
+      minVertexDistance: 0,
+      lifetime: constant(1),
+      sizeAffectsLifetime: false,
+      sizeAffectsWidth: true,
+      inheritParticleColor: true,
+      widthOverTrail: constant(1),
+      colorOverLifetime: parent.InitialModule.startColor,
+      colorOverTrail: parent.InitialModule.startColor,
+    };
+  }
   const particle = add(
     "ParticleSystem",
     mode === "passive"
@@ -132,11 +158,17 @@ function pair(
             m_SortingOrder: -1,
             m_Enabled:
               mode === "trail" ||
+              mode === "tailOnly" ||
               mode === "visible" ||
               mode === "none" ||
               mode === "empty",
-            m_RenderMode: mode === "none" ? 5 : 0,
-            m_Materials: mode === "empty" ? [] : [material],
+            m_RenderMode: mode === "none" || mode === "tailOnly" ? 5 : 0,
+            m_Materials:
+              mode === "empty"
+                ? []
+                : mode === "tailOnly"
+                  ? [null, material]
+                  : [material],
           }),
         ]),
     particle,
@@ -295,4 +327,27 @@ it("resolves ParticleEffect delays even when the child appears after the script"
   expect(sim.nodes[1].particle!.emitter!.totalBorn).toBe(0);
   sim.advanceTime(1 / 32);
   expect(sim.nodes[1].particle!.emitter!.totalBorn).toBe(2);
+});
+
+it("draws only the trail material when the particle body uses RenderMode.None", () => {
+  const prefab = pair("tailOnly");
+  expect(prefab.nodes[0].draws).toHaveLength(0);
+  expect(prefab.nodes[0].particleTrail?.renderer.m_RenderMode).toBe(5);
+  const root = new Container();
+  const playback = instantiateEffect(input, prefab, root);
+  onTestFinished(() => playback.dispose());
+  expect(root.children).toHaveLength(2);
+  const trail = root.children[0] as Mesh;
+  playback.advanceTime(1 / 32);
+  playback.draw();
+  expect(trail.visible).toBe(false);
+  for (let i = 0; i < 4; i++) playback.advanceTime(1 / 32);
+  playback.draw();
+  expect(trail.visible).toBe(true);
+  expect(trail.geometry.indices.length).toBe(24);
+  const vertices = Array.from(trail.geometry.positions);
+  expect(vertices.every(Number.isFinite)).toBe(true);
+  expect(vertices.some((x) => x !== 0)).toBe(true);
+  playback.draw();
+  expect(Array.from(trail.geometry.positions)).toEqual(vertices);
 });
