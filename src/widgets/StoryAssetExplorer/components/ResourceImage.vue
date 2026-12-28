@@ -192,7 +192,7 @@ const faceStyle = computed(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--ak-space-1);
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-subtle);
 }

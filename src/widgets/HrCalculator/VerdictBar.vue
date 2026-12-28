@@ -52,14 +52,14 @@ async function copyLink() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--ak-space-2) var(--ak-space-3);
   margin: var(--ak-space-4) 0 var(--ak-space-3);
   min-height: 32px;
 
   &__tools {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ak-space-2);
     margin-left: auto;
 
     .hr--narrow & {
@@ -77,7 +77,7 @@ async function copyLink() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 14px;
+  gap: var(--ak-space-1) 14px;
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
 

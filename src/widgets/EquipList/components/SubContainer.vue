@@ -109,7 +109,7 @@ const dateTime = computed(() => date.value.toISOString());
   &__head {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ak-space-2);
     min-width: 0;
 
     :deep(.ak-subprof) {
@@ -147,7 +147,7 @@ const dateTime = computed(() => date.value.toISOString());
   &__tools {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ak-space-2);
   }
 
   &__body {

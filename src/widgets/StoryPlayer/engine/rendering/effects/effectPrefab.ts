@@ -76,12 +76,12 @@ export interface NodeData {
   local: Pose;
   delay: number;
   clip?: Clip;
+  system?: ParticleSystem;
   draws: {
     renderer: Renderer;
     surface: Surface;
     mesh?: GeometryData;
     part: number;
-    system?: ParticleSystem;
   }[];
 }
 interface Manifest {
@@ -235,7 +235,8 @@ export function readEffectPrefab(manifest: Manifest, url: string) {
             renderer.m_UseCustomVertexStreams
           )
             throw new UnsupportedEffect("Particle renderer");
-          node.draws.push({ renderer, surface: binding, system, part: 0 });
+          node.system = system;
+          node.draws.push({ renderer, surface: binding, part: 0 });
         }
       } else if (
         ![

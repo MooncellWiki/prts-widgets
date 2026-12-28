@@ -110,7 +110,7 @@ const statCount = computed(() =>
   align-items: center;
   gap: 6px;
   margin-left: 10px;
-  padding-left: 16px;
+  padding-left: var(--ak-space-4);
   border-left: 1px solid var(--ak-border);
 
   &__label {

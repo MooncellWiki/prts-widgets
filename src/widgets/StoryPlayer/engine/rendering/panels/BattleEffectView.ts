@@ -14,8 +14,7 @@ interface EffectInstance {
   input: BattleEffectInput;
   asset: EffectAsset;
   ageMs: number;
-  root?: Container;
-  advance?: (seconds: number) => void;
+  playback?: ReturnType<typeof instantiateEffect>;
 }
 
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
@@ -49,15 +48,14 @@ export class BattleEffectView {
       instance.ageMs += deltaMs;
       if (instance.ageMs < 0) continue;
       if (instance.ageMs >= (input.durationMs || asset.durationMs)) {
-        instance.root?.destroy({ children: true });
+        instance.playback?.dispose();
         this.instances.delete(instance);
         continue;
       }
-      if (!instance.advance) {
+      if (!instance.playback) {
         const root = new Container({ eventMode: "none" });
         root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
-        instance.advance = instantiateEffect(input, asset, root);
-        instance.root = root;
+        instance.playback = instantiateEffect(input, asset, root);
         this.layers.battleEffects.addChild(root);
         // AVGCanvasLayerHolder.ShrinkSortingOrders (2801 @ 0x18422B4E0).
         // Keep transforms and lifetime on the instance, but sort renderers
@@ -69,13 +67,13 @@ export class BattleEffectView {
         }
       }
       const seconds = Math.min(deltaMs, instance.ageMs) / 1000;
-      instance.advance(seconds);
+      instance.playback.advanceTime(seconds);
+      instance.playback.draw();
     }
   }
 
   clear(): void {
-    for (const instance of this.instances)
-      instance.root?.destroy({ children: true });
+    for (const instance of this.instances) instance.playback?.dispose();
     this.instances.clear();
   }
 }

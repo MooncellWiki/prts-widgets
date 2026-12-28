@@ -1,82 +1,25 @@
 import { setSceneDepth } from "../core/LayerGraph";
 
-import { bindClip, propertyId, type AnimatedNode } from "./animation";
+import { createEffectSimulation } from "./effectSimulation";
 import { geometryBatch, paint, white } from "./material";
 import { createParticleRenderer } from "./particleSystemRenderer";
-import { world, point, euler, vec, type World } from "./transform";
+import { point, vec } from "./transform";
 
 import type { BattleEffectInput } from "../../types";
 import type { EffectAsset } from "./effectAsset";
 import type { Container } from "pixi.js";
-
-export interface EffectNode extends AnimatedNode {
-  world: World;
-  visibleAt: number;
-  visible: boolean;
-  path: string;
-}
-
-function updateVisibility(
-  node: EffectNode,
-  parent: EffectNode | undefined,
-  delay: number,
-  time: number,
-) {
-  const active = node.active && (parent?.visible ?? true);
-  if (delay <= 0) {
-    node.visible = active;
-    return;
-  }
-  if (active) {
-    // FxDelay.OnEnable (2801 VA 0x1805D9570) schedules Invoke from this
-    // frame's clock, even if the parent's callback was overdue (RVA 0x355560).
-    if (node.visibleAt === Infinity) node.visibleAt = time + delay;
-  } else if (time >= node.visibleAt) {
-    // A parent toggle cannot cancel a pending _DelayFunc (0x1805D96B0).
-    // If it fires while hidden, the next enable starts a fresh wait.
-    node.visibleAt = Infinity;
-  }
-  node.visible = active && time >= node.visibleAt;
-}
 
 export function instantiateEffect(
   input: BattleEffectInput,
   asset: EffectAsset,
   instanceRoot: Container,
 ) {
-  const placement = world({
-    position: vec(input.x, input.y),
-    rotation: euler(vec(input.rotationX, input.rotationY, input.rotationZ)),
-    scale: vec(1, 1, 1),
-  });
-  const nodes: EffectNode[] = [];
-  const animations: ((time: number) => void)[] = [];
-  const draws: ((time: number, dt: number) => void)[] = [];
-  for (const n of asset.nodes) {
-    const parent = nodes[n.parent];
-    const node: EffectNode = {
-      local: { ...n.local },
-      active: n.active,
-      properties: new Map(),
-      world: placement,
-      visibleAt: Infinity,
-      visible: false,
-      path: parent ? [parent.path, n.name].filter(Boolean).join("/") : "",
-    };
-    updateVisibility(node, parent, n.delay, 0);
-    nodes.push(node);
-  }
+  const simulation = createEffectSimulation(input, asset);
+  const draws: ((time: number) => void)[] = [];
+  const prepare: (() => void)[] = [];
   asset.nodes.forEach((n, i) => {
-    const node = nodes[i];
-    if (n.clip) {
-      const targets = new Map<number, EffectNode>([[0, node]]);
-      const prefix = node.path ? `${node.path}/` : "";
-      for (const child of nodes)
-        if (child.path.startsWith(prefix) && child !== node)
-          targets.set(propertyId(child.path.slice(prefix.length)), child);
-      animations.push(bindClip(n.clip, targets));
-    }
-    for (const { mesh, part, system, surface, renderer } of n.draws) {
+    const node = simulation.nodes[i];
+    for (const { mesh, part, surface, renderer } of n.draws) {
       const rank = asset.ranks.get(renderer.m_SortingOrder)!;
       if (mesh) {
         const data = asset.meshes.get(mesh)!;
@@ -117,8 +60,12 @@ export function instantiateEffect(
           }
           batch.upload();
         });
-      } else if (system) {
-        const particles = createParticleRenderer(node, system, renderer);
+      } else {
+        if (!node.particle)
+          throw new Error(
+            `Missing particle simulation for ${input.url} (${n.name})`,
+          );
+        const particles = createParticleRenderer(node.particle, renderer);
         const batch = geometryBatch(
           instanceRoot,
           asset,
@@ -127,27 +74,26 @@ export function instantiateEffect(
           particles.vertexCount,
           particles.indices,
         );
-        draws.push((time, dt) => {
-          // DelayedCallManager (0x3583D0) runs before BeginUpdateAll (0xAC76F0).
-          // Reactivated systems receive the full frame, including startDelay.
-          particles.advanceTime(dt);
+        if (particles.prepare) prepare.push(particles.prepare);
+        draws.push((time) => {
           if (node.visible) particles.draw(batch, paint(node, surface, time));
           else batch.mesh.visible = false;
         });
       }
     }
   });
-  let time = 0;
-  return (seconds: number) => {
-    time += seconds;
-    for (const animate of animations) animate(time);
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i],
-        n = asset.nodes[i],
-        parent = nodes[n.parent];
-      updateVisibility(node, parent, n.delay, time);
-      node.world = parent ? world(node.local, parent.world) : placement;
-    }
-    for (const draw of draws) draw(time, seconds);
+  return {
+    advanceTime(seconds: number) {
+      if (instanceRoot.destroyed) return;
+      simulation.advanceTime(seconds);
+      for (const update of prepare) update();
+    },
+    draw() {
+      if (instanceRoot.destroyed) return;
+      for (const draw of draws) draw(simulation.time);
+    },
+    dispose() {
+      if (!instanceRoot.destroyed) instanceRoot.destroy({ children: true });
+    },
   };
 }

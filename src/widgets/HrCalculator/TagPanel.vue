@@ -91,7 +91,8 @@ const soloAttrs = (tag: string) => {
   }
 
   &__label {
-    padding: 12px var(--ak-space-4) 8px var(--ak-space-3);
+    padding: var(--ak-space-3) var(--ak-space-4) var(--ak-space-2)
+      var(--ak-space-3);
     border-left: var(--ak-bar-w) solid transparent;
     font-weight: 600;
     font-size: var(--ak-fs-sm);
@@ -110,7 +111,7 @@ const soloAttrs = (tag: string) => {
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    padding: 8px var(--ak-space-3) 8px 0;
+    padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2) 0;
     min-width: 0;
   }
 
@@ -119,11 +120,12 @@ const soloAttrs = (tag: string) => {
     grid-template-columns: minmax(0, 1fr);
 
     &__label {
-      padding: 8px var(--ak-space-3) 0 8px;
+      padding: var(--ak-space-2) var(--ak-space-3) 0 var(--ak-space-2);
     }
 
     &__opts {
-      padding: 8px var(--ak-space-3) 10px calc(8px + var(--ak-bar-w));
+      padding: var(--ak-space-2) var(--ak-space-3) 10px
+        calc(var(--ak-space-2) + var(--ak-bar-w));
     }
 
     &.has-active > .hr-row__opts {

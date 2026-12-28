@@ -427,7 +427,7 @@ function onSeekInput(e: Event) {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 8px 14px 0;
+  padding: var(--ak-space-2) 14px 0;
 }
 
 .sv__timeline {
@@ -544,8 +544,8 @@ function onSeekInput(e: Event) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  padding: 8px 14px 10px;
+  gap: var(--ak-space-2) var(--ak-space-4);
+  padding: var(--ak-space-2) 14px 10px;
 
   > .ak-btn-group {
     flex: none;
@@ -559,7 +559,7 @@ function onSeekInput(e: Event) {
 .sv__speed {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
   font-size: var(--ak-fs-xs);
   color: var(--ak-fg-muted);
   white-space: nowrap;
@@ -569,7 +569,7 @@ function onSeekInput(e: Event) {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ak-space-2);
   min-width: 0;
   max-width: 100%;
 
@@ -601,7 +601,7 @@ function onSeekInput(e: Event) {
   box-sizing: border-box;
   width: max-content;
   max-width: calc(100% - 16px);
-  padding: 5px 8px;
+  padding: 5px var(--ak-space-2);
   line-height: 1.4;
   white-space: normal;
   box-shadow: none;

@@ -1,4 +1,4 @@
-import { Container } from "pixi.js";
+import { Container, type Mesh } from "pixi.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
@@ -6,8 +6,16 @@ import {
   setSceneDepth,
 } from "@/widgets/StoryPlayer/engine/rendering/core/LayerGraph";
 import { propertyId } from "@/widgets/StoryPlayer/engine/rendering/effects/animation";
+import type { EffectAsset } from "@/widgets/StoryPlayer/engine/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
+import { createEffectSimulation } from "@/widgets/StoryPlayer/engine/rendering/effects/effectSimulation";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
+import { proceduralBoundsCenter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleBounds";
+import {
+  curveIntegral,
+  curveRange,
+} from "@/widgets/StoryPlayer/engine/rendering/effects/particleCurveRange";
+import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
   sample,
   unsupportedModule,
@@ -22,6 +30,7 @@ import {
   vec,
   world,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/transform";
+import type { BattleEffectInput } from "@/widgets/StoryPlayer/engine/types";
 
 function constant(scalar: number): Curve {
   return {
@@ -117,7 +126,23 @@ function emitter(position = vec(), angles = vec()) {
   return { local, world: world(local), visible: true };
 }
 
-function drawBurst(particles: ReturnType<typeof createParticleRenderer>) {
+function particleFixture(
+  node: ReturnType<typeof emitter>,
+  system: ParticleSystem,
+  renderer: Parameters<typeof createParticleRenderer>[1],
+) {
+  const simulation = createParticleEmitter(node, system);
+  const view = createParticleRenderer(simulation.frame, renderer);
+  return {
+    ...view,
+    advanceTime(seconds: number) {
+      simulation.advanceTime(seconds);
+      view.prepare?.();
+    },
+  };
+}
+
+function drawBurst(particles: ReturnType<typeof particleFixture>) {
   const root = new Container();
   const batch = geometryBatch(
     root,
@@ -155,7 +180,7 @@ const stretch = {
 };
 const billboard = { ...stretch, m_RenderMode: 0 };
 
-function drawBesideMesh(particles: ReturnType<typeof createParticleRenderer>) {
+function drawBesideMesh(particles: ReturnType<typeof particleFixture>) {
   const { root, batch, advance } = drawBurst(particles);
   const layers = new LayerGraph();
   layers.attach(new Container());
@@ -177,7 +202,7 @@ function drawBesideMesh(particles: ReturnType<typeof createParticleRenderer>) {
 }
 
 it("projects a stretched quad and preserves alpha above one through the vertex buffer", () => {
-  const particles = createParticleRenderer(
+  const particles = particleFixture(
     emitter(vec(), vec(0, 90)),
     burstSettings(),
     { ...stretch, m_LengthScale: -2 },
@@ -371,7 +396,7 @@ it("scales the entire local trajectory and quad with the current emitter, exclud
   node.local.scale = vec(0.4008517, 0.4008517, 0.4008517);
   node.world = world(node.local, parent);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(node, settings, stretch),
+    particleFixture(node, settings, stretch),
   );
   const { positions } = batch.mesh.geometry;
   advance(0.016);
@@ -403,7 +428,7 @@ it("transforms local velocity before projecting the stretch direction", () => {
   node.local.scale = vec(2, 3, 4);
   node.world = world(node.local);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(node, settings, stretch),
+    particleFixture(node, settings, stretch),
   );
   advance(0.016);
   advance(0.016);
@@ -438,7 +463,7 @@ it.each([
   node.local.scale = vec(2, 3, 4);
   node.world = world(node.local);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(node, settings, billboard),
+    particleFixture(node, settings, billboard),
   );
   advance(0.016);
   node.local.scale = vec(1, 1, 1);
@@ -460,7 +485,7 @@ it("projects a local blade from its pivot and follows the animated rotation with
   settings.InitialModule.startSpeed = constant(0);
   expect(unsupportedModule(settings)).toBeUndefined();
   const node = emitter(vec(10, 20));
-  const particles = createParticleRenderer(node, settings, {
+  const particles = particleFixture(node, settings, {
     ...billboard,
     m_RenderAlignment: 2,
     m_Pivot: vec(0.5, 0),
@@ -494,7 +519,7 @@ it("projects a Local billboard's Z pivot along its rotated normal using the orig
   settings.InitialModule.size3D = true;
   settings.InitialModule.startSize = constant(2);
   const { root, batch, advance } = drawBurst(
-    createParticleRenderer(emitter(vec(), vec(0, -60)), settings, {
+    particleFixture(emitter(vec(), vec(0, -60)), settings, {
       ...billboard,
       m_RenderAlignment: 2,
       m_Pivot: vec(0.5, 0, 1),
@@ -531,7 +556,7 @@ it.each([
     node.local.scale = scale;
     node.world = world(node.local);
     const { root, batch, advance } = drawBurst(
-      createParticleRenderer(node, settings, {
+      particleFixture(node, settings, {
         ...billboard,
         m_Pivot: vec(0.5, 0),
         m_MinParticleSize: 0.25,
@@ -552,7 +577,7 @@ it("captures the world position at emission and keeps a View billboard facing th
   const settings = burstSettings();
   settings.startDelay = constant(0.02);
   const node = emitter();
-  const particles = createParticleRenderer(node, settings, billboard);
+  const particles = particleFixture(node, settings, billboard);
   const { root, batch, advance } = drawBurst(particles);
   advance(0.01);
   expect(batch.mesh.visible).toBe(false);
@@ -579,7 +604,7 @@ it.each([
     s.InitialModule.startSpeed = constant(speed);
     expect(unsupportedModule(s)).toBeUndefined();
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(emitter(), s, billboard),
+      particleFixture(emitter(), s, billboard),
     );
     advance(0.016);
     expect(order(meshZ)).toEqual(expected);
@@ -607,7 +632,7 @@ it.each([
       vec(0, (Math.asin(0.6) * 180) / Math.PI),
     );
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(node, settings, stretch),
+      particleFixture(node, settings, stretch),
     );
     advance(0.016);
     // Travel midpoint at 5 + 0.8 * 2 px, or live tail midpoint at 5 - 0.8 * 15 px.
@@ -625,7 +650,7 @@ it.each([
     // main_14-11_end: spark_add_02 and the blade's d3 share a sorting order.
     const node = emitter(vec(0, 0, 30), vec(0, 90));
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(node, burstSettings(), {
+      particleFixture(node, burstSettings(), {
         ...stretch,
         m_SortingFudge: fudge,
       }),
@@ -665,7 +690,7 @@ it.each([
     onTestFinished(() => random.mockRestore());
     const node = emitter(vec(0, 0, -10), vec(45, 45));
     const { advance, order } = drawBesideMesh(
-      createParticleRenderer(node, settings, billboard),
+      particleFixture(node, settings, billboard),
     );
     advance(0.016);
     // The full cone is centered on the emitter. Only the dynamic path uses
@@ -710,7 +735,7 @@ it.each([
   };
   expect(unsupportedModule(s)).toBeUndefined();
   const { advance, order } = drawBesideMesh(
-    createParticleRenderer(emitter(), s, billboard),
+    particleFixture(emitter(), s, billboard),
   );
   advance(0.016);
   expect(order(depth - 0.01)).toEqual(["particles", "mesh"]);
@@ -723,7 +748,7 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
   settings.startDelay = constant(0.01);
   settings.InitialModule.startSpeed = constant(0);
   const node = emitter(vec(0, 0, 10));
-  const particles = createParticleRenderer(node, settings, billboard);
+  const particles = particleFixture(node, settings, billboard);
   const { batch, advance, order } = drawBesideMesh(particles);
   advance(0.005);
   expect(batch.mesh.visible).toBe(false);
@@ -757,9 +782,9 @@ function localBurst() {
 function drawParticle(
   node: ReturnType<typeof emitter>,
   s: ParticleSystem,
-  renderer: Parameters<typeof createParticleRenderer>[2],
+  renderer: Parameters<typeof particleFixture>[2],
 ) {
-  const draw = drawBurst(createParticleRenderer(node, s, renderer));
+  const draw = drawBurst(particleFixture(node, s, renderer));
   onTestFinished(() => draw.root.destroy({ children: true }));
   return draw;
 }
@@ -1606,7 +1631,8 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
   expect(order()).toEqual([7, 1, 5, 3, 6]);
 });
 
-function delayedEmitter({
+function delayedEffect({
+  flip = vec(),
   parentDelay = 0,
   bladeDelay = 0.125,
   startDelay = 0,
@@ -1617,14 +1643,12 @@ function delayedEmitter({
     [0.625, 0],
     [0.75, 1],
   ],
-} = {}) {
+} = {}): [BattleEffectInput, EffectAsset] {
   const system = localBurst();
   system.startDelay = constant(startDelay);
   const local = emitter().local;
-  const root = new Container();
-  onTestFinished(() => root.destroy({ children: true }));
   const url = "https://test.invalid/battle/late.avgfx.tar";
-  const advance = instantiateEffect(
+  return [
     {
       url,
       x: 0,
@@ -1697,10 +1721,12 @@ function delayedEmitter({
           active: animateParent,
           local,
           delay: bladeDelay,
+          system,
           draws: [
             {
               renderer: {
                 ...billboard,
+                m_Flip: flip,
                 m_Enabled: true,
                 m_SortingOrder: 0,
                 m_Materials: [],
@@ -1710,20 +1736,87 @@ function delayedEmitter({
                 m_UseCustomVertexStreams: false,
               },
               surface: { shader: "Additive", maps: {}, colors: {}, floats: {} },
-              system,
               part: 0,
             },
           ],
         },
       ],
     },
-    root,
-  );
+  ];
+}
+
+function delayedPlayback(options: Parameters<typeof delayedEffect>[0]) {
+  const root = new Container();
+  const playback = instantiateEffect(...delayedEffect(options), root);
+  onTestFinished(playback.dispose);
+  return { root, playback };
+}
+
+function delayedEmitter(options: Parameters<typeof delayedEffect>[0] = {}) {
+  const { root, playback } = delayedPlayback(options);
   return (seconds: number) => {
-    advance(seconds);
+    playback.advanceTime(seconds);
+    playback.draw();
     return root.children[0].visible;
   };
 }
+
+it("simulates two playbacks of one prefab independently without a scene", () => {
+  const [input, asset] = delayedEffect({
+    animateParent: true,
+    activation: [[0, 1]],
+  });
+  asset.nodes[1].local = emitter(vec(2, 0)).local;
+  asset.nodes[2].local = emitter(vec(1, 0)).local;
+  const first = createEffectSimulation(input, asset);
+  expect(first.nodes[2].world.position).toEqual(vec(3, 0));
+  const second = createEffectSimulation(input, asset);
+  const a = first.nodes[2].particle!;
+  const b = second.nodes[2].particle!;
+  first.advanceTime(0.125);
+  expect(a.particles).toHaveLength(1);
+  expect(b.particles).toHaveLength(0);
+  second.advanceTime(0.0625);
+  expect(b.particles).toHaveLength(0);
+  second.advanceTime(0.0625);
+  expect(b.particles).toHaveLength(1);
+  expect(b.particles[0]).not.toBe(a.particles[0]);
+  const age = b.particles[0].agePercent;
+  first.advanceTime(0.016);
+  expect(a.particles[0].agePercent).toBeGreaterThan(age);
+  expect(b.particles[0].agePercent).toBe(age);
+});
+
+it("allows skipped and repeated draws without advancing particles or sampling flips", () => {
+  const { root, playback } = delayedPlayback({
+    animateParent: true,
+    activation: [[0, 1]],
+    flip: vec(0.5, 0.5),
+  });
+  const mesh = root.children[0] as Mesh;
+  playback.advanceTime(0.0625);
+  playback.draw();
+  expect(mesh.visible).toBe(false);
+  playback.advanceTime(0.0625);
+  playback.advanceTime(0.016);
+  expect(mesh.visible).toBe(false);
+  const random = vi.spyOn(Math, "random");
+  onTestFinished(() => random.mockRestore());
+  playback.draw();
+  expect(mesh.visible).toBe(true);
+  const uv = mesh.geometry.uvs.slice();
+  const positions = mesh.geometry.positions.slice();
+  playback.draw();
+  expect(mesh.geometry.uvs).toEqual(uv);
+  expect(mesh.geometry.positions).toEqual(positions);
+  expect(random).not.toHaveBeenCalled();
+  playback.dispose();
+  expect(root.destroyed).toBe(true);
+  expect(mesh.destroyed).toBe(true);
+  playback.advanceTime(0.016);
+  playback.draw();
+  playback.dispose();
+});
 
 // The 125 ms Invoke callback runs before ParticleSystem::BeginUpdate.
 // Only the system's own startDelay consumes part of that frame's delta.
@@ -1864,5 +1957,264 @@ it.each([billboard, stretch])(
     // Reference size 1e-6, original width 1e-7, screen minimum 100 px.
     const p = draw.batch.mesh.geometry.positions;
     expect(Math.abs(p[1] - p[7])).toBeCloseTo(10, 3);
+  },
+);
+
+function curveKey(time: number, value: number, slope = 0) {
+  return { time, value, inSlope: slope, outSlope: slope, weightedMode: 0 };
+}
+
+function keyedCurve(
+  scalar: number,
+  ...keys: Curve["maxCurve"]["m_Curve"]
+): Curve {
+  return { ...constant(scalar), minMaxState: 1, maxCurve: { m_Curve: keys } };
+}
+
+function linearRamp(scalar: number): Curve {
+  return keyedCurve(scalar, curveKey(0, 0, 1), curveKey(1, 1, 1));
+}
+
+function localVelocity(x: Curve, y: Curve, z: Curve) {
+  return {
+    x,
+    y,
+    z,
+    inWorldSpace: false,
+    orbitalX: constant(0),
+    orbitalY: constant(0),
+    orbitalZ: constant(0),
+    radial: constant(0),
+    speedModifier: constant(1),
+  };
+}
+
+it("takes Hermite extrema for lifetime and integrated displacement for velocity", () => {
+  const peak = linearRamp(1);
+  Object.assign(peak.maxCurve.m_Curve[0], { value: 1, outSlope: 4 });
+  Object.assign(peak.maxCurve.m_Curve[1], { value: 1, inSlope: -4 });
+  expect(curveRange(peak)).toEqual([1, 2]);
+  expect(curveIntegral(peak, 0.5, 0)).toBeCloseTo(5 / 6, 6);
+  const reversing = linearRamp(2);
+  reversing.maxCurve.m_Curve[0].value = -0.5;
+  reversing.maxCurve.m_Curve[1].value = 0.5;
+  expect(curveRange(reversing, true)[0]).toBeCloseTo(-0.25, 6);
+});
+
+it("integrates each velocity curve across its own keys and clamped tails", () => {
+  const minCurve = linearRamp(1).maxCurve;
+  Object.assign(minCurve.m_Curve[0], {
+    time: 0.25,
+    value: -1,
+    outSlope: Infinity,
+  });
+  Object.assign(minCurve.m_Curve[1], { time: 0.5, value: 1 });
+  const curve: Curve = { ...linearRamp(2), minMaxState: 2, minCurve };
+  // At 0.75 the unscaled areas are -0.25 and 0.28125.
+  expect(curveIntegral(curve, 0.75, 0.5)).toBeCloseTo(0.03125, 6);
+});
+
+it("projects a rotated box's full size and keeps partial cone arcs procedural", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(2);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    m_Position: vec(10, 2, 3),
+    m_Rotation: vec(0, 35, 0),
+    m_Scale: vec(4, 3, 9),
+  };
+  const center = proceduralBoundsCenter(s)!;
+  expect(center.x).toBeCloseTo(7.68327585, 5);
+  expect(center.y).toBeCloseTo(1.75, 5);
+  expect(center.z).toBeCloseTo(3.8191522, 5);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    angle: 30,
+    radius: { value: 1 },
+    arc: { mode: 0, value: 60, spread: 0 },
+  };
+  expect(proceduralBoundsCenter(s)).toEqual(vec(0, 0, 1));
+});
+
+// AnimationCurveTpl<float>::Evaluate (0x48BE80), keys at 0.25 and 0.625.
+// Loop repeats at the end key itself. PingPong reaches it before reversing.
+it.each([
+  { pre: 0, post: 1, before: 1, end: 0, after: 2, later: 1 },
+  { pre: 1, post: 0, before: 2, end: 3, after: 1, later: 2 },
+  { pre: 2, post: 2, before: 0, end: 3, after: 3, later: 3 },
+])(
+  "samples particle curve tails independently (pre $pre, post $post)",
+  ({ pre, post, before, end, after, later }) => {
+    const c = linearRamp(1);
+    const [a, b] = c.maxCurve.m_Curve;
+    Object.assign(a, { time: 0.25, outSlope: 8 });
+    Object.assign(b, { time: 0.625, value: 3, inSlope: 8 });
+    c.maxCurve.m_PreInfinity = pre;
+    c.maxCurve.m_PostInfinity = post;
+    expect(sample(c, 0.125)).toBeCloseTo(before, 5);
+    expect(sample(c, 0.625)).toBeCloseTo(end, 5);
+    expect(sample(c, 0.875)).toBeCloseTo(after, 5);
+    expect(sample(c, 1.5)).toBeCloseTo(later, 5);
+  },
+);
+
+// PC 2801 SizeModule::Update (0xB07BC0) -> AnimationCurve::Evaluate
+// (0x48BE80). At age 10%, 10 * 0.01f is one float below the end key
+// 0.1f. At age 50%, the quotient 0.5f / 0.1f rounds to exactly 5.
+it.each([
+  { start: 0.1, end: 0.14, age: 2, size: 0 },
+  { start: 0, end: 0.1, age: 10, size: 0.9999999403953552 },
+  { start: 0, end: 0.1, age: 50, size: 0 },
+])(
+  "samples the looping size curve at age $age%",
+  ({ start, end, age, size }) => {
+    const settings = burstSettings();
+    settings.InitialModule.startLifetime = constant(1);
+    const curve = keyedCurve(
+      1,
+      curveKey(Math.fround(start), 0, 10),
+      curveKey(Math.fround(end), 1, 10),
+    );
+    curve.maxCurve.m_PreInfinity = 1;
+    curve.maxCurve.m_PostInfinity = 1;
+    settings.SizeModule = { curve, y: curve, separateAxes: false };
+    expect(unsupportedModule(settings)).toBeUndefined();
+    const system = burst(settings);
+    system.advanceTime(0.0001);
+    for (let i = 0; i < age / 2; i++) system.advanceTime(0.02);
+    expect(system.particles[0].agePercent).toBe(age);
+    expect(system.particles[0].sizeX).toBe(size);
+    expect(sample(curve, end)).toBe(0);
+  },
+);
+
+it("keeps optimized velocity bounds at 1 and extends a discontinuous last step", () => {
+  const ramp = linearRamp(10);
+  expect(curveRange(ramp, true)).toEqual([0, 5]);
+  const keys = ramp.maxCurve.m_Curve;
+  keys.splice(1, 0, { ...keys[0], time: 0.5, value: 0.5 });
+  expect(curveRange(ramp, true)).toEqual([0, 5]);
+  keys[2].inSlope = Infinity;
+  // 10 * (0.125 + 0.51 * 0.5). Actual particle motion still ends at t=1.
+  expect(curveRange(ramp, true)[1]).toBeCloseTo(3.8, 5);
+  expect(curveIntegral(ramp, 1, 0)).toBeCloseTo(3.75, 5);
+});
+
+it("uses the generic bounds for both curves when only one needs a clamped tail", () => {
+  const minCurve = linearRamp(1).maxCurve;
+  for (const key of minCurve.m_Curve)
+    Object.assign(key, { value: -1, inSlope: 0, outSlope: 0 });
+  minCurve.m_Curve[1].time = 0.75;
+  const pair: Curve = { ...linearRamp(2), minMaxState: 2, minCurve };
+  const [min, max] = curveRange(pair, true);
+  expect(min).toBeCloseTo(-2.02, 5);
+  expect(max).toBeCloseTo(1.0201, 5);
+});
+
+it("includes the velocity zero crossing between 1 and 1.01 in generic bounds", () => {
+  const v = linearRamp(10);
+  const key = v.maxCurve.m_Curve[0];
+  v.maxCurve.m_Curve = [0, 0.25, 0.5, 1].map((time) => ({
+    ...key,
+    time,
+    value: time - 1.005,
+  }));
+  expect(curveRange(v, true)[0]).toBeCloseTo(-5.050125, 5);
+});
+
+// 0xACBFE0 limits the slot lookup to 0.99999f, while the selected
+// polynomial still sees the full time. Equal key times use a 1e-4 span.
+it.each([
+  { split: 1, expected: 0.25 },
+  { split: Math.fround(0.99999), expected: 0.27105504 },
+])(
+  "selects the native polynomial at a late split of $split",
+  ({ split, expected }) => {
+    const c = linearRamp(1);
+    const keys = c.maxCurve.m_Curve;
+    keys[0].outSlope = keys[1].inSlope = 0;
+    keys.splice(1, 0, { ...keys[0], time: split, value: 0.25, inSlope: 0 });
+    expect(sample(c, 1)).toBeCloseTo(expected, 6);
+  },
+);
+
+// 0xACBFE0 and 0xAC0020 share the optimization flag for the two curves.
+it("wraps both rate curves if the lower curve needs the generic path", () => {
+  const { maxCurve } = linearRamp(1);
+  maxCurve.m_PostInfinity = 1;
+  const minCurve = { ...maxCurve };
+  const pair: Curve = { ...linearRamp(1), minMaxState: 2, minCurve, maxCurve };
+  expect(sample(pair, 1, 0.5)).toBe(1);
+  minCurve.m_Curve = [0, 0.25, 0.75, 1].map((time) => ({
+    ...maxCurve.m_Curve[0],
+    time,
+    value: time,
+  }));
+  expect(sample(pair, 1, 0.5)).toBe(0);
+});
+
+it("includes the new value when a lifetime jump starts another segment", () => {
+  const life = linearRamp(1);
+  const [a, b] = life.maxCurve.m_Curve;
+  Object.assign(a, { value: 0.25, inSlope: 0, outSlope: Infinity });
+  Object.assign(b, { value: 0.5, inSlope: 0, outSlope: 0 });
+  life.maxCurve.m_Curve.splice(1, 0, { ...b, time: 0.5, value: 1 });
+  expect(curveRange(life)).toEqual([0.25, 1]);
+});
+
+// FindMinMax (0xACC4B0 -> 0xAC7B10) visits even a zero-width segment.
+it("counts a held lifetime peak at two coincident end keys", () => {
+  const life = keyedCurve(
+    1,
+    { ...curveKey(0, 1), outSlope: "Infinity" },
+    curveKey(1, 3),
+    curveKey(1, 1),
+  );
+  expect(curveRange(life)).toEqual([1, 3]);
+});
+
+// MinMaxCurve::FindMinMax (0xACC4B0) scales the two slots after finding
+// the extrema. CalculateProceduralBounds (0xF0BF90) uses them differently.
+it("keeps the two speed slots in native order for a negative multiplier", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = linearRamp(-4);
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    m_Position: vec(0, 0, 5),
+  };
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2.75, 5);
+});
+
+// 0xACC7E0 -> 0x491980 -> 0x490E30. With unit scale the solver
+// loses the root. Scaling to 0.8f changes the rounded coefficients.
+it("decides whether the cubic root survives after scaling the velocity", () => {
+  const z = keyedCurve(1, curveKey(0, -1, 6), curveKey(1, 1, 6));
+  expect(curveRange(z, true)).toEqual([0, 0]);
+  z.scalar = Math.fround(0.8);
+  const s = localBurst();
+  s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(-0.05, 6);
+  expect(curveRange(z, true)[0]).toBeCloseTo(-0.1, 6);
+});
+
+// The 2801 cubic solver (0x490E30) can return no finite roots. This
+// affects UpdateBounds (0xAD7C30) only, not the actual displacement.
+it.each([
+  { slope: 12, center: 1 },
+  { slope: 11.9, center: 0.9735171 },
+  { slope: 12.1, center: 0.9822193 },
+])(
+  "matches the procedural center for a reversing cubic with slope $slope",
+  ({ slope, center }) => {
+    const s = localBurst();
+    const z = linearRamp(1);
+    const [first, last] = z.maxCurve.m_Curve;
+    Object.assign(first, { value: -1, outSlope: Math.fround(slope) });
+    Object.assign(last, { value: 3, inSlope: 0 });
+    s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+    expect(curveIntegral(z, 0.09, 0)).toBeLessThan(0);
+    expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(center, 5);
   },
 );
