@@ -30,6 +30,7 @@ function pair(
     | "empty"
     | "passive"
     | "unsupported"
+    | "linked"
     | "delayed"
     | "trail"
     | "visible"
@@ -78,13 +79,24 @@ function pair(
   ]);
   const parent = localBurst();
   parent.InitialModule.maxNumParticles = 10;
+  if (mode === "linked") {
+    parent.SubModule = {
+      subEmitters: [
+        { emitter: null, type: 0, emitProbability: 1 },
+        { emitter: childParticle, type: 0, emitProbability: 1 },
+      ],
+    };
+    parent.startDelay = constant(1 / 32);
+    parent.EmissionModule.m_Bursts[0].countCurve = constant(2);
+    child.InitialModule.maxNumParticles = 4;
+  }
   const particle = add(
     "ParticleSystem",
     mode === "passive"
       ? { ...parent, EmissionModule: undefined }
       : mode === "unsupported"
         ? { ...parent, CollisionModule: {} }
-        : mode === "trail"
+        : mode === "linked" || mode === "trail"
           ? { ...parent, TrailModule: {} }
           : parent,
   );
@@ -243,6 +255,38 @@ it("releases an instance once and ignores subsequent updates without destroying 
   instance.draw();
   expect(destroy).toHaveBeenCalledTimes(1);
   expect(unload).not.toHaveBeenCalled();
+});
+
+it("binds Birth by component reference, retaining an undrawn parent's visual limitation", () => {
+  const prefab = pair("linked");
+  expect(prefab.nodes[0].particle).toMatchObject({
+    mode: "simulate",
+    visualGap: "TrailModule",
+  });
+  expect(() => pair("trail")).toThrow("TrailModule");
+  const sim = createEffectSimulation(input, prefab);
+  const child = sim.nodes[1].particle!.emitter!;
+  expect(child.linked).toBe(true);
+  sim.advanceTime(1 / 32);
+  expect(child.totalBorn).toBe(0);
+  sim.advanceTime(1 / 32);
+  expect(child.totalBorn).toBe(4);
+  expect(child.pendingRequests).toBe(0);
+
+  const root = new Container();
+  onTestFinished(() => root.destroy({ children: true }));
+  const playback = instantiateEffect(input, prefab, root);
+  expect(root.children).toHaveLength(1);
+  const mesh = root.children[0] as Mesh;
+  playback.advanceTime(1 / 32);
+  playback.draw();
+  expect(mesh.visible).toBe(false);
+  playback.advanceTime(1 / 32);
+  playback.draw();
+  expect(mesh.visible).toBe(true);
+  // Two simultaneous sources each contribute two quads to the same batch.
+  expect(mesh.geometry.positions).toHaveLength(4 * 4 * 2);
+  expect(mesh.geometry.positions.slice(24).some((n) => n !== 0)).toBe(true);
 });
 
 it("resolves ParticleEffect delays even when the child appears after the script", () => {

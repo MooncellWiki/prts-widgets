@@ -82,6 +82,7 @@ export function supportsProcedural(system: ParticleSystem) {
   } = system;
   return !(
     system.moveWithTransform !== 0 ||
+    system.SubModule?.subEmitters.some((link) => link.emitter) ||
     emitsOverTime(system.EmissionModule.rateOverDistance) ||
     system.stopAction ||
     system.InheritVelocityModule ||

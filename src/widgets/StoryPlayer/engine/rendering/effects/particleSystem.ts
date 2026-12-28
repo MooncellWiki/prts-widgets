@@ -34,6 +34,8 @@ import {
   type Quaternion,
 } from "./transform";
 
+import type { ChildRequest, ParticleObserver } from "./particleLinks";
+
 const f32 = Math.fround;
 const defaultSamples = lifetimeSamples(0);
 // Update1b (0xAD7530) checks the frame delta before splitting or consuming delay.
@@ -566,9 +568,11 @@ export function createParticleSystem(
   system: ParticleSystem,
   emitter: () => EmitterSpace,
   initialCapacity = system.InitialModule.maxNumParticles,
+  options: { linked?: boolean; observer?: ParticleObserver } = {},
 ) {
   const { rateOverDistance } = system.EmissionModule;
-  const distance = emitsOverTime(rateOverDistance);
+  const distance = !options.linked && emitsOverTime(rateOverDistance);
+  const { observer } = options;
   const duration = f32(system.lengthInSec);
   const inverseDuration = f32(1 / duration);
   const linear = linearVelocity(system);
@@ -608,7 +612,8 @@ export function createParticleSystem(
   const emission = { carry: 0 };
   let stopped = false;
   // Play (0xACF090) skips CalculateStartDelay on the prewarm flag alone.
-  let delay = system.prewarm ? 0 : f32(sample(system.startDelay));
+  let delay =
+    system.prewarm || options.linked ? 0 : f32(sample(system.startDelay));
   let systemTime = 0;
   let pending = 0;
   let scroll = 0;
@@ -643,14 +648,14 @@ export function createParticleSystem(
     frame: SimulationFrame,
     phase: number,
     active: number,
+    remaining: number,
   ) {
     // Update1Incremental (0xAD6F40) frees expired slots before AddNewParticles.
     let expired = false;
     for (let i = 0; i < liveCount; i++) {
       const p = particles[i];
-      const age = f32(
-        p.agePercent + f32(f32(active * 100) * p.inverseLifetime),
-      );
+      const ageDelta = f32(f32(active * 100) * p.inverseLifetime);
+      const age = f32(p.agePercent + ageDelta);
       if (age > 100) {
         p.alive = false;
         expired = true;
@@ -658,6 +663,7 @@ export function createParticleSystem(
       }
       integrate(system, p, frame, phase, active, scroll);
       p.agePercent = age;
+      observer?.record(p, ageDelta, remaining);
     }
     if (expired) liveCount = compactParticles(particles, liveCount);
   }
@@ -713,6 +719,7 @@ export function createParticleSystem(
     rest: number,
     capacity: number,
     { count, continuous, spacing, carry }: EmissionBatch,
+    remaining: number,
     initialPhase = f32(systemTime * inverseDuration),
     fromPhase = f32(f32(systemTime - active) * inverseDuration),
   ) {
@@ -746,7 +753,10 @@ export function createParticleSystem(
         turns,
       );
       integrate(system, p, frame, phase, dt, scroll);
-      if (emitterVelocity && system.moveWithTransform === 1) {
+      if (
+        emitterVelocity &&
+        (system.moveWithTransform === 1 || options.linked)
+      ) {
         const rewind = (active * (rest + fraction)) / system.simulationSpeed;
         p.position.x -= emitterVelocity.x * rewind;
         p.position.y -= emitterVelocity.y * rewind;
@@ -758,6 +768,13 @@ export function createParticleSystem(
     const previous = liveCount;
     commitBirths(born);
     totalBorn += liveCount - previous;
+    if (observer)
+      for (let i = previous; i < liveCount; i++) {
+        const p = particles[i];
+        // A birth starts at zero. Converting its age back to seconds and
+        // rounding twice can move the left endpoint past a child burst at 0.
+        observer.record(p, p.agePercent, remaining);
+      }
   }
 
   function updateAppearance() {
@@ -782,6 +799,37 @@ export function createParticleSystem(
     };
   }
 
+  // Sub.Update (0xB13D30) emits into the child's existing particle pool.
+  // The two batch counts share the source's fraction, not its particle slots.
+  function emitFromParent(
+    request: ChildRequest,
+    space: EmitterSpace,
+    capacity: number,
+  ) {
+    const { state, start, end, t0, t1 } = request;
+    const span = f32(t1 - t0);
+    const frame = simulationFrame(space);
+    const phase = f32(t1 / duration);
+    emitterVelocity = space.velocity;
+    if (emitterVelocity && emitsOverTime(rateOverDistance)) {
+      // 0xABC5B0 supplies world speed to AF1840 before converting to the
+      // child basis for inheritance and birth interpolation.
+      const batch = emitDistance(
+        state,
+        rateOverDistance,
+        phase,
+        span,
+        request.velocity,
+      );
+      startParticles(frame, phase, span, 0, capacity, batch, 0, end, start);
+    }
+    const from = Math.max(0, t0);
+    if (t1 > from) {
+      const batch = emitTime(state, system, from, t1);
+      startParticles(frame, phase, span, 0, capacity, batch, 0, end, start);
+    }
+  }
+
   function simulate(frameSeconds: number, capacity: number, fixed: boolean) {
     // Update1b (0xAD7530) reads a float before multiplying by simulationSpeed.
     const seconds = f32(frameSeconds);
@@ -791,9 +839,10 @@ export function createParticleSystem(
     const space = emitter();
     stopped = !!space.stopped;
     if (
-      system.moveWithTransform === 1 ||
-      distance ||
-      system.InheritVelocityModule
+      !options.linked &&
+      (system.moveWithTransform === 1 ||
+        distance ||
+        system.InheritVelocityModule)
     )
       trackEmitter(space.worldPosition ?? space.position, seconds);
     if (delta < minParticleStep) return;
@@ -825,6 +874,7 @@ export function createParticleSystem(
         0,
         capacity,
         batch,
+        delta,
         phase,
         f32(systemTime * inverseDuration),
       );
@@ -869,9 +919,14 @@ export function createParticleSystem(
       if (speed && liveCount > 0)
         scroll = f32(scroll + active * sample(speed, phase, 1));
 
-      if (!procedural) updateExisting(frame, phase, active);
+      if (!procedural) updateExisting(frame, phase, active, remaining);
       // Update1Incremental (0xAD6F40) stops emitting on the terminal tick.
-      if (stopped || (!system.looping && systemTime >= duration)) continue;
+      if (
+        options.linked ||
+        stopped ||
+        (!system.looping && systemTime >= duration)
+      )
+        continue;
 
       // Update1Incremental nudges the left endpoint when a step spans an
       // entire cycle, distinguishing a wrap from an empty interval.
@@ -885,7 +940,7 @@ export function createParticleSystem(
         procedural.record(systemTime, active, emitted);
         continue;
       }
-      startParticles(frame, phase, active, rest, capacity, emitted);
+      startParticles(frame, phase, active, rest, capacity, emitted, remaining);
     }
     procedural?.generate(
       system.InitialModule.startLifetime,
@@ -897,14 +952,16 @@ export function createParticleSystem(
         totalBorn++;
       },
     );
-    updateAppearance();
+    observer?.finish(pending, fixed);
+    if (!options.linked) updateAppearance();
   }
   // Play -> Simulate -> ComputePrewarmStartParameters (0xAC8CC0).
   // At Play the requested time is zero. Walk back by the longest lifetime
   // and wrap the start into the loop before applying the fixed clock.
-  if (system.looping && system.prewarm) {
+  if (!options.linked && system.looping && system.prewarm) {
     const max = curveRange(system.InitialModule.startLifetime)[1];
-    const span = Number.isFinite(max) ? f32(Math.max(0, max)) : duration;
+    const own = Number.isFinite(max) ? f32(Math.max(0, max)) : duration;
+    const span = f32(own + (observer?.childLifetime ?? 0));
     // divss rounds before ceilf, including at exact cycle boundaries.
     const cycles = Math.ceil(f32(span / duration));
     systemTime = f32(f32(f32(cycles * duration) - span) % duration);
@@ -923,6 +980,8 @@ export function createParticleSystem(
   return {
     particles,
     advanceTime,
+    emitFromParent,
+    updateAppearance,
     get totalBorn() {
       return totalBorn;
     },

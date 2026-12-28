@@ -2,6 +2,7 @@ import { dotweenDefaultEase } from "../core/DotweenEase";
 
 import { bindClip, propertyId, type AnimatedNode } from "./animation";
 import { createParticleEmitter, type ParticleFrame } from "./particleEmitter";
+import { bindParticleLinks } from "./particleLinks";
 import { linearVelocity } from "./particleModules";
 import { world, euler, vec, type World } from "./transform";
 
@@ -67,11 +68,13 @@ export function createEffectSimulation(
   let time = 0;
   let unscaledTime = 0;
   const animations: (() => void)[] = [];
+  const links = bindParticleLinks(asset.nodes);
   const systems: ((
     seconds: number,
     unscaledSeconds: number,
     capacity: number,
   ) => void)[] = [];
+  const children: typeof systems = [];
   for (const n of asset.nodes) {
     const parent = nodes[n.parent];
     const node: EffectNode = {
@@ -108,7 +111,9 @@ export function createEffectSimulation(
         `Particle Velocity curves must all be in the same mode (${input.url}, ${n.name})`,
       );
     const emitter =
-      mode === "simulate" ? createParticleEmitter(node, system) : undefined;
+      mode === "simulate"
+        ? createParticleEmitter(node, system, links[i])
+        : undefined;
     const maximum = system.InitialModule.maxNumParticles;
     const state = {
       capacity: maximum,
@@ -120,15 +125,20 @@ export function createEffectSimulation(
     // AVGEffectItem._UpdateParticleCount (0x1843030E0) also visits listed
     // systems without EmissionModule. Do not start or seed those systems.
     if (tween || emitter)
-      systems.push((seconds, unscaledSeconds, capacity) => {
-        if (tween) state.capacity = Math.trunc(Math.fround(maximum * capacity));
-        emitter?.advanceTime(
-          system.useUnscaledTime ? unscaledSeconds : seconds,
-          state.capacity,
-          state.stopEmitting,
-        );
-      });
+      (links[i].incoming ? children : systems).push(
+        (seconds, unscaledSeconds, capacity) => {
+          if (tween)
+            state.capacity = Math.trunc(Math.fround(maximum * capacity));
+          emitter?.advanceTime(
+            system.useUnscaledTime ? unscaledSeconds : seconds,
+            state.capacity,
+            state.stopEmitting,
+          );
+        },
+      );
   });
+  // Sources must finish recording before any linked target consumes its queue.
+  systems.push(...children);
   function advanceTime(
     seconds: number,
     {

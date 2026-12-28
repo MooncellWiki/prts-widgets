@@ -159,10 +159,15 @@ it("checks each burst's gate and truncates its constant count", () => {
   step(0.025);
   expect(sim.totalBorn).toBe(48);
 });
-it("rejects invalid repeated schedules", () => {
+it("rejects invalid repeated schedules and non-Birth links", () => {
   const s = localBurst();
   s.EmissionModule.m_Bursts = [schedule(0, 3, 0, 0)];
   expect(unsupportedModule(s)).toBe("EmissionModule");
+  s.EmissionModule.m_Bursts = [];
+  s.SubModule = {
+    subEmitters: [{ emitter: { $ref: 1 }, type: 1, emitProbability: 1 }],
+  };
+  expect(unsupportedModule(s)).toBe("SubModule");
 });
 it("advances a looping cone through the emitter delay, even when its pool is empty", () => {
   const s = burstSettings(),
