@@ -1353,10 +1353,10 @@ it("uses three medians for a 66-particle batch with alternating lifetimes", () =
 });
 
 it.each([
-  // 0xABD820 computes i = -(viewDir . cameraLocalPos) + near = -9.7f before
-  // summing particle projections, so the two depths round to distinct keys
-  // (-9.7000008 and -9.6999998) rather than tying around -10000.
-  { z: 0, length: 1e-6, expected: [150, 100] },
+  // EffectCanvas is 100 units ahead of the camera. Both keys round to -99.7f.
+  { z: 0, length: 1e-6, expected: [100, 150] },
+  // Twenty units behind the canvas still leaves 80 units of camera depth.
+  { z: -2000, length: 0.25, expected: [150, 100] },
   // Both camera depths fall inside the near plane and clamp to -1e-6f.
   { z: -10000, length: 0.25, expected: [100, 150] },
 ])(
@@ -1375,107 +1375,30 @@ it.each([
   },
 );
 
-// Sort (0xABD820) clamps min(viewDepth - viewOrigin + near, -1e-6f) and sorts
-// ascending; particles inside the near plane tie at one end. Using the canvas
-// render origin (cameraZ + planeDistance) instead of the camera position shifts
-// that offset by toLocal(0, 0, 90), so Web splits or misplaces the clamped group.
-// Expected orders below come from running 0xABD820 (via 0xABD2C0 SetMatrices) in
-// Unicorn on the hash-checked UnityPlayer.dll with these exact positions.
+// PC 2801 UpdateLocalToWorldMatrixAndScales -> SetMatrices -> Sort.
+// The camera is at local Z=-10000 under Hierarchy scaling. At that depth
+// slots 1, 2, 3 and 7 of the seeded Box burst tie at the near-plane limit.
 it.each([
-  { mode: 1, expected: [7, 6, 5, 0, 1, 2, 3, 4] },
-  { mode: 4, expected: [7, 6, 5, 0, 1, 2, 3, 4] },
+  { mode: 1, z: -1000, expected: [4, 6, 0, 5, 2, 7, 3, 1] },
+  { mode: 4, z: -1000, expected: [4, 6, 0, 5, 2, 7, 3, 1] },
+  { mode: 1, z: -10000, expected: [4, 6, 0, 5, 1, 2, 3, 7] },
+  { mode: 4, z: -10000, expected: [4, 6, 0, 5, 1, 2, 3, 7] },
 ])(
-  "clamps local sort depths against the camera near plane in mode $mode",
-  ({ mode, expected }) => {
-    const positions = [
-      [0.2, 0.1, -1001.5],
-      [-0.3, 0.2, -1000.8],
-      [0.4, -0.1, -1000.4],
-      [-0.2, 0.3, -1000.2],
-      [0.1, -0.2, -999.9],
-      [0.5, 0.1, -999.6],
-      [-0.4, -0.3, -999.1],
-      [0.0, 0.0, -998.0],
-    ];
-    const white = { r: 1, g: 1, b: 1, a: 1 };
-    const constant = (scalar: number) => ({
-      scalar: Math.fround(scalar),
-      minScalar: 0,
-      minMaxState: 0,
-      maxCurve: { m_Curve: [] },
-    });
-    const objects: { type: string; data: unknown }[] = [];
-    const add = (type: string, data: unknown) => ({
-      $ref: objects.push({ type, data }) - 1,
-    });
-    const material = add("Material", {
-      m_Shader: add("Shader", { m_Name: "Torappu/Particles/Additive" }),
-      m_SavedProperties: { m_TexEnvs: [], m_Colors: [], m_Floats: [] },
-    });
-    const system = {
-      ...localBurst(),
-      scalingMode: 0,
-      moveWithTransform: 0,
-      InitialModule: {
-        ...localBurst().InitialModule,
-        maxNumParticles: 16,
-        startLifetime: constant(10),
-        startSize: constant(0.2),
-        startSpeed: constant(0),
-      },
-      EmissionModule: {
-        ...localBurst().EmissionModule,
-        m_Bursts: [
-          {
-            time: 0,
-            countCurve: constant(positions.length),
-            cycleCount: 1,
-            probability: 1,
-          },
-        ],
-      },
+  "sorts a local Box burst at Z=$z relative to EffectCanvas in mode $mode",
+  ({ mode, z, expected }) => {
+    const system = fixedBurst();
+    system.scalingMode = 0;
+    system.ShapeModule = {
+      ...burstSettings().ShapeModule!,
+      type: 5,
+      m_Position: vec(0, 0, z),
+      m_Scale: vec(1, 1, 4),
     };
-    const particle = add("ParticleSystem", system);
-    const rendererData = {
-      ...billboard,
-      m_SortMode: mode,
-      m_SortingFudge: 0,
-      m_MinParticleSize: 0,
-      m_MaxParticleSize: -1,
-    };
-    const components = [
-      add("Transform", {
-        m_Children: [],
-        m_LocalPosition: vec(),
-        m_LocalScale: vec(1, 1, 1),
-        m_LocalRotation: { ...vec(), w: 1 },
-      }),
-      add("MonoBehaviour", {
-        m_Enabled: 1,
-        m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
-        _effectDuration: 5,
-        _particleSystemList: [particle],
-      }),
-      particle,
-      add("ParticleSystemRenderer", {
-        ...rendererData,
-        m_Enabled: true,
-        m_SortingOrder: 0,
-        m_Materials: [material],
-      }),
-    ];
-    const root = add("GameObject", {
-      m_Name: "sort-fx",
-      m_IsActive: true,
-      m_Component: components.map((component) => ({ component })),
-    }).$ref;
-    const prefab = readEffectPrefab(
-      { objects, root, schemaVersion: 1, key: "fx/sort" },
-      "https://example.org/fx/sort.avgfx.tar",
-    );
-    const sim = createEffectSimulation(
+    system.EmissionModule.m_Bursts[0].countCurve = constant(8);
+    const prefab = bindWeatherPrefab(system, mode);
+    const simulation = createEffectSimulation(
       {
-        url: "https://example.org/fx/sort.avgfx.tar",
+        url: "https://example.org/background/weather.avgfx.tar",
         layer: 0,
         x: 0,
         y: 0,
@@ -1483,42 +1406,27 @@ it.each([
         rotationY: 0,
         rotationZ: 0,
         delayMs: 0,
-        durationMs: 5000,
+        durationMs: 0,
       },
       prefab,
     );
-    sim.advanceTime(0.016);
-    const frame = sim.nodes[0].particle!;
-    expect(frame.particles).toHaveLength(positions.length);
-    frame.particles.forEach((p, i) => {
-      const [x, y, z] = positions[i];
-      p.position = vec(x, y, z);
-      p.color = { ...white, r: i + 1 };
+    const frame = simulation.nodes[0].particle!;
+    const { renderer } = prefab.nodes[0].draws[0];
+    const draw = drawBurst({
+      ...createParticleRenderer(frame, renderer),
+      frame,
+      advanceTime: simulation.advanceTime,
     });
-    const view = createParticleRenderer(frame, rendererData);
-    const firstColors: number[] = [];
-    const batch = {
-      mesh: {
-        geometry: { positions: new Float32Array(0) },
-        depthOfChildModified() {},
-      },
-      vertex(
-        index: number,
-        _p: unknown,
-        _u: number,
-        _v: number,
-        c: { r: number },
-      ) {
-        firstColors[index] = c.r;
-      },
-      upload() {},
-    };
-    view.draw(batch as never, {} as never);
-    const order = Array.from(
-      { length: positions.length },
-      (_, q) => Math.round(firstColors[4 * q]) - 1,
-    );
-    expect(order).toEqual(expected);
+    onTestFinished(() => draw.root.destroy({ children: true }));
+    draw.advance(0.016);
+    expect(frame.particles).toHaveLength(8);
+    // Each fixed-seed birth has a distinct X. The canvas scale cancels
+    // pixelsPerUnit, so its quad center directly identifies the source slot.
+    const { positions } = draw.batch.mesh.geometry;
+    for (const [i, slot] of expected.entries()) {
+      const center = (positions[8 * i] + positions[8 * i + 4]) / 2;
+      expect(center).toBeCloseTo(frame.particles[slot].position.x, 5);
+    }
   },
 );
 
@@ -2420,7 +2328,7 @@ it("uses the 2801 interval adjustment when every step spans a whole loop", () =>
 
 // Exercise the archive reader. Lower-level simulation tests may intentionally
 // inject values outside ParticleSystemReadOnlyState::Transfer's bounds.
-function bindWeather(system: ParticleSystem) {
+function bindWeatherPrefab(system: ParticleSystem, m_SortMode = 0) {
   const objects: { type: string; data: unknown }[] = [];
   const add = (type: string, data: unknown) => ({
     $ref: objects.push({ type, data }) - 1,
@@ -2446,6 +2354,7 @@ function bindWeather(system: ParticleSystem) {
     particle,
     add("ParticleSystemRenderer", {
       ...billboard,
+      m_SortMode,
       m_RenderAlignment: 0,
       m_Enabled: true,
       m_SortingOrder: 0,
@@ -2457,11 +2366,14 @@ function bindWeather(system: ParticleSystem) {
     m_IsActive: true,
     m_Component: components.map((component) => ({ component })),
   }).$ref;
-  const prefab = readEffectPrefab(
+  return readEffectPrefab(
     { objects, root, schemaVersion: 1, key: "background/weather" },
     "https://example.org/background/weather.avgfx.tar",
   );
-  return prefab.nodes[0].system!;
+}
+
+function bindWeather(system: ParticleSystem) {
+  return bindWeatherPrefab(system).nodes[0].system!;
 }
 
 // 0xAC2410 -> 0xAE62E0 clamps serialized length before the first tick.

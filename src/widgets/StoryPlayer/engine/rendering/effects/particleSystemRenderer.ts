@@ -307,11 +307,14 @@ export function createParticleRenderer(
         max.z = Math.max(max.z, v.z);
       }
       let used = 0;
+      // AlignCanvasRectTransformWithCamera (0xC54F30) places EffectCanvas
+      // at cameraZ + planeDistance. SetMatrices (0xABD2C0) receives that
+      // parent translation in the same world matrix used for the vertices.
       const particles = drawOrder(
         frame.particles,
         renderer.m_SortMode,
         local ? sortInverse : undefined,
-        mul(node.world.position, 1 / pixelsPerUnit),
+        offset,
       );
       for (const p of particles) {
         if (!p.alive) continue;
