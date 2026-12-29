@@ -1,3 +1,5 @@
+import { particleReciprocal } from "./particleLifetime";
+
 // Torappu v1 serializes enabled Unity modules only. Check their modes when
 // binding the prefab, before decoding textures or allocating any particles.
 export interface Vector3 {
@@ -347,10 +349,16 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
   const timing = (n: number) => Math.max(minPositive, Math.min(100000, n));
   const sheet = {
     ...uv,
+    mode: clampValue(uv.mode ?? 0, 0, 1),
+    animationType: clampValue(uv.animationType, 0, 1),
+    rowMode: clampValue(uv.rowMode, 0, 2),
     tilesX: Math.max(1, uv.tilesX),
     tilesY: Math.max(1, uv.tilesY),
     cycles: timing(uv.cycles),
   };
+  // The serialized integer can be outside the SheetTiming union.
+  if (sheet.timeMode !== undefined)
+    sheet.timeMode = clampValue(sheet.timeMode, 0, 2) as 0 | 1 | 2;
   if (sheet.timeMode === 2) sheet.fps = timing(sheet.fps);
   if (sheet.timeMode === 1 && sheet.speedRange)
     sheet.speedRange = {
@@ -922,7 +930,8 @@ function prepareGradient(gradient: Gradient) {
     const span = i ? f32(time - sorted[i - 1]) : 0;
     return {
       time,
-      inverseSpan: f32(1 / Math.max(span, 1e-6)),
+      // 0x48333D refines RCPPS twice before the byte weight is truncated.
+      inverseSpan: particleReciprocal(Math.max(span, f32(1e-6))),
       r: colorByte(channel(gradient, "r", tick)),
       g: colorByte(channel(gradient, "g", tick)),
       b: colorByte(channel(gradient, "b", tick)),

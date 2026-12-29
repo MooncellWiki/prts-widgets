@@ -4625,6 +4625,43 @@ it.each([
   },
 );
 
+// 0xED0B10 rounds the row independently of the tile. The refined
+// reciprocal times seven falls just below one, but times 7.4375 does not.
+it.each([
+  {
+    progress: 0.5,
+    left: 0.9999999403953552,
+    right: 1.1428570747375488,
+    top: 1,
+  },
+  { progress: 0.53125, left: 0, right: 0.1428571343421936, top: 0.5 },
+])(
+  "selects the row of tile seven from continuous sheet progress $progress",
+  ({ progress, left, right, top }) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      tilesX: 7,
+      tilesY: 2,
+      cycles: 1,
+      frameOverTime: constant(progress),
+    };
+    const draw = drawParticle(emitter(), bindWeather(s), billboard);
+    draw.advance(0.016);
+    expect(draw.frame.particles[0].frame).toBe(7);
+    expect(Array.from(draw.batch.mesh.geometry.uvs)).toEqual([
+      left,
+      top,
+      right,
+      top,
+      right,
+      top - 0.5,
+      left,
+      top - 0.5,
+    ]);
+  },
+);
+
 // PC 2801 avg_066_leaves_falling, yezi_z and yezi_z (1).
 it("rounds the random frame product before adding the lower sheet bound", () => {
   mockBirths({ seed: 8768020 });
@@ -4690,6 +4727,47 @@ it.each([0, 2, 1, -1])(
         ? [0, 0.5, 0.5, 0.5, 0.5, 0.25, 0, 0.25]
         : [0, 1, 1, 1, 1, 0, 0, 0],
     );
+  },
+);
+
+// UVModule::Transfer (0xF12960) bounds the serialized enums before
+// checking grid support, selecting a clock and choosing a row.
+it.each([
+  { animationType: 2, rowMode: 0 },
+  { animationType: 1, rowMode: -1 },
+])(
+  "bounds animationType=$animationType and rowMode=$rowMode on load",
+  (modes) => {
+    const s = localBurst();
+    s.UVModule = {
+      ...grid(),
+      ...modes,
+      rowIndex: 2,
+      cycles: 1,
+      frameOverTime: constant(0),
+    };
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(0.016);
+    expect(sim.particles[0].frame).toBe(4);
+  },
+);
+
+it.each([
+  { raw: -1, timeMode: 0, frame: 4 },
+  { raw: 3, timeMode: 2, frame: 2 },
+])(
+  "bounds serialized sheet timing $raw before binding",
+  ({ raw, timeMode, frame }) => {
+    const s = localBurst();
+    s.UVModule = { ...grid(), mode: -1, rowMode: 4, cycles: 1 };
+    Object.assign(s.UVModule, { timeMode: raw, fps: 8 });
+    const bound = bindWeather(s);
+    expect(bound.UVModule).toMatchObject({ mode: 0, timeMode, rowMode: 2 });
+    expect(s.UVModule.timeMode).toBe(raw);
+    const sim = burst(bound);
+    sim.advanceTime(0.016);
+    sim.advanceTime(0.26);
+    expect(sim.particles[0].frame).toBe(frame);
   },
 );
 
@@ -4856,6 +4934,46 @@ it("rejects non-grid sheets or missing frame rates before binding", () => {
   expect(unsupportedModule(s)).toBe("UVModule");
   s.UVModule = { ...grid(), timeMode: 2, fps: NaN };
   expect(unsupportedModule(s)).toBe("UVModule");
+});
+
+// PC 2801 UVModule::Update -> 0xF3F0C0 -> 0xACC270 samples four lanes
+// in order. At 2% the third lane is still in the first lane's Loop segment.
+it("retains the frame curve segment across particles in a single update", () => {
+  const s = fixedRate(100);
+  s.UVModule = {
+    ...grid(),
+    tilesX: 4,
+    tilesY: 2,
+    cycles: 1,
+    frameOverTime: loopCurve(0.75),
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.03);
+  expect(sim.particles[2].agePercent).toBe(2);
+  expect(sim.particles.map((p) => p.frame)).toEqual([3, 4, 5]);
+});
+
+// The last two lanes of the first update restore the clamped first key.
+// Advancing another instance beyond the jump must leave that key intact.
+it("preserves the padded frame curve segment per emitter", () => {
+  const s = fixedRate(64, 4);
+  s.UVModule = {
+    ...grid(),
+    cycles: 2,
+    frameOverTime: clampedJump(0.75, 0.015625061467289925),
+  };
+  const bound = bindWeather(s);
+  const first = burst(bound);
+  first.advanceTime(1 / 32);
+  expect(first.particles.map((p) => p.frame)).toEqual([0, 6]);
+
+  const other = burst(bound);
+  other.advanceTime(1 / 32);
+  other.advanceTime(1 / 64);
+  expect(other.particles[0].frame).toBe(6);
+
+  first.advanceTime(1 / 128);
+  expect(first.particles.map((p) => p.frame)).toEqual([0, 6]);
 });
 
 // UVModule::UpdateSheetTpl<0> (0xF141F0) wraps time before evaluating the curve.
@@ -5100,8 +5218,7 @@ it("quantizes a constant lifetime tint before multiplying start color", () => {
 
 // PC 2801 background/avg_shuihua_01, shuihua. Isolate its ColorModule
 // with a white start color and a fixed particle seed.
-it("mixes the two optimized shuihua ramps at 75 percent lifetime", () => {
-  mockBirths({ seed: 42 });
+function shuihuaSettings() {
   const s = localBurst();
   const alpha = {
     m_Mode: 0,
@@ -5133,11 +5250,29 @@ it("mixes the two optimized shuihua ramps at 75 percent lifetime", () => {
       },
     },
   };
-  const system = burst(s);
+  return s;
+}
+
+it("mixes the two optimized shuihua ramps at 75 percent lifetime", () => {
+  mockBirths({ seed: 42 });
+  const system = burst(shuihuaSettings());
   system.advanceTime(0.016);
   for (let i = 0; i < 24; i++) system.advanceTime(1 / 32);
   const p = system.particles[0];
   expect(p.agePercent).toBe(75);
   const { r, g, b, a } = p.color;
   expect([r, g, b, a]).toEqual([143, 227, 255, 159].map((c) => c / 255));
+});
+
+// Gradient::InitializeOptimized (0x482DC0) uses RCPPS and two refinements.
+// The first alpha segment of the lower ramp reaches byte weight 7 here.
+it("matches the shuihua alpha at a gradient weight boundary", () => {
+  mockBirths({ seed: 2986698944 });
+  const sim = burst(bindWeather(shuihuaSettings()));
+  sim.advanceTime(0.0001);
+  sim.advanceTime(0.005050795674324036);
+  const p = sim.particles[0];
+  expect(p.agePercent).toBe(0.5050795674324036);
+  const { r, g, b, a } = p.color;
+  expect([r, g, b, a]).toEqual([227, 249, 255, 7].map((c) => c / 255));
 });

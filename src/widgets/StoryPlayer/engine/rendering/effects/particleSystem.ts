@@ -53,6 +53,7 @@ export interface Particle {
   rotationX: number;
   rotationY: number;
   rotation: number;
+  framePosition: number;
   frame: number;
   color: Color;
   alive: boolean;
@@ -215,6 +216,7 @@ function spawn(
     startColor,
     baseVelocity,
     random: defaultSamples,
+    framePosition: 0,
     frame: 0,
     position,
     velocity: { ...baseVelocity },
@@ -377,18 +379,20 @@ function nextAge(age: number, dtPercent: number, inverseLifetime: number) {
   return Math.min(100 + 2 ** -17, f32(age + f32(dtPercent * inverseLifetime)));
 }
 
-// UpdateModulesPreSimulationIncremental (0xADAA50) and SizeModule::Update
-// (0xB07BC0) visit whole groups of four. Keep the last group's unused
-// ages independently of any copies moved into the live prefix.
+// UpdateModulesPreSimulationIncremental (0xADAA50), SizeModule::Update
+// (0xB07BC0) and UVModule::Update (0xF3F0C0) visit whole groups of four.
+// Keep unused ages independently of copies moved into the live prefix.
 function createCurvePadding(
   motion: (CurveSampler | undefined)[],
-  appearance: (CurveSampler | undefined)[],
+  size: (CurveSampler | undefined)[],
+  frameAtAge?: (age: number, random: number) => number,
 ) {
   const needsPadding = (
     curve: CurveSampler | undefined,
   ): curve is CurveSampler => !!curve?.dependsOnHistory;
   const perStep = motion.filter(needsPadding);
-  const perFrame = appearance.filter(needsPadding);
+  const sizeCurves = size.filter(needsPadding);
+  const perFrame = frameAtAge ? [...sizeCurves, frameAtAge] : sizeCurves;
   if (!perStep.length && !perFrame.length) return;
   const ages = new Float32Array(4);
   const inverseLifetimes = new Float32Array(4);
@@ -407,12 +411,13 @@ function createCurvePadding(
         ages[lane] = nextAge(ages[lane], dtPercent, inverseLifetimes[lane]);
       }
     },
-    // Size reads the final ages after all substeps, deaths and births.
-    updateAppearance(count: number) {
-      if (!perFrame.length) return;
+    // Sheet timing and size read the final ages. Only size repeats for Y and Z.
+    updateAppearance(count: number, sizeOnly = false) {
+      const curves = sizeOnly ? sizeCurves : perFrame;
+      if (!curves.length) return;
       for (let i = count; i % 4 !== 0; i++) {
         const t = normalizedAge(ages[i & 3]);
-        for (const curve of perFrame) curve(t, 0);
+        for (const curve of curves) curve(t, 0);
       }
     },
   };
@@ -434,21 +439,27 @@ function squareFloat(value: number) {
   return f32(x * x);
 }
 
+type Sheet = NonNullable<ParticleSystem["UVModule"]>;
+
 // UVModule::Update (0xF40C90) dispatches to lifetime, speed or FPS timing.
-function sheetProgress(
-  uv: NonNullable<ParticleSystem["UVModule"]>,
-  particle: State,
-) {
-  const { agePercent, inverseLifetime, velocity } = particle;
+function prepareSheetTiming(uv: Sheet): {
+  progress: (particle: State) => number;
+  padding?: (age: number, random: number) => number;
+} {
   if (uv.timeMode === 2) {
     // UpdateSheetTpl<2> (0xF13FB0) advances by elapsed seconds, independent
     // of the lifetime curve and cycles. A single row loops after tilesX.
     const count = uv.animationType === 1 ? uv.tilesX : uv.tilesX * uv.tilesY;
-    const age =
-      inverseLifetime > 0
-        ? f32(normalizedAge(agePercent) / inverseLifetime)
-        : 0;
-    return f32(age * f32(uv.fps / count));
+    const rate = f32(uv.fps / count);
+    return {
+      progress({ agePercent, inverseLifetime }) {
+        const age =
+          inverseLifetime > 0
+            ? f32(normalizedAge(agePercent) / inverseLifetime)
+            : 0;
+        return f32(age * rate);
+      },
+    };
   }
   if (uv.timeMode === 1) {
     // 0xAB7D70 constructs a linear speed remap, including reversed ranges.
@@ -457,33 +468,50 @@ function sheetProgress(
     const span = f32(y - x);
     const scale = Math.abs(span) > 1e-9 ? f32(1 / span) : x;
     const offset = f32(-x * scale);
-    // 0xF392F0 rounds the speed product and the precomputed offset
-    // separately. Subtracting x first can select the previous tile.
-    const yz = f32(squareFloat(velocity.y) + squareFloat(velocity.z));
-    const speed = f32(Math.sqrt(f32(yz + squareFloat(velocity.x))));
-    const mapped = f32(f32(speed * scale) + offset);
-    const t = Math.min(1, Math.max(0, mapped));
-    return f32(t * f32(uv.cycles * f32(0.999999)));
+    const cycles = f32(uv.cycles * f32(0.999999));
+    return {
+      progress({ velocity }) {
+        // 0xF392F0 rounds the speed product and offset separately.
+        const yz = f32(squareFloat(velocity.y) + squareFloat(velocity.z));
+        const speed = f32(Math.sqrt(f32(yz + squareFloat(velocity.x))));
+        const mapped = f32(f32(speed * scale) + offset);
+        return f32(Math.min(1, Math.max(0, mapped)) * cycles);
+      },
+    };
   }
   // UpdateSheetTpl<0> (0xF141F0) repeats the curve over each cycle.
   // Only the whole-sheet, two-single-constant fast path scales its value.
+  const curve = sheetCurve(uv.frameOverTime);
   if (
     uv.animationType === 0 &&
-    uv.frameOverTime.minMaxState === 0 &&
+    curve.minMaxState === 0 &&
     uv.startFrame.minMaxState === 0
-  )
-    return f32(uv.frameOverTime.scalar * uv.cycles);
-  const t = f32(normalizedAge(agePercent) * uv.cycles);
-  return sample(uv.frameOverTime, t - Math.floor(t), particle.random.frame);
+  ) {
+    const progress = f32(curve.scalar * uv.cycles);
+    return { progress: () => progress };
+  }
+  // 0xF3F0C0 -> 0xACC270 keeps the segment across lanes and frames.
+  const sampleFrame = createCurveSampler(curve);
+  function frameAtAge(age: number, random: number) {
+    const t = f32(age * uv.cycles);
+    return sampleFrame(t - Math.floor(t), random);
+  }
+  return {
+    progress: (p) => frameAtAge(normalizedAge(p.agePercent), p.random.frame),
+    padding: sampleFrame.dependsOnHistory ? frameAtAge : undefined,
+  };
 }
 
-function updateFrame(
-  uv: NonNullable<ParticleSystem["UVModule"]>,
-  particle: State,
-) {
+function prepareSheet(uv: Sheet) {
+  const startFrame = createCurveSampler(sheetCurve(uv.startFrame));
+  return { uv, startFrame, ...prepareSheetTiming(uv) };
+}
+
+function updateFrame(sheet: ReturnType<typeof prepareSheet>, particle: State) {
+  const { uv, startFrame } = sheet;
   const { random } = particle;
   const frame = f32(
-    sample(uv.startFrame, 0, random.startFrame) + sheetProgress(uv, particle),
+    startFrame(0, random.startFrame) + sheet.progress(particle),
   );
   const { tilesX, tilesY } = uv;
   let progress = f32(frame - Math.floor(frame));
@@ -503,8 +531,9 @@ function updateFrame(
     const span = f32(f32(bottom + height) - bottom);
     progress = f32(bottom + f32(span * progress));
   }
-  // The quad job (0xEA8E10) multiplies in float before the floor (0xED0B10).
-  particle.frame = Math.floor(f32(progress * (tilesX * tilesY)));
+  // The quad jobs (0xEA8E10, 0xE9C7A0) pass the full product to 0xED0B10.
+  particle.framePosition = f32(progress * (tilesX * tilesY));
+  particle.frame = Math.floor(particle.framePosition);
 }
 
 // KillParticles (0xAC0550) scans four slots at a time, highest index first.
@@ -586,17 +615,12 @@ export function createParticleSystem(
     system.InitialModule.size3D && !sizeY && sizeX?.dependsOnHistory;
   const noise =
     system.NoiseModule && prepareNoise(system.NoiseModule, streams.seed);
+  const sheet = system.UVModule && prepareSheet(system.UVModule);
   const padding = createCurvePadding(
     [linear?.x, linear?.y, linear?.z, angular, limit?.magnitude],
     [sizeX, sizeY],
+    sheet?.padding,
   );
-  const sheet = system.UVModule && {
-    ...system.UVModule,
-    startFrame: sheetCurve(system.UVModule.startFrame),
-    frameOverTime: system.UVModule.timeMode
-      ? system.UVModule.frameOverTime
-      : sheetCurve(system.UVModule.frameOverTime),
-  };
   const gradient = system.ColorModule?.gradient;
   const updateColor = gradient && prepareLifetimeColor(gradient);
   // Sample randomized lifetime curves once per particle, never once per frame.
@@ -818,10 +842,10 @@ export function createParticleSystem(
       const p = particles[i];
       p.sizeY = p.startSizeY * sizeFactor(p, sizeX);
     }
-    padding?.updateAppearance(liveCount);
+    padding?.updateAppearance(liveCount, true);
     for (let i = 0; i < liveCount; i++)
       sizeX(normalizedAge(particles[i].agePercent), 0);
-    padding?.updateAppearance(liveCount);
+    padding?.updateAppearance(liveCount, true);
   }
 
   function advanceTime(
