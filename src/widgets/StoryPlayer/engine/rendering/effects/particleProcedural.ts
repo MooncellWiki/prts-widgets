@@ -44,7 +44,7 @@ export function supportsProcedural(system: ParticleSystem) {
     system.stopAction ||
     (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
     (rotation && !procedural(rotation.curve)) ||
-    (shape && shape.arc.mode !== 0) ||
+    (shape && shape.type !== 5 && shape.arc.mode !== 0) ||
     system.NoiseModule ||
     system.ClampVelocityModule ||
     initial.gravityModifier.minMaxState !== 0 ||

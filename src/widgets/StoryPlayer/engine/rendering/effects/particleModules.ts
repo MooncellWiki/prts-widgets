@@ -98,6 +98,9 @@ export interface ParticleSystem {
 
   lengthInSec: number;
   stopAction?: number;
+  ringBufferMode?: number;
+  autoRandomSeed?: boolean;
+  randomSeed?: number;
   looping: boolean;
   prewarm: boolean;
   playOnAwake: boolean;
@@ -164,14 +167,175 @@ export interface ParticleSystem {
   };
 }
 
-// ParticleSystemReadOnlyState::Transfer (0xAE62E0) and UVModule::Transfer
-// (0xF12960) clamp serialized fields before playback. Keep the manifest intact.
-export function readParticleSystem(source: ParticleSystem): ParticleSystem {
-  const system = {
-    ...source,
-    lengthInSec: Math.max(f32(0.05), Math.min(100000, source.lengthInSec)),
-    simulationSpeed: Math.max(0, Math.min(100, source.simulationSpeed)),
+// Clamp one serialized scalar against the bounds enforced by Unity's Transfer.
+// Native Transfer uses `v >= min ? min(max, v) : min`, mapping NaN to min.
+function clampValue(value: number, min: number, max = Infinity) {
+  return value >= min ? Math.min(max, value) : min;
+}
+
+// Transfer clamps the two scalars independently, before random sampling
+// or curve evaluation. Keep their order and the serialized keys intact.
+function clampScalars(curve: Curve, min = 0, max = Infinity): Curve {
+  return {
+    ...curve,
+    scalar: clampValue(curve.scalar, min, max),
+    minScalar: clampValue(curve.minScalar, min, max),
   };
+}
+
+const f32 = Math.fround;
+// UnityPlayer RVA 0x1796430 (1e-4f) and 0x179644C (100000 deg in radians).
+const minPositive = f32(1e-4);
+const maxAngle = f32(1745.3292236328125);
+
+// Apply PC 2801 Transfer<StreamedBinaryRead> and CheckConsistency (0xAC8520)
+// bounds for every admitted module without mutating the source manifest.
+export function readParticleSystem(source: ParticleSystem): ParticleSystem {
+  const lengthInSec = clampValue(source.lengthInSec, f32(0.05), 100000);
+  const system: ParticleSystem = {
+    ...source,
+    lengthInSec,
+    // ParticleSystemReadOnlyState::Transfer (0xAE62E0) clamps enum fields.
+    ...(source.stopAction !== undefined
+      ? { stopAction: clampValue(source.stopAction, 0, 3) }
+      : {}),
+    ...(source.ringBufferMode !== undefined
+      ? { ringBufferMode: clampValue(source.ringBufferMode, 0, 2) }
+      : {}),
+    // ParticleSystemReadOnlyState::CheckConsistency (0xAF1760) clears
+    // prewarm whenever looping is disabled.
+    prewarm: source.looping ? source.prewarm : false,
+    simulationSpeed: clampValue(source.simulationSpeed, 0, 100),
+    moveWithTransform: clampValue(source.moveWithTransform, 0, 2),
+    emitterVelocityMode: clampValue(source.emitterVelocityMode, 0, 2),
+    scalingMode: clampValue(source.scalingMode, 0, 2),
+  };
+  // 0xAE664E → 0x1CEE70 has no upper bound for the start delay.
+  if (source.startDelay) system.startDelay = clampScalars(source.startDelay);
+  const initial = source.InitialModule;
+  if (initial) {
+    // InitialModule::Transfer (0xB0B130).
+    system.InitialModule = {
+      ...initial,
+      maxNumParticles: clampValue(initial.maxNumParticles, 0),
+      startLifetime: initial.startLifetime
+        ? clampScalars(initial.startLifetime, minPositive)
+        : initial.startLifetime,
+      startSpeed: initial.startSpeed
+        ? clampScalars(initial.startSpeed, -100000, 100000)
+        : initial.startSpeed,
+      startSize: initial.startSize
+        ? clampScalars(initial.startSize, 0, 100000)
+        : initial.startSize,
+      startSizeY: initial.startSizeY
+        ? clampScalars(initial.startSizeY, 0, 100000)
+        : initial.startSizeY,
+      startRotation: initial.startRotation
+        ? clampScalars(initial.startRotation, -maxAngle, maxAngle)
+        : initial.startRotation,
+      startRotationX: initial.startRotationX
+        ? clampScalars(initial.startRotationX, -maxAngle, maxAngle)
+        : initial.startRotationX,
+      startRotationY: initial.startRotationY
+        ? clampScalars(initial.startRotationY, -maxAngle, maxAngle)
+        : initial.startRotationY,
+      randomizeRotationDirection: clampValue(
+        initial.randomizeRotationDirection,
+        0,
+        1,
+      ),
+      gravityModifier: initial.gravityModifier
+        ? clampScalars(initial.gravityModifier, -100000, 100000)
+        : initial.gravityModifier,
+    };
+  }
+  const emission = source.EmissionModule;
+  if (emission) {
+    // EmissionModule::Transfer (0xAE5FA0, 0xAE7630) and CheckConsistency
+    // (0xAF14D0) cap rates at ten million, keep at most 8 bursts, and clamp
+    // burst times to [0, duration].
+    system.EmissionModule = {
+      ...emission,
+      rateOverTime: emission.rateOverTime
+        ? clampScalars(emission.rateOverTime, 0, 10_000_000)
+        : emission.rateOverTime,
+      rateOverDistance: emission.rateOverDistance
+        ? clampScalars(emission.rateOverDistance, 0, 10_000_000)
+        : emission.rateOverDistance,
+      m_Bursts: emission.m_Bursts
+        ? emission.m_Bursts.slice(0, 8).map((burst) => ({
+            ...burst,
+            time: clampValue(burst.time, 0, lengthInSec),
+            countCurve: burst.countCurve
+              ? clampScalars(burst.countCurve)
+              : burst.countCurve,
+            cycleCount: clampValue(burst.cycleCount, 0),
+            probability: clampValue(burst.probability, 0, 1),
+          }))
+        : emission.m_Bursts,
+    };
+  }
+  const limit = source.ClampVelocityModule;
+  if (limit) {
+    // ClampVelocityModule::Transfer (0xAFA620).
+    system.ClampVelocityModule = {
+      ...limit,
+      magnitude: limit.magnitude
+        ? clampScalars(limit.magnitude)
+        : limit.magnitude,
+      dampen: clampValue(limit.dampen, 0, 1),
+      drag: limit.drag ? clampScalars(limit.drag, 0, 100000) : limit.drag,
+    };
+  }
+  const noise = source.NoiseModule;
+  if (noise) {
+    // NoiseModule::Transfer (0xEEE5B0).
+    system.NoiseModule = {
+      ...noise,
+      quality: clampValue(noise.quality, 0, 2),
+      octaves: clampValue(noise.octaves, 1, 4),
+      strength: noise.strength
+        ? clampScalars(noise.strength, -100000, 100000)
+        : noise.strength,
+      frequency: clampValue(noise.frequency, minPositive, 100000),
+      scrollSpeed: noise.scrollSpeed
+        ? clampScalars(noise.scrollSpeed, -100000, 100000)
+        : noise.scrollSpeed,
+    };
+  }
+  const shape = source.ShapeModule;
+  if (shape) {
+    // ShapeModule::Transfer (0xF09200).
+    system.ShapeModule = {
+      ...shape,
+      type: clampValue(shape.type, 0, 20),
+      angle: clampValue(shape.angle, 0, 90),
+      length: clampValue(shape.length, 0),
+      radiusThickness: clampValue(shape.radiusThickness, 0, 1),
+      radius: shape.radius
+        ? {
+            ...shape.radius,
+            value: clampValue(shape.radius.value, minPositive),
+          }
+        : shape.radius,
+      arc: shape.arc
+        ? {
+            ...shape.arc,
+            value: clampValue(shape.arc.value, 0, 360),
+            mode: clampValue(shape.arc.mode, 0, 3),
+            spread: clampValue(shape.arc.spread, 0, 1),
+          }
+        : shape.arc,
+      randomDirectionAmount: clampValue(shape.randomDirectionAmount, 0, 1),
+      sphericalDirectionAmount: clampValue(
+        shape.sphericalDirectionAmount,
+        0,
+        1,
+      ),
+      randomPositionAmount: clampValue(shape.randomPositionAmount, 0),
+    };
+  }
+  // UVModule::Transfer (0xF12960) bounds the grid and its timing.
   const uv = source.UVModule;
   if (!uv) return system;
   // The supported billboard shaders read UV0. PrepareForRender (0xABB770)
@@ -180,7 +344,7 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
     delete system.UVModule;
     return system;
   }
-  const timing = (n: number) => Math.max(f32(0.0001), Math.min(100000, n));
+  const timing = (n: number) => Math.max(minPositive, Math.min(100000, n));
   const sheet = {
     ...uv,
     tilesX: Math.max(1, uv.tilesX),
@@ -271,11 +435,18 @@ function supportedSheet(uv: NonNullable<ParticleSystem["UVModule"]>) {
 // VelocityModule::Update and UpdateProcedural (0xF85940, 0xF86210)
 // dispatch all three axes together. A mismatch skips only linear velocity.
 export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
-  return v &&
-    v.x.minMaxState === v.y.minMaxState &&
-    v.y.minMaxState === v.z.minMaxState
-    ? v
-    : undefined;
+  if (!v) return;
+  const { x, y, z } = v;
+  if (x.minMaxState !== y.minMaxState || y.minMaxState !== z.minMaxState)
+    return;
+  // 0xF85D07 tests the three optimization flags before selecting one
+  // Update kernel. Each axis still uses its own random sample.
+  const optimized = !startValue(x) && [x, y, z].every(usesOptimizedCurves);
+  return {
+    x: createCurveSampler(x, optimized),
+    y: createCurveSampler(y, optimized),
+    z: createCurveSampler(z, optimized),
+  };
 }
 
 // EmitOverTime (0xAF19F0) gates sampling on the serialized scalar, even
@@ -289,11 +460,17 @@ export function emitsOverTime(rate: Curve) {
 export function particleCapacity(system: ParticleSystem) {
   const { rateOverTime, m_Bursts } = system.EmissionModule;
   const count = m_Bursts[0]?.countCurve;
-  return !system.looping &&
-    !emitsOverTime(rateOverTime) &&
-    count?.minMaxState === 0
-    ? count.scalar
-    : system.InitialModule.maxNumParticles;
+  const max = system.InitialModule.maxNumParticles;
+  if (!system.looping && !emitsOverTime(rateOverTime) && count) {
+    if (count.minMaxState === 0)
+      return Math.min(max, Math.max(0, Math.trunc(f32(count.scalar))));
+    if (count.minMaxState === 3)
+      return Math.min(
+        max,
+        Math.max(0, Math.trunc(f32(Math.max(count.minScalar, count.scalar)))),
+      );
+  }
+  return max;
 }
 
 /** Return the missing Unity behavior, independent of prefab or object name. */
@@ -302,6 +479,9 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     (k) => k.endsWith("Module") && !modules.has(k),
   );
   if (extra) return extra;
+  // AddNewParticles (0xAC66A0) clips only mode 0. Other modes revisit
+  // occupied slots with a ring cursor when committing births (0xAC98D0).
+  if ((system.ringBufferMode ?? 0) !== 0) return "ParticleSystem ring buffer";
   if (
     system.prewarm ||
     !(system.lengthInSec > 0) ||
@@ -352,10 +532,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
       (burst.cycleCount !== 1 ||
         burst.probability !== 1 ||
         !overLifetime(burst.countCurve) ||
-        (burst.countCurve.minMaxState === 0 &&
-          (!Number.isInteger(burst.countCurve.scalar) ||
-            burst.countCurve.scalar < 0 ||
-            burst.countCurve.scalar > initial.maxNumParticles))))
+        (burst.countCurve.minMaxState === 0 && burst.countCurve.scalar < 0)))
   )
     return "EmissionModule";
   const velocity = system.VelocityModule;
@@ -380,8 +557,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   if (
     shape &&
     (![4, 5, 8].includes(shape.type) ||
-      shape.arc.mode !== 0 ||
-      shape.arc.spread !== 0 ||
+      (shape.type !== 5 && (shape.arc.mode !== 0 || shape.arc.spread !== 0)) ||
       shape.m_Texture ||
       shape.randomDirectionAmount ||
       shape.sphericalDirectionAmount ||
@@ -458,18 +634,68 @@ function mixFloat(low: number, high: number, t: number) {
   return f32(low + f32(f32(high - low) * t));
 }
 
+interface CurveCache {
+  segment?: {
+    keyIndex: number;
+    start: number;
+    end: number;
+    coefficients: ReturnType<typeof hermiteCoefficients>;
+  };
+}
+
+type CurveCaches = { min: CurveCache; max: CurveCache };
+
+// A padded lane can shift a Loop interval or select the first of two
+// coincident keys by sampling the clamped interval before them.
+function dependsOnHistory(curve: AnimationCurve) {
+  const { m_Curve: keys, m_PreInfinity: pre, m_PostInfinity: post } = curve;
+  return (
+    pre === 1 ||
+    post === 1 ||
+    (!repeats(pre) &&
+      keys.length > 1 &&
+      f32(keys[0].time) === f32(keys[1].time))
+  );
+}
+
+// Each emitter, module and axis has its own curve history, even if the
+// prefab shares curve objects. Only the generic path caches segments.
+export function createCurveSampler(
+  curve: Curve,
+  optimized = !startValue(curve) && usesOptimizedCurves(curve),
+) {
+  const cache: CurveCaches | undefined =
+    !startValue(curve) && !optimized ? { min: {}, max: {} } : undefined;
+  const sampler = (t: number, random: number) =>
+    sample(curve, t, random, optimized, cache);
+  sampler.reset = () => {
+    if (cache) cache.min.segment = cache.max.segment = undefined;
+  };
+  sampler.dependsOnHistory =
+    !!cache &&
+    (dependsOnHistory(curve.maxCurve) ||
+      (curve.minMaxState === 2 && dependsOnHistory(curve.minCurve)));
+  return sampler;
+}
+
 /** Sample a constant, a Hermite curve, or a range between two of either. */
-export function sample(curve: Curve, t = 0, random?: number): number {
+export function sample(
+  curve: Curve,
+  t = 0,
+  random?: number,
+  optimized?: boolean,
+  cache?: CurveCaches,
+): number {
   if (curve.minMaxState === 0) return curve.scalar;
   if (curve.minMaxState === 3)
     return mixFloat(curve.minScalar, curve.scalar, random ?? Math.random());
   // Segment and wrap comparisons use the same float time as the polynomial.
   t = f32(t);
-  const optimized = usesOptimizedCurves(curve);
-  const max = evaluate(curve.maxCurve, t, optimized, curve.scalar);
+  optimized ??= usesOptimizedCurves(curve);
+  const max = evaluate(curve.maxCurve, t, optimized, curve.scalar, cache?.max);
   return curve.minMaxState === 2
     ? mixFloat(
-        evaluate(curve.minCurve, t, optimized, curve.scalar),
+        evaluate(curve.minCurve, t, optimized, curve.scalar, cache?.min),
         max,
         random ?? Math.random(),
       )
@@ -532,57 +758,119 @@ function interpolate(a: Keyframe, b: Keyframe, elapsed: number, scale = 1) {
   return evaluatePolynomial(hermiteCoefficients(a, b, scale), elapsed);
 }
 
+// After a PingPong reflection, 0x48F030 uses the Hermite basis directly.
+// The actual key span and float operation order both affect burst truncation.
+function interpolateReflected(a: Keyframe, b: Keyframe, t: number) {
+  const held = stepValue(a, b);
+  if (held !== undefined) return held;
+  const span = f32(b.time - a.time);
+  if (span === 0) return a.value;
+  const u = f32(f32(t - a.time) / span);
+  const u2 = f32(u * u);
+  const u3 = f32(u2 * u);
+  const h01 = f32(f32(3 * u2) - 2 * u3);
+  const h00 = f32(1 - h01);
+  const h10 = f32(f32(u3 - 2 * u2) + u);
+  const h11 = f32(u3 - u2);
+  const left = f32(span * Number(a.outSlope));
+  const right = f32(span * Number(b.inSlope));
+  const start = f32(f32(h10 * left) + f32(h00 * a.value));
+  return f32(f32(start + f32(h11 * right)) + f32(h01 * b.value));
+}
+
 function evaluate(
   curve: AnimationCurve,
   t: number,
   optimized: boolean,
   scale: number,
+  cache?: CurveCache,
 ) {
   const keys = curve.m_Curve;
   if (keys.length < 2) return f32((keys[0]?.value ?? 0) * scale);
   const first = keys[0],
     last = keys[keys.length - 1];
+  const firstTime = f32(first.time),
+    lastTime = f32(last.time);
   // 0xACBFE0 caps only the slot lookup at 0.99999f. The polynomial
   // still sees the full time, including the end of a looping interval.
   if (optimized) {
     const middle = keys[1];
-    return keys.length === 3 && Math.min(t, f32(0.99999)) >= middle.time
-      ? interpolate(middle, last, t - middle.time, scale)
+    const middleTime = f32(middle.time);
+    return keys.length === 3 && Math.min(t, f32(0.99999)) >= middleTime
+      ? interpolate(middle, last, t - middleTime, scale)
       : interpolate(first, middle, t, scale);
   }
+  // 0x48BEC7 tests the previous half-open interval before wrapping.
+  const segment = cache?.segment;
+  if (segment && t >= segment.start && t < segment.end)
+    return f32(
+      evaluatePolynomial(segment.coefficients, t - segment.start) * scale,
+    );
+  const input = t;
+  let reflected = false;
   // AnimationCurveTpl<float>::Evaluate (0x48BE80) wraps over the authored
   // interval. Loop maps the last key back to the first, PingPong reverses.
-  if (t < first.time || t >= last.time) {
-    const before = t < first.time;
+  if (t < firstTime || t >= lastTime) {
+    const before = t < firstTime;
     const mode = before ? curve.m_PreInfinity : curve.m_PostInfinity;
-    const span = f32(last.time - first.time);
-    if (!repeats(mode) || span <= 0)
-      return f32((before ? first.value : last.value) * scale);
+    const span = f32(lastTime - firstTime);
+    if (!repeats(mode) || span <= 0) {
+      // Clamp caches a constant segment and its endpoint index. The left
+      // interval starts 1000 units before the sample (0x48C092, 0x48BFA9).
+      const value = before ? first.value : last.value;
+      if (cache)
+        cache.segment = {
+          keyIndex: before ? 0 : keys.length - 1,
+          start: before ? f32(t - 1000) : lastTime,
+          end: before ? firstTime : Infinity,
+          coefficients: { c3: 0, c2: 0, c1: 0, c0: value },
+        };
+      return f32(value * scale);
+    }
     // Loop (0x48BFE2, 0x48C0CE) rounds the quotient before floor.
     // A double quotient can select the previous cycle for 0.5 / 0.1f.
     const period = mode === 0 ? 2 * span : span;
-    const elapsed = f32(t - first.time);
+    const elapsed = f32(t - firstTime);
     const cycles = Math.floor(f32(elapsed / period));
     const offset = f32(elapsed - f32(cycles * period));
     if (mode === 0) {
-      // PingPong (0x48F8B0) reflects the offset about the midpoint.
-      t = f32(first.time + f32(span - Math.abs(f32(offset - span))));
+      // PingPong (0x48F8B0) reflects the offset without caching a segment.
+      reflected = true;
+      const distance = f32(span - Math.abs(f32(offset - span)));
+      // Rounding across many short periods can put the result before the first key.
+      t = f32(firstTime + Math.max(0, distance));
     } else {
-      t = f32(first.time + offset);
-      if (!before) t = Math.max(first.time, Math.min(t, last.time));
+      t = f32(firstTime + offset);
+      if (!before) t = Math.max(firstTime, Math.min(t, lastTime));
     }
   }
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];
-    // At a key, the following segment determines which endpoint is held.
-    if (t >= b.time) continue;
-    return f32(interpolate(a, b, t - a.time) * scale);
+    const aTime = f32(a.time),
+      bTime = f32(b.time);
+    // 0x48C220 reuses the cached left key on an exact hit, even for a
+    // zero-width pair. A fresh lookup skips all coincident keys (0x48C290).
+    const atCachedKey = segment?.keyIndex === i - 1 && t === aTime;
+    if (t >= bTime && !atCachedKey) continue;
+    if (reflected) return f32(interpolateReflected(a, b, t) * scale);
+    if (!cache) return f32(interpolate(a, b, t - aTime) * scale);
+    // 0x48A9C0 shifts each key by the difference between the input and
+    // wrapped times. Rounding the two endpoints can change the next lookup.
+    const shift = f32(input - t);
+    const start = f32(aTime + shift);
+    const coefficients = hermiteCoefficients(a, b);
+    cache.segment = {
+      keyIndex: i - 1,
+      start,
+      end: f32(bTime + shift),
+      coefficients,
+    };
+    return f32(evaluatePolynomial(coefficients, input - start) * scale);
   }
+  if (cache && !reflected) cache.segment = undefined;
   return f32(last.value * scale);
 }
-
-const f32 = Math.fround;
 
 // Lifetime modules multiply by 0.01f before comparing with float key times.
 export function normalizedAge(agePercent: number) {
