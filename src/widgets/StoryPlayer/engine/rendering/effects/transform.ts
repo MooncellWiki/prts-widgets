@@ -59,6 +59,8 @@ interface Basis {
 // Keep the three basis columns. A rotated descendant of a nonuniformly
 // scaled parent can be sheared, so a single TRS cannot represent world space.
 export interface World extends Pose, Basis {
+  localBasis: Basis;
+  parent?: World;
   rotationSigns?: Vector3;
 }
 export function direction(w: World, v: Vector3) {
@@ -87,10 +89,33 @@ export function scaledBasis(q: Quaternion, s: Vector3): Basis {
   const column = (a: number, b: number, c: number, k: number) =>
     vec(f32(f32(a) * k), f32(f32(b) * k), f32(f32(c) * k));
   return {
-    right: column(1 - f32(yy + zz), xy + wz, xz - wy, s.x),
-    up: column(xy - wz, 1 - f32(xx + zz), yz + wx, s.y),
-    forward: column(xz + wy, yz - wx, 1 - f32(xx + yy), s.z),
+    right: column(1 - f32(yy + zz), xy + wz, xz - wy, f32(s.x)),
+    up: column(xy - wz, 1 - f32(xx + zz), yz + wx, f32(s.y)),
+    forward: column(xz + wy, yz - wx, 1 - f32(xx + yy), f32(s.z)),
   };
+}
+
+// 0x0FCC12–0x0FCC3A adds the Y and Z products first.
+function basisRow(a: number, b: number, c: number, v: Vector3) {
+  return f32(f32(a * v.x) + f32(f32(b * v.y) + f32(c * v.z)));
+}
+
+// 0x0FCA00 walks from the leaf to the root. Multiplying by the parent's
+// combined basis would regroup the float operations before inversion.
+function worldColumn(v: Vector3, parent?: World) {
+  if (!parent) return v;
+  const column = vec(v.x, v.y, v.z);
+  while (parent) {
+    const { right, up, forward } = parent.localBasis;
+    const x = basisRow(right.x, up.x, forward.x, column);
+    const y = basisRow(right.y, up.y, forward.y, column);
+    const z = basisRow(right.z, up.z, forward.z, column);
+    column.x = x;
+    column.y = y;
+    column.z = z;
+    parent = parent.parent;
+  }
+  return column;
 }
 
 // The affine inverse (2801 RVA 0x483CE0) accumulates the six
@@ -154,17 +179,18 @@ function rotationSigns(s: Vector3, inherited?: Vector3) {
 }
 
 export function world(local: Pose, parent?: World): World {
-  const basis = scaledBasis(local.rotation, local.scale);
-  const column = (v: Vector3) => (parent ? direction(parent, v) : v);
-  const right = column(basis.right),
-    up = column(basis.up),
-    forward = column(basis.forward);
+  const localBasis = scaledBasis(local.rotation, local.scale);
+  const right = worldColumn(localBasis.right, parent),
+    up = worldColumn(localBasis.up, parent),
+    forward = worldColumn(localBasis.forward, parent);
   const length = (v: Vector3) => Math.hypot(v.x, v.y, v.z);
   const signs = parent?.rotationSigns;
   const rotation = signs
     ? { ...scale(local.rotation, signs), w: local.rotation.w }
     : local.rotation;
   return {
+    localBasis,
+    parent,
     right,
     up,
     forward,

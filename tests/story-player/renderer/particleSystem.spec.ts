@@ -3406,6 +3406,60 @@ it("keeps the live particle at capacity when the ring buffer is disabled", () =>
   expect(sim.particles[0].position.z).toBeCloseTo(0.625, 5);
 });
 
+function clampedJump(scalar: number, time: number, first = true) {
+  const curve = keyedCurve(
+    scalar,
+    ...(first ? [] : [curveKey(0, 0)]),
+    curveKey(time, 0),
+    curveKey(time, 1),
+    curveKey(1, 1),
+  );
+  curve.maxCurve.m_PreInfinity = curve.maxCurve.m_PostInfinity = 2;
+  return curve;
+}
+
+// PC 2801 EmitOverTime (0xAF19F0). A clamped sample at 10 ms leaves
+// index zero for the lookup at 20 ms. A fresh emitter starts at index -1.
+it.each([
+  { first: true, at20: 0, at30: 1 },
+  { first: false, at20: 1, at30: 2 },
+])(
+  "samples coincident rate keys (first pair = $first)",
+  ({ first, at20, at30 }) => {
+    const s = fixedRate(0, 16);
+    s.moveWithTransform = 1;
+    s.EmissionModule.rateOverTime = clampedJump(100, Math.fround(0.02), first);
+    const bound = bindWeather(s);
+    const warm = burst(bound);
+    warm.advanceTime(0.01);
+    expect(warm.particles).toHaveLength(0);
+    const cold = burst(bound);
+    cold.advanceTime(0.02);
+    expect(cold.particles).toHaveLength(2);
+    warm.advanceTime(0.01);
+    expect(warm.particles).toHaveLength(at20);
+    warm.advanceTime(0.01);
+    expect(warm.particles).toHaveLength(at30);
+  },
+);
+
+// SizeModule::Update (0xB07BC0) samples four lanes per axis. On frame one
+// the two padded lanes restore the pre-clamp key. On frame two X hits it,
+// then the second live particle moves the cache to the next key for Y.
+it("keeps the clamped key selected by padding across shared size passes", () => {
+  const s = fixedRate(64, 4);
+  s.moveWithTransform = 1;
+  s.InitialModule.size3D = true;
+  s.InitialModule.startSizeY = constant(2);
+  const curve = clampedJump(1, 0.007812530733644962);
+  s.SizeModule = { curve, y: constant(1), separateAxes: false };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(1 / 32);
+  sim.advanceTime(1 / 128);
+  expect(sim.particles).toHaveLength(2);
+  expect(sim.particles[0]).toMatchObject({ sizeX: 0, sizeY: 2 });
+});
+
 // PC 2801 Update1b (0xAD7530). Use a second instance to distinguish the
 // first lookup at 20 ms from a lookup after the 10 ms birth.
 it("preserves the initial lifetime segment across consecutive births", () => {
@@ -3752,6 +3806,60 @@ it.each([
   };
   expect(inverseY(45).x).toBeCloseTo(x, 5);
   expect(inverseY(90)).toEqual(vec());
+});
+
+// PC 2801 UpdateLocalToWorldMatrixAndScales + Update1b. A parent scale
+// animation restores unit scale after two frames of local gravity.
+it.each([
+  { sx: 100, sy: 0, invX: 0, invY: 0, x: 0, y: 0.958008 },
+  { sx: 1, sy: Math.fround(3.15e-7), invX: 0, invY: 0, x: 0, y: 0.958008 },
+  {
+    sx: 100,
+    sy: 1,
+    invX: 43.734352,
+    invY: 74.750122,
+    x: 0.821365,
+    y: 2.399813,
+  },
+])(
+  "restores a rotated parent after two frames at scale ($sx, $sy, 1)",
+  ({ sx, sy, invX, invY, x, y }) => {
+    const s = fixedRate(0, 4, 1);
+    s.scalingMode = 0;
+    s.InitialModule.gravityModifier = constant(1);
+    const node = emitter(vec(), vec(0, 0, 30));
+    const parent = emitter(vec(), vec(0, 0, 30)).local;
+    const pose = (scale: ReturnType<typeof vec>) => {
+      node.world = world(node.local, world({ ...parent, scale }));
+    };
+    pose(vec(sx, sy, 1));
+    const draw = drawParticle(node, bindWeather(s), billboard);
+    draw.advance(1 / 32);
+    draw.advance(1 / 32);
+    const inv = draw.frame.toLocalVector(vec(0, 1));
+    pose(vec(1, 1, 1));
+    draw.advance(1 / 32);
+    const p = draw.batch.mesh.geometry.positions;
+    const xCenter = (p[0] + p[4]) / 2;
+    const yCenter = (p[1] + p[5]) / 2;
+    expect.soft(inv.x).toBeCloseTo(invX, 3);
+    expect.soft(inv.y).toBeCloseTo(invY, 3);
+    expect.soft(xCenter).toBeCloseTo(x, 4);
+    expect(yCenter).toBeCloseTo(y, 4);
+  },
+);
+
+// 0x0FCA00 multiplies the two descendant rotations before the scaled root.
+// Grouping the root and pivot first gives a nonzero inverse even in float32.
+it("composes a three-level basis from the emitter up", () => {
+  const s = fixedRate(0);
+  s.scalingMode = 0;
+  const pivot = emitter(vec(), vec(0, 0, 30)).local;
+  const root = world({ ...pivot, scale: vec(100, 0, 1) });
+  const node = emitter(vec(), vec(0, 0, 45));
+  node.world = world(node.local, world(pivot, root));
+  const { frame } = createParticleEmitter(node, s);
+  expect(frame.toLocalVector(vec(0, 1))).toEqual(vec());
 });
 
 // NoiseModule::Update (0xEF15F0) advances scroll only when particles exist.

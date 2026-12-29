@@ -369,10 +369,11 @@ function createCurvePadding(
   motion: (CurveSampler | undefined)[],
   appearance: (CurveSampler | undefined)[],
 ) {
-  const loops = (curve: CurveSampler | undefined): curve is CurveSampler =>
-    !!curve?.usesLoopCache;
-  const perStep = motion.filter(loops);
-  const perFrame = appearance.filter(loops);
+  const needsPadding = (
+    curve: CurveSampler | undefined,
+  ): curve is CurveSampler => !!curve?.dependsOnHistory;
+  const perStep = motion.filter(needsPadding);
+  const perFrame = appearance.filter(needsPadding);
   if (!perStep.length && !perFrame.length) return;
   const ages = new Float32Array(4);
   const inverseLifetimes = new Float32Array(4);
@@ -472,9 +473,9 @@ export function createParticleSystem(
   const sizeX = size && createCurveSampler(size.curve);
   const sizeY = size?.separateAxes ? createCurveSampler(size.y) : undefined;
   // InitialModule.size3D enables all three axes (0xAC69C2) even with one
-  // shared size curve. Only Loop can change the result of a second pass.
+  // shared size curve. A later axis can inherit the previous axis's cache.
   const sharedSize3D =
-    system.InitialModule.size3D && !sizeY && sizeX?.usesLoopCache;
+    system.InitialModule.size3D && !sizeY && sizeX?.dependsOnHistory;
   const noise =
     system.NoiseModule && prepareNoise(system.NoiseModule, streams.seed);
   const padding = createCurvePadding(
@@ -647,7 +648,7 @@ export function createParticleSystem(
     const aligned = Math.ceil(born / 4) * 4;
     // Padded lanes also sample StartVelocity at their own birth phase.
     let lanes =
-      padding || start.speed.usesLoopCache
+      padding || start.speed.dependsOnHistory
         ? aligned
         : Math.min(aligned, Math.max(born, continuous));
     for (let i = 0; i < lanes; i++) {

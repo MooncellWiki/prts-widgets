@@ -391,6 +391,7 @@ function mixFloat(low: number, high: number, t: number) {
 
 interface CurveCache {
   segment?: {
+    keyIndex: number;
     start: number;
     end: number;
     coefficients: ReturnType<typeof hermiteCoefficients>;
@@ -399,8 +400,15 @@ interface CurveCache {
 
 type CurveCaches = { min: CurveCache; max: CurveCache };
 
-function loops(curve: AnimationCurve) {
-  return curve.m_PreInfinity === 1 || curve.m_PostInfinity === 1;
+// A padded lane can shift a Loop interval or select the first of two
+// coincident keys by sampling the clamped interval before them.
+function dependsOnHistory(curve: AnimationCurve) {
+  const { m_Curve: keys, m_PreInfinity: pre, m_PostInfinity: post } = curve;
+  return (
+    pre === 1 ||
+    post === 1 ||
+    (!repeats(pre) && keys.length > 1 && keys[0].time === keys[1].time)
+  );
 }
 
 // Each emitter, module and axis has its own curve history, even if the
@@ -416,12 +424,10 @@ export function createCurveSampler(
   sampler.reset = () => {
     if (cache) cache.min.segment = cache.max.segment = undefined;
   };
-  // Only Loop shifts cached endpoints. Clamp and PingPong give the same
-  // next sample whether or not a padded SIMD lane visited this curve.
-  sampler.usesLoopCache =
+  sampler.dependsOnHistory =
     !!cache &&
-    (loops(curve.maxCurve) ||
-      (curve.minMaxState === 2 && loops(curve.minCurve)));
+    (dependsOnHistory(curve.maxCurve) ||
+      (curve.minMaxState === 2 && dependsOnHistory(curve.minCurve)));
   return sampler;
 }
 
@@ -559,8 +565,17 @@ function evaluate(
     const mode = before ? curve.m_PreInfinity : curve.m_PostInfinity;
     const span = f32(last.time - first.time);
     if (!repeats(mode) || span <= 0) {
-      if (cache) cache.segment = undefined;
-      return f32((before ? first.value : last.value) * scale);
+      // Clamp caches a constant segment and its endpoint index. The left
+      // interval starts 1000 units before the sample (0x48C092, 0x48BFA9).
+      const value = before ? first.value : last.value;
+      if (cache)
+        cache.segment = {
+          keyIndex: before ? 0 : keys.length - 1,
+          start: before ? f32(t - 1000) : last.time,
+          end: before ? first.time : Infinity,
+          coefficients: { c3: 0, c2: 0, c1: 0, c0: value },
+        };
+      return f32(value * scale);
     }
     // Loop (0x48BFE2, 0x48C0CE) rounds the quotient before floor.
     // A double quotient can select the previous cycle for 0.5 / 0.1f.
@@ -582,8 +597,10 @@ function evaluate(
   for (let i = 1; i < keys.length; i++) {
     const a = keys[i - 1],
       b = keys[i];
-    // At a key, the following segment determines which endpoint is held.
-    if (t >= b.time) continue;
+    // 0x48C220 reuses the cached left key on an exact hit, even for a
+    // zero-width pair. A fresh lookup skips all coincident keys (0x48C290).
+    const atCachedKey = segment?.keyIndex === i - 1 && t === a.time;
+    if (t >= b.time && !atCachedKey) continue;
     if (reflected) return f32(interpolateReflected(a, b, t) * scale);
     if (!cache) return f32(interpolate(a, b, t - a.time) * scale);
     // 0x48A9C0 shifts each key by the difference between the input and
@@ -591,7 +608,12 @@ function evaluate(
     const shift = f32(input - t);
     const start = f32(a.time + shift);
     const coefficients = hermiteCoefficients(a, b);
-    cache.segment = { start, end: f32(b.time + shift), coefficients };
+    cache.segment = {
+      keyIndex: i - 1,
+      start,
+      end: f32(b.time + shift),
+      coefficients,
+    };
     return f32(evaluatePolynomial(coefficients, input - start) * scale);
   }
   if (cache && !reflected) cache.segment = undefined;
