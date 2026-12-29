@@ -1,9 +1,14 @@
 import { createParticleSystem, type Particle } from "./particleSystem";
 import {
   add,
+  direction,
+  hierarchyScale,
+  inverseDirection,
   mul,
   rotate,
   scale,
+  scaledBasis,
+  sortInverse,
   vec,
   type Pose,
   type World,
@@ -34,35 +39,61 @@ export function createParticleEmitter(
       mul(node.world.position, 1 / pixelsPerUnit),
       vec(0, 0, cameraZ + planeDistance),
     );
-  // UpdateLocalToWorldMatrixAndScales (0xAD9400), scalingMode=Local.
-  // Apply the emitter's own scale at birth for world shapes and at draw
-  // time for local particles. Neither inherits the parent's scale.
+  // UpdateLocalToWorldMatrixAndScales (0xAD9400). Only Hierarchy inherits
+  // parent scale. Local simulation defers the transform until draw time.
+  // The prefab world basis, like its origin, is in canvas pixels. Local
+  // scaling uses the dimensionless scale of the emitter alone.
+  const hierarchy = system.scalingMode === 0;
   const toWorldVector = (v: Vector3) =>
-    rotate(node.world.rotation, scale(v, node.local.scale));
+    hierarchy
+      ? mul(direction(node.world, v), 1 / pixelsPerUnit)
+      : rotate(node.world.rotation, scale(v, node.local.scale));
+  const toLocalVector = (v: Vector3) =>
+    hierarchy
+      ? inverseDirection(node.world, v, 1 / pixelsPerUnit)
+      : inverseDirection(scaledBasis(node.world.rotation, node.local.scale), v);
+  const toSortInverse = () =>
+    hierarchy
+      ? sortInverse(node.world, 1 / pixelsPerUnit)
+      : sortInverse(scaledBasis(node.world.rotation, node.local.scale));
   const emitter = () => ({
     position: local ? vec() : origin(),
+    // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
+    gravity:
+      local && system.InitialModule.gravityModifier.scalar !== 0
+        ? toLocalVector(vec(0, -9.81))
+        : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
-    rotate: (v: Vector3) => (local ? v : rotate(node.world.rotation, v)),
   });
   let instance: ReturnType<typeof createParticleSystem> | undefined;
   return {
     frame: {
       node,
       system,
+      get sizeScale() {
+        return hierarchy
+          ? mul(hierarchyScale(node.world), 1 / pixelsPerUnit)
+          : node.local.scale;
+      },
       origin,
       toWorldVector,
+      toLocalVector,
+      sortInverse: toSortInverse,
       // A borrowed view of the current slots, valid until the next update.
       get particles(): readonly Particle[] {
         return instance?.particles ?? [];
       },
     },
-    advanceTime(seconds: number) {
+    advanceTime(
+      seconds: number,
+      capacity = system.InitialModule.maxNumParticles,
+    ) {
       if (!node.visible) {
         instance = undefined;
         return;
       }
       instance ??= createParticleSystem(system, emitter);
-      instance.advanceTime(seconds);
+      instance.advanceTime(seconds, capacity);
     },
   };
 }

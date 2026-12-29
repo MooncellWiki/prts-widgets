@@ -1,5 +1,9 @@
 import { repeats, type Curve, type ParticleSystem } from "./particleModules";
 
+const f32 = Math.fround;
+// PC 2801 globalgamemanagers, both Fixed Timestep and Maximum Particle Timestep.
+export const maxParticleStep = f32(0.0333333);
+
 // CurvesSupportProcedural (0xAC9F70 -> 0x4921D0) accepts at most eight
 // polynomial segments. Only clamped tails can add a constant segment.
 function procedural(curve: Curve) {
@@ -40,7 +44,7 @@ export function supportsProcedural(system: ParticleSystem) {
     system.stopAction ||
     (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
     (rotation && !procedural(rotation.curve)) ||
-    (shape && shape.arc.mode !== 0) ||
+    (shape && shape.type !== 5 && shape.arc.mode !== 0) ||
     system.NoiseModule ||
     system.ClampVelocityModule ||
     initial.gravityModifier.minMaxState !== 0 ||

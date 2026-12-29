@@ -8,6 +8,8 @@ import {
   planeDistance,
   type ParticleFrame,
 } from "./particleEmitter";
+import { particleCapacity, type Vector3 } from "./particleModules";
+import { flipSamples } from "./particleRandom";
 import { sortParticles } from "./particleSort";
 import {
   add,
@@ -22,7 +24,6 @@ import {
 
 import type { Renderer } from "./effectPrefab";
 import type { geometryBatch, paint } from "./material";
-import type { Vector3 } from "./particleModules";
 import type { Particle } from "./particleSystem";
 
 type Batch = ReturnType<typeof geometryBatch>;
@@ -56,10 +57,8 @@ const nearClip = Math.fround(0.3);
 function drawOrder(
   particles: readonly Particle[],
   mode: number,
-  local: boolean,
-  rotation: Quaternion,
-  scale: Vector3,
-  offset: Vector3,
+  createSortInverse: (() => (v: Vector3) => Vector3) | undefined,
+  translation: Vector3,
 ) {
   if (!mode || particles.length < 2) return particles;
   const f32 = Math.fround;
@@ -74,24 +73,21 @@ function drawOrder(
 
   let axis = vec(0, 0, 1);
   let fromCamera = vec(0, 0, -cameraZ);
-  if (local) {
-    const { x, y, z, w } = rotation;
-    const inverse = { x: -x, y: -y, z: -z, w };
-    function toLocal(v: Vector3) {
-      const r = rotate(inverse, v);
-      return vec(
-        scale.x ? r.x / scale.x : 0,
-        scale.y ? r.y / scale.y : 0,
-        scale.z ? r.z / scale.z : 0,
-      );
-    }
+  if (createSortInverse) {
+    const toLocal = createSortInverse();
     const view = toLocal(axis);
-    const length = Math.hypot(view.x, view.y, view.z);
-    axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
-    fromCamera = toLocal(add(fromCamera, offset));
+    const lengthSq = f32(view.x * view.x + view.y * view.y + view.z * view.z);
+    axis =
+      lengthSq > f32(1e-30)
+        ? mul(view, 1 / Math.sqrt(lengthSq))
+        : vec(0, 0, -1);
+    // Sort negates the dot product of the local view axis with v59 (the camera
+    // position in local space) plus the near plane. Since axis = -v75 here,
+    // projecting L^-1 * (translation - cameraWorld) gives the matching offset.
+    fromCamera = toLocal(add(translation, fromCamera));
   }
-  // Unity compares the unsigned bits of negative float depths. Use their
-  // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
+  // Native computes min(dot(v75, pos - v59) + near, -1e-6f) and sorts ascending
+  // (0xABDDE3–0xABDE89). Our key is its negation, max(1e-6f, ...), sorted descending.
   const depth = ({ x, y, z }: Vector3) => {
     const xy = f32(f32(axis.x * x) + f32(axis.y * y));
     return f32(xy + f32(axis.z * z));
@@ -114,11 +110,10 @@ function quadUVs({ x, y }: Vector3 = vec()) {
     // Prepare once, even if rendering this frame is skipped or repeated.
     prepare(particles: readonly Particle[]) {
       for (const p of particles)
-        if (p.alive && !flips.has(p))
-          flips.set(p, {
-            u: Math.random() < x ? 1 : 0,
-            v: Math.random() < y ? 0 : 1,
-          });
+        if (p.alive && !flips.has(p)) {
+          const { u, v } = flipSamples(p.seed);
+          flips.set(p, { u: u < x ? 1 : 0, v: v < y ? 0 : 1 });
+        }
     },
     firstUV: (p: Particle) => flips.get(p)!,
   };
@@ -267,7 +262,7 @@ export function createParticleRenderer(
   frame: ParticleFrame,
   renderer: ParticleRenderer,
 ) {
-  const { node, system, origin, toWorldVector } = frame;
+  const { node, system, origin, sortInverse, toWorldVector } = frame;
   const local = system.moveWithTransform === 0;
   const fixedCenter = proceduralBoundsCenter(system);
   // PrepareForRender (0xABB770) forces Local alignment for a directional
@@ -275,7 +270,7 @@ export function createParticleRenderer(
   const localBillboard =
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
   const { firstUV, prepare } = quadUVs(renderer.m_Flip);
-  const count = system.EmissionModule.m_Bursts[0].countCurve.scalar;
+  const count = particleCapacity(system);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
     const v = 4 * i;
@@ -289,7 +284,7 @@ export function createParticleRenderer(
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
-      const s = node.local.scale;
+      const s = frame.sizeScale;
       const toWorld = (v: Vector3) =>
         local ? add(offset, toWorldVector(v)) : v;
       // PrepareForRender (0xABB770). The quad jobs (0xE9C7A0, 0xEA8E10)
@@ -312,12 +307,13 @@ export function createParticleRenderer(
         max.z = Math.max(max.z, v.z);
       }
       let used = 0;
+      // AlignCanvasRectTransformWithCamera (0xC54F30) places EffectCanvas
+      // at cameraZ + planeDistance. SetMatrices (0xABD2C0) receives that
+      // parent translation in the same world matrix used for the vertices.
       const particles = drawOrder(
         frame.particles,
         renderer.m_SortMode,
-        local,
-        rotation,
-        s,
+        local ? sortInverse : undefined,
         offset,
       );
       for (const p of particles) {

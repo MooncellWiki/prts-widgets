@@ -8,6 +8,7 @@ import {
 import { propertyId } from "@/widgets/StoryPlayer/engine/rendering/effects/animation";
 import type { EffectAsset } from "@/widgets/StoryPlayer/engine/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/widgets/StoryPlayer/engine/rendering/effects/effectInstance";
+import { readEffectPrefab } from "@/widgets/StoryPlayer/engine/rendering/effects/effectPrefab";
 import { createEffectSimulation } from "@/widgets/StoryPlayer/engine/rendering/effects/effectSimulation";
 import { geometryBatch } from "@/widgets/StoryPlayer/engine/rendering/effects/material";
 import { proceduralBoundsCenter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleBounds";
@@ -17,16 +18,22 @@ import {
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleCurveRange";
 import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
+  createCurveSampler,
+  particleCapacity,
+  readParticleSystem,
   sample,
   unsupportedModule,
   type Curve,
   type ParticleSystem,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleModules";
 import * as noise from "@/widgets/StoryPlayer/engine/rendering/effects/particleNoise";
+import * as particleRandom from "@/widgets/StoryPlayer/engine/rendering/effects/particleRandom";
 import { createParticleSystem } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystem";
 import { createParticleRenderer } from "@/widgets/StoryPlayer/engine/rendering/effects/particleSystemRenderer";
 import {
   euler,
+  hierarchyScale,
+  sortInverse,
   vec,
   world,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/transform";
@@ -117,8 +124,22 @@ function burst(settings = burstSettings()) {
   return createParticleSystem(settings, () => ({
     position: vec(),
     transformVector: (v) => v,
-    rotate: (v) => v,
   }));
+}
+
+// Geometry and sorting fixtures specify only the birth attributes they need.
+const { createParticleRandom } = particleRandom;
+function mockBirths(...samples: Partial<particleRandom.BirthSamples>[]) {
+  const spy = vi
+    .spyOn(particleRandom, "createParticleRandom")
+    .mockImplementationOnce((system) => {
+      const rng = createParticleRandom(system);
+      return {
+        ...rng,
+        birth: (index) => ({ ...rng.birth(index), ...samples[index] }),
+      };
+    });
+  onTestFinished(() => spy.mockRestore());
 }
 
 function emitter(position = vec(), angles = vec()) {
@@ -135,8 +156,9 @@ function particleFixture(
   const view = createParticleRenderer(simulation.frame, renderer);
   return {
     ...view,
-    advanceTime(seconds: number) {
-      simulation.advanceTime(seconds);
+    frame: simulation.frame,
+    advanceTime(seconds: number, capacity?: number) {
+      simulation.advanceTime(seconds, capacity);
       view.prepare?.();
     },
   };
@@ -163,8 +185,9 @@ function drawBurst(particles: ReturnType<typeof particleFixture>) {
   return {
     root,
     batch,
-    advance(seconds: number) {
-      particles.advanceTime(seconds);
+    frame: particles.frame,
+    advance(seconds: number, capacity?: number) {
+      particles.advanceTime(seconds, capacity);
       particles.draw(batch, style);
     },
   };
@@ -312,6 +335,22 @@ it("holds the first scroll key before its time and interpolates inside the curve
   expect(sample(scrollCurve, 0.5)).toBeCloseTo(0.0303081, 7);
 });
 
+function noiseSettings(strength: Curve, scrollSpeed = constant(0)) {
+  return {
+    quality: 2,
+    octaves: 1,
+    separateAxes: false,
+    remapEnabled: false,
+    strength,
+    frequency: 1,
+    damping: false,
+    scrollSpeed,
+    positionAmount: constant(1),
+    rotationAmount: constant(0),
+    sizeAmount: constant(0),
+  };
+}
+
 it.each([
   { speed: constant(2), duration: 1, scroll: 0.032 },
   { speed: scrollCurve, duration: 1, scroll: 0.0001624756 },
@@ -322,19 +361,7 @@ it.each([
     const settings = burstSettings();
     settings.startDelay = constant(0.03);
     settings.lengthInSec = duration;
-    settings.NoiseModule = {
-      quality: 2,
-      octaves: 1,
-      separateAxes: false,
-      remapEnabled: false,
-      strength: constant(1),
-      frequency: 1,
-      damping: false,
-      scrollSpeed: speed,
-      positionAmount: constant(1),
-      rotationAmount: constant(0),
-      sizeAmount: constant(0),
-    };
+    settings.NoiseModule = noiseSettings(constant(1), speed);
     const curl = vi.spyOn(noise, "curlNoise");
     onTestFinished(() => curl.mockRestore());
     const system = burst(settings);
@@ -358,8 +385,7 @@ it("samples cone volume depth before applying the shape transform", () => {
     m_Position: vec(1, 2, 3),
   };
   expect(unsupportedModule(settings)).toBeUndefined();
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
-  onTestFinished(() => random.mockRestore());
+  mockBirths({ shapeC: 0.5 });
   const system = burst(settings);
   system.advanceTime(0.016);
   const { position, velocity } = system.particles[0];
@@ -377,8 +403,7 @@ it("normalizes the cone direction after collapsing a shape axis", () => {
     angle: 30,
     m_Scale: vec(0, 1, 1),
   });
-  const random = vi.spyOn(Math, "random").mockReturnValue(0);
-  onTestFinished(() => random.mockRestore());
+  mockBirths({ shapeA: 0, shapeB: 0 });
   const system = burst(settings);
   system.advanceTime(0.016);
   expect(system.particles[0].velocity).toEqual(vec(0, 0, 1));
@@ -457,8 +482,7 @@ it.each([
   { name: "no Shape", shape: undefined, x: 1.6, y: 0 },
 ])("captures world-space scale at emission with $name", ({ shape, x, y }) => {
   const settings = { ...burstSettings(), ShapeModule: shape };
-  const random = vi.spyOn(Math, "random").mockReturnValue(0);
-  onTestFinished(() => random.mockRestore());
+  mockBirths({ shapeA: 0, shapeC: 0 });
   const node = emitter(vec(), vec(0, 90));
   node.local.scale = vec(2, 3, 4);
   node.world = world(node.local);
@@ -683,11 +707,8 @@ it.each([
     settings.ShapeModule!.radius.value = 1;
     settings.ShapeModule!.radiusThickness = 0;
     settings.ClampVelocityModule = limit;
-    // One system seed, then azimuth and radius for (+X, +Y, -X).
-    const random = vi.spyOn(Math, "random");
-    for (const value of [0, 0, 0, 0.25, 0, 0.5, 0])
-      random.mockReturnValueOnce(value);
-    onTestFinished(() => random.mockRestore());
+    // Azimuths of +X, +Y, -X on the rim of the cone.
+    mockBirths({ shapeA: 0 }, { shapeA: 0.25 }, { shapeA: 0.5 });
     const node = emitter(vec(0, 0, -10), vec(45, 45));
     const { advance, order } = drawBesideMesh(
       particleFixture(node, settings, billboard),
@@ -1026,7 +1047,8 @@ it("mirrors local billboard U coordinates when flip X is certain", () => {
 });
 
 it("keeps a surviving stretch particle's UV flips when it changes slots", () => {
-  const s = localBurst();
+  // Seed 3687 gives opposite flips and lifetimes of 11.6 ms and 405 ms.
+  const s = fixedBurst(3687);
   s.InitialModule.maxNumParticles = 2;
   s.EmissionModule.m_Bursts[0].countCurve = constant(2);
   s.InitialModule.startSpeed = constant(1);
@@ -1039,11 +1061,6 @@ it("keeps a surviving stretch particle's UV flips when it changes slots", () => 
     ...stretch,
     m_Flip: vec(0.5, 0.5),
   });
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.9);
-  onTestFinished(() => random.mockRestore());
-  // Noise seed, two lifetimes, then a U/V pair for each particle.
-  for (const r of [0, 0, 0.9, 0.1, 0.9, 0.9, 0.1])
-    random.mockReturnValueOnce(r);
   draw.advance(0.016);
   const { uvs } = draw.batch.mesh.geometry;
   expect(Array.from(uvs.slice(0, 2))).toEqual([1, 1]);
@@ -1056,21 +1073,13 @@ it("keeps a surviving stretch particle's UV flips when it changes slots", () => 
 // The first noise sample sees the frame-end origin. Emitter motion is applied
 // after the modules have updated the particle's velocity.
 it("samples birth noise before rewinding the moving emitter", () => {
-  const s = localBurst();
+  const s = fixedBurst(195);
   s.moveWithTransform = 1;
   s.startDelay = constant(0.03);
   s.NoiseModule = {
-    quality: 2,
-    octaves: 1,
-    separateAxes: false,
-    remapEnabled: false,
-    strength: constant(1),
+    ...noiseSettings(constant(1)),
     frequency: 0.5,
     damping: true,
-    scrollSpeed: constant(0),
-    positionAmount: constant(1),
-    rotationAmount: constant(0),
-    sizeAmount: constant(0),
   };
   s.ClampVelocityModule = {
     magnitude: constant(0.1),
@@ -1081,8 +1090,6 @@ it("samples birth noise before rewinding the moving emitter", () => {
   expect(unsupportedModule(s)).toBeUndefined();
   const node = emitter();
   const draw = drawParticle(node, s, billboard);
-  const random = vi.spyOn(Math, "random").mockReturnValue(195 / 0x100000000);
-  onTestFinished(() => random.mockRestore());
   draw.advance(0.01);
   node.world = emitter(vec(90)).world;
   draw.advance(0.09);
@@ -1140,16 +1147,13 @@ it("reverses all three start angles when reversal is certain", () => {
 });
 
 it("samples one reversal per particle and keeps its sign across frames", () => {
-  const s = localBurst();
+  const s = fixedBurst(2);
   s.InitialModule.maxNumParticles = 2;
   s.EmissionModule.m_Bursts[0].countCurve = constant(2);
   s.InitialModule.randomizeRotationDirection = 0.5;
   s.InitialModule.startRotation = constant(1);
   s.InitialModule.rotation3D = true;
   s.InitialModule.startRotationX = constant(0.5);
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.75);
-  onTestFinished(() => random.mockRestore());
-  random.mockReturnValueOnce(0).mockReturnValueOnce(0.25);
   const system = burst(s);
   for (let i = 0; i < 2; i++) {
     system.advanceTime(0.016);
@@ -1198,11 +1202,8 @@ it("adds cone angles before shape scaling, rotation and speed", () => {
   s.InitialModule.startRotationY = constant(-0.61);
   s.InitialModule.startRotation = constant(1.11);
   s.InitialModule.startSpeed = constant(-1);
-  // Noise seed, then the arc, radius and depth samples from PC 2801.
-  const random = vi.spyOn(Math, "random");
-  onTestFinished(() => random.mockRestore());
-  for (const r of [0, 0.36893897, 0.77185878, 0.3852704])
-    random.mockReturnValueOnce(r);
+  // Arc, radius and depth samples from PC 2801.
+  mockBirths({ shapeA: 0.36893897, shapeB: 0.77185878, shapeC: 0.3852704 });
   const system = burst(s);
   system.advanceTime(0.016);
   const p = system.particles[0];
@@ -1254,12 +1255,12 @@ it.each([1, 4])(
     const node = emitter();
     node.local.scale = vec(1, 1, 4);
     node.world = world(node.local);
-    const draw = drawParticle(node, s, { ...billboard, m_SortMode });
-    const random = vi.spyOn(Math, "random").mockReturnValue(0);
-    onTestFinished(() => random.mockRestore());
     // Size identifies the particles at (0, 1, 0.25) and (1, 0, 0.75).
-    for (const r of [0, 0, 0.25, 0, 0.25, 0.9, 0, 0, 0.75])
-      random.mockReturnValueOnce(r);
+    mockBirths(
+      { size: 0, shapeA: 0.25, shapeC: 0.25 },
+      { size: 0.9, shapeA: 0, shapeC: 0.75 },
+    );
+    const draw = drawParticle(node, s, { ...billboard, m_SortMode });
     draw.advance(0.016);
     const p = draw.batch.mesh.geometry.positions;
     expect(p[2] - p[0]).toBeCloseTo(190, 3);
@@ -1285,12 +1286,12 @@ it.each([
       minScalar: 0.125,
       minMaxState: 3,
     };
+    mockBirths(
+      { lifetime: 0.5, size: 0 },
+      { lifetime: 0.75, size: 0.5 },
+      { lifetime: 0.25, size: 0.25 },
+    );
     const draw = drawParticle(emitter(), s, { ...billboard, m_SortMode: mode });
-    const random = vi.spyOn(Math, "random");
-    onTestFinished(() => random.mockRestore());
-    // One seed, then lifetime and size per particle. All three share a birth time.
-    for (const r of [0, 0.5, 0, 0.75, 0.5, 0.25, 0.25])
-      random.mockReturnValueOnce(r);
     const p = draw.batch.mesh.geometry.positions;
     const sizes = () => [0, 8, 16].map((i) => p[i + 2] - p[i]);
     draw.advance(0.016);
@@ -1313,14 +1314,13 @@ function sortedSlots(
       minScalar: 0.5,
       minMaxState: 3,
     };
+  mockBirths(
+    ...Array.from({ length: count }, (_, i) => ({
+      lifetime: (i % 2) / 2,
+      size: i / count,
+    })),
+  );
   const draw = drawParticle(emitter(), s, { ...billboard, m_SortMode });
-  const random = vi.spyOn(Math, "random").mockReturnValue(0);
-  onTestFinished(() => random.mockRestore());
-  random.mockReturnValueOnce(0); // Noise seed
-  for (let i = 0; i < count; i++) {
-    if (alternateLifetimes) random.mockReturnValueOnce((i % 2) / 2);
-    random.mockReturnValueOnce(i / count);
-  }
   draw.advance(0.016);
   const p = draw.batch.mesh.geometry.positions;
   return Array.from({ length: count }, (_, i) =>
@@ -1353,25 +1353,80 @@ it("uses three medians for a 66-particle batch with alternating lifetimes", () =
 });
 
 it.each([
-  { z: 0, length: 1e-6 }, // Both depths round to the same float at the canvas.
-  { z: -10000, length: 0.25 }, // Both are inside the camera's near distance.
+  // EffectCanvas is 100 units ahead of the camera. Both keys round to -99.7f.
+  { z: 0, length: 1e-6, expected: [100, 150] },
+  // Twenty units behind the canvas still leaves 80 units of camera depth.
+  { z: -2000, length: 0.25, expected: [150, 100] },
+  // Both camera depths fall inside the near plane and clamp to -1e-6f.
+  { z: -10000, length: 0.25, expected: [100, 150] },
 ])(
-  "preserves ties in camera-relative depth at emitter z=$z",
-  ({ z, length }) => {
+  "orders camera-relative depths and near-plane ties at emitter z=$z",
+  ({ z, length, expected }) => {
     const s = sortedBurst(2);
     s.ShapeModule = { ...burstSettings().ShapeModule!, type: 8, length };
+    mockBirths({ size: 0, shapeC: 0.25 }, { size: 0.5, shapeC: 0.75 });
     const draw = drawParticle(emitter(vec(0, 0, z)), s, {
       ...billboard,
       m_SortMode: 4,
     });
-    const random = vi.spyOn(Math, "random");
-    onTestFinished(() => random.mockRestore());
-    // One seed, then size, azimuth, radius and depth for each particle.
-    for (const r of [0, 0, 0, 0, 0.25, 0.5, 0, 0, 0.75])
-      random.mockReturnValueOnce(r);
     draw.advance(0.016);
     const p = draw.batch.mesh.geometry.positions;
-    expect([p[2] - p[0], p[10] - p[8]]).toEqual([100, 150]);
+    expect([p[2] - p[0], p[10] - p[8]]).toEqual(expected);
+  },
+);
+
+// PC 2801 UpdateLocalToWorldMatrixAndScales -> SetMatrices -> Sort.
+// The camera is at local Z=-10000 under Hierarchy scaling. At that depth
+// slots 1, 2, 3 and 7 of the seeded Box burst tie at the near-plane limit.
+it.each([
+  { mode: 1, z: -1000, expected: [4, 6, 0, 5, 2, 7, 3, 1] },
+  { mode: 4, z: -1000, expected: [4, 6, 0, 5, 2, 7, 3, 1] },
+  { mode: 1, z: -10000, expected: [4, 6, 0, 5, 1, 2, 3, 7] },
+  { mode: 4, z: -10000, expected: [4, 6, 0, 5, 1, 2, 3, 7] },
+])(
+  "sorts a local Box burst at Z=$z relative to EffectCanvas in mode $mode",
+  ({ mode, z, expected }) => {
+    const system = fixedBurst();
+    system.scalingMode = 0;
+    system.ShapeModule = {
+      ...burstSettings().ShapeModule!,
+      type: 5,
+      m_Position: vec(0, 0, z),
+      m_Scale: vec(1, 1, 4),
+    };
+    system.EmissionModule.m_Bursts[0].countCurve = constant(8);
+    const prefab = bindWeatherPrefab(system, mode);
+    const simulation = createEffectSimulation(
+      {
+        url: "https://example.org/background/weather.avgfx.tar",
+        layer: 0,
+        x: 0,
+        y: 0,
+        rotationX: 0,
+        rotationY: 0,
+        rotationZ: 0,
+        delayMs: 0,
+        durationMs: 0,
+      },
+      prefab,
+    );
+    const frame = simulation.nodes[0].particle!;
+    const { renderer } = prefab.nodes[0].draws[0];
+    const draw = drawBurst({
+      ...createParticleRenderer(frame, renderer),
+      frame,
+      advanceTime: simulation.advanceTime,
+    });
+    onTestFinished(() => draw.root.destroy({ children: true }));
+    draw.advance(0.016);
+    expect(frame.particles).toHaveLength(8);
+    // Each fixed-seed birth has a distinct X. The canvas scale cancels
+    // pixelsPerUnit, so its quad center directly identifies the source slot.
+    const { positions } = draw.batch.mesh.geometry;
+    for (const [i, slot] of expected.entries()) {
+      const center = (positions[8 * i] + positions[8 * i + 4]) / 2;
+      expect(center).toBeCloseTo(frame.particles[slot].position.x, 5);
+    }
   },
 );
 
@@ -1591,12 +1646,12 @@ it("keeps the compacted draw order after the first particle expires in mode 0", 
     minMaxState: 3,
   };
   expect(unsupportedModule(s)).toBeUndefined();
+  mockBirths(
+    { lifetime: 0, size: 0 },
+    { lifetime: 0.5, size: 0.25 },
+    { lifetime: 0.75, size: 0.75 },
+  );
   const draw = drawParticle(emitter(), s, billboard);
-  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
-  onTestFinished(() => random.mockRestore());
-  // One seed followed by three pairs of lifetime and width samples.
-  for (const r of [0, 0, 0, 0.5, 0.25, 0.75, 0.75])
-    random.mockReturnValueOnce(r);
   const p = draw.batch.mesh.geometry.positions;
   const widths = () => [0, 8, 16].map((i) => p[i + 2] - p[i]);
   draw.advance(0.016);
@@ -1615,11 +1670,8 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
     minScalar: 0.01,
     minMaxState: 3,
   };
-  const random = vi.spyOn(Math, "random");
-  onTestFinished(() => random.mockRestore());
-  random.mockReturnValueOnce(0); // Noise seed
-  for (const r of [0, 0.75, 0, 0.75, 0, 0.75, 0.75, 0.75, 0, 0.25])
-    random.mockReturnValueOnce(r);
+  const lifetimes = [0, 0.75, 0, 0.75, 0, 0.75, 0.75, 0.75, 0, 0.25];
+  mockBirths(...lifetimes.map((lifetime) => ({ lifetime })));
   const system = burst(s);
   system.advanceTime(0.016);
   const original = [...system.particles];
@@ -2014,6 +2066,19 @@ it("integrates each velocity curve across its own keys and clamped tails", () =>
   expect(curveIntegral(curve, 0.75, 0.5)).toBeCloseTo(0.03125, 6);
 });
 
+// avg_snow_02 #23 retains a burst arc on a Box. DetermineSupportsProcedural
+// (0xACA0E0) ignores arc settings for this shape.
+it("ignores unused arc settings when admitting a Box and computing bounds", () => {
+  const s = localBurst();
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 5,
+    arc: { value: 360, mode: 3, spread: 0.25 },
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  expect(proceduralBoundsCenter(s)).toEqual(vec());
+});
+
 it("projects a rotated box's full size and keeps partial cone arcs procedural", () => {
   const s = localBurst();
   s.InitialModule.startSpeed = constant(2);
@@ -2063,7 +2128,9 @@ it.each([
 // (0x48BE80). At age 10%, 10 * 0.01f is one float below the end key
 // 0.1f. At age 50%, the quotient 0.5f / 0.1f rounds to exactly 5.
 it.each([
-  { start: 0.1, end: 0.14, age: 2, size: 0 },
+  // The first step retains a segment ending at 0.020000003278255463.
+  // At 2% a cold lookup returns zero, but this is the second step.
+  { start: 0.1, end: 0.14, age: 2, size: 0.9999997615814209 },
   { start: 0, end: 0.1, age: 10, size: 0.9999999403953552 },
   { start: 0, end: 0.1, age: 50, size: 0 },
 ])(
@@ -2184,6 +2251,7 @@ it("keeps the two speed slots in native order for a negative multiplier", () => 
     type: 5,
     m_Position: vec(0, 0, 5),
   };
+  expect(unsupportedModule(s)).toBeUndefined();
   expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2.75, 5);
 });
 
@@ -2214,7 +2282,2261 @@ it.each([
     Object.assign(first, { value: -1, outSlope: Math.fround(slope) });
     Object.assign(last, { value: 3, inSlope: 0 });
     s.VelocityModule = localVelocity(linearRamp(0), linearRamp(0), z);
+    expect(unsupportedModule(s)).toBeUndefined();
     expect(curveIntegral(z, 0.09, 0)).toBeLessThan(0);
     expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(center, 5);
   },
 );
+
+it("carries fractional emission across a loop and reuses expired slots", () => {
+  const s = localBurst();
+  // The second step crosses the boundary halfway through the interval.
+  s.lengthInSec = 0.046875;
+  s.looping = true;
+  s.InitialModule.startLifetime = constant(0.02);
+  s.EmissionModule.rateOverTime = constant(16);
+  s.EmissionModule.m_Bursts = [];
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.03125);
+  expect(system.particles).toHaveLength(0);
+  system.advanceTime(0.03125);
+  const first = system.particles[0];
+  expect(first.alive).toBe(true);
+  system.advanceTime(0.03125);
+  expect(first.alive).toBe(false);
+  system.advanceTime(0.03125);
+  expect(system.particles).toHaveLength(1);
+  expect(system.particles[0]).not.toBe(first);
+  expect(system.particles[0].alive).toBe(true);
+});
+
+it("uses the 2801 interval adjustment when every step spans a whole loop", () => {
+  const s = localBurst();
+  s.lengthInSec = 0.03125;
+  s.looping = true;
+  s.EmissionModule.rateOverTime = constant(16);
+  s.EmissionModule.m_Bursts = [];
+  const system = burst(s);
+  system.advanceTime(0.03125);
+  system.advanceTime(0.03125);
+  // Update1Incremental passes [1e-6, 0] to EmitOverTime. Carry is 0.999968.
+  expect(system.particles).toHaveLength(0);
+  system.advanceTime(0.03125);
+  expect(system.particles[0].agePercent).toBeCloseTo(3.1248, 4);
+});
+
+// Exercise the archive reader. Lower-level simulation tests may intentionally
+// inject values outside ParticleSystemReadOnlyState::Transfer's bounds.
+function bindWeatherPrefab(system: ParticleSystem, m_SortMode = 0) {
+  const objects: { type: string; data: unknown }[] = [];
+  const add = (type: string, data: unknown) => ({
+    $ref: objects.push({ type, data }) - 1,
+  });
+  const material = add("Material", {
+    m_Shader: add("Shader", { m_Name: "Torappu/Particles/Additive" }),
+    m_SavedProperties: { m_TexEnvs: [], m_Colors: [], m_Floats: [] },
+  });
+  const particle = add("ParticleSystem", system);
+  const components = [
+    add("Transform", {
+      m_Children: [],
+      m_LocalPosition: vec(),
+      m_LocalScale: vec(1, 1, 1),
+      m_LocalRotation: { ...vec(), w: 1 },
+    }),
+    add("MonoBehaviour", {
+      m_Enabled: 1,
+      m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
+      _effectDuration: 1,
+      _particleSystemList: [particle],
+    }),
+    particle,
+    add("ParticleSystemRenderer", {
+      ...billboard,
+      m_SortMode,
+      m_RenderAlignment: 0,
+      m_Enabled: true,
+      m_SortingOrder: 0,
+      m_Materials: [material],
+    }),
+  ];
+  const root = add("GameObject", {
+    m_Name: "weather",
+    m_IsActive: true,
+    m_Component: components.map((component) => ({ component })),
+  }).$ref;
+  return readEffectPrefab(
+    { objects, root, schemaVersion: 1, key: "background/weather" },
+    "https://example.org/background/weather.avgfx.tar",
+  );
+}
+
+function bindWeather(system: ParticleSystem) {
+  return bindWeatherPrefab(system).nodes[0].system!;
+}
+
+// 0xAC2410 -> 0xAE62E0 clamps serialized length before the first tick.
+it("loads a 15 ms loop as 50 ms before a zero-time burst", () => {
+  const s = localBurst();
+  s.lengthInSec = Math.fround(0.015);
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 8;
+  s.InitialModule.startLifetime = constant(2);
+  const system = burst(bindWeather(s));
+  const counts = Array.from({ length: 6 }, () => {
+    system.advanceTime(0.024);
+    return system.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual([1, 1, 2, 2, 3, 3]);
+});
+
+it("bounds the serialized duration and simulation speed at the native maxima", () => {
+  const s = localBurst();
+  s.lengthInSec = 200000;
+  s.simulationSpeed = 200;
+  const bound = bindWeather(s);
+  expect([bound.lengthInSec, bound.simulationSpeed]).toEqual([100000, 100]);
+});
+
+// PC 2801 applies per-endpoint clamps before sampling, during Transfer.
+function emitFourFrames(s: ParticleSystem) {
+  const sim = burst(bindWeather(s));
+  return Array.from({ length: 4 }, () => {
+    sim.advanceTime(0.01);
+    return sim.particles.filter((p) => p.alive).length;
+  });
+}
+
+it.each([-0.1, 0])(
+  "normalizes startDelay with minScalar %f during binding",
+  (lo) => {
+    const s = fixedRate(100, 40);
+    s.moveWithTransform = 1;
+    s.startDelay = randomRange(Math.fround(lo), Math.fround(0.1));
+    const counts = emitFourFrames(s);
+    expect(s.startDelay.minScalar).toBe(Math.fround(lo));
+    expect(counts).toEqual([0, 0, 1, 2]);
+  },
+);
+
+it.each([-100, 0])(
+  "normalizes rateOverTime with minScalar %i during binding",
+  (lo) => {
+    const s = fixedRate(100, 40);
+    s.moveWithTransform = 1;
+    s.EmissionModule.rateOverTime = randomRange(lo, 100);
+    const counts = emitFourFrames(s);
+    expect(s.EmissionModule.rateOverTime.minScalar).toBe(lo);
+    expect(counts).toEqual([0, 0, 1, 1]);
+  },
+);
+
+it("preserves reversed ranges and only caps the emission rate", () => {
+  const s = fixedRate(0);
+  s.startDelay = randomRange(20_000_000, -1);
+  s.EmissionModule.rateOverTime = randomRange(20_000_000, -1);
+  const bound = bindWeather(s);
+  expect(bound.startDelay).toEqual(randomRange(20_000_000, 0));
+  expect(bound.EmissionModule.rateOverTime).toEqual(randomRange(10_000_000, 0));
+  expect(s.startDelay.scalar).toBe(-1);
+  expect(s.EmissionModule.rateOverTime).toEqual(randomRange(20_000_000, -1));
+});
+
+it("limits the serialized rate multiplier without changing the curve keys", () => {
+  const s = fixedRate(0);
+  s.EmissionModule.rateOverTime = linearRamp(20_000_000);
+  const bound = bindWeather(s);
+  expect(bound.EmissionModule.rateOverTime).toEqual(linearRamp(10_000_000));
+  expect(s.EmissionModule.rateOverTime.scalar).toBe(20_000_000);
+});
+
+// PC 2801 Transfer and CheckConsistency (0xAC8520) across admitted modules.
+it("normalizes InitialModule lifetime, size, speed, rotation, and gravity during binding", () => {
+  const s = fixedRate(0, 20, 10);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startLifetime = randomRange(-1, 1);
+  s.InitialModule.startSize = randomRange(-2, 2);
+  s.InitialModule.startSpeed = randomRange(-200000, 200000);
+  s.InitialModule.startRotation = randomRange(-5000, 5000);
+  s.InitialModule.gravityModifier = randomRange(-200000, 200000);
+  s.InitialModule.randomizeRotationDirection = 2;
+  const bound = bindWeather(s);
+  expect(bound.InitialModule.startLifetime.minScalar).toBe(Math.fround(1e-4));
+  expect(bound.InitialModule.startSize.minScalar).toBe(0);
+  expect(bound.InitialModule.startSpeed).toEqual(randomRange(-100000, 100000));
+  expect(bound.InitialModule.startRotation).toEqual(
+    randomRange(
+      Math.fround(-1745.3292236328125),
+      Math.fround(1745.3292236328125),
+    ),
+  );
+  expect(bound.InitialModule.gravityModifier).toEqual(
+    randomRange(-100000, 100000),
+  );
+  expect(bound.InitialModule.randomizeRotationDirection).toBe(1);
+  // Original manifest curves remain untouched.
+  expect(s.InitialModule.startLifetime.minScalar).toBe(-1);
+  expect(s.InitialModule.startSize.minScalar).toBe(-2);
+  // Verify TwoConstants(-1, 1) lifetime and TwoConstants(-2, 2) size match native.
+  const sim = burst(bound);
+  sim.advanceTime(0.01);
+  expect(sim.particles.slice(0, 5).map((p) => p.startSizeX)).toEqual([
+    1.042521357536316, 0.653039276599884, 1.2334243059158325,
+    0.5175467133522034, 1.2171610593795776,
+  ]);
+  expect(sim.particles[0].inverseLifetime).toBeCloseTo(1.58705294, 5);
+  expect(sim.particles[1].inverseLifetime).toBeCloseTo(2.09972215, 5);
+});
+
+it("clamps constant startLifetime to 1e-4f during binding (0x1CF020)", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startLifetime = constant(1e-5);
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.00005);
+  expect(sim.particles).toHaveLength(1);
+  expect(sim.particles[0].agePercent).toBeCloseTo(0.00005, 8);
+});
+
+it("clamps burst count, time, and probability during binding (0xAE7630, 0xAF14D0)", () => {
+  // Negative TwoConstants minScalar would wrap unsigned emission count to maxNumParticles.
+  const s = fixedRate(0, 20, 1);
+  s.looping = false;
+  s.randomSeed = 1;
+  s.moveWithTransform = 1;
+  s.EmissionModule.m_Bursts[0] = {
+    time: -0.5,
+    countCurve: randomRange(-5, 5),
+    cycleCount: 1,
+    probability: 1.5,
+  };
+  const bound = bindWeather(s);
+  expect(bound.EmissionModule.m_Bursts[0].time).toBe(0);
+  expect(bound.EmissionModule.m_Bursts[0].countCurve).toEqual(
+    randomRange(0, 5),
+  );
+  expect(bound.EmissionModule.m_Bursts[0].probability).toBe(1);
+  const sim = burst(bound);
+  sim.advanceTime(0.01);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(4);
+
+  // Burst time beyond lengthInSec clamps to lengthInSec and fires on wrap.
+  const late = fixedRate(0, 20, 3);
+  late.looping = true;
+  late.moveWithTransform = 1;
+  late.EmissionModule.m_Bursts[0].time = 2.5;
+  const lateSim = burst(bindWeather(late));
+  const counts = [0, 1, 2].map(() => {
+    lateSim.advanceTime(0.4);
+    return lateSim.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual([0, 0, 3]);
+});
+
+it("clamps ClampVelocityModule magnitude and dampen during binding (0xAFA620)", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startSpeed = constant(10);
+  s.ClampVelocityModule = {
+    magnitude: constant(-2),
+    dampen: 1.5,
+    separateAxis: false,
+    drag: constant(-1),
+  };
+  const bound = bindWeather(s);
+  expect(bound.ClampVelocityModule?.magnitude.scalar).toBe(0);
+  expect(bound.ClampVelocityModule?.dampen).toBe(1);
+  expect(bound.ClampVelocityModule?.drag.scalar).toBe(0);
+  const sim = burst(bound);
+  sim.advanceTime(0.01);
+  expect(sim.particles[0].velocity.z).toBe(0);
+  expect(Number.isFinite(sim.particles[0].position.z)).toBe(true);
+});
+
+it("clamps NoiseModule frequency and ShapeModule parameters during binding (0xEEE5B0, 0xF09200)", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.NoiseModule = {
+    ...noiseSettings(constant(200000)),
+    frequency: 0,
+    damping: true,
+    scrollSpeed: constant(-200000),
+  };
+  s.ShapeModule = {
+    type: 4,
+    angle: 120,
+    length: -2,
+    radius: { value: 0 },
+    radiusThickness: 2,
+    arc: { value: 450, mode: 0, spread: 0 },
+    m_Position: vec(),
+    m_Rotation: vec(),
+    m_Scale: vec(1, 1, 1),
+    m_Texture: null,
+    alignToDirection: false,
+    randomDirectionAmount: -1,
+    sphericalDirectionAmount: -1,
+    randomPositionAmount: -1,
+  };
+  const bound = bindWeather(s);
+  expect(bound.NoiseModule?.frequency).toBe(Math.fround(1e-4));
+  expect(bound.NoiseModule?.strength.scalar).toBe(100000);
+  expect(bound.NoiseModule?.scrollSpeed.scalar).toBe(-100000);
+  expect(bound.ShapeModule?.angle).toBe(90);
+  expect(bound.ShapeModule?.length).toBe(0);
+  expect(bound.ShapeModule?.radiusThickness).toBe(1);
+  expect(bound.ShapeModule?.radius.value).toBe(Math.fround(1e-4));
+  expect(bound.ShapeModule?.arc.value).toBe(360);
+});
+
+it("clears prewarm on non-looping systems during binding (0xAF1760)", () => {
+  const s = localBurst();
+  s.looping = false;
+  s.prewarm = true;
+  const bound = bindWeather(s);
+  expect(bound.prewarm).toBe(false);
+  expect(unsupportedModule(bound)).toBeUndefined();
+});
+
+// InitialModule::Start (0xB1152D) and RotationModule (0xAFC929) test
+// reverse < random01 without guarding zero. Seed 11760281 hits random01 === 0.
+it("flips rotation when randomizeRotationDirection is 0 and random01 is 0", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.randomSeed = 11760281;
+  s.InitialModule.startRotation = constant(1);
+  s.InitialModule.randomizeRotationDirection = 0;
+  s.RotationModule = {
+    curve: constant(2),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.1);
+  sim.advanceTime(0.1);
+  expect(sim.particles[0].seed).toBe(3072831140);
+  expect(sim.particles[0].rotation).toBeCloseTo(-1.35, 5);
+});
+
+// ForceModule::Update (0xAF2CF1) dispatches all three axes on x.minMaxState.
+it("dispatches ForceModule on x.minMaxState when z uses a different start mode", () => {
+  const s = fixedRate(0, 4, 4);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.ForceModule = {
+    x: constant(0),
+    y: constant(0),
+    z: randomRange(2, 6),
+    inWorldSpace: false,
+    randomizePerFrame: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.02);
+  sim.advanceTime(0.03);
+  for (const p of sim.particles) expect(p.velocity.z).toBeCloseTo(0.18, 5);
+});
+
+// Generic curve lookup compares float32 times even with JS double literals.
+it("matches cached coincident first key when key times are JS double literals", () => {
+  const curve: Curve = {
+    minMaxState: 1,
+    scalar: 1,
+    minScalar: 0,
+    maxCurve: {
+      m_Curve: [
+        { time: 0.2, value: 10, inSlope: 0, outSlope: 0, weightedMode: 0 },
+        { time: 0.2, value: 20, inSlope: 0, outSlope: 0, weightedMode: 0 },
+        { time: 0.6, value: 40, inSlope: 0, outSlope: 0, weightedMode: 0 },
+      ],
+      m_PreInfinity: 2,
+      m_PostInfinity: 0,
+    },
+  };
+  const sampler = createCurveSampler(curve, false);
+  expect([0.1, 1.0, 0.2, 0.4, 1.0].map((t) => sampler(t, 0))).toEqual([
+    10, 20, 10, 30, 20,
+  ]);
+});
+
+it("bounds one-shot TwoConstants burst capacity to its upper count endpoint", () => {
+  const s = localBurst();
+  s.looping = false;
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(5, 6);
+  expect(particleCapacity(bindWeather(s))).toBe(6);
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(1500, 2000);
+  expect(particleCapacity(bindWeather(s))).toBe(1000);
+});
+
+// StartParticles (0xAD5A00) multiplies by the reciprocal duration.
+it("samples the initial lifetime and size on the 10 ms key of a 5 s system", () => {
+  const s = localBurst();
+  s.lengthInSec = 5;
+  const curve = linearRamp(1);
+  curve.maxCurve.m_Curve = [0, Math.fround(0.002), 1].map((time, i) => ({
+    time,
+    value: i ? 2 : 1,
+    inSlope: 0,
+    outSlope: i ? 0 : "Infinity",
+    weightedMode: 0,
+  }));
+  s.InitialModule.startSize = curve;
+  s.InitialModule.startLifetime = curve;
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.01);
+  const p = system.particles[0];
+  expect([p.startSizeX, p.inverseLifetime]).toEqual([2, 0.5]);
+});
+
+// UnityPlayer 2801: EmitOverTime -> EmitCommon -> StartModules.
+it("spreads time-based births within the step at rain_far's rate", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = constant(15);
+  s.InitialModule.maxNumParticles = 16;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(150);
+  const system = burst(s);
+  system.advanceTime(0.016);
+
+  const positions = system.particles
+    .map((p) => p.position.z)
+    .sort((a, b) => a - b);
+  expect(positions).toHaveLength(2);
+  expect(positions[0]).toBeCloseTo(0.04, 5);
+  expect(positions[1]).toBeCloseTo(0.14, 5);
+});
+
+function steppedCurve(time: number): Curve {
+  return keyedCurve(
+    10,
+    { ...curveKey(0, 0), outSlope: Infinity },
+    curveKey(Math.fround(time), 1),
+    curveKey(1, 1),
+  );
+}
+
+it("samples the rate at the end of the emission interval", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = linearRamp(1024);
+  const system = burst(s);
+  system.advanceTime(1 / 32);
+  expect(system.particles).toHaveLength(1);
+  system.advanceTime(1 / 32);
+  expect(system.particles).toHaveLength(3);
+});
+
+// EmitOverTime (0xAF19F0) accumulates float samples of the Hermite
+// polynomial. Rounding only its final result changes the birth frame.
+it.each([
+  { duration: 0.125, rate: 20, from: 1, to: 0, frames: 4, fps: 40, count: 0 },
+  { duration: 1, rate: 1000, from: 0, to: 1, frames: 15, fps: 60, count: 14 },
+])(
+  "preserves fractional emission across $frames frames at $fps fps",
+  ({ duration, rate, from, to, frames, fps, count }) => {
+    const s = localBurst();
+    s.lengthInSec = duration;
+    s.InitialModule.maxNumParticles = 32;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = keyedCurve(
+      rate,
+      curveKey(0, from),
+      curveKey(1, to),
+    );
+    const system = burst(bindWeather(s));
+    for (let i = 0; i < frames; i++) system.advanceTime(1 / fps);
+    expect(system.particles).toHaveLength(count);
+  },
+);
+
+it("samples the start speed at each particle's birth time", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = linearRamp(32);
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(64);
+  const system = burst(s);
+  system.advanceTime(1 / 32);
+
+  const speeds = system.particles
+    .map((p) => p.velocity.z)
+    .sort((a, b) => a - b);
+  expect(speeds).toHaveLength(2);
+  expect(speeds[0]).toBeCloseTo(0.5, 4);
+  expect(speeds[1]).toBeCloseTo(1, 4);
+});
+
+// StartModules (0xAD5320) interpolates normalized interval endpoints.
+it("samples the third rate birth on the 10% speed key at 50 fps", () => {
+  const s = localBurst();
+  s.InitialModule.startSpeed = steppedCurve(0.1);
+  s.InitialModule.maxNumParticles = 32;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(30);
+  const system = burst(bindWeather(s));
+  for (let i = 0; i < 6; i++) system.advanceTime(0.02);
+  expect(system.particles.map((p) => p.velocity.z)).toEqual([0, 0, 10]);
+});
+
+it("reuses an expired slot for emission in the same step", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 1;
+  s.InitialModule.startLifetime = constant(0.01);
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(64);
+  const system = burst(s);
+  system.advanceTime(1 / 64);
+  expect(system.particles[0].alive).toBe(true);
+  system.advanceTime(1 / 64);
+  expect(system.particles.filter((p) => p.alive)).toHaveLength(1);
+  expect(system.particles[0].agePercent).toBeLessThan(0.001);
+});
+
+it("keeps gravity vertical when the local emitter is rotated 90 degrees about X", () => {
+  const s = localBurst();
+  s.InitialModule.gravityModifier = constant(1);
+  const draw = drawParticle(emitter(vec(), vec(90)), s, billboard);
+  draw.advance(0.016);
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect((p[1] + p[5]) / 2).toBeCloseTo(0.251136, 3);
+});
+
+it("preserves both rate and burst births when filling a partially used SIMD group", () => {
+  const s = localBurst();
+  s.InitialModule.startLifetime = constant(0.02);
+  s.InitialModule.maxNumParticles = 16;
+  s.EmissionModule.rateOverTime = constant(150);
+  s.EmissionModule.m_Bursts[0].countCurve = constant(2);
+  const system = burst(s);
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  const ages = system.particles.filter((p) => p.alive).map((p) => p.agePercent);
+  expect(ages).toHaveLength(5);
+  // Three survivors leave a one-slot gap, filled from the tail of the new group.
+  expect(ages[3]).toBeCloseTo(60, 4);
+  expect(ages[4]).toBeCloseTo(26.66667, 4);
+});
+
+it("counts expired rate lanes before committing a capacity-limited batch", () => {
+  const s = localBurst();
+  s.InitialModule.startLifetime = constant(0.02);
+  s.InitialModule.maxNumParticles = 3;
+  s.EmissionModule.rateOverTime = constant(150);
+  s.EmissionModule.m_Bursts = [];
+  const system = burst(s);
+  for (const t of [0.016, 0.016, 0.03125]) system.advanceTime(t);
+  const alive = system.particles.filter((p) => p.alive);
+  expect(alive).toHaveLength(2);
+  expect(alive[0].agePercent).toBeCloseTo(16.25, 4);
+  expect(alive[1].agePercent).toBeCloseTo(49.58335, 4);
+});
+
+it("changes the emission cap per instance without killing live particles", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 32;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(150);
+  const a = burst(s),
+    b = burst(s);
+  const counts = [32, 1, 0, 8].map((cap) => {
+    a.advanceTime(1 / 32, cap);
+    b.advanceTime(1 / 32);
+    return a.particles.length;
+  });
+  expect(counts).toEqual([4, 4, 4, 8]);
+  expect(b.particles).toHaveLength(18);
+  expect(s.InitialModule.maxNumParticles).toBe(32);
+});
+
+// NoiseModule::Update (0xEF15F0) only advances scroll for the existing range.
+it.each([
+  { rate: 64, steps: 2, scroll: [0, 1 / 32, 1 / 32] },
+  { rate: 16, steps: 5, scroll: [0, 1 / 32] },
+])(
+  "shares the current noise offset across births at $rate particles/s",
+  ({ rate, steps, scroll }) => {
+    const s = localBurst();
+    s.InitialModule.maxNumParticles = 8;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = constant(rate);
+    s.NoiseModule = noiseSettings(constant(1), constant(2));
+    const curl = vi.spyOn(noise, "curlNoise");
+    onTestFinished(() => curl.mockRestore());
+    const system = burst(s);
+    for (let i = 0; i < steps; i++) system.advanceTime(1 / 64);
+    expect(curl.mock.calls.map((call) => call[2])).toEqual(scroll);
+  },
+);
+
+// ParticleSystemState::Tick -> Update1Incremental (0xAF2B60 -> 0xAD6F40).
+it.each([
+  { duration: 1 / 16, rate: 64, steps: 2, count: 2 },
+  { duration: Math.fround(0.15), rate: 100, steps: 5, count: 12 },
+])(
+  "ages survivors without emitting on the step reaching $duration seconds",
+  ({ duration, rate, steps, count }) => {
+    const s = localBurst();
+    s.lengthInSec = duration;
+    s.InitialModule.maxNumParticles = 32;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = constant(rate);
+    const system = burst(s);
+    for (let i = 1; i < steps; i++) system.advanceTime(1 / 32);
+    expect(system.particles).toHaveLength(count);
+    const first = system.particles[0];
+    const age = first.agePercent;
+    system.advanceTime(1 / 32);
+    expect(first.agePercent - age).toBeCloseTo(3.125, 5);
+    expect(system.particles).toHaveLength(count);
+  },
+);
+
+it("transforms local velocity into world simulation space before integrating it", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.VelocityModule = {
+    x: constant(1),
+    y: constant(0),
+    z: constant(0),
+    inWorldSpace: false,
+    orbitalX: constant(0),
+    orbitalY: constant(0),
+    orbitalZ: constant(0),
+    radial: constant(0),
+    speedModifier: constant(1),
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = createParticleSystem(s, () => ({
+    position: vec(),
+    transformVector: ({ x, y, z }) => vec(-y, 2 * x, z),
+  }));
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  const p = system.particles[0];
+  expect(p.velocity).toMatchObject({ x: 0, y: 2, z: 0 });
+  expect(p.position.y).toBeCloseTo(0.032, 6);
+});
+
+it("reverses angular velocity with the initial rotation direction", () => {
+  const s = localBurst();
+  s.InitialModule.randomizeRotationDirection = 1;
+  s.InitialModule.startRotation = constant(2);
+  s.RotationModule = {
+    curve: constant(1),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  expect(system.particles[0].rotation).toBeCloseTo(-2.016, 6);
+});
+
+function fixedBurst(randomSeed = 1111111) {
+  const s = localBurst();
+  s.autoRandomSeed = false;
+  s.randomSeed = randomSeed;
+  s.InitialModule.maxNumParticles = 10;
+  return s;
+}
+
+function randomRange(minScalar: number, scalar: number): Curve {
+  return { ...constant(scalar), minScalar, minMaxState: 3 };
+}
+
+// ResetSeeds -> InitialModule::Start, PC 2801. The 3D case uses the emission
+// and lifetime settings from avg_blood_fire_01. Even constant Y/Z consume draws.
+it.each([
+  { seed: 1111111, size3D: true, expected: [1.84828138, 1.70544446] },
+  {
+    seed: 1111111,
+    size3D: false,
+    expected: [1.84828138, 2.72693563, 1.26402509],
+  },
+  { seed: 0, size3D: true, expected: [1.96518588, 3.36405611, 3.15149665] },
+  { seed: -807552711, size3D: true, expected: [1.45739305, 2.19212699] },
+])(
+  "replays seed $seed with size3D=$size3D independently",
+  ({ seed, size3D, expected }) => {
+    const s = fixedBurst(seed);
+    s.lengthInSec = 2;
+    s.InitialModule.size3D = size3D;
+    s.InitialModule.startLifetime = randomRange(
+      Math.fround(0.1),
+      Math.fround(0.8),
+    );
+    s.EmissionModule.rateOverTime = constant(5);
+    expect(unsupportedModule(s)).toBeUndefined();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    onTestFinished(() => random.mockRestore());
+    const first = burst(s);
+    first.advanceTime(1 / 32);
+    const replay = burst(s);
+    for (let i = 0; i < 13; i++) {
+      if (i > 0) first.advanceTime(1 / 32);
+      replay.advanceTime(1 / 32);
+    }
+    expect(random).not.toHaveBeenCalled();
+    expect(first.particles).toEqual(replay.particles);
+    const live = first.particles.filter((p) => p.alive);
+    expect(live).toHaveLength(expected.length);
+    live.forEach((p, i) =>
+      expect(p.inverseLifetime).toBeCloseTo(expected[i], 5),
+    );
+  },
+);
+
+it("advances fixed birth seeds in groups of four and separates the shape stream", () => {
+  const s = fixedBurst();
+  s.ShapeModule = { ...burstSettings().ShapeModule!, type: 5 };
+  s.EmissionModule.m_Bursts[0].countCurve = constant(5);
+  const range = randomRange(0, 1);
+  Object.assign(s.InitialModule, {
+    startSize: range,
+    startSizeY: range,
+    startSpeed: range,
+    startRotation: range,
+    randomizeRotationDirection: 0.5,
+  });
+  const sim = burst(s);
+  sim.advanceTime(1 / 32);
+  const [first, , third, , fifth] = sim.particles;
+  expect(first.position.x).toBeCloseTo(-0.021260679, 6);
+  expect(first.position.y).toBeCloseTo(-0.130061686, 6);
+  expect(first.position.z).toBeCloseTo(0.356278777, 6);
+  expect(first.velocity.z).toBeCloseTo(0.20194724, 6);
+  expect(first.sizeX).toBeCloseTo(0.52126068, 6);
+  expect(first.sizeY).toBeCloseTo(0.02307677, 6);
+  expect(third.rotation).toBeCloseTo(-0.46367675, 6);
+  expect(fifth.sizeX).toBeCloseTo(0.39687377, 6);
+});
+
+it("uses one emission draw per step, including before a ranged burst", () => {
+  const s = fixedBurst();
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(1, 7);
+  const initial = burst(s);
+  initial.advanceTime(1 / 32);
+  expect(initial.particles).toHaveLength(7);
+
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = randomRange(0, 100);
+  const sim = burst(s);
+  const counts = Array.from({ length: 6 }, () => {
+    sim.advanceTime(1 / 32);
+    return sim.particles.length;
+  });
+  expect(counts).toEqual([0, 2, 4, 4, 6, 7]);
+});
+
+it.each([true, undefined])(
+  "chooses one fresh seed per activation with autoRandomSeed=%s",
+  (autoRandomSeed) => {
+    const s = fixedBurst();
+    s.autoRandomSeed = autoRandomSeed;
+    s.InitialModule.startSize = randomRange(1, 2);
+    s.EmissionModule.m_Bursts[0].countCurve = randomRange(3, 7);
+    const random = vi.spyOn(Math, "random");
+    onTestFinished(() => random.mockRestore());
+    const node = emitter();
+    const sim = createParticleEmitter(node, s);
+    for (const seed of [1111109, 573051754]) {
+      random.mockReturnValueOnce(seed / 0x100000000);
+      node.visible = true;
+      const replay = burst({ ...s, autoRandomSeed: false, randomSeed: seed });
+      for (let i = 0; i < 2; i++) {
+        sim.advanceTime(0.01);
+        replay.advanceTime(0.01);
+        expect(sim.frame.particles).toEqual(replay.particles);
+      }
+      node.visible = false;
+      sim.advanceTime(0.01);
+    }
+    expect(random).toHaveBeenCalledTimes(2);
+    expect(s.randomSeed).toBe(1111111);
+  },
+);
+
+it("derives UV flips from each fixed particle seed", () => {
+  const s = fixedBurst();
+  s.EmissionModule.m_Bursts[0].countCurve = constant(4);
+  const draw = drawParticle(emitter(), s, {
+    ...billboard,
+    m_Flip: vec(0.5, 0.5),
+  });
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+  onTestFinished(() => random.mockRestore());
+  draw.advance(0.016);
+  const { uvs } = draw.batch.mesh.geometry;
+  expect([0, 8, 16, 24].map((i) => [uvs[i], uvs[i + 1]])).toEqual([
+    [0, 1],
+    [1, 0],
+    [0, 1],
+    [1, 0],
+  ]);
+  expect(random).not.toHaveBeenCalled();
+});
+
+it("frees the single slot for the second birth at a 14 ms lifetime", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.startLifetime = constant(Math.fround(0.014));
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(100);
+  const sim = burst(s);
+  sim.advanceTime(0.011);
+  sim.advanceTime(0.013);
+  expect(sim.particles[0].agePercent).toBeCloseTo(28.571434, 4);
+});
+
+it("clips a negative burst count to available slots as an unsigned request", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.lengthInSec = Math.fround(0.05);
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.m_Bursts[0].countCurve = keyedCurve(
+    4,
+    { ...curveKey(0, 0.25), outSlope: -2 },
+    { ...curveKey(1, 0.25), inSlope: 2 },
+  );
+  expect(unsupportedModule(s)).toBeUndefined();
+  const sim = burst(s);
+  sim.advanceTime(0.025);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(8);
+});
+
+it("truncates fractional burst curve counts in AccumulateBurst (0xAF0B80)", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 4;
+  const curve = linearRamp(1.75);
+  for (const key of curve.maxCurve.m_Curve) {
+    key.value = 1;
+    key.inSlope = key.outSlope = 0;
+  }
+  s.EmissionModule.m_Bursts[0].countCurve = curve;
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  expect(system.particles).toHaveLength(1);
+});
+
+it("evaluates burst counts at the interval end, including the tail of a loop", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 64;
+  s.EmissionModule.m_Bursts[0].countCurve = linearRamp(64);
+  const first = burst(s);
+  first.advanceTime(1 / 32);
+  expect(first.particles).toHaveLength(2);
+
+  s.looping = true;
+  s.EmissionModule.m_Bursts[0].time = 0.99;
+  const loop = burst(s);
+  loop.advanceTime(63 / 64);
+  expect(loop.particles).toHaveLength(0);
+  loop.advanceTime(1 / 32);
+  expect(loop.particles).toHaveLength(64);
+});
+
+it.each([
+  { seed: 3, expected: 3 },
+  { seed: 0, expected: 4 },
+  { seed: 2, expected: 5 },
+])(
+  "selects from the inclusive integer burst range for seed $seed",
+  ({ seed, expected }) => {
+    const s = fixedBurst(seed);
+    s.EmissionModule.m_Bursts[0].countCurve = randomRange(3, 5);
+    const system = burst(s);
+    system.advanceTime(0.016);
+    expect(system.particles).toHaveLength(expected);
+  },
+);
+
+// UpdateLocalToWorldMatrixAndScales (0xAD9400) retains the full basis.
+it("keeps hierarchy shear when transforming a local shape offset", () => {
+  const s = localBurst();
+  s.scalingMode = 0;
+  s.ShapeModule = { ...burstSettings().ShapeModule!, m_Position: vec(1) };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const node = emitter(vec(), vec(0, 0, 45));
+  // The parent maps one local unit to 200 horizontal or 100 vertical pixels.
+  const parent = world({ ...emitter().local, scale: vec(200, 100, 100) });
+  node.world = world(node.local, parent);
+  const draw = drawParticle(node, s, billboard);
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect((p[0] + p[4]) / 2).toBeCloseTo(141.4214, 3);
+  expect((p[1] + p[5]) / 2).toBeCloseTo(-70.7107, 3);
+  // The diagonal of the rotated scale matrix gives 1.5 on X.
+  expect(p[2] - p[0]).toBeCloseTo(300, 3);
+});
+
+function forwardBurst(scalingMode: number, moveWithTransform: number) {
+  const s = fixedBurst();
+  s.InitialModule.size3D = false;
+  s.InitialModule.maxNumParticles = 4;
+  s.InitialModule.startSpeed = constant(10);
+  s.scalingMode = scalingMode;
+  s.moveWithTransform = moveWithTransform;
+  return bindWeather(s);
+}
+
+// PC 2801 InitialModule::Start (0xB11010) normalizes the third column
+// of the birth matrix before StartVelocity applies the sampled speed.
+it.each([
+  {
+    name: "shear",
+    mode: 0,
+    sx: 200,
+    yaw: 45,
+    sz: 1,
+    vx: 8.944274,
+    x: 223.6069,
+  },
+  { name: "reflection", mode: 0, sx: -100, yaw: 90, sz: 1, vx: -10, x: -250 },
+  { name: "mirrored Z", mode: 0, sx: 100, yaw: 90, sz: -1, vx: -10, x: -250 },
+  { name: "collapsed", mode: 0, sx: 100, yaw: 90, sz: 0, vx: 0, x: 0 },
+  { name: "tiny Z", mode: 0, sx: 100, yaw: 90, sz: 1e-15, vx: 0, x: 0 },
+  { name: "small Z", mode: 0, sx: 100, yaw: 90, sz: 2e-15, vx: 10, x: 250 },
+  {
+    name: "local mirrored Z",
+    mode: 1,
+    sx: 100,
+    yaw: 90,
+    sz: -1,
+    vx: -10,
+    x: -250,
+  },
+  {
+    name: "uniform",
+    mode: 0,
+    sx: 100,
+    yaw: 45,
+    sz: 1,
+    vx: 7.071068,
+    x: 176.7767,
+  },
+  {
+    name: "local",
+    mode: 1,
+    sx: 200,
+    yaw: 45,
+    sz: 1,
+    vx: 7.071068,
+    x: 176.7767,
+  },
+])(
+  "uses the birth matrix for world particles without Shape ($name)",
+  ({ mode, sx, yaw, sz, vx, x }) => {
+    const parent = world({ ...emitter().local, scale: vec(sx, 100, 100) });
+    const node = emitter(vec(), vec(0, yaw));
+    node.local.scale.z = sz;
+    node.world = world(node.local, parent);
+    const draw = drawParticle(node, forwardBurst(mode, 1), billboard);
+    for (let i = 0; i < 9; i++) draw.advance(1 / 32);
+    const p = draw.batch.mesh.geometry.positions;
+    expect((p[0] + p[4]) / 2).toBeCloseTo(x, 3);
+    expect(draw.frame.particles[0].velocity.x).toBeCloseTo(vx, 4);
+  },
+);
+
+it("uses an identity birth matrix for local simulation without Shape", () => {
+  const parent = world({ ...emitter().local, scale: vec(200, 100, 100) });
+  const node = emitter(vec(), vec(0, 45));
+  node.world = world(node.local, parent);
+  const sim = createParticleEmitter(node, forwardBurst(0, 0));
+  for (let i = 0; i < 9; i++) sim.advanceTime(1 / 32);
+  expect(sim.frame.particles[0].velocity).toEqual(vec(0, 0, 10));
+  expect(sim.frame.particles[0].position.z).toBeCloseTo(2.5, 4);
+});
+
+it("converts hierarchy vectors and sizes at the EffectCanvas boundary", () => {
+  const s = localBurst();
+  s.scalingMode = 0;
+  const node = emitter(vec(), vec(0, 0, 45));
+  node.world = world(
+    node.local,
+    world({ ...emitter().local, scale: vec(2, 1, 1) }),
+  );
+  const { frame } = createParticleEmitter(node, s);
+  const right = frame.toWorldVector(vec(1));
+  expect(right.x).toBeCloseTo(0.01414214, 7);
+  expect(right.y).toBeCloseTo(0.00707107, 7);
+  expect(frame.sizeScale.x).toBeCloseTo(0.015, 7);
+  // 0x483CE0 rounds the reciprocal and cofactors before applying the inverse.
+  expect(frame.toLocalVector(vec(0, 0, 1)).z).toBe(100.00000762939453);
+});
+
+it("preserves a rotated emitter's signed width under a mirrored parent", () => {
+  const parent = world({ ...emitter().local, scale: vec(-1, 1, 1) });
+  const child = world(emitter(vec(), vec(0, 0, 45)).local, parent);
+  expect(child.right.x).toBeCloseTo(-Math.SQRT1_2, 6);
+  expect(child.right.y).toBeCloseTo(Math.SQRT1_2, 6);
+  expect(child.rotation.z).toBeCloseTo(-0.38268346, 6);
+  expect(hierarchyScale(child).x).toBeCloseTo(-1, 6);
+});
+
+it("combines the reflection signs of all ancestors before rotating a child", () => {
+  const root = world({ ...emitter().local, scale: vec(-1, 1, 1) });
+  const pivot = world(
+    { ...emitter(vec(), vec(0, 30)).local, scale: vec(1, -1, 1) },
+    root,
+  );
+  const child = world(emitter(vec(), vec(45)).local, pivot);
+  // PC 2801, UpdateLocalToWorldMatrixAndScales (0xAD9400).
+  expect(child.rotation.x).toBeCloseTo(-0.36964381, 6);
+  expect(child.rotation.y).toBeCloseTo(-0.23911762, 6);
+  expect(child.rotation.z).toBeCloseTo(-0.09904576, 6);
+  const size = hierarchyScale(child);
+  expect(size.x).toBeCloseTo(-1, 6);
+  expect(size.y).toBeCloseTo(-1, 6);
+  expect(size.z).toBeCloseTo(1, 6);
+});
+
+it("uses the inverse hierarchy basis for gravity under shear", () => {
+  const s = localBurst();
+  s.scalingMode = 0;
+  s.InitialModule.gravityModifier = constant(1);
+  const node = emitter(vec(), vec(0, 0, 45));
+  node.world = world(
+    node.local,
+    world({ ...emitter().local, scale: vec(2, 1, 1) }),
+  );
+  const draw = drawParticle(node, s, billboard);
+  draw.advance(0.016);
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect((p[0] + p[4]) / 2).toBeCloseTo(0, 4);
+  expect((p[1] + p[5]) / 2).toBeCloseTo(0.251136, 4);
+});
+
+// 0xF85D07 requires every axis to support optimized evaluation. Adding
+// two zero keys on Y forces X to wrap the interval before its first key.
+it.each([
+  { times: [0, 1], expected: 0 },
+  { times: [0, 0.25, 0.5, 1], expected: 0.0125 },
+])(
+  "selects the velocity path for all axes with Y keys $times",
+  ({ times, expected }) => {
+    const s = localBurst();
+    s.moveWithTransform = 1;
+    s.InitialModule.maxNumParticles = 10;
+    s.EmissionModule.m_Bursts = [];
+    s.EmissionModule.rateOverTime = constant(80);
+    const x = keyedCurve(1, curveKey(Math.fround(0.00009), 0), curveKey(1, 1));
+    x.maxCurve.m_PreInfinity = x.maxCurve.m_PostInfinity = 1;
+    const y = keyedCurve(1, ...times.map((t) => curveKey(t, 0)));
+    const z = keyedCurve(1, curveKey(0, 0), curveKey(1, 0));
+    s.VelocityModule = localVelocity(x, y, z);
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.025);
+    expect(system.particles[1].position.x).toBeCloseTo(expected, 6);
+  },
+);
+
+// VelocityModule::Update (0xF85940) skips linear velocity on a mode mismatch.
+it("does not add linear velocity when the three curve modes disagree", () => {
+  const s = localBurst();
+  s.VelocityModule = localVelocity(constant(1), linearRamp(0), constant(0));
+  expect(unsupportedModule(s)).toBeUndefined();
+  // CalculateProceduralBounds (0xF85670) still considers each axis.
+  expect.soft(proceduralBoundsCenter(s)?.x).toBeCloseTo(0.5, 5);
+  const system = burst(s);
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  expect(system.particles[0].velocity.x).toBe(0);
+});
+
+it("keeps the procedural Z bounds even when mixed modes suppress motion", () => {
+  const s = localBurst();
+  s.VelocityModule = localVelocity(linearRamp(0), constant(0), constant(4));
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.016);
+  system.advanceTime(0.016);
+  expect(system.particles[0].velocity.z).toBe(0);
+  expect(proceduralBoundsCenter(s)?.z).toBeCloseTo(2, 5);
+});
+
+// EmitOverTime (0xAF19F0) checks scalar > 0 before sampling either endpoint.
+it.each([
+  { scalar: 0, count: 0 },
+  { scalar: 0, count: 1 },
+  { scalar: -4, count: 1 },
+])(
+  "keeps only $count burst births when rate scalar is $scalar",
+  ({ scalar, count }) => {
+    const s = fixedBurst();
+    s.EmissionModule.m_Bursts.length = count;
+    s.EmissionModule.rateOverTime = {
+      ...constant(scalar),
+      minMaxState: 3,
+      minScalar: 100,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(1 / 32);
+    expect(system.particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+// Update1b (0xAD7530) multiplies a float frame time by simulationSpeed.
+it("retains the fractional birth below 1 on the first 20 ms frame at 5x", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.simulationSpeed = 5;
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(10);
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  const counts = [0, 1].map(() => {
+    system.advanceTime(0.02);
+    return system.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual([0, 1]);
+});
+
+// InitialModule::GetGravity (0xB0FF00) checks the scalar before sampling.
+it("skips a two-constant gravity modifier with zero scalar", () => {
+  const s = fixedBurst();
+  s.InitialModule.gravityModifier = {
+    ...constant(0),
+    minMaxState: 3,
+    minScalar: 1,
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  system.advanceTime(0.03125);
+  system.advanceTime(0.03125);
+  expect(system.particles[0].velocity.y).toBe(0);
+});
+
+// EmitOverTime (0xAF19F0) samples the interval's right endpoint. Both
+// the generic and optimized curves use the new value at the step key.
+it("starts a stepped emission rate on its interior key", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 4;
+  s.EmissionModule.m_Bursts = [];
+  const key = { inSlope: 0, outSlope: 0, weightedMode: 0 };
+  s.EmissionModule.rateOverTime = {
+    ...constant(32),
+    minMaxState: 1,
+    maxCurve: {
+      m_Curve: [
+        { ...key, time: 0, value: 0, outSlope: Infinity },
+        { ...key, time: 1 / 16, value: 1 },
+        { ...key, time: 1, value: 1 },
+      ],
+    },
+  };
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  const counts = Array.from({ length: 3 }, () => {
+    system.advanceTime(1 / 32);
+    return system.particles.length;
+  });
+  expect(counts).toEqual([0, 1, 2]);
+});
+
+// PC 2801 MinMaxCurve::BuildCurves (0xAC7A80) optimizes two keys at 0
+// and 1. EmitOverTime samples the optimized tail at exactly 1 on wrap.
+it.each([
+  { path: "optimized", times: [0, 1], expected: [1, 3, 4, 6] },
+  {
+    path: "optimized with a short tail",
+    times: [0, Math.fround(0.99999)],
+    expected: [1, 3, 4, 6],
+  },
+  { path: "generic", times: [0, 0.25, 0.75, 1], expected: [1, 1, 2, 2] },
+])("samples a looping rate ($path)", ({ times, expected }) => {
+  const s = localBurst();
+  s.looping = true;
+  s.lengthInSec = 1 / 16;
+  s.InitialModule.maxNumParticles = 8;
+  s.EmissionModule.m_Bursts = [];
+  const rate = linearRamp(64);
+  const key = rate.maxCurve.m_Curve[0];
+  rate.maxCurve.m_Curve = times.map((time) => ({ ...key, time, value: time }));
+  rate.maxCurve.m_PostInfinity = 1;
+  s.EmissionModule.rateOverTime = rate;
+  expect(unsupportedModule(s)).toBeUndefined();
+  const system = burst(s);
+  const counts = Array.from({ length: 4 }, () => {
+    system.advanceTime(1 / 32);
+    return system.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual(expected);
+});
+
+function loopCurve(scalar: number, start = 0.1, end = 0.14) {
+  const curve = keyedCurve(
+    scalar,
+    curveKey(Math.fround(start), 0, 10),
+    curveKey(Math.fround(end), 1, 10),
+  );
+  curve.maxCurve.m_PreInfinity = curve.maxCurve.m_PostInfinity = 1;
+  return curve;
+}
+
+// PC 2801 Update1b (0xAD7530). At 20 ms the first system is still inside
+// the segment cached at 10 ms. A fresh lookup rounds to the next cycle.
+it("retains a Loop rate segment for one emitter only", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 10;
+  s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = loopCurve(100);
+  expect(unsupportedModule(s)).toBeUndefined();
+
+  const warm = burst(s);
+  warm.advanceTime(0.01);
+  expect(warm.particles).toHaveLength(0);
+  const cold = burst(s);
+  cold.advanceTime(0.02);
+  expect(cold.particles).toHaveLength(0);
+  warm.advanceTime(0.01);
+  expect(warm.particles).toHaveLength(1);
+  expect(warm.particles[0].agePercent).toBeCloseTo(0.80624968, 6);
+});
+
+it("caches the two rate curves independently and excludes the right endpoint", () => {
+  const minCurve = loopCurve(1).maxCurve;
+  for (const key of minCurve.m_Curve) {
+    key.value *= 0.5;
+    key.inSlope = key.outSlope = 0;
+  }
+  const rate = createCurveSampler({
+    ...loopCurve(1),
+    minMaxState: 2,
+    minCurve,
+  });
+  expect(rate(0.01, 1)).toBeCloseTo(0.80624974, 7);
+  expect(rate(0.02, 0)).toBeCloseTo(0.49999997, 7);
+  expect(rate(0.02, 1)).toBeCloseTo(0.99999976, 7);
+  expect(rate(0.020000003278255463, 1)).toBe(0);
+});
+
+// PC 2801 SizeModule (0xB07BC0), VelocityModule (0xF85940) and
+// RotationModule (0xB01C10) sample a float32 fraction of the lifetime.
+it.each([3, 4])(
+  "switches %i-key steps at exactly 55 percent of lifetime",
+  (count) => {
+    const s = localBurst();
+    s.InitialModule.size3D = false;
+    s.InitialModule.startSize = constant(1);
+    const step = linearRamp(1);
+    const [first, last] = step.maxCurve.m_Curve;
+    const times = count === 3 ? [0.55, 1] : [0.55, 0.75, 1];
+    step.maxCurve.m_Curve = [
+      { ...first, outSlope: Infinity },
+      ...times.map((t) => ({
+        ...last,
+        time: Math.fround(t),
+        inSlope: 0,
+        outSlope: 0,
+      })),
+    ];
+    s.VelocityModule = localVelocity(step, step, step);
+    s.SizeModule = { curve: step, separateAxes: false, y: step };
+    s.RotationModule = {
+      curve: step,
+      x: constant(0),
+      y: constant(0),
+      separateAxes: false,
+    };
+    expect(unsupportedModule(s)).toBeUndefined();
+    const system = burst(s);
+    system.advanceTime(0.001);
+    for (let i = 0; i < 54; i++) system.advanceTime(0.01);
+    const p = system.particles[0];
+    expect(p.sizeX).toBe(0);
+    system.advanceTime(0.01);
+    expect(p.agePercent).toBe(55);
+    expect.soft(p.sizeX).toBe(1);
+    expect(p.position.x).toBe(0);
+    system.advanceTime(0.01);
+    expect.soft(p.position.x).toBeCloseTo(0.01, 6);
+    expect(p.rotation).toBeCloseTo(0.01, 6);
+  },
+);
+
+// First four lanes of battle/avg_dunji_01_large, object 27. ResetSeeds
+// (0xAD0CF0) initializes both Rand4 streams from one automatic seed.
+it("shares the initial cone radius and lifetime sample with automatic seeds", () => {
+  const s = burstSettings();
+  s.autoRandomSeed = true;
+  s.randomSeed = 0;
+  s.moveWithTransform = 0;
+  s.InitialModule.maxNumParticles = 1000;
+  s.InitialModule.startLifetime = randomRange(
+    Math.fround(0.15),
+    Math.fround(0.45),
+  );
+  s.InitialModule.startSize = randomRange(0.5, 1);
+  s.InitialModule.startSpeed = randomRange(5, 10);
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(5, 6);
+  s.ShapeModule!.angle = 90;
+  s.ShapeModule!.radius.value = 1.5;
+  // The PC probe selected seed 1111109 and emitted six particles.
+  const random = vi
+    .spyOn(Math, "random")
+    .mockReturnValue(1111109 / 0x100000000);
+  onTestFinished(() => random.mockRestore());
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(6);
+  expect(1 / sim.particles[0].inverseLifetime).toBeCloseTo(0.23715165, 7);
+  for (const p of sim.particles.slice(0, 4)) {
+    const dt = p.agePercent / p.inverseLifetime / 100;
+    const r = Math.hypot(
+      p.position.x - p.velocity.x * dt,
+      p.position.y - p.velocity.y * dt,
+    );
+    const q = (1 / p.inverseLifetime - 0.15) / 0.3;
+    expect((1 - (r / 1.5) ** 2) / 0.99).toBeCloseTo(q, 5);
+  }
+});
+
+// PC 2801 StartModules (0xAD5990) scans the aligned batch before its
+// logical length is committed. Slot zero expires and takes slot three.
+it("replaces an expired newborn from the padded end of a SIMD group", () => {
+  const s = fixedBurst(6);
+  s.looping = true;
+  s.moveWithTransform = 1;
+  s.InitialModule.size3D = false;
+  s.InitialModule.startLifetime = randomRange(
+    Math.fround(0.001),
+    Math.fround(0.05),
+  );
+  s.EmissionModule.rateOverTime = constant(80);
+  s.EmissionModule.m_Bursts = [];
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(1 / 32);
+  expect(sim.particles.map((p) => p.seed)).toEqual([3730019879]);
+  sim.advanceTime(0.017);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(0);
+});
+
+// EmitOverTime samples the wrapped endpoint before the previous cycle's
+// tail (0xAF1AFD, 0xAF1B4A), even when the first sample covers zero time.
+it("refreshes the rate curve cache before sampling the end of the cycle", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.moveWithTransform = 1;
+  s.lengthInSec = 0.5;
+  s.InitialModule.maxNumParticles = 100;
+  s.InitialModule.startLifetime = constant(5);
+  s.EmissionModule.m_Bursts = [];
+  const rate = keyedCurve(
+    100,
+    curveKey(Math.fround(0.1), 0, 10),
+    curveKey(Math.fround(0.2), 1, 10),
+  );
+  rate.maxCurve.m_PreInfinity = rate.maxCurve.m_PostInfinity = 1;
+  s.EmissionModule.rateOverTime = rate;
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 15; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(21);
+  sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(21);
+});
+
+// RCPPS plus two refinements in StartParticles (0xAD5A86) selects the
+// segment immediately to the left of this step on Intel CPUs.
+it("samples the lifetime just before a 10% step at 27 ms", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.lengthInSec = Math.fround(0.27);
+  s.InitialModule.startLifetime = keyedCurve(
+    1,
+    { ...curveKey(0, 1), outSlope: "Infinity" },
+    curveKey(Math.fround(0.1), 2),
+    curveKey(1, 2),
+  );
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.027);
+  expect(sim.particles[0].inverseLifetime).toBe(1);
+});
+
+// PC 2801 Update1b. A four-particle burst with identical ages keeps the
+// previously selected segment in both velocity and angular velocity.
+it("retains the Loop segment across motion updates at two percent age", () => {
+  const s = localBurst();
+  s.moveWithTransform = 1;
+  s.InitialModule.size3D = false;
+  s.InitialModule.maxNumParticles = 100;
+  s.EmissionModule.m_Bursts[0].countCurve = constant(4);
+  s.VelocityModule = localVelocity(loopCurve(100), loopCurve(0), loopCurve(0));
+  s.RotationModule = {
+    curve: loopCurve(100),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.0001);
+  sim.advanceTime(0.02);
+  expect(sim.particles[0].agePercent).toBe(2);
+  sim.advanceTime(0.02);
+  expect.soft(sim.particles[0].position.x).toBeCloseTo(2.99999905, 5);
+  expect(sim.particles[0].rotation).toBeCloseTo(2.99999905, 5);
+});
+
+// PC 2801 Update1Incremental (0xAD705F). A step chosen above ten
+// seconds persists until the backlog falls to five seconds or less.
+it.each([
+  { frame: 0.3, speed: 20, duration: 0.1, count: 49 },
+  { frame: 0.2, speed: 50, duration: 1, count: 11 },
+  { frame: 0.2, speed: 60, duration: 1, count: 6 },
+])(
+  "coarsens a $frame s frame at $speed times speed for a $duration s loop",
+  ({ frame, speed, duration, count }) => {
+    const s = localBurst();
+    s.moveWithTransform = 1;
+    s.looping = true;
+    s.simulationSpeed = speed;
+    s.lengthInSec = Math.fround(duration);
+    s.InitialModule.maxNumParticles = 100;
+    s.InitialModule.startLifetime = constant(20);
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(frame);
+    expect(sim.particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+function fixedRate(rate: number, capacity = 10, burstCount = 0) {
+  const s = fixedBurst();
+  s.looping = true;
+  s.InitialModule.size3D = false;
+  s.InitialModule.maxNumParticles = capacity;
+  if (burstCount)
+    s.EmissionModule.m_Bursts[0].countCurve = constant(burstCount);
+  else s.EmissionModule.m_Bursts = [];
+  s.EmissionModule.rateOverTime = constant(rate);
+  return s;
+}
+
+// AddNewParticles (0xAC66A0) only clips births in mode 0.
+it.each([1, 2])("rejects ringBufferMode %i when binding the prefab", (mode) => {
+  const s = fixedRate(32, 1);
+  s.ringBufferMode = mode;
+  expect(() => bindWeather(s)).toThrow("ParticleSystem ring buffer");
+});
+
+it("keeps the live particle at capacity when the ring buffer is disabled", () => {
+  const s = fixedRate(32, 1);
+  s.ringBufferMode = 0;
+  s.moveWithTransform = 1;
+  s.InitialModule.startSpeed = constant(10);
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 3; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(1);
+  expect(sim.particles[0].seed).toBe(3868353909);
+  expect(sim.particles[0].position.z).toBeCloseTo(0.625, 5);
+});
+
+function clampedJump(scalar: number, time: number, first = true) {
+  const curve = keyedCurve(
+    scalar,
+    ...(first ? [] : [curveKey(0, 0)]),
+    curveKey(time, 0),
+    curveKey(time, 1),
+    curveKey(1, 1),
+  );
+  curve.maxCurve.m_PreInfinity = curve.maxCurve.m_PostInfinity = 2;
+  return curve;
+}
+
+// PC 2801 EmitOverTime (0xAF19F0). A clamped sample at 10 ms leaves
+// index zero for the lookup at 20 ms. A fresh emitter starts at index -1.
+it.each([
+  { first: true, at20: 0, at30: 1 },
+  { first: false, at20: 1, at30: 2 },
+])(
+  "samples coincident rate keys (first pair = $first)",
+  ({ first, at20, at30 }) => {
+    const s = fixedRate(0, 16);
+    s.moveWithTransform = 1;
+    s.EmissionModule.rateOverTime = clampedJump(100, Math.fround(0.02), first);
+    const bound = bindWeather(s);
+    const warm = burst(bound);
+    warm.advanceTime(0.01);
+    expect(warm.particles).toHaveLength(0);
+    const cold = burst(bound);
+    cold.advanceTime(0.02);
+    expect(cold.particles).toHaveLength(2);
+    warm.advanceTime(0.01);
+    expect(warm.particles).toHaveLength(at20);
+    warm.advanceTime(0.01);
+    expect(warm.particles).toHaveLength(at30);
+  },
+);
+
+// SizeModule::Update (0xB07BC0) samples four lanes per axis. On frame one
+// the two padded lanes restore the pre-clamp key. On frame two X hits it,
+// then the second live particle moves the cache to the next key for Y.
+it("keeps the clamped key selected by padding across shared size passes", () => {
+  const s = fixedRate(64, 4);
+  s.moveWithTransform = 1;
+  s.InitialModule.size3D = true;
+  s.InitialModule.startSizeY = constant(2);
+  const curve = clampedJump(1, 0.007812530733644962);
+  s.SizeModule = { curve, y: constant(1), separateAxes: false };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(1 / 32);
+  sim.advanceTime(1 / 128);
+  expect(sim.particles).toHaveLength(2);
+  expect(sim.particles[0]).toMatchObject({ sizeX: 0, sizeY: 2 });
+});
+
+// PC 2801 Update1b (0xAD7530). Use a second instance to distinguish the
+// first lookup at 20 ms from a lookup after the 10 ms birth.
+it("preserves the initial lifetime segment across consecutive births", () => {
+  const s = fixedRate(100);
+  s.InitialModule.startLifetime = loopCurve(1);
+  const bound = bindWeather(s);
+  const warm = burst(bound);
+  warm.advanceTime(0.01);
+  const cold = burst(bound);
+  cold.advanceTime(0.02);
+  expect(cold.particles[0].inverseLifetime).toBeCloseTo(100000, 0);
+  warm.advanceTime(0.01);
+  expect.soft(warm.particles[1].inverseLifetime).toBeCloseTo(1.00000024, 5);
+  warm.advanceTime(0.01);
+  expect(warm.particles.filter((p) => p.alive).map((p) => p.seed)).toEqual([
+    3868353909, 3199382966, 3138832562,
+  ]);
+});
+
+it("retains the Loop segments for start size, angle and gravity at 20 ms", () => {
+  const s = fixedRate(100);
+  s.InitialModule.size3D = true;
+  s.InitialModule.startSize = loopCurve(1);
+  s.InitialModule.startSizeY = loopCurve(2);
+  s.InitialModule.startRotation = loopCurve(1);
+  s.InitialModule.gravityModifier = loopCurve(100);
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.01);
+  sim.advanceTime(0.01);
+  const [first, second] = sim.particles;
+  expect.soft(second.startSizeX).toBeCloseTo(0.99999976, 5);
+  expect.soft(second.startSizeY).toBeCloseTo(1.99999952, 5);
+  expect.soft(second.rotation).toBeCloseTo(0.99999976, 5);
+  expect(first.velocity.y).toBeCloseTo(-9.81000614, 4);
+});
+
+// StartVelocity (0xAD5F10) visits two rate lanes, then two padded lanes
+// at the step endpoint. The last one restores the segment ending at 0.5f.
+it("includes padding in the start speed history without emitting extra particles", () => {
+  const s = fixedRate(64, 32);
+  s.InitialModule.startSpeed = loopCurve(100);
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 16; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles).toHaveLength(32);
+  expect(sim.particles[30].velocity.z).toBeCloseTo(99.99997711, 5);
+});
+
+// At capacity two, padded lanes restore the first particle's segment.
+// At capacity four, the third birth refreshes both curves at age zero.
+// At capacity five, the second batch spans the old gap and a new group.
+it.each([
+  { cap: 2, rate: 32, firstValue: 7.19205809 },
+  { cap: 4, rate: 32, firstValue: 4.06705761 },
+  { cap: 5, rate: 96, firstValue: 4.06705761 },
+])(
+  "retains the motion segment selected by the last SIMD lane at capacity $cap",
+  ({ cap, rate, firstValue }) => {
+    const s = fixedRate(rate, cap);
+    s.moveWithTransform = 1;
+    s.InitialModule.startLifetime = constant(25 / 32);
+    const motion = (scalar: number) => loopCurve(scalar, 0.5, 0.57);
+    s.VelocityModule = localVelocity(motion(100), motion(0), motion(0));
+    s.RotationModule = {
+      curve: motion(100),
+      x: constant(0),
+      y: constant(0),
+      separateAxes: false,
+    };
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(0.125);
+    const [first] = sim.particles;
+    expect(sim.particles).toHaveLength(cap);
+    expect.soft(first.position.x).toBeCloseTo(firstValue, 5);
+    expect(first.rotation).toBeCloseTo(firstValue, 5);
+  },
+);
+
+it("samples padded lanes when only the lower rotation curve loops", () => {
+  const s = fixedRate(32, 2);
+  s.moveWithTransform = 1;
+  s.InitialModule.startLifetime = constant(25 / 32);
+  const upper = loopCurve(100, 0.5, 0.57);
+  upper.maxCurve.m_PreInfinity = upper.maxCurve.m_PostInfinity = 2;
+  s.RotationModule = {
+    curve: {
+      ...upper,
+      minMaxState: 2,
+      minCurve: loopCurve(100, 0.5, 0.57).maxCurve,
+    },
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.125);
+  expect(sim.particles[0].rotation).toBeCloseTo(2.57169843, 5);
+});
+
+// 0xAD9E4E samples the dying lane before KillParticles (0xAC0550).
+// Copying the last survivor into its place leaves a clock at the old slot.
+it.each([
+  { rate: 400, cap: 9, steps: 14, seed: 3957892192, x: 5.19999838 },
+  { rate: 32, cap: 5, steps: 16, seed: 3138832562, x: 5.19999504 },
+])(
+  "retains the Loop segment across compaction at $rate particles/s",
+  ({ rate, cap, steps, seed, x }) => {
+    const s = fixedRate(rate, cap, 2);
+    s.moveWithTransform = 1;
+    s.InitialModule.startLifetime = constant(0.125);
+    const zero = loopCurve(0, 0, 0.1);
+    s.VelocityModule = localVelocity(loopCurve(100, 0, 0.1), zero, zero);
+    const sim = burst(bindWeather(s));
+    for (let i = 0; i < steps; i++) sim.advanceTime(0.01);
+    expect(sim.particles[0].seed).toBe(seed);
+    expect(sim.particles[0].position.x).toBeCloseTo(x, 5);
+  },
+);
+
+// PC 2801 AccumulateBurst (0xAF0B80) uses a persistent count curve.
+it("retains a burst count segment across consecutive loops", () => {
+  const s = fixedRate(0, 10, 1);
+  s.InitialModule.startLifetime = constant(Math.fround(0.2));
+  s.EmissionModule.m_Bursts[0].countCurve = loopCurve(10);
+  const bound = bindWeather(s);
+  const sim = burst(bound);
+  sim.advanceTime(0.01);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(8);
+  sim.advanceTime(0.02125);
+  for (let i = 0; i < 31; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(0);
+  const cold = burst(bound);
+  cold.advanceTime(0.02);
+  expect(cold.particles.filter((p) => p.alive)).toHaveLength(0);
+  sim.advanceTime(0.02);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(9);
+});
+
+// PC 2801, Update1b (0xAD7530) in world space with no shape or emitter motion.
+// The reflected branch uses 0x48F030, including for intervals shorter than 0.0001f.
+it.each([
+  { start: 0.1, end: 0.2, scale: 6, dt: 1 / 60, count: 4 },
+  { start: 0.1, end: 0.2, scale: 6, dt: 0.02, count: 4 },
+  { start: 0.01, end: 0.01005, scale: 10, dt: 0.00996, count: 8 },
+  { start: 0.01, end: 0.01005, scale: 10, dt: 0.010065, count: 7 },
+])(
+  "counts a reflected PingPong burst at $dt",
+  ({ start, end, scale, dt, count }) => {
+    const s = fixedRate(0, 12, 1);
+    s.moveWithTransform = 1;
+    const curve = loopCurve(scale, start, end);
+    curve.maxCurve.m_PreInfinity = curve.maxCurve.m_PostInfinity = 0;
+    s.EmissionModule.m_Bursts[0].countCurve = curve;
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(dt);
+    expect(sim.particles.filter((p) => p.alive)).toHaveLength(count);
+  },
+);
+
+// 0x48F8B0 rounds the elapsed period product above the input at 0.809f.
+it("keeps a reflected PingPong sample at the first key after rounding", () => {
+  const c = keyedCurve(
+    1,
+    curveKey(Math.fround(0.06), 0),
+    curveKey(Math.fround(0.06001), 1),
+  );
+  c.maxCurve.m_PostInfinity = 0;
+  expect(sample(c, 0.809)).toBe(0);
+});
+
+// 0x48BE80 keeps the previous Loop segment even at the PingPong endpoint.
+it("preserves the pre-infinity Loop cache across PingPong samples", () => {
+  const curve = loopCurve(1);
+  curve.maxCurve.m_PostInfinity = 0;
+  const value = createCurveSampler(curve);
+  expect(value(0.01, 0)).toBeCloseTo(0.80624974, 7);
+  expect(value(0.14, 0)).toBe(1);
+  expect(value(0.15, 0)).toBeCloseTo(0.80624992, 7);
+  expect(value(0.02, 0)).toBeCloseTo(0.99999976, 7);
+});
+
+function rangedLoop(scalar: number, start = 0.5, end = 0.57): Curve {
+  const minCurve = loopCurve(1, start, end).maxCurve;
+  for (const k of minCurve.m_Curve) {
+    k.value = k.inSlope = k.outSlope = 0;
+  }
+  return { ...loopCurve(scalar, start, end), minMaxState: 2, minCurve };
+}
+
+function groupOfFour() {
+  const s = fixedRate(0, 10, 4);
+  s.InitialModule.startLifetime = constant(25 / 32);
+  return s;
+}
+
+// PC 2801 SizeModule::Update (0xB07BC0) samples the advanced age.
+it("keeps both size curve segments at eight percent age", () => {
+  const s = groupOfFour();
+  s.SizeModule = { curve: rangedLoop(1), y: constant(1), separateAxes: false };
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 3; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles[0].agePercent).toBeCloseTo(8, 4);
+  expect(sim.particles[0].sizeX).toBeCloseTo(0.339706, 5);
+});
+
+// 0xAC69C2 enables three size axes from InitialModule.size3D alone.
+// SizeModule::Update (0xB07BC0) visits the complete live range per axis.
+it.each([
+  { capacity: 1, x: 2, y: 0 },
+  { capacity: 4, x: 2, y: 0 },
+  { capacity: 8, x: 2, y: 2 },
+  { capacity: 12, x: 0, y: 2 },
+])(
+  "samples a shared 3D Loop size curve in axis order at capacity $capacity",
+  ({ capacity, x, y }) => {
+    const s = fixedRate(200, capacity);
+    s.moveWithTransform = 1;
+    s.InitialModule.size3D = true;
+    s.InitialModule.startSizeY = constant(2);
+    s.SizeModule = { curve: loopCurve(1), y: constant(1), separateAxes: false };
+    const sim = burst(bindWeather(s));
+    for (let i = 0; i < 22; ++i) sim.advanceTime(0.02);
+    const p = sim.particles[0];
+    expect(p.seed).toBe(3868353909);
+    expect(p.agePercent).toBe(42);
+    expect.soft(p.sizeX).toBeCloseTo(x, 5);
+    expect(p.sizeY).toBeCloseTo(y, 5);
+  },
+);
+
+// After two 1/32 s frames the last size pass reads [4, 0, 4, 4]% ages.
+// Its padding keeps the interval for X at 8% on frame three.
+it.each([
+  { capacity: 2, y: 0.339706 },
+  { capacity: 3, y: 0 },
+])(
+  "finishes every axis of a shared size range at capacity $capacity",
+  ({ capacity, y }) => {
+    const s = fixedRate(32, capacity);
+    s.moveWithTransform = 1;
+    s.InitialModule.size3D = true;
+    s.InitialModule.startSizeY = constant(2);
+    s.InitialModule.startLifetime = constant(25 / 32);
+    s.SizeModule = {
+      curve: rangedLoop(1),
+      y: constant(1),
+      separateAxes: false,
+    };
+    const sim = burst(bindWeather(s));
+    for (let i = 0; i < 3; i++) sim.advanceTime(1 / 32);
+    expect(sim.particles[0].sizeX).toBeCloseTo(0.339706, 5);
+    expect(sim.particles[0].sizeY).toBeCloseTo(y, 5);
+  },
+);
+
+// PC 2801 ClampVelocityModule::Update (0xB01470) samples the previous age.
+it("keeps a ranged speed limit across the eight percent boundary", () => {
+  const s = groupOfFour();
+  s.InitialModule.startSpeed = constant(10);
+  s.ClampVelocityModule = {
+    magnitude: rangedLoop(10),
+    drag: constant(0),
+    dampen: 1,
+    separateAxis: false,
+  };
+  const sim = burst(bindWeather(s));
+  for (let i = 0; i < 4; i++) sim.advanceTime(1 / 32);
+  expect(sim.particles[0].velocity.z).toBeCloseTo(0.58503735, 5);
+});
+
+// The second birth fills one gap. At the end of frame two the four
+// size samples use ages [4, 0, 4, 4]%. Limit samples those ages on frame
+// three, before a possible third birth refreshes its cache at age zero.
+it.each([
+  { capacity: 2, speed: 0.58503735 },
+  { capacity: 3, speed: 0 },
+])(
+  "tracks padded size and speed limit samples at capacity $capacity",
+  ({ capacity, speed }) => {
+    const s = fixedRate(32, capacity);
+    s.InitialModule.startLifetime = constant(25 / 32);
+    s.InitialModule.startSpeed = constant(10);
+    s.SizeModule = { curve: constant(1), y: rangedLoop(1), separateAxes: true };
+    s.ClampVelocityModule = {
+      magnitude: rangedLoop(10),
+      drag: constant(0),
+      dampen: 1,
+      separateAxis: false,
+    };
+    const sim = burst(bindWeather(s));
+    for (let i = 0; i < 3; i++) sim.advanceTime(1 / 32);
+    expect(sim.particles).toHaveLength(capacity);
+    expect(sim.particles[0].sizeX).toBe(2);
+    expect.soft(sim.particles[0].sizeY).toBeCloseTo(0.339706, 5);
+    sim.advanceTime(1 / 32);
+    expect(sim.particles[0].velocity.z).toBeCloseTo(speed, 5);
+  },
+);
+
+// UpdateLocalToWorldMatrixAndScales (0xAD9400) inverts the world matrix
+// at 0x483CE0. A degenerate basis gives zero on every axis until restored.
+it.each([
+  { mode: 0, scale: vec(0.001, 0.001, 0.001), center: 0.958008 },
+  { mode: 0, scale: vec(0.01, 0.01, 0.01), center: 192.55978 },
+  // Adjacent float Z scales straddle the threshold after canvas conversion.
+  { mode: 0, scale: vec(1, 1, 3.162277835144778e-7), center: 0.958008 },
+  { mode: 0, scale: vec(1, 1, 3.162278119361872e-7), center: 2.874026 },
+  { mode: 0, scale: vec(1, 1, -3.162278119361872e-7), center: 2.874026 },
+  { mode: 1, scale: vec(1, 1, 0), center: 0.958008 },
+  { mode: 1, scale: vec(1, 1, 1), center: 2.874025 },
+])(
+  "converts gravity before restoring scale $scale in scaling mode $mode",
+  ({ mode, scale, center }) => {
+    const s = fixedRate(0, 4, 1);
+    s.scalingMode = mode;
+    s.InitialModule.gravityModifier = constant(1);
+    const node = emitter();
+    node.local.scale = scale;
+    node.world = world(node.local);
+    const draw = drawParticle(node, bindWeather(s), billboard);
+    draw.advance(1 / 32);
+    draw.advance(1 / 32);
+    node.local.scale = vec(1, 1, 1);
+    node.world = world(node.local);
+    draw.advance(1 / 32);
+    const p = draw.batch.mesh.geometry.positions;
+    expect((p[1] + p[5]) / 2).toBeCloseTo(center, 3);
+  },
+);
+
+// 0xAD9400 builds the basis from the rounded quaternion. At these scales
+// the 45-degree basis is invertible but the 90-degree basis is not.
+it.each([
+  { mode: 0, z: 1.581138917572389e-7, x: 70.71067047 },
+  { mode: 1, z: 3.162277839759142e-13, x: 0.70710677 },
+])("tests the rotated basis in scaling mode $mode", ({ mode, z, x }) => {
+  const s = localBurst();
+  s.scalingMode = mode;
+  const parent = world({ ...emitter().local, scale: vec(2, 1, 1) });
+  const inverseY = (angle: number) => {
+    const node = emitter(vec(), vec(0, 0, angle));
+    node.local.scale = vec(1, 1, z);
+    node.world = world(node.local, parent);
+    return createParticleEmitter(node, s).frame.toLocalVector(vec(0, 1));
+  };
+  expect(inverseY(45).x).toBeCloseTo(x, 5);
+  expect(inverseY(90)).toEqual(vec());
+});
+
+// PC 2801 (0x0FD2C0). Reflect the child at each level and compose from
+// the emitter up. All four components come from the native float result.
+it("composes Local rotations through two mirrored parents", () => {
+  const root = world({
+    ...emitter(vec(), vec(0, 0, 30)).local,
+    scale: vec(-1, 1, 1),
+  });
+  const parent = world(
+    { ...emitter(vec(), vec(0, 45)).local, scale: vec(1, -1, 1) },
+    root,
+  );
+  const child = world(emitter(vec(), vec(60)).local, parent);
+  expect(child.rotation).toEqual({
+    x: -0.36042338609695435,
+    y: -0.43967974185943604,
+    z: 0.022260025143623352,
+    w: 0.8223631381988525,
+  });
+});
+
+// UpdateLocalToWorldMatrixAndScales (0xAD99DB). These two nearby
+// scales switch the inverse in opposite directions if products round late.
+it.each([
+  { a: 30, b: 90, scale: 0.00006812921492382884, y: 0.958008 },
+  { a: 60, b: 60, scale: 0.00006812920764787123, y: 28124.24868 },
+  { a: 30, b: 90, scale: 1, y: 2.874025 },
+])(
+  "restores Local scale $scale after composing Z rotations $a and $b",
+  ({ a, b, scale, y }) => {
+    const s = fixedRate(0, 4, 1);
+    s.scalingMode = 1;
+    s.InitialModule.gravityModifier = constant(1);
+    // Use the float32 components in the prefab, including both rotations.
+    const pose = (angle: number) => {
+      const half = (angle * Math.PI) / 360;
+      return {
+        position: vec(),
+        rotation: {
+          ...vec(0, 0, Math.fround(Math.sin(half))),
+          w: Math.fround(Math.cos(half)),
+        },
+        scale: vec(1, 1, 1),
+      };
+    };
+    const parent = world(pose(a));
+    const local = pose(b);
+    local.scale = vec(scale, scale, scale);
+    const node = { local, world: world(local, parent), visible: true };
+    const draw = drawParticle(node, bindWeather(s), billboard);
+    draw.advance(1 / 32);
+    draw.advance(1 / 32);
+    node.local.scale = vec(1, 1, 1);
+    node.world = world(node.local, parent);
+    draw.advance(1 / 32);
+    const p = draw.batch.mesh.geometry.positions;
+    expect((p[1] + p[5]) / 2).toBeCloseTo(y, 1);
+  },
+);
+
+// PC 2801 UpdateLocalToWorldMatrixAndScales + Update1b. A parent scale
+// animation restores unit scale after two frames of local gravity.
+it.each([
+  { sx: 100, sy: 0, invX: 0, invY: 0, x: 0, y: 0.958008 },
+  { sx: 1, sy: Math.fround(3.15e-7), invX: 0, invY: 0, x: 0, y: 0.958008 },
+  {
+    sx: 100,
+    sy: 1,
+    invX: 43.734352,
+    invY: 74.750122,
+    x: 0.821365,
+    y: 2.399813,
+  },
+])(
+  "restores a rotated parent after two frames at scale ($sx, $sy, 1)",
+  ({ sx, sy, invX, invY, x, y }) => {
+    const s = fixedRate(0, 4, 1);
+    s.scalingMode = 0;
+    s.InitialModule.gravityModifier = constant(1);
+    const node = emitter(vec(), vec(0, 0, 30));
+    const parent = emitter(vec(), vec(0, 0, 30)).local;
+    const pose = (scale: ReturnType<typeof vec>) => {
+      node.world = world(node.local, world({ ...parent, scale }));
+    };
+    pose(vec(sx, sy, 1));
+    const draw = drawParticle(node, bindWeather(s), billboard);
+    draw.advance(1 / 32);
+    draw.advance(1 / 32);
+    const inv = draw.frame.toLocalVector(vec(0, 1));
+    pose(vec(1, 1, 1));
+    draw.advance(1 / 32);
+    const p = draw.batch.mesh.geometry.positions;
+    const xCenter = (p[0] + p[4]) / 2;
+    const yCenter = (p[1] + p[5]) / 2;
+    expect.soft(inv.x).toBeCloseTo(invX, 3);
+    expect.soft(inv.y).toBeCloseTo(invY, 3);
+    expect.soft(xCenter).toBeCloseTo(x, 4);
+    expect(yCenter).toBeCloseTo(y, 4);
+  },
+);
+
+// 0x0FCA00 multiplies the two descendant rotations before the scaled root.
+// Grouping the root and pivot first gives a nonzero inverse even in float32.
+it("composes a three-level basis from the emitter up", () => {
+  const s = fixedRate(0);
+  s.scalingMode = 0;
+  const pivot = emitter(vec(), vec(0, 0, 30)).local;
+  const root = world({ ...pivot, scale: vec(100, 0, 1) });
+  const node = emitter(vec(), vec(0, 0, 45));
+  node.world = world(node.local, world(pivot, root));
+  const { frame } = createParticleEmitter(node, s);
+  expect(frame.toLocalVector(vec(0, 1))).toEqual(vec());
+});
+
+// NoiseModule::Update (0xEF15F0) advances scroll only when particles exist.
+it("keeps the ranged noise scroll segment from 10 ms to 20 ms", () => {
+  const s = groupOfFour();
+  s.NoiseModule = noiseSettings(constant(1), rangedLoop(100, 0.1, 0.14));
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.005);
+  sim.advanceTime(0.005);
+  // Native scroll advances from 0.40312487 to 1.40312457 on the third tick.
+  expect(sim.particles[0].velocity.z).toBeCloseTo(-0.92233187, 4);
+  sim.advanceTime(0.01);
+  expect(sim.particles[0].velocity.z).toBeCloseTo(0.7896595, 4);
+});
+
+// CalculateNoiseJob (0xEECBF0) shares the upper and lower segments inside
+// one job. At age 2% the previous particle's segment still contains t.
+it("shares the noise strength segment between particles in a job", () => {
+  const s = fixedRate(100, 40);
+  s.InitialModule.startLifetime = constant(0.5);
+  s.NoiseModule = noiseSettings(rangedLoop(5, 0.1, 0.14));
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.02);
+  const p = sim.particles[1];
+  expect(p.seed).toBe(3698548295);
+  expect(p.agePercent).toBe(2);
+  expect(p.velocity.y).toBeCloseTo(1.15086615, 5);
+  sim.advanceTime(0.02);
+  expect(p.velocity.y).toBeCloseTo(1.80784011, 5);
+  expect(p.velocity.z).toBeCloseTo(-4.45972633, 5);
+  for (let i = 2; i < 15; i++) sim.advanceTime(0.02);
+  expect(p.position.x).toBeCloseTo(0.58525276, 4);
+  expect(p.position.y).toBeCloseTo(-0.040549, 4);
+});
+
+it("resets noise strength when the next update starts at age 2%", () => {
+  const s = fixedRate(0, 4, 4);
+  s.NoiseModule = noiseSettings(rangedLoop(5, 0.1, 0.14));
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.0001);
+  sim.advanceTime(0.02);
+  const p = sim.particles[1];
+  expect(p.agePercent).toBe(2);
+  expect(p.velocity.y).toBeCloseTo(1.15086615, 5);
+  sim.advanceTime(0.02);
+  expect(p.velocity.y).toBeCloseTo(0, 5);
+  expect(p.velocity.z).toBeCloseTo(0, 5);
+});
+
+it("resets both noise strength segments between substeps of one frame", () => {
+  const s = fixedRate(0, 4, 4);
+  s.NoiseModule = noiseSettings({
+    ...loopCurve(5),
+    minMaxState: 2,
+    minCurve: loopCurve(5).maxCurve,
+  });
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.0001);
+  const p = sim.particles[1];
+  expect(p.velocity.y).toBeCloseTo(1.34645557, 5);
+  // Two 20 ms steps. Reusing either bound at 2% leaves a nonzero drift.
+  sim.advanceTime(0.04);
+  expect(p.agePercent).toBe(4);
+  expect(p.velocity.y).toBeCloseTo(0, 5);
+});
+
+// CalculateNoise (0xEE2C50) splits 501 particles at slot 252. With 500
+// particles the same slot is still inside the first job at the same age.
+it.each([
+  { capacity: 500, y: 1.83896768 },
+  { capacity: 501, y: 0 },
+])(
+  "splits noise strength jobs with $capacity live particles",
+  ({ capacity, y }) => {
+    const s = fixedRate(25200, capacity);
+    s.InitialModule.startLifetime = constant(0.5);
+    s.NoiseModule = noiseSettings(rangedLoop(5, 0.1, 0.14));
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(0.02);
+    const p = sim.particles[252];
+    expect(p.seed).toBe(1792884095);
+    expect(p.agePercent).toBe(2);
+    sim.advanceTime(0.02);
+    expect(p.velocity.y).toBeCloseTo(y, 5);
+  },
+);
+
+// ParticleSystemRenderer::Sort (0xABD820) normalizes columns by RMS norm and
+// falls back to math::svdInverse (0xE111F0) rather than zeroing on det² < 1e-25.
+it.each([1, 4])(
+  "sorts local billboards across singular and small scales in mode %i",
+  (m_SortMode) => {
+    const s = sortedBurst(2);
+    s.scalingMode = 1;
+    s.ShapeModule = {
+      ...burstSettings().ShapeModule!,
+      type: 8,
+      length: 1,
+      radius: { value: 1 },
+      radiusThickness: 0,
+    };
+
+    for (const scale of [vec(1, 0, 1), vec(5e-5, 5e-5, 5e-5)]) {
+      const node = emitter();
+      node.local.scale = scale;
+      node.world = world(node.local);
+      // Particles at local z = 0.25 (size 1.0) and z = 0.75 (size 1.9).
+      mockBirths(
+        { size: 0, shapeA: 0.25, shapeC: 0.25 },
+        { size: 0.9, shapeA: 0, shapeC: 0.75 },
+      );
+      const draw = drawParticle(node, s, { ...billboard, m_SortMode });
+      expect(draw.frame.toLocalVector(vec(0, 0, 1))).toEqual(vec());
+      draw.advance(0.016);
+      const p = draw.batch.mesh.geometry.positions;
+      // Back-to-front: z = 0.75 (larger quad) must draw before z = 0.25.
+      expect(p[2] - p[0]).toBeGreaterThan(p[10] - p[8]);
+    }
+  },
+);
+
+// math::svdInverse (0xE111F0) computes the Moore-Penrose pseudoinverse on
+// rank-deficient, sheared, reflected, and near-zero 3x3 bases.
+it("computes the SVD pseudoinverse for rank-deficient and degenerate sort bases", () => {
+  // Sheared rank-2 basis: cols = [(1,0,0), (1,0,0), (0,0,1)].
+  const sheared = {
+    right: vec(1, 0, 0),
+    up: vec(1, 0, 0),
+    forward: vec(0, 0, 1),
+  };
+  const invSheared = sortInverse(sheared);
+  expect(invSheared(vec(1, 0, 0))).toEqual(vec(0.5, 0.5, 0));
+  expect(invSheared(vec(0, 1, 0))).toEqual(vec(0, 0, 0));
+  expect(invSheared(vec(0, 0, 1))).toEqual(vec(0, 0, 1));
+
+  // Reflected rank-2 basis preserves reflections and drops the zero axis.
+  const reflected = sortInverse({
+    right: vec(-2, 0, 0),
+    up: vec(0, 0, 0),
+    forward: vec(0, 0, 4),
+  });
+  expect(reflected(vec(2, 5, 4)).x).toBeCloseTo(-1, 6);
+  expect(reflected(vec(2, 5, 4)).y).toBeCloseTo(0, 6);
+  expect(reflected(vec(2, 5, 4)).z).toBeCloseTo(1, 6);
+
+  // Rotated rank-1 basis projects world +Z onto the surviving local X axis.
+  const node = emitter(vec(), vec(0, 45));
+  node.local.scale = vec(1, 0, 0);
+  node.world = world(node.local);
+  const s = sortedBurst(2);
+  s.scalingMode = 1;
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 4,
+    radius: { value: 1 },
+    radiusThickness: 0,
+  };
+  // Local (+1, 0, 0) maps to world z = -sin(45) (closer), (-1, 0, 0) to +sin(45) (farther).
+  mockBirths({ size: 0, shapeA: 0 }, { size: 0.9, shapeA: 0.5 });
+  const draw = drawParticle(node, s, { ...billboard, m_SortMode: 1 });
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect(p[2] - p[0]).toBeGreaterThan(p[10] - p[8]);
+
+  // Mean squared column norm below 1e-30f zeroes the entire inverse (0xABDAC3).
+  const tiny = sortInverse({
+    right: vec(1e-16, 0, 0),
+    up: vec(0, 1e-16, 0),
+    forward: vec(0, 0, 1e-16),
+  });
+  expect(tiny(vec(1, 2, 3))).toEqual(vec());
+});
+
+// ClampVelocityModule::Update (0xB01470) gates MagnitudeUpdateTpl on dampen > 0.
+it("skips ClampVelocityModule when dampen is 0 without zeroing tiny velocities", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startSpeed = constant(1e-16);
+  s.ClampVelocityModule = {
+    magnitude: loopCurve(10),
+    dampen: -0.5,
+    separateAxis: false,
+    drag: constant(0),
+  };
+  const bound = bindWeather(s);
+  expect(bound.ClampVelocityModule?.dampen).toBe(0);
+  const sim = burst(bound);
+  sim.advanceTime(0.016);
+  expect(sim.particles[0].velocity.z).toBe(1e-16);
+});
+
+// Transfer<StreamedBinaryRead> clamps enums, counts, and NaN scalars to lower bounds.
+it("clamps enum fields, burst count, and NaN scalars in readParticleSystem", () => {
+  const s = localBurst();
+  s.lengthInSec = Number.NaN;
+  s.simulationSpeed = Number.NaN;
+  s.stopAction = 9;
+  s.ringBufferMode = -1;
+  s.moveWithTransform = -2;
+  s.emitterVelocityMode = 5;
+  s.scalingMode = -1;
+  s.InitialModule.maxNumParticles = -5;
+  s.EmissionModule.m_Bursts = Array.from({ length: 10 }, () => ({
+    time: 0,
+    countCurve: constant(1),
+    cycleCount: -3,
+    probability: 1,
+  }));
+  s.NoiseModule = {
+    ...noiseSettings(constant(1)),
+    quality: 3,
+    octaves: 0,
+    frequency: Number.NaN,
+  };
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 25,
+    arc: { value: 360, mode: -1, spread: -0.5 },
+  };
+  const bound = readParticleSystem(s);
+  expect(bound.lengthInSec).toBe(Math.fround(0.05));
+  expect(bound.simulationSpeed).toBe(0);
+  expect(bound.stopAction).toBe(3);
+  expect(bound.ringBufferMode).toBe(0);
+  expect(bound.moveWithTransform).toBe(0);
+  expect(bound.emitterVelocityMode).toBe(2);
+  expect(bound.scalingMode).toBe(0);
+  expect(bound.InitialModule.maxNumParticles).toBe(0);
+  expect(bound.EmissionModule.m_Bursts).toHaveLength(8);
+  expect(bound.EmissionModule.m_Bursts[0].cycleCount).toBe(0);
+  expect(bound.NoiseModule?.quality).toBe(2);
+  expect(bound.NoiseModule?.octaves).toBe(1);
+  expect(bound.NoiseModule?.frequency).toBe(Math.fround(1e-4));
+  expect(bound.ShapeModule?.type).toBe(20);
+  expect(bound.ShapeModule?.arc.mode).toBe(0);
+  expect(bound.ShapeModule?.arc.spread).toBe(0);
+
+  // Clamped out-of-range Noise/Shape/space enums admit cleanly once valid.
+  const admitted = readParticleSystem({
+    ...localBurst(),
+    ringBufferMode: -1,
+    moveWithTransform: -1,
+    scalingMode: -1,
+    NoiseModule: {
+      ...noiseSettings(constant(1)),
+      quality: 3,
+      octaves: 0,
+    },
+    ShapeModule: {
+      ...burstSettings().ShapeModule!,
+      type: 4,
+      arc: { value: 360, mode: -1, spread: -0.5 },
+    },
+  });
+  expect(unsupportedModule(admitted)).toBeUndefined();
+});
+
+// Constant burst count matches AccumulateBurst (0xAF0B80) truncation and
+// AddNewParticles (0xAC66A0) capacity clipping, like other curve modes.
+it("admits fractional and over-capacity constant bursts consistently", () => {
+  const fractional = localBurst();
+  fractional.InitialModule.maxNumParticles = 10;
+  fractional.EmissionModule.m_Bursts[0].countCurve = constant(2.9);
+  expect(unsupportedModule(fractional)).toBeUndefined();
+  expect(particleCapacity(fractional)).toBe(2);
+  const fSim = burst(fractional);
+  fSim.advanceTime(0.016);
+  expect(fSim.particles.filter((p) => p.alive)).toHaveLength(2);
+
+  const capped = localBurst();
+  capped.InitialModule.maxNumParticles = 4;
+  capped.EmissionModule.m_Bursts[0].countCurve = constant(20);
+  expect(unsupportedModule(capped)).toBeUndefined();
+  expect(particleCapacity(capped)).toBe(4);
+  const cSim = burst(capped);
+  cSim.advanceTime(0.016);
+  expect(cSim.particles.filter((p) => p.alive)).toHaveLength(4);
+});
