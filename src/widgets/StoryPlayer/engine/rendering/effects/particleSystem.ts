@@ -187,13 +187,21 @@ function spawn(
   }
 
   const force = system.ForceModule;
-  const forceZ = force ? sample(force.z, 0, forceSamples(samples.seed).z) : 0;
+  // ForceModule::Update (0xAF2CF1) dispatches all three axes on x.minMaxState.
+  const forceZ = force
+    ? sample(
+        { ...force.z, minMaxState: force.x.minMaxState === 3 ? 3 : 0 },
+        0,
+        forceSamples(samples.seed).z,
+      )
+    : 0;
   const startColor = initialColor(initial.startColor, samples.color);
   const baseVelocity = mul(direction, speed);
   const position = add(space.position, offset);
-  // InitialModule::Start picks one sign for all three start angles (radians).
-  const reverse = initial.randomizeRotationDirection;
-  const sign = reverse > 0 && samples.reverse <= reverse ? -1 : 1;
+  // InitialModule::Start (0xB1152D) and RotationModule (0xAFC929) test
+  // reverse < random01 without guarding zero, so random01 === 0 flips even at 0.
+  const reverse = Math.max(0, Math.min(1, initial.randomizeRotationDirection));
+  const sign = samples.reverse <= reverse ? -1 : 1;
   return {
     seed: samples.seed,
     forceZ,
@@ -256,7 +264,7 @@ function prepareNoise(
   noise: NonNullable<ParticleSystem["NoiseModule"]>,
   seed: number,
 ) {
-  const frequency = Math.max(noise.frequency, 1e-6);
+  const frequency = Math.max(f32(1e-4), Math.min(100000, noise.frequency));
   return {
     origin: noiseOffset(seed),
     frequency,

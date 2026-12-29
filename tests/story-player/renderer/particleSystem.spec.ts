@@ -19,6 +19,7 @@ import {
 import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
   createCurveSampler,
+  particleCapacity,
   sample,
   unsupportedModule,
   type Curve,
@@ -2383,6 +2384,230 @@ it("limits the serialized rate multiplier without changing the curve keys", () =
   const bound = bindWeather(s);
   expect(bound.EmissionModule.rateOverTime).toEqual(linearRamp(10_000_000));
   expect(s.EmissionModule.rateOverTime.scalar).toBe(20_000_000);
+});
+
+// PC 2801 Transfer and CheckConsistency (0xAC8520) across admitted modules.
+it("normalizes InitialModule lifetime, size, speed, rotation, and gravity during binding", () => {
+  const s = fixedRate(0, 20, 10);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startLifetime = randomRange(-1, 1);
+  s.InitialModule.startSize = randomRange(-2, 2);
+  s.InitialModule.startSpeed = randomRange(-200000, 200000);
+  s.InitialModule.startRotation = randomRange(-5000, 5000);
+  s.InitialModule.gravityModifier = randomRange(-200000, 200000);
+  s.InitialModule.randomizeRotationDirection = 2;
+  const bound = bindWeather(s);
+  expect(bound.InitialModule.startLifetime.minScalar).toBe(Math.fround(1e-4));
+  expect(bound.InitialModule.startSize.minScalar).toBe(0);
+  expect(bound.InitialModule.startSpeed).toEqual(randomRange(-100000, 100000));
+  expect(bound.InitialModule.startRotation).toEqual(
+    randomRange(
+      Math.fround(-1745.3292236328125),
+      Math.fround(1745.3292236328125),
+    ),
+  );
+  expect(bound.InitialModule.gravityModifier).toEqual(
+    randomRange(-100000, 100000),
+  );
+  expect(bound.InitialModule.randomizeRotationDirection).toBe(1);
+  // Original manifest curves remain untouched.
+  expect(s.InitialModule.startLifetime.minScalar).toBe(-1);
+  expect(s.InitialModule.startSize.minScalar).toBe(-2);
+  // Verify TwoConstants(-1, 1) lifetime and TwoConstants(-2, 2) size match native.
+  const sim = burst(bound);
+  sim.advanceTime(0.01);
+  expect(sim.particles.slice(0, 5).map((p) => p.startSizeX)).toEqual([
+    1.042521357536316, 0.653039276599884, 1.2334243059158325,
+    0.5175467133522034, 1.2171610593795776,
+  ]);
+  expect(sim.particles[0].inverseLifetime).toBeCloseTo(1.58705294, 5);
+  expect(sim.particles[1].inverseLifetime).toBeCloseTo(2.09972215, 5);
+});
+
+it("clamps constant startLifetime to 1e-4f during binding (0x1CF020)", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startLifetime = constant(1e-5);
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.00005);
+  expect(sim.particles).toHaveLength(1);
+  expect(sim.particles[0].agePercent).toBeCloseTo(0.00005, 8);
+});
+
+it("clamps burst count, time, and probability during binding (0xAE7630, 0xAF14D0)", () => {
+  // Negative TwoConstants minScalar would wrap unsigned emission count to maxNumParticles.
+  const s = fixedRate(0, 20, 1);
+  s.looping = false;
+  s.randomSeed = 1;
+  s.moveWithTransform = 1;
+  s.EmissionModule.m_Bursts[0] = {
+    time: -0.5,
+    countCurve: randomRange(-5, 5),
+    cycleCount: 1,
+    probability: 1.5,
+  };
+  const bound = bindWeather(s);
+  expect(bound.EmissionModule.m_Bursts[0].time).toBe(0);
+  expect(bound.EmissionModule.m_Bursts[0].countCurve).toEqual(
+    randomRange(0, 5),
+  );
+  expect(bound.EmissionModule.m_Bursts[0].probability).toBe(1);
+  const sim = burst(bound);
+  sim.advanceTime(0.01);
+  expect(sim.particles.filter((p) => p.alive)).toHaveLength(4);
+
+  // Burst time beyond lengthInSec clamps to lengthInSec and fires on wrap.
+  const late = fixedRate(0, 20, 3);
+  late.looping = true;
+  late.moveWithTransform = 1;
+  late.EmissionModule.m_Bursts[0].time = 2.5;
+  const lateSim = burst(bindWeather(late));
+  const counts = [0, 1, 2].map(() => {
+    lateSim.advanceTime(0.4);
+    return lateSim.particles.filter((p) => p.alive).length;
+  });
+  expect(counts).toEqual([0, 0, 3]);
+});
+
+it("clamps ClampVelocityModule magnitude and dampen during binding (0xAFA620)", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startSpeed = constant(10);
+  s.ClampVelocityModule = {
+    magnitude: constant(-2),
+    dampen: 1.5,
+    separateAxis: false,
+    drag: constant(-1),
+  };
+  const bound = bindWeather(s);
+  expect(bound.ClampVelocityModule?.magnitude.scalar).toBe(0);
+  expect(bound.ClampVelocityModule?.dampen).toBe(1);
+  expect(bound.ClampVelocityModule?.drag.scalar).toBe(0);
+  const sim = burst(bound);
+  sim.advanceTime(0.01);
+  expect(sim.particles[0].velocity.z).toBe(0);
+  expect(Number.isFinite(sim.particles[0].position.z)).toBe(true);
+});
+
+it("clamps NoiseModule frequency and ShapeModule parameters during binding (0xEEE5B0, 0xF09200)", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.NoiseModule = {
+    ...noiseSettings(constant(200000)),
+    frequency: 0,
+    damping: true,
+    scrollSpeed: constant(-200000),
+  };
+  s.ShapeModule = {
+    type: 4,
+    angle: 120,
+    length: -2,
+    radius: { value: 0 },
+    radiusThickness: 2,
+    arc: { value: 450, mode: 0, spread: 0 },
+    m_Position: vec(),
+    m_Rotation: vec(),
+    m_Scale: vec(1, 1, 1),
+    m_Texture: null,
+    alignToDirection: false,
+    randomDirectionAmount: -1,
+    sphericalDirectionAmount: -1,
+    randomPositionAmount: -1,
+  };
+  const bound = bindWeather(s);
+  expect(bound.NoiseModule?.frequency).toBe(Math.fround(1e-4));
+  expect(bound.NoiseModule?.strength.scalar).toBe(100000);
+  expect(bound.NoiseModule?.scrollSpeed.scalar).toBe(-100000);
+  expect(bound.ShapeModule?.angle).toBe(90);
+  expect(bound.ShapeModule?.length).toBe(0);
+  expect(bound.ShapeModule?.radiusThickness).toBe(1);
+  expect(bound.ShapeModule?.radius.value).toBe(Math.fround(1e-4));
+  expect(bound.ShapeModule?.arc.value).toBe(360);
+});
+
+it("clears prewarm on non-looping systems during binding (0xAF1760)", () => {
+  const s = localBurst();
+  s.looping = false;
+  s.prewarm = true;
+  const bound = bindWeather(s);
+  expect(bound.prewarm).toBe(false);
+  expect(unsupportedModule(bound)).toBeUndefined();
+});
+
+// InitialModule::Start (0xB1152D) and RotationModule (0xAFC929) test
+// reverse < random01 without guarding zero. Seed 11760281 hits random01 === 0.
+it("flips rotation when randomizeRotationDirection is 0 and random01 is 0", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.randomSeed = 11760281;
+  s.InitialModule.startRotation = constant(1);
+  s.InitialModule.randomizeRotationDirection = 0;
+  s.RotationModule = {
+    curve: constant(2),
+    x: constant(0),
+    y: constant(0),
+    separateAxes: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.1);
+  sim.advanceTime(0.1);
+  expect(sim.particles[0].seed).toBe(3072831140);
+  expect(sim.particles[0].rotation).toBeCloseTo(-1.35, 5);
+});
+
+// ForceModule::Update (0xAF2CF1) dispatches all three axes on x.minMaxState.
+it("dispatches ForceModule on x.minMaxState when z uses a different start mode", () => {
+  const s = fixedRate(0, 4, 4);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.ForceModule = {
+    x: constant(0),
+    y: constant(0),
+    z: randomRange(2, 6),
+    inWorldSpace: false,
+    randomizePerFrame: false,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.02);
+  sim.advanceTime(0.03);
+  for (const p of sim.particles) expect(p.velocity.z).toBeCloseTo(0.18, 5);
+});
+
+// Generic curve lookup compares float32 times even with JS double literals.
+it("matches cached coincident first key when key times are JS double literals", () => {
+  const curve: Curve = {
+    minMaxState: 1,
+    scalar: 1,
+    minScalar: 0,
+    maxCurve: {
+      m_Curve: [
+        { time: 0.2, value: 10, inSlope: 0, outSlope: 0, weightedMode: 0 },
+        { time: 0.2, value: 20, inSlope: 0, outSlope: 0, weightedMode: 0 },
+        { time: 0.6, value: 40, inSlope: 0, outSlope: 0, weightedMode: 0 },
+      ],
+      m_PreInfinity: 2,
+      m_PostInfinity: 0,
+    },
+  };
+  const sampler = createCurveSampler(curve, false);
+  expect([0.1, 1.0, 0.2, 0.4, 1.0].map((t) => sampler(t, 0))).toEqual([
+    10, 20, 10, 30, 20,
+  ]);
+});
+
+it("bounds one-shot TwoConstants burst capacity to its upper count endpoint", () => {
+  const s = localBurst();
+  s.looping = false;
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(5, 6);
+  expect(particleCapacity(bindWeather(s))).toBe(6);
+  s.EmissionModule.m_Bursts[0].countCurve = randomRange(1500, 2000);
+  expect(particleCapacity(bindWeather(s))).toBe(1000);
 });
 
 // StartParticles (0xAD5A00) multiplies by the reciprocal duration.
