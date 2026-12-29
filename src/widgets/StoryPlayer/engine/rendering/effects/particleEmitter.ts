@@ -8,6 +8,7 @@ import {
   rotate,
   scale,
   scaledBasis,
+  sortInverse,
   vec,
   type Pose,
   type World,
@@ -51,6 +52,10 @@ export function createParticleEmitter(
     hierarchy
       ? inverseDirection(node.world, v, 1 / pixelsPerUnit)
       : inverseDirection(scaledBasis(node.world.rotation, node.local.scale), v);
+  const toSortInverse = () =>
+    hierarchy
+      ? sortInverse(node.world, 1 / pixelsPerUnit)
+      : sortInverse(scaledBasis(node.world.rotation, node.local.scale));
   const emitter = () => ({
     position: local ? vec() : origin(),
     // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
@@ -73,6 +78,7 @@ export function createParticleEmitter(
       origin,
       toWorldVector,
       toLocalVector,
+      sortInverse: toSortInverse,
       // A borrowed view of the current slots, valid until the next update.
       get particles(): readonly Particle[] {
         return instance?.particles ?? [];

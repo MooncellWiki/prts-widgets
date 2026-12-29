@@ -145,8 +145,9 @@ export interface ParticleSystem {
 }
 
 // Clamp one serialized scalar against the bounds enforced by Unity's Transfer.
+// Native Transfer uses `v >= min ? min(max, v) : min`, mapping NaN to min.
 function clampValue(value: number, min: number, max = Infinity) {
-  return Math.max(min, Math.min(max, value));
+  return value >= min ? Math.min(max, value) : min;
 }
 
 // Transfer clamps the two scalars independently, before random sampling
@@ -171,10 +172,20 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
   const system: ParticleSystem = {
     ...source,
     lengthInSec,
+    // ParticleSystemReadOnlyState::Transfer (0xAE62E0) clamps enum fields.
+    ...(source.stopAction !== undefined
+      ? { stopAction: clampValue(source.stopAction, 0, 3) }
+      : {}),
+    ...(source.ringBufferMode !== undefined
+      ? { ringBufferMode: clampValue(source.ringBufferMode, 0, 2) }
+      : {}),
     // ParticleSystemReadOnlyState::CheckConsistency (0xAF1760) clears
     // prewarm whenever looping is disabled.
     prewarm: source.looping ? source.prewarm : false,
     simulationSpeed: clampValue(source.simulationSpeed, 0, 100),
+    moveWithTransform: clampValue(source.moveWithTransform, 0, 2),
+    emitterVelocityMode: clampValue(source.emitterVelocityMode, 0, 2),
+    scalingMode: clampValue(source.scalingMode, 0, 2),
   };
   // 0xAE664E → 0x1CEE70 has no upper bound for the start delay.
   if (source.startDelay) system.startDelay = clampScalars(source.startDelay);
@@ -183,6 +194,7 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
     // InitialModule::Transfer (0xB0B130).
     system.InitialModule = {
       ...initial,
+      maxNumParticles: clampValue(initial.maxNumParticles, 0),
       startLifetime: initial.startLifetime
         ? clampScalars(initial.startLifetime, minPositive)
         : initial.startLifetime,
@@ -217,7 +229,8 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
   const emission = source.EmissionModule;
   if (emission) {
     // EmissionModule::Transfer (0xAE5FA0, 0xAE7630) and CheckConsistency
-    // (0xAF14D0) cap rates at ten million and clamp bursts to [0, duration].
+    // (0xAF14D0) cap rates at ten million, keep at most 8 bursts, and clamp
+    // burst times to [0, duration].
     system.EmissionModule = {
       ...emission,
       rateOverTime: emission.rateOverTime
@@ -227,12 +240,13 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
         ? clampScalars(emission.rateOverDistance, 0, 10_000_000)
         : emission.rateOverDistance,
       m_Bursts: emission.m_Bursts
-        ? emission.m_Bursts.map((burst) => ({
+        ? emission.m_Bursts.slice(0, 8).map((burst) => ({
             ...burst,
             time: clampValue(burst.time, 0, lengthInSec),
             countCurve: burst.countCurve
               ? clampScalars(burst.countCurve)
               : burst.countCurve,
+            cycleCount: clampValue(burst.cycleCount, 0),
             probability: clampValue(burst.probability, 0, 1),
           }))
         : emission.m_Bursts,
@@ -255,6 +269,8 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
     // NoiseModule::Transfer (0xEEE5B0).
     system.NoiseModule = {
       ...noise,
+      quality: clampValue(noise.quality, 0, 2),
+      octaves: clampValue(noise.octaves, 1, 4),
       strength: noise.strength
         ? clampScalars(noise.strength, -100000, 100000)
         : noise.strength,
@@ -269,6 +285,7 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
     // ShapeModule::Transfer (0xF09200).
     system.ShapeModule = {
       ...shape,
+      type: clampValue(shape.type, 0, 20),
       angle: clampValue(shape.angle, 0, 90),
       length: clampValue(shape.length, 0),
       radiusThickness: clampValue(shape.radiusThickness, 0, 1),
@@ -279,7 +296,12 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
           }
         : shape.radius,
       arc: shape.arc
-        ? { ...shape.arc, value: clampValue(shape.arc.value, 0, 360) }
+        ? {
+            ...shape.arc,
+            value: clampValue(shape.arc.value, 0, 360),
+            mode: clampValue(shape.arc.mode, 0, 3),
+            spread: clampValue(shape.arc.spread, 0, 1),
+          }
         : shape.arc,
       randomDirectionAmount: clampValue(shape.randomDirectionAmount, 0, 1),
       sphericalDirectionAmount: clampValue(
@@ -426,10 +448,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
       (burst.cycleCount !== 1 ||
         burst.probability !== 1 ||
         !overLifetime(burst.countCurve) ||
-        (burst.countCurve.minMaxState === 0 &&
-          (!Number.isInteger(burst.countCurve.scalar) ||
-            burst.countCurve.scalar < 0 ||
-            burst.countCurve.scalar > initial.maxNumParticles))))
+        (burst.countCurve.minMaxState === 0 && burst.countCurve.scalar < 0)))
   )
     return "EmissionModule";
   const velocity = system.VelocityModule;

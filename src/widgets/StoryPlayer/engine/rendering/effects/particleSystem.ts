@@ -474,10 +474,14 @@ export function createParticleSystem(
   const angular =
     system.RotationModule && createCurveSampler(system.RotationModule.curve);
   const { ClampVelocityModule: clamp, SizeModule: size } = system;
-  const limit = clamp && {
-    magnitude: createCurveSampler(clamp.magnitude),
-    dampen: clamp.dampen,
-  };
+  // ClampVelocityModule::Update (0xB01470) skips MagnitudeUpdateTpl when dampen is 0.
+  const limit =
+    clamp && clamp.dampen > 0
+      ? {
+          magnitude: createCurveSampler(clamp.magnitude),
+          dampen: clamp.dampen,
+        }
+      : undefined;
   const sizeX = size && createCurveSampler(size.curve);
   const sizeY = size?.separateAxes ? createCurveSampler(size.y) : undefined;
   // InitialModule.size3D enables all three axes (0xAC69C2) even with one
@@ -502,7 +506,7 @@ export function createParticleSystem(
       system.SizeModule?.curve,
       system.SizeModule?.y,
       system.NoiseModule?.strength,
-      system.ClampVelocityModule?.magnitude,
+      limit && clamp?.magnitude,
     ].some((curve) => curve && curve.minMaxState >= 2);
   // Dead slots stay behind the compacted live prefix until the next emission.
   const particles: State[] = [];

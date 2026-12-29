@@ -20,6 +20,7 @@ import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/ef
 import {
   createCurveSampler,
   particleCapacity,
+  readParticleSystem,
   sample,
   unsupportedModule,
   type Curve,
@@ -32,6 +33,7 @@ import { createParticleRenderer } from "@/widgets/StoryPlayer/engine/rendering/e
 import {
   euler,
   hierarchyScale,
+  sortInverse,
   vec,
   world,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/transform";
@@ -4282,3 +4284,196 @@ it.each([
     expect(p.velocity.y).toBeCloseTo(y, 5);
   },
 );
+
+// ParticleSystemRenderer::Sort (0xABD820) normalizes columns by RMS norm and
+// falls back to math::svdInverse (0xE111F0) rather than zeroing on det² < 1e-25.
+it.each([1, 4])(
+  "sorts local billboards across singular and small scales in mode %i",
+  (m_SortMode) => {
+    const s = sortedBurst(2);
+    s.scalingMode = 1;
+    s.ShapeModule = {
+      ...burstSettings().ShapeModule!,
+      type: 8,
+      length: 1,
+      radius: { value: 1 },
+      radiusThickness: 0,
+    };
+
+    for (const scale of [vec(1, 0, 1), vec(5e-5, 5e-5, 5e-5)]) {
+      const node = emitter();
+      node.local.scale = scale;
+      node.world = world(node.local);
+      // Particles at local z = 0.25 (size 1.0) and z = 0.75 (size 1.9).
+      mockBirths(
+        { size: 0, shapeA: 0.25, shapeC: 0.25 },
+        { size: 0.9, shapeA: 0, shapeC: 0.75 },
+      );
+      const draw = drawParticle(node, s, { ...billboard, m_SortMode });
+      expect(draw.frame.toLocalVector(vec(0, 0, 1))).toEqual(vec());
+      draw.advance(0.016);
+      const p = draw.batch.mesh.geometry.positions;
+      // Back-to-front: z = 0.75 (larger quad) must draw before z = 0.25.
+      expect(p[2] - p[0]).toBeGreaterThan(p[10] - p[8]);
+    }
+  },
+);
+
+// math::svdInverse (0xE111F0) computes the Moore-Penrose pseudoinverse on
+// rank-deficient, sheared, reflected, and near-zero 3x3 bases.
+it("computes the SVD pseudoinverse for rank-deficient and degenerate sort bases", () => {
+  // Sheared rank-2 basis: cols = [(1,0,0), (1,0,0), (0,0,1)].
+  const sheared = {
+    right: vec(1, 0, 0),
+    up: vec(1, 0, 0),
+    forward: vec(0, 0, 1),
+  };
+  const invSheared = sortInverse(sheared);
+  expect(invSheared(vec(1, 0, 0))).toEqual(vec(0.5, 0.5, 0));
+  expect(invSheared(vec(0, 1, 0))).toEqual(vec(0, 0, 0));
+  expect(invSheared(vec(0, 0, 1))).toEqual(vec(0, 0, 1));
+
+  // Reflected rank-2 basis preserves reflections and drops the zero axis.
+  const reflected = sortInverse({
+    right: vec(-2, 0, 0),
+    up: vec(0, 0, 0),
+    forward: vec(0, 0, 4),
+  });
+  expect(reflected(vec(2, 5, 4)).x).toBeCloseTo(-1, 6);
+  expect(reflected(vec(2, 5, 4)).y).toBeCloseTo(0, 6);
+  expect(reflected(vec(2, 5, 4)).z).toBeCloseTo(1, 6);
+
+  // Rotated rank-1 basis projects world +Z onto the surviving local X axis.
+  const node = emitter(vec(), vec(0, 45));
+  node.local.scale = vec(1, 0, 0);
+  node.world = world(node.local);
+  const s = sortedBurst(2);
+  s.scalingMode = 1;
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 4,
+    radius: { value: 1 },
+    radiusThickness: 0,
+  };
+  // Local (+1, 0, 0) maps to world z = -sin(45) (closer), (-1, 0, 0) to +sin(45) (farther).
+  mockBirths({ size: 0, shapeA: 0 }, { size: 0.9, shapeA: 0.5 });
+  const draw = drawParticle(node, s, { ...billboard, m_SortMode: 1 });
+  draw.advance(0.016);
+  const p = draw.batch.mesh.geometry.positions;
+  expect(p[2] - p[0]).toBeGreaterThan(p[10] - p[8]);
+
+  // Mean squared column norm below 1e-30f zeroes the entire inverse (0xABDAC3).
+  const tiny = sortInverse({
+    right: vec(1e-16, 0, 0),
+    up: vec(0, 1e-16, 0),
+    forward: vec(0, 0, 1e-16),
+  });
+  expect(tiny(vec(1, 2, 3))).toEqual(vec());
+});
+
+// ClampVelocityModule::Update (0xB01470) gates MagnitudeUpdateTpl on dampen > 0.
+it("skips ClampVelocityModule when dampen is 0 without zeroing tiny velocities", () => {
+  const s = fixedRate(0, 4, 1);
+  s.looping = false;
+  s.moveWithTransform = 1;
+  s.InitialModule.startSpeed = constant(1e-16);
+  s.ClampVelocityModule = {
+    magnitude: loopCurve(10),
+    dampen: -0.5,
+    separateAxis: false,
+    drag: constant(0),
+  };
+  const bound = bindWeather(s);
+  expect(bound.ClampVelocityModule?.dampen).toBe(0);
+  const sim = burst(bound);
+  sim.advanceTime(0.016);
+  expect(sim.particles[0].velocity.z).toBe(1e-16);
+});
+
+// Transfer<StreamedBinaryRead> clamps enums, counts, and NaN scalars to lower bounds.
+it("clamps enum fields, burst count, and NaN scalars in readParticleSystem", () => {
+  const s = localBurst();
+  s.lengthInSec = Number.NaN;
+  s.simulationSpeed = Number.NaN;
+  s.stopAction = 9;
+  s.ringBufferMode = -1;
+  s.moveWithTransform = -2;
+  s.emitterVelocityMode = 5;
+  s.scalingMode = -1;
+  s.InitialModule.maxNumParticles = -5;
+  s.EmissionModule.m_Bursts = Array.from({ length: 10 }, () => ({
+    time: 0,
+    countCurve: constant(1),
+    cycleCount: -3,
+    probability: 1,
+  }));
+  s.NoiseModule = {
+    ...noiseSettings(constant(1)),
+    quality: 3,
+    octaves: 0,
+    frequency: Number.NaN,
+  };
+  s.ShapeModule = {
+    ...burstSettings().ShapeModule!,
+    type: 25,
+    arc: { value: 360, mode: -1, spread: -0.5 },
+  };
+  const bound = readParticleSystem(s);
+  expect(bound.lengthInSec).toBe(Math.fround(0.05));
+  expect(bound.simulationSpeed).toBe(0);
+  expect(bound.stopAction).toBe(3);
+  expect(bound.ringBufferMode).toBe(0);
+  expect(bound.moveWithTransform).toBe(0);
+  expect(bound.emitterVelocityMode).toBe(2);
+  expect(bound.scalingMode).toBe(0);
+  expect(bound.InitialModule.maxNumParticles).toBe(0);
+  expect(bound.EmissionModule.m_Bursts).toHaveLength(8);
+  expect(bound.EmissionModule.m_Bursts[0].cycleCount).toBe(0);
+  expect(bound.NoiseModule?.quality).toBe(2);
+  expect(bound.NoiseModule?.octaves).toBe(1);
+  expect(bound.NoiseModule?.frequency).toBe(Math.fround(1e-4));
+  expect(bound.ShapeModule?.type).toBe(20);
+  expect(bound.ShapeModule?.arc.mode).toBe(0);
+  expect(bound.ShapeModule?.arc.spread).toBe(0);
+
+  // Clamped out-of-range Noise/Shape/space enums admit cleanly once valid.
+  const admitted = readParticleSystem({
+    ...localBurst(),
+    ringBufferMode: -1,
+    moveWithTransform: -1,
+    scalingMode: -1,
+    NoiseModule: {
+      ...noiseSettings(constant(1)),
+      quality: 3,
+      octaves: 0,
+    },
+    ShapeModule: {
+      ...burstSettings().ShapeModule!,
+      type: 4,
+      arc: { value: 360, mode: -1, spread: -0.5 },
+    },
+  });
+  expect(unsupportedModule(admitted)).toBeUndefined();
+});
+
+// Constant burst count matches AccumulateBurst (0xAF0B80) truncation and
+// AddNewParticles (0xAC66A0) capacity clipping, like other curve modes.
+it("admits fractional and over-capacity constant bursts consistently", () => {
+  const fractional = localBurst();
+  fractional.InitialModule.maxNumParticles = 10;
+  fractional.EmissionModule.m_Bursts[0].countCurve = constant(2.9);
+  expect(unsupportedModule(fractional)).toBeUndefined();
+  expect(particleCapacity(fractional)).toBe(2);
+  const fSim = burst(fractional);
+  fSim.advanceTime(0.016);
+  expect(fSim.particles.filter((p) => p.alive)).toHaveLength(2);
+
+  const capped = localBurst();
+  capped.InitialModule.maxNumParticles = 4;
+  capped.EmissionModule.m_Bursts[0].countCurve = constant(20);
+  expect(unsupportedModule(capped)).toBeUndefined();
+  expect(particleCapacity(capped)).toBe(4);
+  const cSim = burst(capped);
+  cSim.advanceTime(0.016);
+  expect(cSim.particles.filter((p) => p.alive)).toHaveLength(4);
+});

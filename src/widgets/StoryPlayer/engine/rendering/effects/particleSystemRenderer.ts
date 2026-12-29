@@ -57,7 +57,7 @@ const nearClip = Math.fround(0.3);
 function drawOrder(
   particles: readonly Particle[],
   mode: number,
-  toSimulation: ((v: Vector3) => Vector3) | undefined,
+  createSortInverse: (() => (v: Vector3) => Vector3) | undefined,
   offset: Vector3,
 ) {
   if (!mode || particles.length < 2) return particles;
@@ -73,11 +73,15 @@ function drawOrder(
 
   let axis = vec(0, 0, 1);
   let fromCamera = vec(0, 0, -cameraZ);
-  if (toSimulation) {
-    const view = toSimulation(axis);
-    const length = Math.hypot(view.x, view.y, view.z);
-    axis = length > 1e-15 ? mul(view, 1 / length) : vec(0, 0, -1);
-    fromCamera = toSimulation(add(fromCamera, offset));
+  if (createSortInverse) {
+    const toLocal = createSortInverse();
+    const view = toLocal(axis);
+    const lengthSq = f32(view.x * view.x + view.y * view.y + view.z * view.z);
+    axis =
+      lengthSq > f32(1e-30)
+        ? mul(view, 1 / Math.sqrt(lengthSq))
+        : vec(0, 0, -1);
+    fromCamera = toLocal(add(fromCamera, offset));
   }
   // Unity compares the unsigned bits of negative float depths. Use their
   // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
@@ -255,7 +259,7 @@ export function createParticleRenderer(
   frame: ParticleFrame,
   renderer: ParticleRenderer,
 ) {
-  const { node, system, origin, toLocalVector, toWorldVector } = frame;
+  const { node, system, origin, sortInverse, toWorldVector } = frame;
   const local = system.moveWithTransform === 0;
   const fixedCenter = proceduralBoundsCenter(system);
   // PrepareForRender (0xABB770) forces Local alignment for a directional
@@ -303,7 +307,7 @@ export function createParticleRenderer(
       const particles = drawOrder(
         frame.particles,
         renderer.m_SortMode,
-        local ? toLocalVector : undefined,
+        local ? sortInverse : undefined,
         offset,
       );
       for (const p of particles) {
