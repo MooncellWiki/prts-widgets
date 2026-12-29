@@ -60,8 +60,9 @@ interface Basis {
 // scaled parent can be sheared, so a single TRS cannot represent world space.
 export interface World extends Pose, Basis {
   localBasis: Basis;
+  localRotation: Quaternion;
   parent?: World;
-  rotationSigns?: Vector3;
+  localRotationSigns?: Vector3;
 }
 export function direction(w: World, v: Vector3) {
   return add(add(mul(w.right, v.x), mul(w.up, v.y)), mul(w.forward, v.z));
@@ -165,38 +166,62 @@ export function point(w: World, v: Vector3) {
   return add(w.position, direction(w, v));
 }
 
-// PC 2801 (0x0FD510) flips each child quaternion component by the
-// product of the other two scale signs. Accumulate those signs for
-// descendants separately from the basis, which already carries the scale.
-function rotationSigns(s: Vector3, inherited?: Vector3) {
+// Each parent reflects the accumulated child rotation before multiplying it.
+function rotationSigns(s: Vector3) {
   const sign = (n: number) => (n < 0 || Object.is(n, -0) ? -1 : 1);
   const x = sign(s.x),
     y = sign(s.y),
     z = sign(s.z);
-  if (x === y && y === z) return inherited;
-  const signs = vec(y * z, z * x, x * y);
-  return inherited ? scale(inherited, signs) : signs;
+  if (x !== y || y !== z) return vec(y * z, z * x, x * y);
+}
+
+// PC 2801 (0x0FD46C–0x0FD4AC) subtracts three products in each SIMD
+// lane, then negates XYZ. Rounding only the final quaternion can change
+// whether the Local scaling matrix has a zero inverse.
+function rotationLane(a: number, b: number, c: number, d: number) {
+  const first = f32(f32(a) - f32(b));
+  return f32(f32(first - f32(c)) - f32(d));
+}
+
+// Both 0x0FD2C0 (Local scaling) and 0x0FD510 walk from the leaf up.
+function worldRotation(local: Quaternion, parent?: World) {
+  if (!parent) return local;
+  const rotation = { ...local };
+  while (parent) {
+    const { localRotation: p, localRotationSigns: signs } = parent;
+    if (signs) {
+      rotation.x *= signs.x;
+      rotation.y *= signs.y;
+      rotation.z *= signs.z;
+    }
+    const { x, y, z, w } = rotation;
+    rotation.x = -rotationLane(p.z * y, p.y * z, p.w * x, p.x * w);
+    rotation.y = -rotationLane(p.x * z, p.z * x, p.w * y, p.y * w);
+    rotation.z = -rotationLane(p.y * x, p.w * z, p.z * w, p.x * y);
+    rotation.w = rotationLane(p.w * w, p.x * x, p.z * z, p.y * y);
+    parent = parent.parent;
+  }
+  return rotation;
 }
 
 export function world(local: Pose, parent?: World): World {
-  const localBasis = scaledBasis(local.rotation, local.scale);
+  const { x, y, z, w } = local.rotation;
+  const localRotation = { x: f32(x), y: f32(y), z: f32(z), w: f32(w) };
+  const localBasis = scaledBasis(localRotation, local.scale);
   const right = worldColumn(localBasis.right, parent),
     up = worldColumn(localBasis.up, parent),
     forward = worldColumn(localBasis.forward, parent);
   const length = (v: Vector3) => Math.hypot(v.x, v.y, v.z);
-  const signs = parent?.rotationSigns;
-  const rotation = signs
-    ? { ...scale(local.rotation, signs), w: local.rotation.w }
-    : local.rotation;
   return {
     localBasis,
+    localRotation,
+    localRotationSigns: rotationSigns(local.scale),
     parent,
     right,
     up,
     forward,
     position: parent ? point(parent, local.position) : local.position,
-    rotation: parent ? compose(parent.rotation, rotation) : rotation,
-    rotationSigns: rotationSigns(local.scale, signs),
+    rotation: worldRotation(localRotation, parent),
     scale: vec(length(right), length(up), length(forward)),
   };
 }

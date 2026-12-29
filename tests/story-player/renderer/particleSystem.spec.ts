@@ -2333,6 +2333,58 @@ it("bounds the serialized duration and simulation speed at the native maxima", (
   expect([bound.lengthInSec, bound.simulationSpeed]).toEqual([100000, 100]);
 });
 
+// PC 2801 applies per-endpoint clamps before sampling, during Transfer.
+function emitFourFrames(s: ParticleSystem) {
+  const sim = burst(bindWeather(s));
+  return Array.from({ length: 4 }, () => {
+    sim.advanceTime(0.01);
+    return sim.particles.filter((p) => p.alive).length;
+  });
+}
+
+it.each([-0.1, 0])(
+  "normalizes startDelay with minScalar %f during binding",
+  (lo) => {
+    const s = fixedRate(100, 40);
+    s.moveWithTransform = 1;
+    s.startDelay = randomRange(Math.fround(lo), Math.fround(0.1));
+    const counts = emitFourFrames(s);
+    expect(s.startDelay.minScalar).toBe(Math.fround(lo));
+    expect(counts).toEqual([0, 0, 1, 2]);
+  },
+);
+
+it.each([-100, 0])(
+  "normalizes rateOverTime with minScalar %i during binding",
+  (lo) => {
+    const s = fixedRate(100, 40);
+    s.moveWithTransform = 1;
+    s.EmissionModule.rateOverTime = randomRange(lo, 100);
+    const counts = emitFourFrames(s);
+    expect(s.EmissionModule.rateOverTime.minScalar).toBe(lo);
+    expect(counts).toEqual([0, 0, 1, 1]);
+  },
+);
+
+it("preserves reversed ranges and only caps the emission rate", () => {
+  const s = fixedRate(0);
+  s.startDelay = randomRange(20_000_000, -1);
+  s.EmissionModule.rateOverTime = randomRange(20_000_000, -1);
+  const bound = bindWeather(s);
+  expect(bound.startDelay).toEqual(randomRange(20_000_000, 0));
+  expect(bound.EmissionModule.rateOverTime).toEqual(randomRange(10_000_000, 0));
+  expect(s.startDelay.scalar).toBe(-1);
+  expect(s.EmissionModule.rateOverTime).toEqual(randomRange(20_000_000, -1));
+});
+
+it("limits the serialized rate multiplier without changing the curve keys", () => {
+  const s = fixedRate(0);
+  s.EmissionModule.rateOverTime = linearRamp(20_000_000);
+  const bound = bindWeather(s);
+  expect(bound.EmissionModule.rateOverTime).toEqual(linearRamp(10_000_000));
+  expect(s.EmissionModule.rateOverTime.scalar).toBe(20_000_000);
+});
+
 // StartParticles (0xAD5A00) multiplies by the reciprocal duration.
 it("samples the initial lifetime and size on the 10 ms key of a 5 s system", () => {
   const s = localBurst();
@@ -3807,6 +3859,65 @@ it.each([
   expect(inverseY(45).x).toBeCloseTo(x, 5);
   expect(inverseY(90)).toEqual(vec());
 });
+
+// PC 2801 (0x0FD2C0). Reflect the child at each level and compose from
+// the emitter up. All four components come from the native float result.
+it("composes Local rotations through two mirrored parents", () => {
+  const root = world({
+    ...emitter(vec(), vec(0, 0, 30)).local,
+    scale: vec(-1, 1, 1),
+  });
+  const parent = world(
+    { ...emitter(vec(), vec(0, 45)).local, scale: vec(1, -1, 1) },
+    root,
+  );
+  const child = world(emitter(vec(), vec(60)).local, parent);
+  expect(child.rotation).toEqual({
+    x: -0.36042338609695435,
+    y: -0.43967974185943604,
+    z: 0.022260025143623352,
+    w: 0.8223631381988525,
+  });
+});
+
+// UpdateLocalToWorldMatrixAndScales (0xAD99DB). These two nearby
+// scales switch the inverse in opposite directions if products round late.
+it.each([
+  { a: 30, b: 90, scale: 0.00006812921492382884, y: 0.958008 },
+  { a: 60, b: 60, scale: 0.00006812920764787123, y: 28124.24868 },
+  { a: 30, b: 90, scale: 1, y: 2.874025 },
+])(
+  "restores Local scale $scale after composing Z rotations $a and $b",
+  ({ a, b, scale, y }) => {
+    const s = fixedRate(0, 4, 1);
+    s.scalingMode = 1;
+    s.InitialModule.gravityModifier = constant(1);
+    // Use the float32 components in the prefab, including both rotations.
+    const pose = (angle: number) => {
+      const half = (angle * Math.PI) / 360;
+      return {
+        position: vec(),
+        rotation: {
+          ...vec(0, 0, Math.fround(Math.sin(half))),
+          w: Math.fround(Math.cos(half)),
+        },
+        scale: vec(1, 1, 1),
+      };
+    };
+    const parent = world(pose(a));
+    const local = pose(b);
+    local.scale = vec(scale, scale, scale);
+    const node = { local, world: world(local, parent), visible: true };
+    const draw = drawParticle(node, bindWeather(s), billboard);
+    draw.advance(1 / 32);
+    draw.advance(1 / 32);
+    node.local.scale = vec(1, 1, 1);
+    node.world = world(node.local, parent);
+    draw.advance(1 / 32);
+    const p = draw.batch.mesh.geometry.positions;
+    expect((p[1] + p[5]) / 2).toBeCloseTo(y, 1);
+  },
+);
 
 // PC 2801 UpdateLocalToWorldMatrixAndScales + Update1b. A parent scale
 // animation restores unit scale after two frames of local gravity.

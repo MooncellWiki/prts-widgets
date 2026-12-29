@@ -144,13 +144,35 @@ export interface ParticleSystem {
   };
 }
 
-// ParticleSystemReadOnlyState::Transfer (0xAE62E0) clamps serialized fields before playback. Keep the manifest intact.
+// Transfer clamps the two scalars independently, before random sampling
+// or curve evaluation. Keep their order and the serialized keys intact.
+function clampScalars(curve: Curve, max = Infinity): Curve {
+  const clamp = (n: number) => Math.max(0, Math.min(max, n));
+  return {
+    ...curve,
+    scalar: clamp(curve.scalar),
+    minScalar: clamp(curve.minScalar),
+  };
+}
+
+// ParticleSystemReadOnlyState::Transfer (0xAE62E0) and
+// EmissionModule::Transfer (0xAE5FA0). Disabled modules can be absent.
 export function readParticleSystem(source: ParticleSystem): ParticleSystem {
   const system = {
     ...source,
     lengthInSec: Math.max(f32(0.05), Math.min(100000, source.lengthInSec)),
     simulationSpeed: Math.max(0, Math.min(100, source.simulationSpeed)),
   };
+  // 0xAE664E → 0x1CEE70 has no upper bound for the start delay.
+  if (source.startDelay) system.startDelay = clampScalars(source.startDelay);
+  const emission = source.EmissionModule;
+  if (emission?.rateOverTime) {
+    // 0xAE6004 → 0x1CEDE0 also caps the rate at ten million.
+    system.EmissionModule = {
+      ...emission,
+      rateOverTime: clampScalars(emission.rateOverTime, 10_000_000),
+    };
+  }
   return system;
 }
 
