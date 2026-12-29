@@ -1353,11 +1353,15 @@ it("uses three medians for a 66-particle batch with alternating lifetimes", () =
 });
 
 it.each([
-  { z: 0, length: 1e-6 }, // Both depths round to the same float at the canvas.
-  { z: -10000, length: 0.25 }, // Both are inside the camera's near distance.
+  // 0xABD820 computes i = -(viewDir . cameraLocalPos) + near = -9.7f before
+  // summing particle projections, so the two depths round to distinct keys
+  // (-9.7000008 and -9.6999998) rather than tying around -10000.
+  { z: 0, length: 1e-6, expected: [150, 100] },
+  // Both camera depths fall inside the near plane and clamp to -1e-6f.
+  { z: -10000, length: 0.25, expected: [100, 150] },
 ])(
-  "preserves ties in camera-relative depth at emitter z=$z",
-  ({ z, length }) => {
+  "orders camera-relative depths and near-plane ties at emitter z=$z",
+  ({ z, length, expected }) => {
     const s = sortedBurst(2);
     s.ShapeModule = { ...burstSettings().ShapeModule!, type: 8, length };
     mockBirths({ size: 0, shapeC: 0.25 }, { size: 0.5, shapeC: 0.75 });
@@ -1367,7 +1371,154 @@ it.each([
     });
     draw.advance(0.016);
     const p = draw.batch.mesh.geometry.positions;
-    expect([p[2] - p[0], p[10] - p[8]]).toEqual([100, 150]);
+    expect([p[2] - p[0], p[10] - p[8]]).toEqual(expected);
+  },
+);
+
+// Sort (0xABD820) clamps min(viewDepth - viewOrigin + near, -1e-6f) and sorts
+// ascending; particles inside the near plane tie at one end. Using the canvas
+// render origin (cameraZ + planeDistance) instead of the camera position shifts
+// that offset by toLocal(0, 0, 90), so Web splits or misplaces the clamped group.
+// Expected orders below come from running 0xABD820 (via 0xABD2C0 SetMatrices) in
+// Unicorn on the hash-checked UnityPlayer.dll with these exact positions.
+it.each([
+  { mode: 1, expected: [7, 6, 5, 0, 1, 2, 3, 4] },
+  { mode: 4, expected: [7, 6, 5, 0, 1, 2, 3, 4] },
+])(
+  "clamps local sort depths against the camera near plane in mode $mode",
+  ({ mode, expected }) => {
+    const positions = [
+      [0.2, 0.1, -1001.5],
+      [-0.3, 0.2, -1000.8],
+      [0.4, -0.1, -1000.4],
+      [-0.2, 0.3, -1000.2],
+      [0.1, -0.2, -999.9],
+      [0.5, 0.1, -999.6],
+      [-0.4, -0.3, -999.1],
+      [0.0, 0.0, -998.0],
+    ];
+    const white = { r: 1, g: 1, b: 1, a: 1 };
+    const constant = (scalar: number) => ({
+      scalar: Math.fround(scalar),
+      minScalar: 0,
+      minMaxState: 0,
+      maxCurve: { m_Curve: [] },
+    });
+    const objects: { type: string; data: unknown }[] = [];
+    const add = (type: string, data: unknown) => ({
+      $ref: objects.push({ type, data }) - 1,
+    });
+    const material = add("Material", {
+      m_Shader: add("Shader", { m_Name: "Torappu/Particles/Additive" }),
+      m_SavedProperties: { m_TexEnvs: [], m_Colors: [], m_Floats: [] },
+    });
+    const system = {
+      ...localBurst(),
+      scalingMode: 0,
+      moveWithTransform: 0,
+      InitialModule: {
+        ...localBurst().InitialModule,
+        maxNumParticles: 16,
+        startLifetime: constant(10),
+        startSize: constant(0.2),
+        startSpeed: constant(0),
+      },
+      EmissionModule: {
+        ...localBurst().EmissionModule,
+        m_Bursts: [
+          {
+            time: 0,
+            countCurve: constant(positions.length),
+            cycleCount: 1,
+            probability: 1,
+          },
+        ],
+      },
+    };
+    const particle = add("ParticleSystem", system);
+    const rendererData = {
+      ...billboard,
+      m_SortMode: mode,
+      m_SortingFudge: 0,
+      m_MinParticleSize: 0,
+      m_MaxParticleSize: -1,
+    };
+    const components = [
+      add("Transform", {
+        m_Children: [],
+        m_LocalPosition: vec(),
+        m_LocalScale: vec(1, 1, 1),
+        m_LocalRotation: { ...vec(), w: 1 },
+      }),
+      add("MonoBehaviour", {
+        m_Enabled: 1,
+        m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
+        _effectDuration: 5,
+        _particleSystemList: [particle],
+      }),
+      particle,
+      add("ParticleSystemRenderer", {
+        ...rendererData,
+        m_Enabled: true,
+        m_SortingOrder: 0,
+        m_Materials: [material],
+      }),
+    ];
+    const root = add("GameObject", {
+      m_Name: "sort-fx",
+      m_IsActive: true,
+      m_Component: components.map((component) => ({ component })),
+    }).$ref;
+    const prefab = readEffectPrefab(
+      { objects, root, schemaVersion: 1, key: "fx/sort" },
+      "https://example.org/fx/sort.avgfx.tar",
+    );
+    const sim = createEffectSimulation(
+      {
+        url: "https://example.org/fx/sort.avgfx.tar",
+        layer: 0,
+        x: 0,
+        y: 0,
+        rotationX: 0,
+        rotationY: 0,
+        rotationZ: 0,
+        delayMs: 0,
+        durationMs: 5000,
+      },
+      prefab,
+    );
+    sim.advanceTime(0.016);
+    const frame = sim.nodes[0].particle!;
+    expect(frame.particles).toHaveLength(positions.length);
+    frame.particles.forEach((p, i) => {
+      const [x, y, z] = positions[i];
+      p.position = vec(x, y, z);
+      p.color = { ...white, r: i + 1 };
+    });
+    const view = createParticleRenderer(frame, rendererData);
+    const firstColors: number[] = [];
+    const batch = {
+      mesh: {
+        geometry: { positions: new Float32Array(0) },
+        depthOfChildModified() {},
+      },
+      vertex(
+        index: number,
+        _p: unknown,
+        _u: number,
+        _v: number,
+        c: { r: number },
+      ) {
+        firstColors[index] = c.r;
+      },
+      upload() {},
+    };
+    view.draw(batch as never, {} as never);
+    const order = Array.from(
+      { length: positions.length },
+      (_, q) => Math.round(firstColors[4 * q]) - 1,
+    );
+    expect(order).toEqual(expected);
   },
 );
 

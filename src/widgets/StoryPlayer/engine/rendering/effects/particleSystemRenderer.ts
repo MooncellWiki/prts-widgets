@@ -58,7 +58,7 @@ function drawOrder(
   particles: readonly Particle[],
   mode: number,
   createSortInverse: (() => (v: Vector3) => Vector3) | undefined,
-  offset: Vector3,
+  translation: Vector3,
 ) {
   if (!mode || particles.length < 2) return particles;
   const f32 = Math.fround;
@@ -81,10 +81,13 @@ function drawOrder(
       lengthSq > f32(1e-30)
         ? mul(view, 1 / Math.sqrt(lengthSq))
         : vec(0, 0, -1);
-    fromCamera = toLocal(add(fromCamera, offset));
+    // Sort negates the dot product of the local view axis with v59 (the camera
+    // position in local space) plus the near plane. Since axis = -v75 here,
+    // projecting L^-1 * (translation - cameraWorld) gives the matching offset.
+    fromCamera = toLocal(add(translation, fromCamera));
   }
-  // Unity compares the unsigned bits of negative float depths. Use their
-  // magnitudes, retaining ties after adding the near-plane offset (0x30DFA0).
+  // Native computes min(dot(v75, pos - v59) + near, -1e-6f) and sorts ascending
+  // (0xABDDE3–0xABDE89). Our key is its negation, max(1e-6f, ...), sorted descending.
   const depth = ({ x, y, z }: Vector3) => {
     const xy = f32(f32(axis.x * x) + f32(axis.y * y));
     return f32(xy + f32(axis.z * z));
@@ -308,7 +311,7 @@ export function createParticleRenderer(
         frame.particles,
         renderer.m_SortMode,
         local ? sortInverse : undefined,
-        offset,
+        mul(node.world.position, 1 / pixelsPerUnit),
       );
       for (const p of particles) {
         if (!p.alive) continue;
