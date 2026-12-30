@@ -1,12 +1,6 @@
-import { curveRange } from "./particleCurveRange";
-import {
-  emitsOverTime,
-  repeats,
-  type Curve,
-  type ParticleSystem,
-} from "./particleModules";
+import { repeats, type Curve, type ParticleSystem } from "./particleModules";
 
-import type { BirthSamples } from "./particleRandom";
+import type { BirthSamples, ParticleRandom } from "./particleRandom";
 
 const f32 = Math.fround;
 // PC 2801 globalgamemanagers, both Fixed Timestep and Maximum Particle Timestep.
@@ -23,30 +17,6 @@ export function particleStep(
   if (pending <= 5) return Math.min(step, pending);
   const limit = pending > 10 ? 1 : f32(0.2);
   return previous <= limit ? Math.min(duration, limit) : previous;
-}
-
-// A burst filling the remaining slots can include the full rate group
-// from the same step. Reserve room for it even on delayed activation.
-export function prewarmBurstPadding(system: ParticleSystem) {
-  const { m_Bursts, rateOverTime } = system.EmissionModule;
-  if (
-    !system.looping ||
-    !system.prewarm ||
-    !emitsOverTime(rateOverTime) ||
-    !m_Bursts.length ||
-    !supportsProcedural(system) ||
-    curveRange(m_Bursts[0].countCurve)[1] <= 0
-  )
-    return 0;
-  const rate = curveRange(rateOverTime)[1];
-  if (rate <= 0) return 0;
-  const span = curveRange(system.InitialModule.startLifetime)[1];
-  const step = Math.max(
-    maxParticleStep,
-    particleStep(span, system.lengthInSec),
-  );
-  // Allow one extra slot for rounding the float interval and carry.
-  return Math.ceil(rate * step) + 1;
 }
 
 // CurvesSupportProcedural (0xAC9F70 -> 0x4921D0) accepts at most eight
@@ -157,7 +127,7 @@ export class ProceduralPrewarm {
   // until the next regular step, including the last partial group.
   generate(
     duration: number,
-    birth: (index: number) => BirthSamples,
+    streams: ParticleRandom,
     lifetimeAt: (phase: number, random: number) => number,
     emit: (
       phase: number,
@@ -168,41 +138,43 @@ export class ProceduralPrewarm {
       remainingLifetime: number,
     ) => void,
   ) {
-    const samples: BirthSamples[] = [];
     const lifetimes = new Float32Array(4);
-    const ages = new Float32Array(4);
     const remaining = new Float32Array(4);
     const inverseDuration = f32(1 / duration);
+    let slot = 0;
     for (const group of this.groups) {
       const { time, count, age, carry, spacing } = group;
       // GenerateProcedural divides for the initial attributes. UpdateProcedural
       // (0xADAD10) rebuilds the speed phase using a rounded reciprocal.
       const phase = f32(time / duration);
       const speedPhase = f32(time * inverseDuration);
+      let written = 0;
+      const offsetAt = (index: number) => f32(f32(index + carry) * spacing);
       for (let first = 0; first < count; first += 4) {
-        const lanes = Math.min(count - first, 4);
         let expired = true;
         for (let i = 0; i < 4; i++) {
-          const offset = i < lanes ? f32(f32(first + i + carry) * spacing) : 0;
-          // Advance all four seeded lanes even when this group expires.
-          samples[i] = birth(first + i);
-          lifetimes[i] = Math.max(1e-6, lifetimeAt(phase, samples[i].lifetime));
-          ages[i] = age + offset;
+          const offset = first + i < count ? offsetAt(first + i) : 0;
+          // 0xB0F1CC skips all draws after lifetime if the whole group expires.
+          const random = streams.prewarmLifetime(i);
+          lifetimes[i] = Math.max(1e-6, lifetimeAt(phase, random));
           // GenerateProcedural subtracts before rounding the per-lane age.
-          // Reusing ages[i] here can delay expiry by a whole frame.
           remaining[i] = f32(lifetimes[i] - age) - offset;
           if (remaining[i] > 0) expired = false;
         }
         if (expired) continue;
+        // 0xB0F1F6 only consumes output slots for surviving groups. After
+        // a skip, even the zero-offset padding of the tail can be committed.
+        const lanes = Math.min(count - written, 4);
         for (let i = 0; i < lanes; i++)
           emit(
             phase,
             speedPhase,
-            samples[i],
+            streams.prewarmBirth(i, slot++),
             lifetimes[i],
-            ages[i],
+            f32(age + offsetAt(written + i)),
             remaining[i],
           );
+        written += lanes;
       }
     }
   }

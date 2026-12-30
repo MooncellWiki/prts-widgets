@@ -987,7 +987,7 @@ export function createParticleSystem(
     }
     procedural?.generate(
       duration,
-      streams.birth,
+      streams,
       start.lifetime,
       (phase, speedPhase, samples, lifetime, age, remainingLifetime) => {
         const p = createParticle(
@@ -995,7 +995,7 @@ export function createParticleSystem(
           phase,
           speedPhase,
           samples,
-          f32(1 / lifetime),
+          particleReciprocal(lifetime),
         );
         integrateProcedural(system, p, frame, age, remainingLifetime);
         particles[liveCount++] = p;

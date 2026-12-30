@@ -10,7 +10,6 @@ import {
 } from "./particleEmitter";
 import { particleReciprocal } from "./particleLifetime";
 import { particleCapacity, type Vector3 } from "./particleModules";
-import { prewarmBurstPadding } from "./particleProcedural";
 import { flipSamples } from "./particleRandom";
 import { sortParticles } from "./particleSort";
 import {
@@ -278,7 +277,16 @@ function billboardQuad(
   );
 }
 
-// Allocate one fixed batch before the scene attaches its renderers, even for
+function quadIndices(count: number) {
+  const indices = new Uint32Array(count * 6);
+  for (let i = 0; i < count; i++) {
+    const v = 4 * i;
+    indices.set([v, v + 1, v + 2, v, v + 2, v + 3], 6 * i);
+  }
+  return indices;
+}
+
+// Allocate one batch before the scene attaches its renderers, even for
 // delayed bursts. Only the simulation restarts when the Animator reactivates it.
 export function createParticleRenderer(
   frame: ParticleFrame,
@@ -298,17 +306,17 @@ export function createParticleRenderer(
     width: particleReciprocal(uv.tilesX),
     height: particleReciprocal(uv.tilesY),
   };
-  const count = particleCapacity(system) + prewarmBurstPadding(system);
-  const indices = new Uint32Array(count * 6);
-  for (let i = 0; i < count; i++) {
-    const v = 4 * i;
-    indices.set([v, v + 1, v + 2, v, v + 2, v + 3], 6 * i);
-  }
+  const count = Math.max(particleCapacity(system), frame.particles.length);
   return {
     vertexCount: count * 4,
-    indices,
+    indices: quadIndices(count),
     prepare: prepare && (() => prepare(frame.particles)),
     draw(batch: Batch, style: Style) {
+      // A delayed prewarm can fold the entire rate group into a full burst
+      // (0xAD5BF0). FindMinMax can miss jumps, so use the actual slot count.
+      const slots = frame.particles.length;
+      if (slots * 6 > batch.mesh.geometry.indices.length)
+        batch.resize(slots * 4, quadIndices(slots));
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();

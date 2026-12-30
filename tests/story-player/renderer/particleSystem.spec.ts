@@ -6420,7 +6420,7 @@ function prewarmed(rate: Curve, capacity: number) {
   return s;
 }
 
-it("continues the seeded birth stream after fully and partially expired prewarm groups", () => {
+it("draws lifetime before the particle seed during procedural prewarm", () => {
   const s = prewarmed(constant(4), 4);
   s.autoRandomSeed = false;
   s.randomSeed = 0;
@@ -6428,17 +6428,52 @@ it("continues the seeded birth stream after fully and partially expired prewarm 
   const random = vi.spyOn(Math, "random");
   onTestFinished(() => random.mockRestore());
 
-  // Each record has one birth and three padding lanes. The first group
-  // expires entirely, the second retains its first lane at 100%.
+  // PC 2801, 0xB0EF82 and 0xB0F25B. All three groups survive.
+  // An expired first lane stays at 100% until the next update.
   const system = burst(s);
   const seeds = () =>
     system.particles.filter((p) => p.alive).map((p) => p.seed);
-  expect(seeds()).toEqual([2160081946, 937038384]);
+  expect(seeds()).toEqual([1900725046, 2577666568, 933739666]);
   expect(system.particles[0].agePercent).toBe(100);
-  expect(system.particles[1].inverseLifetime).toBeCloseTo(2.6357546, 6);
+  expect(system.particles[1].inverseLifetime).toBeCloseTo(1.81274116, 6);
   system.advanceTime(0.016);
-  expect(seeds()).toEqual([937038384, 3332156443]);
+  expect(seeds()).toEqual([933739666, 2577666568, 3332156443]);
   expect(random).not.toHaveBeenCalled();
+});
+
+it("only draws lifetime for a fully expired procedural group", () => {
+  const s = prewarmed(constant(4), 8);
+  s.autoRandomSeed = false;
+  s.randomSeed = 609;
+  s.InitialModule.startLifetime = keyedCurve(
+    1,
+    curveKey(0, 0.125),
+    curveKey(0.375, 0.125),
+    curveKey(0.5, 1),
+    curveKey(1, 1),
+  );
+  // 0xB0F1CC jumps over the seed, size, rotation, and color draws.
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  const live = system.particles.filter((p) => p.alive);
+  expect(live.map((p) => p.seed)).toEqual([289214979, 1877557620, 3047544257]);
+});
+
+it("samples the box on packed prewarm slots across emission records", () => {
+  const s = prewarmed(constant(4), 8);
+  s.autoRandomSeed = false;
+  s.randomSeed = 609;
+  s.ShapeModule = { ...burstSettings().ShapeModule!, type: 5 };
+  // 0xADB18C calls ShapeModule::Start once for all three survivors.
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.016);
+  const live = system.particles.filter((p) => p.alive);
+  expect(live.map((p) => p.position.x)).toEqual([
+    expect.closeTo(0.02288777, 6),
+    expect.closeTo(-0.15714937, 6),
+    expect.closeTo(0.32749939, 6),
+    expect.closeTo(0.01244122, 6),
+  ]);
 });
 
 // 0xAC7B10 evaluates the last polynomial at 1 as 0.99999988f.
@@ -6494,6 +6529,27 @@ it("retains 100% lanes in a partially expired procedural group until the next st
   expect(system.particles.filter((p) => p.alive)).toHaveLength(3);
 });
 
+it("commits the surviving tail after skipping four expired lanes", () => {
+  const s = prewarmed(constant(170), 6);
+  s.InitialModule.startSpeed = constant(5);
+  const low = Math.fround(0.97);
+  s.InitialModule.startLifetime = keyedCurve(
+    1,
+    curveKey(0, low),
+    curveKey(0.5, low),
+    curveKey(1, 1),
+  );
+  // 0xB0F1F6 decrements the output budget only on the live path.
+  const live = burst(bindWeather(s)).particles.filter((p) => p.alive);
+  expect(live.map((p) => Math.round(p.agePercent * 100))).toEqual([
+    10000, 9966, 9966, 9966, 9642,
+  ]);
+  // UpdateProcedural reconstructs motion from the compacted record.
+  expect(live.map((p) => Math.round(p.position.z * 10000))).toEqual([
+    48529, 48823, 49118, 49412, 46765,
+  ]);
+});
+
 it("records a burst before rate births and samples their speed at the same endpoint", () => {
   const s = prewarmed(constant(120), 4);
   s.EmissionModule.m_Bursts = [
@@ -6537,6 +6593,37 @@ it("keeps the whole rate group when a procedural burst fills the last slot", () 
   draw.advance(0);
   const positions = draw.batch.mesh.geometry.positions;
   expect(positions[63 * 8]).toBeCloseTo(-100);
+});
+
+it("draws all quads after a delayed burst whose count jumps then decreases", () => {
+  const s = prewarmed(constant(120), 60);
+  const first = { ...curveKey(0, 0), outSlope: Infinity };
+  const countCurve = keyedCurve(
+    1,
+    first,
+    curveKey(0.5, 2, -4),
+    curveKey(1, 0, -4),
+  );
+  s.EmissionModule.m_Bursts = [
+    { time: 0.5, countCurve, cycleCount: 1, probability: 1 },
+  ];
+  // FindMinMax misses the jump. The sampled burst still fills slot 60.
+  expect(curveRange(countCurve)).toEqual([0, 0]);
+  const node = emitter();
+  node.visible = false;
+  const draw = drawParticle(node, bindWeather(s), billboard);
+  node.visible = true;
+  draw.advance(0);
+  expect(draw.frame.particles).toHaveLength(64);
+  const geometry = draw.batch.mesh.geometry;
+  expect(geometry.positions[63 * 8]).toBeCloseTo(-100);
+  expect(geometry.uvs[63 * 8 + 2]).toBe(1);
+  expect(geometry.getBuffer("aTint").data[63 * 16 + 3]).toBe(2);
+  expect(geometry.getBuffer("aMask").data[63 * 16 + 2]).toBe(-1);
+  expect(geometry.indices[63 * 6 + 5]).toBe(255);
+  draw.advance(0.016);
+  expect(geometry.positions[62 * 8]).toBeCloseTo(-100);
+  expect(geometry.positions[63 * 8]).toBe(0);
 });
 
 // VelocityModule::UpdateProcedural (0xF86210) integrates y = 12t.
@@ -6649,7 +6736,7 @@ it("keeps the snowstorm birth on frame 2758 at 50 fps", () => {
   expect(births).toEqual([0, 1, 1, 0, 1]);
 });
 
-// avg_043_yanchen_01 / smoke_02 (1). Both sides use the midpoint lifetime.
+// avg_043_yanchen_01 / smoke_02 (1), PC 2801 with automatic seeding disabled.
 it("keeps the oldest 18 dust births before culling expired particles", () => {
   const s = prewarmed(
     keyedCurve(
@@ -6661,19 +6748,18 @@ it("keeps the oldest 18 dust births before culling expired particles", () => {
     18,
   );
   s.lengthInSec = 5;
-  s.InitialModule.startLifetime = {
-    ...constant(2),
-    minMaxState: 3,
-    minScalar: 3,
-  };
-  mockBirths(...Array.from({ length: 4 }, () => ({ lifetime: 0.5 })));
+  s.autoRandomSeed = false;
+  s.randomSeed = 609;
+  s.InitialModule.size3D = false;
+  s.InitialModule.startLifetime = randomRange(3, 2);
   expect(unsupportedModule(s)).toBeUndefined();
   const system = burst(s);
-  system.advanceTime(0.016);
+  expect(system.particles).toHaveLength(16);
+  system.advanceTime(1 / 60);
   const live = system.particles.filter((p) => p.alive);
   const ages = live.map((p) => p.agePercent / 100 / p.inverseLifetime);
   expect.soft(live).toHaveLength(14);
-  expect(Math.min(...ages)).toBeCloseTo(0.856343, 5);
+  expect(Math.min(...ages)).toBeCloseTo(0.85701, 5);
 });
 
 // InitialModule::GenerateProcedural (0xB0EBA0) normalizes remaining lifetime
@@ -6690,6 +6776,18 @@ it("releases the boundary lane on the second frame after prewarm", () => {
   system.advanceTime(1 / 30);
   expect.soft(active()).toHaveLength(10);
   expect.soft(active()[2].agePercent).toBeCloseTo(1.2499993, 5);
+});
+
+it("keeps the last slot occupied at exactly 100% after two 25 ms steps", () => {
+  const s = prewarmed(constant(20), 1);
+  s.InitialModule.startLifetime = constant(Math.fround(0.07));
+  // 0xB0F1E0 uses RCPPS and two corrections for the procedural inverse.
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.025);
+  system.advanceTime(0.025);
+  expect(system.particles[0].agePercent).toBe(100);
+  system.advanceTime(0.025);
+  expect(system.particles.filter((p) => p.alive)).toHaveLength(0);
 });
 
 // CurvesSupportProcedural (0xAC9F70) also checks the infinity modes
