@@ -2,12 +2,17 @@ import { packTar } from "modern-tar";
 import { Assets, Container, type Mesh } from "pixi.js";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
+import { collectContextAssetUrls } from "@/engines/story-player/preload";
 import { LayerGraph } from "@/engines/story-player/rendering/core/LayerGraph";
 import type { EffectAsset } from "@/engines/story-player/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/engines/story-player/rendering/effects/effectInstance";
+import { EffectLifetime } from "@/engines/story-player/rendering/effects/effectLifetime";
 import { BattleEffectView } from "@/engines/story-player/rendering/panels/BattleEffectView";
 import { StoryRuntime } from "@/engines/story-player/runtime";
-import type { StoryRenderer } from "@/engines/story-player/types";
+import type {
+  RuntimeWarning,
+  StoryRenderer,
+} from "@/engines/story-player/types";
 
 import {
   createContext,
@@ -270,6 +275,61 @@ it("interleaves renderers across instances and detaches only the expired instanc
   layers.world.destroy({ children: true });
 });
 
+it("narrows only the final draw order to Int16 and keeps Int32 background slots", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const show = (layer: number) =>
+    view.show({ ...input, kind: "background", layer });
+  try {
+    // The last two slots share draw orders with Int32.MinValue and MaxValue.
+    for (const layer of [3259, 3260, 2147483647, -2147483648, 0, -1])
+      show(layer);
+    view.advanceTime(16);
+    const roots = [...layers.battleEffects.children];
+    expect(
+      roots.map((root) => root.children.map((draw) => draw.zIndex)),
+    ).toEqual([
+      [32763, 32762, 32762],
+      [-32763, -32764, -32764],
+      [163, 162, 162],
+      [173, 172, 172],
+      [173, 172, 172],
+      [163, 162, 162],
+    ]);
+    show(2147483647);
+    view.advanceTime(16);
+    expect(roots.map((root) => root.destroyed)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    view.clear("background", -1);
+    expect(roots.map((root) => root.destroyed)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    view.clear("background", 2147483647);
+    expect(layers.battleEffects.children).toEqual([
+      roots[0],
+      roots[1],
+      roots[3],
+      roots[5],
+    ]);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
 it("replaces a background layer on delayed activation and keeps the other effects", async () => {
   await loadEffect();
   const layers = new LayerGraph();
@@ -338,23 +398,30 @@ it("clears only layers 0 through 4 when no layer is specified", async () => {
   layers.world.destroy({ children: true });
 });
 
-it("keeps visible weather when a clear has an invalid name or layer", async () => {
+it("preserves visible weather and pending effects on invalid commands", async () => {
   await loadEffect();
   const layers = new LayerGraph();
   layers.attach(new Container());
   const view = new BattleEffectView(layers);
   const renderer: StoryRenderer = new FakeRenderer();
-  renderer.showBattleEffect = view.show.bind(view);
+  renderer.showBattleEffect = (request) => view.show({ ...request, url });
   renderer.resetBattleEffects = view.clear.bind(view);
   const context = createContext([
     '[BgEffect(layer="bad")]',
     "[BgEffect(layer=2147483648)]",
     "[BgEffect(name=null)]",
     '[BgEffect(name="$invalid",layer=1)]',
+    '[BgEffect(fade="1")]',
+    '[BgEffect(layer=1,fadetime="bad")]',
+    '[BgEffect(name="rain",layer=2,fade="0")]',
+    '[BgEffect(name="rain",layer=1,delay="bad")]',
     '[name="A"]after',
   ]);
   context.storyVariables = { invalid: null };
-  const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+  const warnings: RuntimeWarning[] = [];
+  const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
+    onWarning: (warning) => warnings.push(warning),
+  });
   try {
     for (const layer of [1, 2])
       view.show({ ...input, kind: "background", layer });
@@ -365,9 +432,33 @@ it("keeps visible weather when a clear has an invalid name or layer", async () =
       expect(root.visible).toBe(true);
       expect(root.children.some((draw) => draw.visible)).toBe(true);
     }
+    view.show({ ...input, delayMs: 125 });
+    const urls = collectContextAssetUrls(context);
     await runtime.start();
     view.advanceTime(16);
-    expect(layers.battleEffects.children).toEqual(visible);
+    expect(visible.map((root) => root.destroyed)).toEqual([false, false]);
+    expect(layers.battleEffects.children).toHaveLength(2);
+    view.advanceTime(109);
+    expect(layers.battleEffects.children).toHaveLength(3);
+    expect(urls.filter((u) => u.endsWith(".avgfx.tar"))).toEqual([]);
+    expect(warnings).toEqual(
+      [
+        "layer",
+        "layer",
+        "name",
+        "name",
+        "fade",
+        "fadetime",
+        "fade",
+        "delay",
+      ].map((key, i) =>
+        expect.objectContaining({
+          type: "invalid_parameter",
+          detail: expect.stringContaining(key),
+          lineNumber: i + 1,
+        }),
+      ),
+    );
     expect(runtime.getState()).toBe("waiting_input");
   } finally {
     runtime.destroy();
@@ -480,19 +571,73 @@ it("waits for a DOTween step before replacing a layer or starting a move", async
     });
     view.advanceTime(0);
     view.advanceTime(16, 0);
-    view.advanceTime(0.0005);
+    view.advanceTime(1, 0.00099999);
     expect(old.destroyed).toBe(false);
-    view.advanceTime(0.001);
+    view.advanceTime(1, 0.001);
     expect(old.destroyed).toBe(true);
     const mesh = layers.battleEffects.children[0].children[0] as Mesh;
-    view.advanceTime(0.001, 0.5);
+    view.advanceTime(1, 0.0005);
     expect(mesh.geometry.getBuffer("aPosition").data[0]).toBe(-2);
-    view.advanceTime(0.001);
+    view.advanceTime(1, 0.001);
     expect(mesh.geometry.getBuffer("aPosition").data[0]).toBe(98);
   } finally {
     view.clear();
     layers.world.destroy({ children: true });
   }
+});
+
+it("floors positive frames at 10 µs before scaling without stretching the exit stopwatch", async () => {
+  await loadEffect(undefined, { fadeType: 2 });
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  try {
+    view.show({ ...input, kind: "background" });
+    view.show({ ...input, delayMs: 0.01 });
+    view.advanceTime(-1);
+    view.advanceTime(0);
+    view.advanceTime(0.0005, 0);
+    expect(layers.battleEffects.children).toHaveLength(0);
+    view.advanceTime(0.009, 0.1);
+    expect(layers.battleEffects.children).toHaveLength(1);
+    const [old] = layers.battleEffects.children;
+    view.clear("background", input.layer, 0.02);
+    view.advanceTime(0.0005);
+    view.advanceTime(0.0005);
+    expect(layers.battleEffects.children).toHaveLength(2);
+    expect(old.destroyed).toBe(false);
+    view.advanceTime(0.02);
+    expect(old.destroyed).toBe(true);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
+it("holds the SmoothStep start through 10 µs for both fade directions", () => {
+  let now = 0;
+  const life = new EffectLifetime(
+    { ...input, kind: "background", fadeMs: 0.02 },
+    { durationMs: 0, fadeType: 2 },
+    () => now,
+  );
+  const advance = () => {
+    now += 1;
+    life.advanceTime(0.000005, 1, 0.005);
+    return life.capacity;
+  };
+  life.advanceTime(0.016, 16);
+  expect(advance()).toBe(0);
+  expect(advance()).toBe(0);
+  expect(advance()).toBeCloseTo(0.84375);
+  expect(advance()).toBe(1);
+  life.requestExit(0.02);
+  expect(advance()).toBe(1);
+  expect(advance()).toBe(1);
+  expect(life.finished).toBe(false);
+  expect(advance()).toBeCloseTo(0.15625);
+  advance();
+  expect(life.finished).toBe(true);
 });
 
 it("caps frame time before scaling both the delay and battle lifetime", async () => {
@@ -728,22 +873,76 @@ it.each([0.000005, 0.00001, 1.000005])(
   },
 );
 
-it("skips timed destruction when the root duration compares equal to zero", async () => {
-  const asset = await loadEffect();
-  const layers = new LayerGraph();
-  layers.attach(new Container());
-  const view = new BattleEffectView(layers);
-  try {
-    asset.durationMs = Math.fround(0.00001) * 1000;
-    view.show({ ...input, durationMs: 125 });
-    view.advanceTime(125);
-    view.advanceTime(125);
-    expect(layers.battleEffects.children).toHaveLength(1);
-  } finally {
-    view.clear();
-    layers.world.destroy({ children: true });
-  }
-});
+it.each([null, 0, 0.005, 0.01])(
+  "keeps an untimed battle root stationary despite an override (prefab ms: %s)",
+  async (prefabMs) => {
+    const asset = await loadEffect(undefined, {
+      fadeType: prefabMs === null ? null : 0,
+    });
+    asset.durationMs = prefabMs ?? asset.durationMs;
+    const layers = new LayerGraph();
+    layers.attach(new Container());
+    const view = new BattleEffectView(layers);
+    const move = { x: 100, y: 0, delay: 0, duration: 0 };
+    try {
+      view.show({ ...input, move, durationMs: 125 });
+      view.show({ ...input, move, kind: "background" });
+      view.advanceTime(125);
+      view.advanceTime(125);
+      const roots = layers.battleEffects.children;
+      expect(roots).toHaveLength(2);
+      expect(
+        roots.map(
+          (root) =>
+            (root.children[0] as Mesh).geometry.getBuffer("aPosition").data[0],
+        ),
+      ).toEqual([-2, 98]);
+      view.clear("battle");
+      expect(roots).toHaveLength(1);
+    } finally {
+      view.clear();
+      layers.world.destroy({ children: true });
+    }
+  },
+);
+
+it.each([-1, NaN, Infinity, -Infinity])(
+  "keeps the last valid scale for pending effects and exits when given %s",
+  async (invalid) => {
+    await loadEffect(undefined, { fadeType: 2 });
+    const layers = new LayerGraph();
+    layers.attach(new Container());
+    let now = 0;
+    const view = new BattleEffectView(layers, undefined, () => now);
+    const step = (ms: number, scale: number) => {
+      now += ms;
+      view.advanceTime(ms, scale);
+    };
+    try {
+      view.show({ ...input, kind: "background", delayMs: 32 });
+      step(16, invalid);
+      expect(layers.battleEffects.children).toHaveLength(0);
+      step(16, invalid);
+      expect(layers.battleEffects.children).toHaveLength(1);
+      const [old] = layers.battleEffects.children;
+      view.clear("background", input.layer, 250);
+      view.show({ ...input, delayMs: 250 });
+      step(100, 0);
+      step(1000, invalid);
+      step(125, 0.5);
+      step(125, invalid);
+      step(62, 2);
+      expect(old.destroyed).toBe(false);
+      expect(layers.battleEffects.children).toHaveLength(1);
+      step(0.5, 2);
+      expect(old.destroyed).toBe(true);
+      expect(layers.battleEffects.children).toHaveLength(1);
+    } finally {
+      view.clear();
+      layers.world.destroy({ children: true });
+    }
+  },
+);
 
 it("scales uncapped exit time without catching up paused ticks", async () => {
   await loadEffect(undefined, { fadeType: 2 });

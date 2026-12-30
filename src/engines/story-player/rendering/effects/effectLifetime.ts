@@ -32,6 +32,7 @@ const tween = 2; // AVGEffectItem.FadeType.TWEEN
 // An instance can outlive its slot in AVGBattleEffectPanel. Movement,
 // destruction and the fade stopwatch start at the generation callback.
 export class EffectLifetime {
+  readonly canMove: boolean;
   private readonly lifetimeSeconds?: number;
   private readonly fadeType?: number;
   private fade?: {
@@ -52,13 +53,19 @@ export class EffectLifetime {
   ) {
     this.fadeType = asset.fadeType;
     if (input.kind === "battle") {
-      this.lifetimeSeconds = battleLifetimeSeconds(
-        asset.durationMs,
-        input.durationMs,
-      );
+      // _TryGenEffect registers the root first. Missing AVGEffectItem or
+      // zero prefab duration returns null (0x1842475E9). The null check
+      // at 0x184261999 prevents DOLocalMove even with an override.
+      if (this.fadeType !== undefined)
+        this.lifetimeSeconds = battleLifetimeSeconds(
+          asset.durationMs,
+          input.durationMs,
+        );
     } else if (this.fadeType === tween && input.fadeMs > 0) {
       this.startFade(input.fadeMs, false);
     }
+    this.canMove =
+      input.kind === "background" || this.lifetimeSeconds !== undefined;
   }
 
   private startFade(ms: number, hiding: boolean) {
@@ -104,7 +111,10 @@ export class EffectLifetime {
     this.started = true;
     if (!fade) return;
     // ScaledStopwatch.TotalSeconds (0x186A89B70) narrows only when read.
-    const t = f32(f32(fade.elapsedMs / 1000) / fade.durationSeconds);
+    const elapsed = f32(fade.elapsedMs / 1000);
+    // SmoothStep.GetValue (0x186AAEFBA) checks MathUtil.LE(elapsed, 0)
+    // before testing completion, even for a very short fade.
+    const t = isZeroFloat(elapsed) ? 0 : f32(elapsed / fade.durationSeconds);
     if (fade.hiding && t >= 1) {
       this.finished = true;
       return;

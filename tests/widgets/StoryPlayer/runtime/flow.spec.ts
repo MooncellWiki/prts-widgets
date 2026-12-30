@@ -884,31 +884,130 @@ describe("StoryRuntime", () => {
     ['[BgEffect(layer="$invalidLayer")]', "layer"],
     ["[BgEffect(name=null)]", "name"],
     ['[BgEffect(name="$invalid",layer=1)]', "name"],
-  ])("warns and skips an invalid effect target in %s", async (command, key) => {
-    const context = createContext([command, '[name="A"]after']);
-    context.storyVariables = { invalid: null, invalidLayer: "bad" };
-    const renderer = new FakeRenderer();
+    ["[Effect(name=Infinity)]", "name"],
+    ["[BgEffect(fade=NaN)]", "fade"],
+    ['[BgEffect(fade="$badScale")]', "fade"],
+    ['[BgEffect(fade="1",fadetime="bad")]', "fade"],
+    ['[BgEffect(layer=1,fadetime="1e40")]', "fadetime"],
+    ['[BgEffect(name="rain",delay="bad")]', "delay"],
+    ['[BgEffect(name="rain",x=" ")]', "x"],
+    ['[BgEffect(name="rain",x="\\u00a02\\u00a0")]', "x"],
+    ['[BgEffect(name="rain",y="$invalidLayer")]', "y"],
+    ['[BgEffect(name="rain",flip="1.0")]', "flip"],
+    ['[BgEffect(name="rain",xto=2147483648)]', "xto"],
+    ['[BgEffect(name="rain",yto="2.5")]', "yto"],
+    ['[BgEffect(name="rain",movedelay="bad")]', "movedelay"],
+    ['[BgEffect(name="rain",movetime="bad")]', "movetime"],
+    ['[Effect(name="spark",delay=1e40)]', "delay"],
+    ['[Effect(name="spark",rox="bad",roy="bad")]', "rox"],
+    ['[Effect(name="spark",roy="bad")]', "roy"],
+    ['[Effect(name="spark",roz="bad")]', "roz"],
+    ['[Effect(name="spark",duration="Infinity")]', "duration"],
+    ['[Effect(name="spark",xto=1,yto=2,movedelay=NaN)]', "movedelay"],
+    ['[Effect(name="spark",movetime="bad")]', "movetime"],
+    ['[Effect(xto="bad")]', "xto"],
+  ])(
+    "warns and skips an invalid effect parameter in %s",
+    async (command, key) => {
+      const context = createContext([command, '[name="A"]after']);
+      context.storyVariables = {
+        invalid: null,
+        invalidLayer: "bad",
+        badScale: -Infinity,
+      };
+      const renderer = new FakeRenderer();
+      const clear = vi.spyOn(renderer, "resetBattleEffects");
+      const show = vi.spyOn(renderer, "showBattleEffect");
+      const warnings: RuntimeWarning[] = [];
+      const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
+        onWarning: (warning) => warnings.push(warning),
+      });
+      await runtime.start();
+      expect(warnings).toEqual([
+        expect.objectContaining({
+          type: "invalid_parameter",
+          lineNumber: 1,
+          detail: expect.stringContaining(key),
+        }),
+      ]);
+      expect(clear).not.toHaveBeenCalled();
+      expect(show).not.toHaveBeenCalled();
+      expect(
+        collectContextAssetUrls(context).filter((url) =>
+          url.endsWith(".avgfx.tar"),
+        ),
+      ).toEqual([]);
+      runtime.destroy();
+    },
+  );
+
+  it("reads only the parameters used by the selected effect branch", async () => {
+    const context = createContext([
+      '[BgEffect(layer=1,fade=null,fadetime=".5",x="bad",flip="bad",movetime="bad")]',
+      '[BgEffect(name="rain",fade=" tRuE ",fadetime="$time",duration="bad",rox="bad",layer="$half",flip=true)]',
+      '[Effect(name="spark",fade="bad",fadetime="bad",x="\\t1,234 \\u0000",y=true,xto=null,yto="$nil",movedelay="2e-1",movetime=null)]',
+      '[name="A"]after',
+    ]);
+    context.storyVariables = { time: "1.5", half: 2.5, nil: null };
+    const renderer: StoryRenderer = new FakeRenderer();
     const clear = vi.spyOn(renderer, "resetBattleEffects");
     const show = vi.spyOn(renderer, "showBattleEffect");
-    const warnings: RuntimeWarning[] = [];
+    const onWarning = vi.fn();
     const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
-      onWarning: (warning) => warnings.push(warning),
+      onWarning,
     });
     await runtime.start();
-    expect(warnings).toEqual([
-      expect.objectContaining({
-        type: "invalid_parameter",
-        lineNumber: 1,
-        detail: expect.stringContaining(key),
-      }),
+    expect(clear.mock.calls).toEqual([["background", 1, 500]]);
+    expect(show.mock.calls.map(([effect]) => effect)).toMatchObject([
+      {
+        kind: "background",
+        layer: 2,
+        fadeMs: 1500,
+        rotationX: 0,
+        rotationY: 180,
+        durationMs: 0,
+      },
+      {
+        kind: "battle",
+        x: 1234,
+        y: 1,
+        move: { x: 0, y: 0, delay: Math.fround(0.2), duration: 0 },
+      },
     ]);
-    expect(clear).not.toHaveBeenCalled();
-    expect(show).not.toHaveBeenCalled();
+    expect(onWarning).not.toHaveBeenCalled();
+    expect(
+      collectContextAssetUrls(context)
+        .filter((url) => url.endsWith(".avgfx.tar"))
+        .sort(),
+    ).toEqual(show.mock.calls.map(([effect]) => effect.url).sort());
+    runtime.destroy();
+  });
+
+  it("formats boxed effect names before stripping extensions and preloading", async () => {
+    const context = createContext([
+      '[BgEffect(name="$tiny")]',
+      "[Effect(name=-2e-6)]",
+      '[BgEffect(name="0.00001")]',
+      "[Effect(name=true)]",
+      '[name="A"]after',
+    ]);
+    context.storyVariables = { tiny: 0.00001 };
+    const renderer: StoryRenderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+    await runtime.start();
+    const urls = show.mock.calls.map(([effect]) => effect.url);
+    expect(urls.map((url) => url.split("/").at(-1))).toEqual([
+      "1e-05.avgfx.tar",
+      "-2e-06.avgfx.tar",
+      "0.avgfx.tar",
+      "true.avgfx.tar",
+    ]);
     expect(
       collectContextAssetUrls(context).filter((url) =>
         url.endsWith(".avgfx.tar"),
       ),
-    ).toEqual([]);
+    ).toEqual(urls);
     runtime.destroy();
   });
 

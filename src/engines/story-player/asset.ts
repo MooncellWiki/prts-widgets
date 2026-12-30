@@ -3,7 +3,6 @@ import {
   convertStoryParameter,
   exactArg,
   toString,
-  tryConvertToInt32,
 } from "./commandParams";
 
 import type { EffectKind, StoryCommandArgs } from "./types";
@@ -126,33 +125,6 @@ export function resolveStoryAudioByKey(
   if (/^https?:\/\//i.test(key)) return key;
 
   return audioUrlFromValue(key);
-}
-
-/** PC 2801 Command.TryGetParam (0x18425E7E0, 0x18425EA40). */
-export function battleEffectTarget(
-  args: StoryCommandArgs,
-  variables?: Readonly<Record<string, unknown>>,
-): { name: string; layer?: number } | { invalid: "name" | "layer" } {
-  const param = (key: string) =>
-    convertStoryParameter(exactArg(args, key), variables, "exact");
-  // Invalid conversions abort before _ExcuteBgEffect tests for a clear.
-  // A present null fails ToString, but Convert.ToInt32(null) returns zero.
-  const name = param("name");
-  if (name === null) return { invalid: "name" };
-  const rawLayer = param("layer");
-  const layer =
-    rawLayer === undefined ? undefined : tryConvertToInt32(rawLayer);
-  if (layer === null) return { invalid: "layer" };
-  return { name: boxedParamString(name), layer };
-}
-
-/** Only valid targets contribute to the preload manifest. */
-export function battleEffectName(
-  args: StoryCommandArgs,
-  variables?: Readonly<Record<string, unknown>>,
-): string {
-  const target = battleEffectTarget(args, variables);
-  return "invalid" in target ? "" : target.name;
 }
 
 export function battleEffectUrl(

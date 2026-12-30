@@ -8168,6 +8168,14 @@ it.each([false, true])(
   },
 );
 
+it("floors unscaled particle frames at 10 µs even when the scene is paused", () => {
+  const system = rainEmitter(250000);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, { kind: "background" });
+  expect(advance(0.01)).toBe(2);
+  expect(advance(0.0005, 0)).toBe(5);
+});
+
 it("keeps FxDelay on the scaled clock of a paused or accelerated scene", () => {
   const system = rainEmitter(150);
   system.useUnscaledTime = true;

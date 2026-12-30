@@ -22,6 +22,7 @@ interface PendingEffect {
 }
 
 const f32 = Math.fround;
+const MIN_FRAME_DELTA_MS = 0.01;
 
 /** AVGBattleEffectPanel._TryGenEffect (2801 @ 0x1842472D0). */
 export class BattleEffectView {
@@ -34,6 +35,7 @@ export class BattleEffectView {
   >();
   // DelayedCallManager (0x3583D0) compares absolute double scaled times.
   private scaledTime = 0;
+  private lastTimeScale = 1;
   // Delayed spawns and effects finishing HideEffect do not occupy a layer.
   // A disabled root occupies its slot without a running sequence.
   private readonly backgrounds = new Map<number, number | Container>();
@@ -106,21 +108,30 @@ export class BattleEffectView {
     // from overlapping instances together on the scene camera.
     const base = canvasOrderForLayer(sceneCanvasOrder.effect, input.layer);
     for (const draw of root.children) {
-      draw.zIndex += base;
+      // Renderer::SetSortingOrder (UnityPlayer 0x394E10) stores a signed
+      // short after rank compression. Slot lookup still uses the Int32 layer.
+      draw.zIndex = ((base + draw.zIndex) << 16) >> 16;
       this.layers.sceneDraw.attach(draw);
     }
     return playback;
   }
 
-  advanceTime(deltaMs: number, timeScale = 1): void {
-    if (deltaMs <= 0) return;
-    // TimeManager::Update (0x465860) caps elapsed time before applying the
-    // global scale. BeginUpdate (0xAC752A) selects the clock per system.
+  advanceTime(deltaMs: number, requestedScale = 1): void {
+    if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;
+    // TimeManager::SetTimeScale (0x465380) rejects negatives and NaN.
+    // Also keep infinities out of both the scaled clock and fade stopwatches.
+    if (Number.isFinite(requestedScale) && requestedScale >= 0)
+      this.lastTimeScale = requestedScale;
+    const timeScale = this.lastTimeScale;
+    // TimeManager::Update (0x465860) floors both clocks at 10 µs and
+    // caps only the scaled clock before multiplying. BeginUpdate (0xAC7230)
+    // selects the clock per system at 0xAC752A. Stopwatches keep raw deltaMs.
+    const frameMs = Math.max(deltaMs, MIN_FRAME_DELTA_MS);
     const delta =
-      (Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000) * timeScale;
+      (Math.min(frameMs, MAX_SCALED_FRAME_DELTA_MS) / 1000) * timeScale;
     this.scaledTime += delta;
     const seconds = f32(delta);
-    const unscaledSeconds = f32(deltaMs / 1000);
+    const unscaledSeconds = f32(frameMs / 1000);
     // TweenManager.Update (0x18452B750) accumulates float seconds. Entries
     // registered during a callback cannot consume this same tick.
     const last = this.lastId;

@@ -19,7 +19,12 @@ export function instantiateEffect(
   now?: () => number,
 ) {
   const life = new EffectLifetime(input, asset, now);
-  const simulation = createEffectSimulation(input, asset, warn, createdAt);
+  const simulation = createEffectSimulation(
+    life.canMove ? input : { ...input, move: undefined },
+    asset,
+    warn,
+    createdAt,
+  );
   const draws: (() => void)[] = [];
   const prepare: (() => void)[] = [];
   asset.nodes.forEach((n, i) => {
