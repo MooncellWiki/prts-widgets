@@ -29,11 +29,43 @@ describe("分包", () => {
     ]);
   });
 
-  it("每页都加载的 common 里没有 Pinia Colada 和 naive-ui", () => {
+  // 分组会递归带走依赖：common 里任何一个文件引用了它们，就等于每个页面都要下载
+  it("每页都加载的 common 里没有组件库和 Pinia Colada", () => {
     const heavy = sourcesOf("common").filter((source) =>
-      /node_modules\/(?:@pinia\/colada|naive-ui)\//.test(source),
+      /node_modules\/(?:@pinia\/colada|naive-ui|@mooncellwiki\/prts-design-vue)\//.test(
+        source,
+      ),
     );
     expect(heavy).toEqual([]);
+  });
+
+  it("不用 PRTS Design 组件的微件不加载它", () => {
+    const loading = entriesLoading("prts-design");
+    const without = [...entries.keys()].filter(
+      (name) => !loading.includes(name),
+    );
+    expect(without.sort()).toEqual([
+      "AudioPlayerV2",
+      "GachaSimulatorV2",
+      "ISEvent",
+      "PenguinWidget",
+      "SOExpCalc",
+      "SkinGalleryV2",
+      "SkinShop",
+      "XbMapViewer",
+    ]);
+  });
+
+  it("只有列表类微件加载列表组件", () => {
+    expect(entriesLoading("list")).toEqual([
+      "BaseSkillList",
+      "CharList",
+      "EnemiesListV2",
+      "EquipList",
+      "ItemList",
+      "MemoryList",
+      "StoryAssetExplorer",
+    ]);
   });
 
   it("只用 pinia 的一览不加载 Pinia Colada", () => {
