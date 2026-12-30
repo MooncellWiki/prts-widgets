@@ -2,23 +2,25 @@ import { curveRange } from "./particleCurveRange";
 import {
   emitsOverTime,
   repeats,
-  sample,
   type Curve,
   type ParticleSystem,
 } from "./particleModules";
+
+import type { BirthSamples } from "./particleRandom";
 
 const f32 = Math.fround;
 // PC 2801 globalgamemanagers, both Fixed Timestep and Maximum Particle Timestep.
 export const maxParticleStep = f32(0.0333333);
 
-// Update1Incremental (0xAD6F40) retains a longer previous step until
-// the final five seconds, then resumes the regular clock.
-export function prewarmStep(
+// Update1Incremental (0xAD705F) coarsens both fixed and regular steps.
+// Keep a longer step across the ten-second boundary, until the final five.
+export function particleStep(
   pending: number,
   duration: number,
-  previous = maxParticleStep,
+  step = maxParticleStep,
+  previous = step,
 ) {
-  if (pending <= 5) return maxParticleStep;
+  if (pending <= 5) return Math.min(step, pending);
   const limit = pending > 10 ? 1 : f32(0.2);
   return previous <= limit ? Math.min(duration, limit) : previous;
 }
@@ -32,13 +34,17 @@ export function prewarmBurstPadding(system: ParticleSystem) {
     !system.prewarm ||
     !emitsOverTime(rateOverTime) ||
     !m_Bursts.length ||
+    !supportsProcedural(system) ||
     curveRange(m_Bursts[0].countCurve)[1] <= 0
   )
     return 0;
   const rate = curveRange(rateOverTime)[1];
   if (rate <= 0) return 0;
   const span = curveRange(system.InitialModule.startLifetime)[1];
-  const step = Math.max(maxParticleStep, prewarmStep(span, system.lengthInSec));
+  const step = Math.max(
+    maxParticleStep,
+    particleStep(span, system.lengthInSec),
+  );
   // Allow one extra slot for rounding the float interval and carry.
   return Math.ceil(rate * step) + 1;
 }
@@ -83,7 +89,7 @@ export function supportsProcedural(system: ParticleSystem) {
     system.stopAction ||
     (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
     (rotation && !procedural(rotation.curve)) ||
-    (shape && shape.arc.mode !== 0) ||
+    (shape && shape.type !== 5 && shape.arc.mode !== 0) ||
     system.NoiseModule ||
     system.ClampVelocityModule ||
     initial.gravityModifier.minMaxState !== 0 ||
@@ -150,16 +156,19 @@ export class ProceduralPrewarm {
   // four-lane groups. In a surviving group expired lanes stay at 100%
   // until the next regular step, including the last partial group.
   generate(
-    curve: Curve,
     duration: number,
+    birth: (index: number) => BirthSamples,
+    lifetimeAt: (phase: number, random: number) => number,
     emit: (
       phase: number,
       speedPhase: number,
+      samples: BirthSamples,
       lifetime: number,
       age: number,
       remainingLifetime: number,
     ) => void,
   ) {
+    const samples: BirthSamples[] = [];
     const lifetimes = new Float32Array(4);
     const ages = new Float32Array(4);
     const remaining = new Float32Array(4);
@@ -175,7 +184,9 @@ export class ProceduralPrewarm {
         let expired = true;
         for (let i = 0; i < 4; i++) {
           const offset = i < lanes ? f32(f32(first + i + carry) * spacing) : 0;
-          lifetimes[i] = Math.max(1e-6, sample(curve, phase));
+          // Advance all four seeded lanes even when this group expires.
+          samples[i] = birth(first + i);
+          lifetimes[i] = Math.max(1e-6, lifetimeAt(phase, samples[i].lifetime));
           ages[i] = age + offset;
           // GenerateProcedural subtracts before rounding the per-lane age.
           // Reusing ages[i] here can delay expiry by a whole frame.
@@ -184,7 +195,14 @@ export class ProceduralPrewarm {
         }
         if (expired) continue;
         for (let i = 0; i < lanes; i++)
-          emit(phase, speedPhase, lifetimes[i], ages[i], remaining[i]);
+          emit(
+            phase,
+            speedPhase,
+            samples[i],
+            lifetimes[i],
+            ages[i],
+            remaining[i],
+          );
       }
     }
   }

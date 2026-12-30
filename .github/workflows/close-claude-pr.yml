@@ -1,0 +1,42 @@
+name: Close Claude PRs
+
+on:
+  pull_request_target:
+    types:
+      - opened
+
+permissions: {}
+
+concurrency:
+  group: close-claude-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout trusted guard script
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Check and close Claude-generated PR
+        uses: actions/github-script@v9
+        with:
+          retries: 3
+          script: |
+            const path = await import("node:path");
+            const { pathToFileURL } = await import("node:url");
+            const moduleUrl = pathToFileURL(
+              path.resolve(
+                process.env.GITHUB_WORKSPACE,
+                "scripts/ci/close-claude-pr.mjs",
+              ),
+            ).href;
+            const { run } = await import(moduleUrl);
+            await run({ github, context, core });
