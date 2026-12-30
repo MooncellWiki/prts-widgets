@@ -103,21 +103,29 @@ function drawOrder(
 // Both quad jobs use the same per-particle UV flips (0xED1170 -> 0xED1490).
 // Surviving particles can change buffer slots, so retain the choice by identity.
 function quadUVs({ x, y }: Vector3 = vec()) {
-  if ((x === 0 || x === 1) && (y === 0 || y === 1)) {
-    const uv = { u: x, v: 1 - y };
+  // PrepareForRender (0xABBE66) tests every nonzero flip. Random01 can
+  // equal 1, and both comparisons in 0xED1170 are strict (cmpltps).
+  if (x === 0 && y === 0) {
+    const uv = { u: 0, v: 1 };
     return { firstUV: () => uv };
   }
   const flips = new WeakMap<Particle, FlipUV>();
+  // A visible prewarmed system can draw before the first advanceTime.
+  function firstUV(p: Particle) {
+    let uv = flips.get(p);
+    if (!uv) {
+      const { u, v } = flipSamples(p.seed);
+      uv = { u: u < x ? 1 : 0, v: v < y ? 0 : 1 };
+      flips.set(p, uv);
+    }
+    return uv;
+  }
   return {
     // Prepare once, even if rendering this frame is skipped or repeated.
     prepare(particles: readonly Particle[]) {
-      for (const p of particles)
-        if (p.alive && !flips.has(p)) {
-          const { u, v } = flipSamples(p.seed);
-          flips.set(p, { u: u < x ? 1 : 0, v: v < y ? 0 : 1 });
-        }
+      for (const p of particles) if (p.alive) firstUV(p);
     },
-    firstUV: (p: Particle) => flips.get(p)!,
+    firstUV,
   };
 }
 
@@ -277,7 +285,16 @@ function billboardQuad(
   );
 }
 
-// Allocate one fixed batch before the scene attaches its renderers, even for
+function quadIndices(count: number) {
+  const indices = new Uint32Array(count * 6);
+  for (let i = 0; i < count; i++) {
+    const v = 4 * i;
+    indices.set([v, v + 1, v + 2, v, v + 2, v + 3], 6 * i);
+  }
+  return indices;
+}
+
+// Allocate one batch before the scene attaches its renderers, even for
 // delayed bursts. Only the simulation restarts when the Animator reactivates it.
 export function createParticleRenderer(
   frame: ParticleFrame,
@@ -297,17 +314,17 @@ export function createParticleRenderer(
     width: particleReciprocal(uv.tilesX),
     height: particleReciprocal(uv.tilesY),
   };
-  const count = particleCapacity(system);
-  const indices = new Uint32Array(count * 6);
-  for (let i = 0; i < count; i++) {
-    const v = 4 * i;
-    indices.set([v, v + 1, v + 2, v, v + 2, v + 3], 6 * i);
-  }
+  const count = Math.max(particleCapacity(system), frame.particles.length);
   return {
     vertexCount: count * 4,
-    indices,
+    indices: quadIndices(count),
     prepare: prepare && (() => prepare(frame.particles)),
     draw(batch: Batch, style: Style) {
+      // A delayed prewarm can fold the entire rate group into a full burst
+      // (0xAD5BF0). FindMinMax can miss jumps, so use the actual slot count.
+      const slots = frame.particles.length;
+      if (slots * 6 > batch.mesh.geometry.indices.length)
+        batch.resize(slots * 4, quadIndices(slots));
       const { rotation } = node.world;
       const billboardRotation = localBillboard ? rotation : undefined;
       const offset = origin();
@@ -344,6 +361,9 @@ export function createParticleRenderer(
         local ? sortInverse : undefined,
         offset,
       );
+      // PrepareForRenderThreaded sorts indices first (0xABBF92), then
+      // updates UVs in simulation slot order (0xABBFBD).
+      frame.prepareForRender();
       for (const p of particles) {
         if (!p.alive) continue;
         if (!fixedCenter) {

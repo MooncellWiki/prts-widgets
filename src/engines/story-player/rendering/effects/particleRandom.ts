@@ -35,36 +35,43 @@ function stream(seed: number) {
 
 export type RandomStream = ReturnType<typeof stream>;
 
-// InitialModule::Start (0xB11010) consumes a draw even for a constant
-// property. ShapeModule::Start has an independent Rand4 with the same seed.
-function birthLane(
-  seed: number,
-  { InitialModule: initial, ShapeModule: shape }: ParticleSystem,
-) {
-  const attributes = stream(seed);
-  const position = shape && stream(seed);
-  return () => {
-    const particleSeed = attributes.word();
-    return {
-      seed: particleSeed,
-      lifetime: attributes.value(),
-      size: attributes.value(),
-      sizeY: initial.size3D ? attributes.value() : 0,
-      sizeZ: initial.size3D ? attributes.value() : 0,
-      rotation: attributes.value(),
-      rotationX: initial.rotation3D ? attributes.value() : 0,
-      rotationY: initial.rotation3D ? attributes.value() : 0,
-      color: attributes.value(),
-      speed: unit(first(particleSeed + 0x96aa4de3)),
-      reverse: unit(first(particleSeed + 0xff2bb1a4)),
-      shapeA: position?.value() ?? 0,
-      shapeB: position?.value() ?? 0,
-      shapeC: position && shape?.type !== 4 ? position.value() : 0,
-    };
+// Each Rand4 draw advances every lane, even for a partial group.
+function sampleGroup<T>(sample: (lane: number) => T) {
+  const group: T[] = [];
+  return (index: number) => {
+    const lane = index & 3;
+    if (lane === 0) {
+      for (let i = 0; i < 4; i++) group[i] = sample(i);
+    }
+    return group[lane];
   };
 }
 
-export type BirthSamples = ReturnType<ReturnType<typeof birthLane>>;
+// InitialModule::Start (0xB11010) consumes a draw even for a constant
+// property. GenerateProcedural (0xB0EBA0) already drew the lifetime.
+function initialSamples(
+  attributes: RandomStream,
+  initial: ParticleSystem["InitialModule"],
+  lifetime?: number,
+) {
+  const particleSeed = attributes.word();
+  return {
+    seed: particleSeed,
+    lifetime: lifetime ?? attributes.value(),
+    size: attributes.value(),
+    sizeY: initial.size3D ? attributes.value() : 0,
+    sizeZ: initial.size3D ? attributes.value() : 0,
+    rotation: attributes.value(),
+    rotationX: initial.rotation3D ? attributes.value() : 0,
+    rotationY: initial.rotation3D ? attributes.value() : 0,
+    color: attributes.value(),
+    speed: unit(first(particleSeed + 0x96aa4de3)),
+    reverse: unit(first(particleSeed + 0xff2bb1a4)),
+  };
+}
+
+export type ParticleRandom = ReturnType<typeof createParticleRandom>;
+export type BirthSamples = ReturnType<ParticleRandom["birth"]>;
 
 // ResetSeeds (0xAD0CF0) picks one seed per activation. Initial and Shape
 // start independent streams from that same seed, even in automatic mode.
@@ -73,21 +80,39 @@ export function createParticleRandom(system: ParticleSystem) {
     system.autoRandomSeed === false
       ? (system.randomSeed ?? 0)
       : Math.floor(Math.random() * 0x100000000);
-  const lanes = Array.from({ length: 4 }, (_, i) =>
-    birthLane(seed + 0x16f * i, system),
+  const { InitialModule: initial, ShapeModule: shape } = system;
+  const lanes = () =>
+    Array.from({ length: 4 }, (_, i) => stream(seed + 0x16f * i));
+  const attributes = lanes();
+  const positions = shape && lanes();
+  const position = sampleGroup((i) => {
+    const random = positions?.[i];
+    return {
+      shapeA: random?.value() ?? 0,
+      shapeB: random?.value() ?? 0,
+      shapeC: random && shape?.type !== 4 ? random.value() : 0,
+    };
+  });
+  const regular = sampleGroup((i) => initialSamples(attributes[i], initial));
+  const lifetimes = new Float32Array(4);
+  const procedural = sampleGroup((i) =>
+    initialSamples(attributes[i], initial, lifetimes[i]),
   );
-  const group: BirthSamples[] = [];
   return {
     seed,
     delay: unit(first(seed)),
     emission: stream(seed),
-    // Each batch starts on lane zero. Partial groups advance all four lanes.
     birth(index: number) {
-      const lane = index & 3;
-      if (lane === 0) {
-        for (let i = 0; i < 4; i++) group[i] = lanes[i]();
-      }
-      return group[lane];
+      return { ...regular(index), ...position(index) };
+    },
+    prewarmLifetime(lane: number) {
+      lifetimes[lane] = attributes[lane].value();
+      return lifetimes[lane];
+    },
+    // UpdateProcedural (0xADB18C) runs ShapeModule::Start once over all
+    // committed particles, regardless of the original emission records.
+    prewarmBirth(lane: number, slot: number) {
+      return { ...procedural(lane), ...position(slot) };
     },
   };
 }

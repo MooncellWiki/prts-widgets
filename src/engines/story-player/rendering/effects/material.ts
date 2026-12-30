@@ -160,7 +160,7 @@ export function geometryBatch(
       uMaskSampler: mask.source.style,
     },
   });
-  const positions = new Float32Array(count * 2),
+  let positions = new Float32Array(count * 2),
     uvs = new Float32Array(count * 2);
   const geometry = new MeshGeometry({ positions, uvs, indices });
   function attribute(name: string) {
@@ -176,7 +176,7 @@ export function geometryBatch(
     });
     return data;
   }
-  const colors = attribute("aTint"),
+  let colors = attribute("aTint"),
     masks = attribute("aMask");
   const mesh = new Mesh({ geometry, shader, eventMode: "none" });
   mesh.zIndex = order;
@@ -188,6 +188,19 @@ export function geometryBatch(
   });
   return {
     mesh,
+    // The next draw rewrites every active vertex. Keep the attached mesh,
+    // geometry and Pixi buffers when a larger batch needs new backing arrays.
+    resize(vertices: number, indices: Uint32Array) {
+      positions = new Float32Array(vertices * 2);
+      uvs = new Float32Array(vertices * 2);
+      colors = new Float32Array(vertices * 4);
+      masks = new Float32Array(vertices * 4);
+      geometry.uvs = uvs;
+      geometry.positions = positions;
+      geometry.getBuffer("aTint").data = colors;
+      geometry.getBuffer("aMask").data = masks;
+      geometry.indices = indices;
+    },
     vertex(
       i: number,
       p: Vector3,

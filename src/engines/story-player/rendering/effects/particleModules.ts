@@ -246,8 +246,17 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
     emitterVelocityMode: clampValue(source.emitterVelocityMode, 0, 2),
     scalingMode: clampValue(source.scalingMode, 0, 2),
   };
-  // 0xAE664E → 0x1CEE70 has no upper bound for the start delay.
-  if (source.startDelay) system.startDelay = clampScalars(source.startDelay);
+  // CheckConsistency (0xAF1760 -> 0xAD08E0) resets a looping prewarm's
+  // delay to a single zero before checking the supported timing modes.
+  if (system.prewarm)
+    system.startDelay = {
+      minMaxState: 0,
+      scalar: 0,
+      minScalar: 0,
+      maxCurve: { m_Curve: [] },
+    };
+  else if (source.startDelay)
+    system.startDelay = clampScalars(source.startDelay);
   const initial = source.InitialModule;
   if (initial) {
     // InitialModule::Transfer (0xB0B130).
@@ -538,13 +547,24 @@ export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
   const { x, y, z } = v;
   if (x.minMaxState !== y.minMaxState || y.minMaxState !== z.minMaxState)
     return;
-  // 0xF85D07 tests the three optimization flags before selecting one
-  // Update kernel. Each axis still uses its own random sample.
-  const optimized = !startValue(x) && [x, y, z].every(usesOptimizedCurves);
-  return {
+  // Incremental Update (0xF85D07) and the procedural integral share one
+  // kernel. The instantaneous Evaluate calls (0xF82364–0xF823A2) check
+  // each axis separately. Keep the same cache for genuinely generic axes.
+  const curves = !startValue(x);
+  const optimized = curves && [x, y, z].every(usesOptimizedCurves);
+  const incremental = {
     x: createCurveSampler(x, optimized),
     y: createCurveSampler(y, optimized),
     z: createCurveSampler(z, optimized),
+  };
+  const instant = (axis: "x" | "y" | "z") =>
+    curves && !optimized && usesOptimizedCurves(v[axis])
+      ? createCurveSampler(v[axis], true)
+      : incremental[axis];
+  return {
+    ...incremental,
+    optimized,
+    procedural: { x: instant("x"), y: instant("y"), z: instant("z") },
   };
 }
 
@@ -582,7 +602,6 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   // occupied slots with a ring cursor when committing births (0xAC98D0).
   if ((system.ringBufferMode ?? 0) !== 0) return "ParticleSystem ring buffer";
   if (
-    system.prewarm ||
     !(system.lengthInSec > 0) ||
     !system.playOnAwake ||
     !(system.simulationSpeed > 0) ||
@@ -729,11 +748,12 @@ export function usesOptimizedCurves(curve: Curve) {
 
 // MinMaxCurve::Evaluate (0xACBFE0, 0xACC270). Rounding only the result
 // can move a random frame onto the next row of a texture sheet.
-function mixFloat(low: number, high: number, t: number) {
+export function mixFloat(low: number, high: number, t: number) {
   return f32(low + f32(f32(high - low) * t));
 }
 
 interface CurveCache {
+  initialKey?: number;
   segment?: {
     keyIndex: number;
     start: number;
@@ -744,16 +764,20 @@ interface CurveCache {
 
 type CurveCaches = { min: CurveCache; max: CurveCache };
 
-// A padded lane can shift a Loop interval or select the first of two
-// coincident keys by sampling the clamped interval before them.
+// Transfer (0xAC21E0) -> InvalidateCache (0x48F570) leaves key zero
+// selected but no usable interval (native start = +Infinity).
+function transferredCaches(): CurveCaches {
+  return { min: { initialKey: 0 }, max: { initialKey: 0 } };
+}
+
+// A padded lane can shift a Loop interval or change which of two
+// coincident keys is selected by a cached index of zero.
 function dependsOnHistory(curve: AnimationCurve) {
   const { m_Curve: keys, m_PreInfinity: pre, m_PostInfinity: post } = curve;
   return (
     pre === 1 ||
     post === 1 ||
-    (!repeats(pre) &&
-      keys.length > 1 &&
-      f32(keys[0].time) === f32(keys[1].time))
+    (keys.length > 1 && f32(keys[0].time) === f32(keys[1].time))
   );
 }
 
@@ -763,18 +787,45 @@ export function createCurveSampler(
   curve: Curve,
   optimized = !startValue(curve) && usesOptimizedCurves(curve),
 ) {
-  const cache: CurveCaches | undefined =
-    !startValue(curve) && !optimized ? { min: {}, max: {} } : undefined;
+  const cache =
+    !startValue(curve) && !optimized ? transferredCaches() : undefined;
   const sampler = (t: number, random: number) =>
     sample(curve, t, random, optimized, cache);
-  sampler.reset = () => {
-    if (cache) cache.min.segment = cache.max.segment = undefined;
+  // CalculateNoiseJob (0xEECD59–0xEECD8D) starts each temporary cache
+  // at key zero with no valid interval, independently of earlier jobs.
+  sampler.resetForJob = () => {
+    if (!cache) return;
+    cache.min.segment = cache.max.segment = undefined;
+    cache.min.initialKey = cache.max.initialKey = 0;
   };
   sampler.dependsOnHistory =
     !!cache &&
     (dependsOnHistory(curve.maxCurve) ||
       (curve.minMaxState === 2 && dependsOnHistory(curve.minCurve)));
   return sampler;
+}
+
+// UVModule::Update (0xF3F317 -> 0xACC270) uses the transferred curve's
+// own cache. InvalidateCache (0x48F570) sets its initial key index to 0.
+// A preview can borrow the last rendered segments as evaluate() replaces
+// each segment as a whole. Only a render pass writes back to that history.
+export function createSheetSampler(curve: Curve) {
+  const sampler = createCurveSampler(curve);
+  if (!sampler.dependsOnHistory) return { evaluate: sampler };
+  const rendered = transferredCaches();
+  const preview = transferredCaches();
+  let cache = preview;
+  return {
+    begin(render: boolean) {
+      cache = render ? rendered : preview;
+      if (!render) {
+        preview.min.segment = rendered.min.segment;
+        preview.max.segment = rendered.max.segment;
+      }
+    },
+    evaluate: (t: number, random: number) =>
+      sample(curve, t, random, false, cache),
+  };
 }
 
 /** Sample a constant, a Hermite curve, or a range between two of either. */
@@ -916,10 +967,16 @@ function evaluate(
     if (!repeats(mode) || span <= 0) {
       // Clamp caches a constant segment and its endpoint index. The left
       // interval starts 1000 units before the sample (0x48C092, 0x48BFA9).
-      const value = before ? first.value : last.value;
+      // A zero-span post-Loop reuses the cached index (initially zero)
+      // at the shared key time (0x48C02A). Pre-Loop skips that clamp,
+      // leaving a NaN sample and the last index selected (0x48C114).
+      let keyIndex = before ? 0 : keys.length - 1;
+      if (mode === 1)
+        keyIndex = before ? keys.length - 1 : (segment?.keyIndex ?? 0);
+      const value = before && mode === 1 ? NaN : keys[keyIndex].value;
       if (cache)
         cache.segment = {
-          keyIndex: before ? 0 : keys.length - 1,
+          keyIndex,
           start: before ? f32(t - 1000) : lastTime,
           end: before ? firstTime : Infinity,
           coefficients: { c3: 0, c2: 0, c1: 0, c0: value },
@@ -950,7 +1007,8 @@ function evaluate(
       bTime = f32(b.time);
     // 0x48C220 reuses the cached left key on an exact hit, even for a
     // zero-width pair. A fresh lookup skips all coincident keys (0x48C290).
-    const atCachedKey = segment?.keyIndex === i - 1 && t === aTime;
+    const atCachedKey =
+      (segment?.keyIndex ?? cache?.initialKey) === i - 1 && t === aTime;
     if (t >= bTime && !atCachedKey) continue;
     if (reflected) return f32(interpolateReflected(a, b, t) * scale);
     if (!cache) return f32(interpolate(a, b, t - aTime) * scale);
