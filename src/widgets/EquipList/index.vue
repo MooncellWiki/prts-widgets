@@ -9,9 +9,9 @@ import {
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 
-import { getLanguage } from "@/utils/i18n";
-import { useHostTheme } from "@/utils/useHostTheme";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
+import { getLanguage } from "@/shared/utils/i18n";
 
 import Toolbar from "./Toolbar.vue";
 import EquipGroup from "./components/EquipGroup.vue";

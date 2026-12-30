@@ -9,10 +9,10 @@ import {
   AkIcon,
 } from "@mooncellwiki/prts-design-vue";
 
+import type { StoryCharacterFaceAsset } from "@/engines/story-player/types";
+
 import AssetImagePreview from "./AssetImagePreview.vue";
 import CharacterFaceBrowserModal from "./CharacterFaceBrowserModal.vue";
-
-import type { StoryCharacterFaceAsset } from "../engine/types";
 
 const props = defineProps<{
   urls: string[];

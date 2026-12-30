@@ -1,4 +1,4 @@
-import { getImagePath } from "@/utils/utils";
+import { getImagePath } from "@/shared/utils/utils";
 
 export const colorMap: Record<string, string> = {
   red: "#F44336",

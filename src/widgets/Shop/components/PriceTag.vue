@@ -34,8 +34,7 @@ const style = computed(
     <span class="price-tag-value">
       <del v-if="origin !== undefined" class="price-tag-origin">{{
         origin
-      }}</del
-      >{{ value }}
+      }}</del>{{ value }}
     </span>
   </span>
 </template>

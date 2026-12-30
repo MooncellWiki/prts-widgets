@@ -3,7 +3,7 @@ import { createSSRApp, type Component } from "vue";
 import { setup } from "@css-render/vue3-ssr";
 import { renderToString } from "vue/server-renderer";
 
-import { createStores } from "@/utils/pinia";
+import { createStores } from "@/shared/store/pinia";
 import BaseSkillList from "@/widgets/BaseSkillList/index.vue";
 import CVList from "@/widgets/CVList/index.vue";
 import EnemiesListV2 from "@/widgets/EnemiesListV2/index.vue";
@@ -12,6 +12,10 @@ import GachaSimulatorV2 from "@/widgets/GachaSimulatorV2/index.vue";
 import HrCalculator from "@/widgets/HrCalculator/index.vue";
 import MedalList from "@/widgets/MedalList/MedalList.vue";
 import MemoryList from "@/widgets/MemoryList/index.vue";
+
+import type { RenderedShell } from "./types";
+
+export type { RenderedShell } from "./types";
 
 interface ShellEntry {
   component: Component;
@@ -34,12 +38,6 @@ export const shells: Record<string, ShellEntry> = {
     props: { gachaPoolId: "", gachaBannerFile: "" },
   },
 };
-
-export interface RenderedShell {
-  html: string;
-  styles: string;
-  container: string;
-}
 
 export async function renderShell(name: string): Promise<RenderedShell | null> {
   const entry = shells[name];

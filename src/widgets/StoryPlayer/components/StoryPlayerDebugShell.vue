@@ -20,21 +20,23 @@ import {
 import { useMediaQuery } from "@vueuse/core";
 import { NSplit } from "naive-ui";
 
-import { EXAMPLE_STORY_PATH, fetchStoryScript } from "@/pages/story";
-
-import { resolveStoryScriptUrl } from "../context";
+import { resolveStoryScriptUrl } from "@/engines/story-player/context";
 import {
   analyzeStoryFlow,
   planChoicesForLine,
   type StoryFlowResult,
-} from "../engine/log";
-import { parseStory } from "../engine/parser";
-import StoryPlayer from "../index.vue";
-
+} from "@/engines/story-player/log";
+import { parseStory } from "@/engines/story-player/parser";
 import type {
   LineSeekUpdate,
   StoryPlayer as StoryPlayerFacade,
-} from "../engine/types";
+} from "@/engines/story-player/types";
+import {
+  EXAMPLE_STORY_PATH,
+  fetchStoryScript,
+} from "@/pages/StoryPlayer/story";
+
+import StoryPlayer from "../index.vue";
 
 /**
  * StoryPlayer 独立页的调试外壳（仅 dev，通过 ?debug 加载，不进 build 产物）：
@@ -632,7 +634,7 @@ function scriptLineClasses(lineNumber: number): string[] {
 <style scoped>
 /*
  * 调试页自有样式不走 uno，全部手写 spd- 前缀，保证确定性渲染
- * （页面级 html/body/#root 高度在 src/pages/page.css）。
+ * （页面级 html/body/#root 高度在 src/pages/shared/page.css）。
  */
 .spd-root {
   box-sizing: border-box;

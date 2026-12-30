@@ -7,10 +7,10 @@ import {
   type SelectValue,
 } from "@mooncellwiki/prts-design-vue";
 
-import ListPager from "@/components/list/ListPager.vue";
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
-import { getImagePath, isMobile } from "@/utils/utils";
+import ListPager from "@/shared/components/list/ListPager.vue";
+import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { getImagePath, isMobile } from "@/shared/utils/utils";
 
 import { colorMap, customLabel } from "../consts";
 import { useEquipListStore } from "../store";

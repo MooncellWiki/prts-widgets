@@ -16,7 +16,7 @@ export default defineConfig({
     // 全语料回归走 pnpm test:story-log（独立配置），不进普通单测
     exclude: [
       "**/node_modules/**",
-      "tests/story-player/story-log-corpus.spec.ts",
+      "tests/widgets/StoryPlayer/story-log-corpus.spec.ts",
     ],
   },
 });

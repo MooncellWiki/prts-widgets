@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AkScope, AkToastProvider } from "@mooncellwiki/prts-design-vue";
 
-import { useHostTheme } from "@/utils/useHostTheme";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
 
 import ArkSignWorkspace from "./ArkSignWorkspace.vue";
 

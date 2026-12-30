@@ -24,32 +24,35 @@ import {
   type SelectValue,
 } from "@mooncellwiki/prts-design-vue";
 
-import AssetListModal from "./components/AssetListModal.vue";
-import LogAllPanel from "./components/LogAllPanel.vue";
-import { loadContextByScript, type Context } from "./context";
-import { createStoryPlayer } from "./engine/createStoryPlayer";
-import { preloadDialogFont } from "./engine/font";
+import {
+  loadContextByScript,
+  type Context,
+} from "@/engines/story-player/context";
+import { createStoryPlayer } from "@/engines/story-player/createStoryPlayer";
+import { preloadDialogFont } from "@/engines/story-player/font";
 import {
   analyzeStoryFlow,
   buildLogDocument,
   planChoicesForLine,
-} from "./engine/log";
-import { parseStory } from "./engine/parser";
+} from "@/engines/story-player/log";
+import { parseStory } from "@/engines/story-player/parser";
 import {
   collectContextAssetManifest,
   preloadContextAssets,
   type StoryCharacterFaceAsset,
-} from "./engine/preload";
-import { useStageFullscreen } from "./fullscreen";
-import { useVolumeSettings, volumeLabels } from "./volume";
-
+} from "@/engines/story-player/preload";
 import type {
   AutoPlayMode,
   LineSeekUpdate,
   PlayerState,
   RuntimeChoiceSelection,
   StoryPlayer,
-} from "./engine/types";
+} from "@/engines/story-player/types";
+
+import AssetListModal from "./components/AssetListModal.vue";
+import LogAllPanel from "./components/LogAllPanel.vue";
+import { useStageFullscreen } from "./fullscreen";
+import { useVolumeSettings, volumeLabels } from "./volume";
 
 const props = defineProps<{
   /** 剧情 txt 全文，由入口壳提供 */
@@ -60,6 +63,8 @@ const props = defineProps<{
   autoStart?: boolean;
   /** 调试采集时以剧情逻辑分辨率渲染。 */
   lockCanvasResolution?: boolean;
+  /** 宿主是否提供问题反馈入口（仅 Wiki `<head>` 加载 sentry.js，独立页不开启）。 */
+  feedbackEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -443,6 +448,9 @@ function setAutoPlaySpeedLevel(level: SelectValue | null | undefined): void {
 }
 
 async function openFeedback(): Promise<void> {
+  const showFeedback = window.Sentry?.showFeedback;
+  if (!showFeedback) return;
+
   const currentAutoPlay = player?.getAutoPlayState();
   const fullscreen = isFullscreen.value;
   // Sentry 的反馈表单挂在 body 上，原生全屏时会被全屏元素盖住，先退出。
@@ -450,7 +458,7 @@ async function openFeedback(): Promise<void> {
   await exitNativeFullscreen();
 
   try {
-    await window.Sentry?.showFeedback?.({
+    await showFeedback({
       widget: "story_player",
       story_id: context?.storyMetadata?.id ?? "",
       player_state: player?.getState() ?? state.value,
@@ -887,6 +895,7 @@ defineExpose({
               {{ isFullscreen ? "退出全屏" : "全屏" }}
             </AkButton>
             <AkButton
+              v-if="props.feedbackEnabled"
               size="sm"
               variant="ghost"
               icon="talk"

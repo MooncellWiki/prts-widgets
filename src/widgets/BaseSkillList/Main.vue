@@ -4,9 +4,9 @@ import { provide, useTemplateRef, watch } from "vue";
 import { AkButton, AkEmpty } from "@mooncellwiki/prts-design-vue";
 import { isClient, useEventListener } from "@vueuse/core";
 
-import ListPager from "@/components/list/ListPager.vue";
-import { useHoverTip } from "@/utils/useHoverTip";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
+import ListPager from "@/shared/components/list/ListPager.vue";
+import { useHoverTip } from "@/shared/composables/useHoverTip";
+import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
 import ResultBar from "./ResultBar.vue";
 import Toolbar from "./Toolbar.vue";

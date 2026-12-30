@@ -17,9 +17,9 @@ import {
   type DataTableColumns,
 } from "naive-ui";
 
-import { getNaiveUILocale } from "@/utils/i18n";
-import { useTheme } from "@/utils/theme";
-import { getImagePath } from "@/utils/utils";
+import { getNaiveUILocale } from "@/shared/legacy-naive/naiveLocale";
+import { useTheme } from "@/shared/legacy-naive/theme";
+import { getImagePath } from "@/shared/utils/utils";
 
 import LevelInput from "./LevelInput.vue";
 import SOECButton from "./SOECButton.vue";
@@ -460,7 +460,7 @@ const tableData = computed(() =>
 </template>
 
 <style scoped>
-@import "@/styles/dark-mode.scss";
+@import "@/shared/legacy-naive/dark-mode.scss";
 .mdi-spin:before {
   animation: mdi-spin var(--speed) infinite linear;
 }

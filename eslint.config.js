@@ -351,6 +351,7 @@ const prettier = [
 const storyPlayer = [
   {
     files: [
+      "src/engines/story-player/**/*.?([cm])[jt]s?(x)",
       "src/widgets/StoryPlayer/**/*.?([cm])[jt]s?(x)",
       "src/widgets/StoryPlayer/**/*.vue",
       "tests/**/*.?([cm])[jt]s?(x)",
@@ -396,7 +397,7 @@ const tests = [
 const ignores = [
   gitignore(),
   {
-    ignores: ["**/spine/runtime", "**/.husky", "**/dist"],
+    ignores: ["**/SpineViewer/runtime", "**/.husky", "**/dist"],
   },
 ];
 

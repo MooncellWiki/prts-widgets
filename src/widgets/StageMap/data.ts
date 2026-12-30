@@ -1,4 +1,4 @@
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
 import { normalizeTrapInfo, type TrapInfoMap } from "./devices";
 import { normalizeEnemyPrefabs, type EnemyPrefabMap } from "./enemies";

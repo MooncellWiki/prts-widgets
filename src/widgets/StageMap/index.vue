@@ -11,10 +11,10 @@ import {
   AkSwitch,
 } from "@mooncellwiki/prts-design-vue";
 
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { useHostTheme } from "@/utils/useHostTheme";
-import { useHoverTip } from "@/utils/useHoverTip";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHoverTip } from "@/shared/composables/useHoverTip";
+import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
 import MapBoard from "./MapBoard.vue";
 import MapLegend from "./MapLegend.vue";

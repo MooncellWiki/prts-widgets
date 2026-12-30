@@ -4,7 +4,7 @@ import { computed } from "vue";
 import { useQuery } from "@pinia/colada";
 import { NButton, NConfigProvider, NSpin } from "naive-ui";
 
-import { useTheme } from "@/utils/theme";
+import { useTheme } from "@/shared/legacy-naive/theme";
 
 import Simulator from "./Simulator.vue";
 import { EMPTY_POOLS, gachaPoolQuery } from "./data";

@@ -50,15 +50,16 @@ Wiki 使用 `{{#widget:CommunicationChannel}}`。读取 WeedySecret 归档的 `h
 
 ### 开发与调试
 
-运行 `pnpm dev`，按终端实际端口打开：
+运行 `pnpm dev`，按终端实际端口打开对应独立页：
 
 ```text
 /pages/StoryPlayer.html?path=obt/main/level_main_00-01_beg.txt
+/pages/StageMap.html?levelId=Obt/Main/level_main_01-07&stageId=main_01-07
+/pages/CommunicationChannel.html
 ```
 
-`path` 相对 `gamedata/latest/story`；也可用 `url` 传完整 HTTP(S) 地址，优先于 `path`。
-在同一地址后加 `&debug&line=9`，开启调试工具栏、原始脚本、行号跳转和 `window.__storyRec` 抓帧器。
-调试模式仅在 dev 可用，生产构建不包含调试代码。
+- **剧情播放器**：`path` 相对 `gamedata/latest/story`；也可用 `url` 传完整 HTTP(S) 地址，优先于 `path`。在同一地址后加 `&debug&line=9`，开启调试工具栏、原始脚本、行号跳转和 `window.__storyRec` 抓帧器。调试模式仅在 dev 可用，生产构建不包含调试代码。
+- **关卡地图**：`levelId` 为 `stage_table` 中的关卡路径（大小写随意），`stageId` 可选（带 `#f#` 时默认选突袭，关卡文件取不到时用于回退预览图），`theme` 可选 `dark` / `light`（默认跟随系统）。
 
 要预览本地产物，使用本地 base 构建，避免请求默认配置中的线上 OSS 资源：
 
@@ -73,12 +74,12 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 
 以 StoryPlayer 为例：
 
-1. 在 `pages/<Name>.html` 创建 HTML 壳，包含 viewport、挂载节点及 `/src/entries/pages/<Name>.ts` 入口。
-2. 在 `src/entries/pages/` 创建入口，导入 `@mooncellwiki/prts-design-css/standalone.css` 和 `src/pages/page.css`，页面 `body` 加 `ak-scope`。
-3. 在 `src/pages/` 编写 Vue 页面壳，调用 `usePageTheme()`，负责取数、加载与错误状态，通过 props 挂载 `src/widgets/` 中的共享组件。跨源数据接口须支持 CORS。
-4. Wiki 入口继续放在 `src/entries/widgets/`。独立 HTML 不放入 `templates/`；Vite 自动收集 `pages/*.html`，`pnpm build` 后产物位于 `dist/pages/`。
+1. 在 `src/pages/<Name>/index.html` 创建 HTML 壳，包含 viewport、挂载节点及 `./main.ts` 入口。
+2. 在 `src/pages/<Name>/main.ts` 创建入口，导入 `@mooncellwiki/prts-design-css/standalone.css` 和 `../shared/page.css`，页面 `body` 加 `ak-scope`。
+3. 在 `src/pages/<Name>/App.vue` 编写 Vue 页面壳，调用 `usePageTheme()`，负责取数、加载与错误状态，通过 props 挂载 `src/widgets/` 中的共享组件。跨源数据接口须支持 CORS。
+4. Wiki 微件的 `template.html` 与 `entry.ts` 内聚在 `src/widgets/<Name>/`（多微件目录使用 `<Name>.template.html` 与 `<Name>.entry.ts`），构建时自动产出到 `dist/templates/<Name>.html`。独立页的 `index.html`、`main.ts` 与 `App.vue` 内聚在 `src/pages/<Name>/`，Vite 自动收集并在 `pnpm dev` 映射到 `/pages/<Name>.html`、在 `pnpm build` 后产出到 `dist/pages/<Name>.html`。
 
-参考 [StoryPlayer 入口](src/entries/pages/StoryPlayer.ts) 和 [页面壳](src/pages/StoryPlayer.vue)。
+参考 [StoryPlayer 入口](src/pages/StoryPlayer/main.ts) 和 [页面壳](src/pages/StoryPlayer/App.vue)。
 
 ## 贡献代码
 
@@ -86,19 +87,25 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 
 ## 全站脚本
 
-`src/entries/widgets/` 里有几个不对应 `Widget:` 页面的入口，它们由站内按固定文件名引用，所以
-产物不带 hash（见 `vite.config.ts` 的 `nohashEntries`）：
+`src/site/` 下是几个不对应 `Widget:` 页面的全站脚本，由站内按固定文件名引用，所以
+产物不带 hash（见 `build/fixed-entries.ts` 的 `FIXED_ENTRIES`）：
 
-| 入口                   | 产物                   | 引用位置               | 作用                                            |
-| ---------------------- | ---------------------- | ---------------------- | ----------------------------------------------- |
-| `sentry.ts`            | `sentry.js`            | `<head>`               | 前端错误上报                                    |
-| `DisplayController.ts` | `DisplayController.js` | `<head>`               | 森空岛内嵌浏览器的显示调整                      |
-| `Tooltip.ts`           | `Tooltip.js`           | `<head>`               | 全站 tippy（`tippy6`）+ `.mc-tooltips` 自动挂载 |
-| `sw.prts.ts`           | `sw.js`                | wiki 根目录的 `/sw.js` | Service Worker                                  |
+| 入口                             | 产物                   | 引用位置               | 作用                                            |
+| -------------------------------- | ---------------------- | ---------------------- | ----------------------------------------------- |
+| `sentry.ts`                      | `sentry.js`            | `<head>`               | 前端错误上报                                    |
+| `DisplayController/index.ts`     | `DisplayController.js` | `<head>`               | 森空岛内嵌浏览器的显示调整                      |
+| `Tooltip/index.ts`               | `Tooltip.js`           | `<head>`               | 全站 tippy（`tippy6`）+ `.mc-tooltips` 自动挂载 |
+| `sw.ts`                          | `sw.js`                | wiki 根目录的 `/sw.js` | Service Worker                                  |
 
 这些产物必须自包含（不 import 任何带 hash 的 chunk）：站内引用的是固定 URL，CDN 和浏览器
 会缓存旧版，而 `pnpm run prune` 会把 OSS 上不在本次 `dist/` 里的文件删掉，一旦它们依赖了
-带 hash 的 chunk，缓存里的旧产物就会指向已经被删掉的文件。修改构建配置时需检查这些固定入口的依赖；当前没有自动断言插件。
+带 hash 的 chunk，缓存里的旧产物就会指向已经被删掉的文件。反过来，带 hash 的 chunk 也不能 import 它们，否则
+固定入口更新后导出对不上，旧页面会白屏。两个方向都由 `isolateFixedEntries` 插件在构建时检查
+（覆盖构建器记录的同次构建 chunk 依赖、指向发布目录的显式 URL 引用及误被并入的固定入口源码；通过变量或常量间接传入
+`import()` 的 URL、运行时拼接的动态 URL 及 `@vite-ignore` 可能未被构建器记录而漏检），违反时构建失败。
+
+`sentry.js` 和小部件会用到同样的编译 helper，所以由 `build/vite.sentry.ts` 单独构建，
+`pnpm build` 会在主构建之后自动执行。
 
 ## 发布
 

@@ -1,4 +1,4 @@
-import spine from "@/spine/runtime/spine-webgl";
+import spine from "@/widgets/SpineViewer/runtime/spine-webgl";
 
 import { FPS, summarize, type AnimSummary } from "./anims";
 

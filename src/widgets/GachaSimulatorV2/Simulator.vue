@@ -9,10 +9,10 @@ import {
   NLayout,
 } from "naive-ui";
 
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { getNaiveUILocale } from "@/utils/i18n";
-import { useTheme } from "@/utils/theme";
-import { getImagePath } from "@/utils/utils";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { getNaiveUILocale } from "@/shared/legacy-naive/naiveLocale";
+import { useTheme } from "@/shared/legacy-naive/theme";
+import { getImagePath } from "@/shared/utils/utils";
 
 import ImageLoading from "./components/ImageLoading.vue";
 import {
@@ -343,7 +343,7 @@ const displayStars = [5, 4, 3, 2];
 </template>
 
 <style scoped>
-@import "@/styles/dark-mode.scss";
+@import "@/shared/legacy-naive/dark-mode.scss";
 .text-shadow-base {
   text-shadow:
     -1px -1px 0 #ffffff,

@@ -1,6 +1,6 @@
-import { media } from "@/utils/charImage";
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { professionMap } from "@/utils/utils";
+import { media } from "@/shared/domain/charImage";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { professionMap } from "@/shared/utils/utils";
 
 // torappu 的职业图标按游戏内 key 寻址：先锋 → pioneer …
 const PROFESSION_KEYS = new Map(

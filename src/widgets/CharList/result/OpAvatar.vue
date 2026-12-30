@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { avatar, onImageError } from "@/utils/charImage";
+import { avatar, onImageError } from "@/shared/domain/charImage";
 
 import { professionBadge, wikiLink } from "../assets";
 

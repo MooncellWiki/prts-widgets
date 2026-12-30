@@ -3,7 +3,7 @@ import { computed, onScopeDispose, reactive, shallowRef, watch } from "vue";
 import { useQuery } from "@pinia/colada";
 import { defineStore } from "pinia";
 
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
 import { characterMapQuery } from "./queries";
 import {

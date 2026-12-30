@@ -13,10 +13,10 @@ import {
 import { isClient, useEventListener } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
-import ListPager from "@/components/list/ListPager.vue";
-import { useHostTheme } from "@/utils/useHostTheme";
-import { useHoverTip } from "@/utils/useHoverTip";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
+import ListPager from "@/shared/components/list/ListPager.vue";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHoverTip } from "@/shared/composables/useHoverTip";
+import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
 import ResourceDetail from "./components/ResourceDetail.vue";
 import ResultBar from "./components/ResultBar.vue";

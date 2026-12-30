@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import { AkButton } from "@mooncellwiki/prts-design-vue";
 
-import ListResultBar from "@/components/list/ListResultBar.vue";
+import ListResultBar from "@/shared/components/list/ListResultBar.vue";
 
 import { PAGE_STEPS, View } from "./consts";
 import { selectedOptions, type FilterState } from "./filter";

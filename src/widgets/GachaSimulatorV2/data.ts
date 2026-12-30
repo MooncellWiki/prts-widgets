@@ -1,6 +1,6 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { TORAPPU_ENDPOINT, WEEDY_ENDPOINT } from "@/utils/consts";
+import { TORAPPU_ENDPOINT, WEEDY_ENDPOINT } from "@/shared/domain/consts";
 
 import {
   GachaRuleType,

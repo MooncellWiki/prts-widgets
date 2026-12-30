@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import { AkButton, AkCard, AkTooltip } from "@mooncellwiki/prts-design-vue";
 import { NConfigProvider, NNumberAnimation, NStatistic } from "naive-ui";
 
-import { useTheme } from "@/utils/theme";
+import { useTheme } from "@/shared/legacy-naive/theme";
 
 import type { MedalMetaDataCore } from "./types";
 const props = defineProps<{

@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import { AkOpCard } from "@mooncellwiki/prts-design-vue";
 
-import { avatar } from "@/utils/charImage";
+import { avatar } from "@/shared/domain/charImage";
 
 import { eliteLarge, professionLine, rarityIcon, wikiLink } from "../assets";
 import { professionName } from "../consts";

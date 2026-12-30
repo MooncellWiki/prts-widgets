@@ -1,4 +1,4 @@
-import { getImagePath } from "@/utils/utils";
+import { getImagePath } from "@/shared/utils/utils";
 
 export interface ParsedMaterial {
   name: string;
