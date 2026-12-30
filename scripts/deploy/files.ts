@@ -21,9 +21,14 @@ export function collectPublishFiles(buildDir: string): string[] {
   return files.sort();
 }
 
-// 固定页面/入口五分钟缓存；Vite 的 8 位 hash 资源内容不可变。
+/** 文件名带 Vite 的 8 位 hash，内容不可变 */
+export function isImmutable(file: string): boolean {
+  return /\.[\w-]{8}\.[^.]+(?:\.map)?$/.test(path.posix.basename(file));
+}
+
+// 固定页面/入口五分钟缓存，带 hash 的资源永久缓存
 export function cacheControlFor(file: string): string {
-  return /\.[\w-]{8}\.[^.]+(?:\.map)?$/.test(path.posix.basename(file))
+  return isImmutable(file)
     ? "public, max-age=31536000, immutable"
     : "public, max-age=300";
 }
@@ -55,14 +60,17 @@ export function collectOwnedSubdirs(published: Iterable<string>): Set<string> {
   return dirs;
 }
 
+export interface RemoteFile {
+  name: string;
+  /** OSS 上的最后修改时间；每次发布都会重新上传全部产物，所以是最后一次发布它的时间 */
+  lastModified: string;
+}
+
 type ObjectLister = {
-  listV2: (
-    query: OSS.ListV2ObjectsQuery,
-  ) => Promise<
-    Pick<
-      OSS.ListV2ObjectResult,
-      "objects" | "isTruncated" | "nextContinuationToken"
-    >
+  listV2: (query: OSS.ListV2ObjectsQuery) => Promise<
+    Pick<OSS.ListV2ObjectResult, "isTruncated" | "nextContinuationToken"> & {
+      objects?: RemoteFile[];
+    }
   >;
 };
 
@@ -71,8 +79,8 @@ export async function listRemoteFiles(
   store: ObjectLister,
   prefix: string,
   options?: { delimiter?: string },
-): Promise<string[]> {
-  const names: string[] = [];
+): Promise<RemoteFile[]> {
+  const files: RemoteFile[] = [];
   let token: string | undefined;
   const seenTokens = new Set<string>();
   for (;;) {
@@ -82,8 +90,9 @@ export async function listRemoteFiles(
       ...(options?.delimiter ? { delimiter: options.delimiter } : {}),
       ...(token ? { "continuation-token": token } : {}),
     });
-    names.push(...(result.objects ?? []).map((object) => object.name));
-    if (!result.isTruncated) return names;
+    for (const { name, lastModified } of result.objects ?? [])
+      files.push({ name, lastModified });
+    if (!result.isTruncated) return files;
     token = result.nextContinuationToken;
     if (!token || seenTokens.has(token))
       throw new Error(
@@ -93,40 +102,21 @@ export async function listRemoteFiles(
   }
 }
 
-/** 仅列举顶层对象及本仓库拥有的子目录，不递归扫描前缀下的外部子目录。 */
+/** 仅列举顶层对象及本仓库拥有的子目录，不递归扫描前缀下的外部子目录。返回相对发布目录的路径 */
 export async function listPruneRemoteFiles(
   store: ObjectLister,
   prefix: string,
   ownedSubdirs: Iterable<string>,
-): Promise<string[]> {
-  const names = await listRemoteFiles(store, prefix, { delimiter: "/" });
+): Promise<RemoteFile[]> {
+  const files = await listRemoteFiles(store, prefix, { delimiter: "/" });
   const subdirs = [...new Set(ownedSubdirs)]
     .map((dir) => dir.replace(/^\/+|\/+$/g, ""))
     .filter(Boolean)
     .sort();
   for (const subdir of subdirs) {
-    names.push(...(await listRemoteFiles(store, `${prefix}${subdir}/`)));
+    files.push(...(await listRemoteFiles(store, `${prefix}${subdir}/`)));
   }
-  return names;
-}
-
-export function obsoleteFiles(
-  remoteNames: readonly string[],
-  prefix: string,
-  published: ReadonlySet<string>,
-  legacy: ReadonlySet<string>,
-  ownedSubdirs?: ReadonlySet<string>,
-): string[] {
-  return remoteNames.filter((name) => {
-    if (!name.startsWith(prefix) || name.endsWith("/")) return false;
-    const relative = name.slice(prefix.length);
-    const slash = relative.indexOf("/");
-    if (slash !== -1 && ownedSubdirs) {
-      const topDir = relative.slice(0, slash);
-      if (!ownedSubdirs.has(topDir)) return false;
-    }
-    return (
-      !published.has(relative) && !legacy.has(relative.replace(/\.map$/, ""))
-    );
-  });
+  return files
+    .filter(({ name }) => name.startsWith(prefix) && !name.endsWith("/"))
+    .map((file) => ({ ...file, name: file.name.slice(prefix.length) }));
 }

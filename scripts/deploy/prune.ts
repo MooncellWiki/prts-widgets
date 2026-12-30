@@ -1,99 +1,77 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-import OSS from "ali-oss";
-import { config as loadEnv } from "dotenv";
-
 import { legacyFiles } from "../../build/legacy-skin-gate/index.ts";
+import { discoverWidgets } from "../../build/widgets.ts";
+import { getWidgetPages } from "../api.ts";
 
 import {
   collectOwnedSubdirs,
-  collectPublishFiles,
   listPruneRemoteFiles,
-  obsoleteFiles,
-  remotePrefix,
+  listRemoteFiles,
 } from "./files.ts";
-
-const BUILD_DIR = "dist";
-const ROOT_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
-
-loadEnv({
-  path: [path.join(ROOT_DIR, ".env.dev"), path.join(ROOT_DIR, ".env")],
-  quiet: true,
-});
-
-const distSet = new Set(collectPublishFiles(path.join(ROOT_DIR, BUILD_DIR)));
-console.log("[INFO] Dist set:", distSet);
-
-// 旧皮肤上的干员一览 / 公招计算 / 敌人一览 / 道具一览直接引改版前的构建产物（见 build/legacy-skin-gate），不在本次 dist 里也得留着
-const legacySet = legacyFiles();
-
-const {
-  REGION,
-  ENDPOINT,
-  ACCESS_KEY_ID,
-  ACCESS_KEY_SECRET,
-  BUCKET,
-  REMOTE_PATH,
-} = process.env;
-
-if (
-  !REGION ||
-  !ACCESS_KEY_ID ||
-  !ACCESS_KEY_SECRET ||
-  !BUCKET ||
-  !REMOTE_PATH
-) {
-  throw new Error(
-    "Missing required environment variables: REGION, ACCESS_KEY_ID, ACCESS_KEY_SECRET, BUCKET, REMOTE_PATH",
-  );
-}
-
-const store = new OSS({
-  region: REGION,
-  // CI 跑在海外 runner 上，设 ENDPOINT 走传输加速域名；不设则按 REGION 走普通外网域名
-  endpoint: ENDPOINT,
-  secure: true,
-  accessKeyId: ACCESS_KEY_ID,
-  accessKeySecret: ACCESS_KEY_SECRET,
-  bucket: BUCKET,
-});
+import { openBucket, ROOT_DIR } from "./oss.ts";
+import { planPrune } from "./prune-plan.ts";
+import {
+  BASELINE_FILE,
+  readJson,
+  RELEASES_DIR,
+  type BaselineRecord,
+  type ReleaseRecord,
+} from "./release.ts";
 
 const dryRun =
   process.argv.includes("--dry-run") ||
   process.env.DRY_RUN === "true" ||
   process.env.DRY_RUN === "1";
 
-const prefix = remotePrefix(REMOTE_PATH);
-const ownedSubdirs = collectOwnedSubdirs(distSet);
-console.log("[INFO] Owned subdirs:", [...ownedSubdirs]);
-const remoteFiles = await listPruneRemoteFiles(store, prefix, ownedSubdirs);
-console.log("[INFO] List result:", remoteFiles);
-const removingFiles = obsoleteFiles(
-  remoteFiles,
+const { store, prefix } = openBucket();
+
+let baseline: BaselineRecord | null = null;
+const releases = new Map<string, ReleaseRecord>();
+for (const { name } of await listRemoteFiles(store, prefix + RELEASES_DIR)) {
+  if (name === prefix + BASELINE_FILE)
+    baseline = await readJson<BaselineRecord>(store, name);
+  else if (name.endsWith(".json"))
+    releases.set(name, await readJson<ReleaseRecord>(store, name));
+}
+console.log(`[INFO] Release records: ${releases.size}`);
+
+const remote = await listPruneRemoteFiles(
+  store,
   prefix,
-  distSet,
-  legacySet,
-  ownedSubdirs,
+  collectOwnedSubdirs([...releases.values()].flatMap(({ files }) => files)),
 );
+console.log(`[INFO] Remote files: ${remote.length}`);
 
-console.log("[INFO] Removing files:", removingFiles);
+const pages = await getWidgetPages();
+const managed = new Set(discoverWidgets(ROOT_DIR).map(({ name }) => name));
 
-if (removingFiles.length === 0) {
-  console.log("[INFO] No files to remove.");
+// 拿不准就抛错退出，走不到下面的删除
+const plan = planPrune({
+  remote,
+  releases,
+  baseline,
+  legacy: legacyFiles(),
+  managedPages: new Map([...managed].map((name) => [name, pages.get(name)])),
+  otherPages: new Map([...pages].filter(([name]) => !managed.has(name))),
+  prefix,
+  now: new Date(),
+});
+
+for (const warning of plan.warnings) console.warn(`[WARN] ${warning}`);
+console.log("[INFO] Removing files:", plan.files);
+console.log("[INFO] Removing records:", plan.records);
+
+// 文件先删、记录后删：中途失败时，下次还能凭记录接着算
+const names = [...plan.files.map((file) => prefix + file), ...plan.records];
+if (names.length === 0) {
+  console.log("[INFO] Nothing to remove.");
 } else if (dryRun) {
   console.log(
-    `[INFO] Dry run enabled — skipped deleting ${removingFiles.length} file(s).`,
+    `[INFO] Dry run enabled — skipped deleting ${names.length} object(s).`,
   );
 } else {
   // OSS DeleteMultipleObjects 单次最多 1000 个对象。
-  for (let offset = 0; offset < removingFiles.length; offset += 1000) {
-    const deleteResult = await store.deleteMulti(
-      removingFiles.slice(offset, offset + 1000),
-    );
-    console.log("[INFO] Delete result:", deleteResult.deleted);
+  for (let offset = 0; offset < names.length; offset += 1000) {
+    const result = await store.deleteMulti(names.slice(offset, offset + 1000));
+    console.log("[INFO] Delete result:", result.deleted);
   }
 }

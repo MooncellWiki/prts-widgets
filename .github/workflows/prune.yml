@@ -8,12 +8,16 @@ on:
         type: boolean
         default: true
 
+# 与 upload.yml 共用一个组，见那边的说明
+concurrency:
+  group: production-deploy
+  queue: max
+
 jobs:
   prune:
+    # 旧皮肤清单和微件列表以 main 为准
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    concurrency:
-      group: prune-oss-${{ github.ref }}
-      cancel-in-progress: true
 
     steps:
       - uses: actions/checkout@v7
@@ -22,9 +26,6 @@ jobs:
         uses: pnpm/setup@v3
         with:
           cache: true
-
-      - name: Build Dist
-        run: pnpm run build
 
       - name: Remove files
         run: pnpm run prune

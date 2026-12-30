@@ -5,12 +5,40 @@ on:
     branches:
       - main
 
+# 与 prune.yml 共用一个组：发布和清理不能同时进行，也不能中途打断。
+# 默认只保留一个排队的任务，后来的清理会顶掉排队中的发布，所以要 queue: max。
 concurrency:
-  group: upload-dist-${{ github.ref }}
-  cancel-in-progress: true
+  group: production-deploy
+  queue: max
 
 jobs:
+  # GitHub 不保证排队任务按顺序执行：已经不是 main 最新提交的就不发布，免得旧版本盖掉新版本
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      latest: ${{ steps.compare.outputs.latest }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare with the head of main
+        id: compare
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::读不到 main 的最新提交"
+            exit 1
+          fi
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main 已经是 $head，跳过 $GITHUB_SHA 的发布"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.latest == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -29,6 +57,8 @@ jobs:
         with:
           name: dist
           path: dist
+          # 发布记录要读 dist/.vite/manifest.json
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
@@ -80,6 +110,17 @@ jobs:
 
       - name: Update PRTS Website
         run: pnpm run update ${{ secrets.PRTS_USERNAME }} ${{ secrets.PRTS_PASSWORD }}
+
+      # 有页面更新失败时上一步会报错，发布记录停在 pending，旧版本的文件不会开始计退役时间
+      - name: Mark release as committed
+        run: pnpm exec tsx scripts/deploy/commit-release.ts
+        env:
+          REGION: ${{ secrets.OSS_REGION }}
+          ENDPOINT: oss-accelerate.aliyuncs.com
+          ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          BUCKET: ${{ secrets.OSS_BUCKET }}
+          REMOTE_PATH: ${{ secrets.OSS_REMOTE_PATH }}
 
       # /sw.js 由维护者手工部署，这里只提醒
       - name: Compare deployed service worker

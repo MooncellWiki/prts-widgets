@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 interface RequestOptions {
   method?: string;
   body?: Record<string, string>;
@@ -11,6 +13,7 @@ interface WikiApiResponse {
       logintoken?: string;
     };
     pages?: {
+      title: string;
       missing?: boolean;
       revisions?: { slots: { main: { content: string } } }[];
     }[];
@@ -23,6 +26,7 @@ interface WikiApiResponse {
     nochange?: string;
     newrevid?: number;
   };
+  continue?: Record<string, string>;
   error?: {
     code: string;
     info: string;
@@ -246,6 +250,49 @@ export async function getContent(
     },
   });
   return resp.query?.pages?.[0]?.revisions?.[0]?.slots.main.content;
+}
+
+/** Widget: 命名空间 */
+const WIDGET_NAMESPACE = "274";
+
+/** 站内全部 Widget 页面：名称（不带命名空间）→ 源码。请求偶尔会失败，每一页重试几次，仍失败就抛错 */
+export async function getWidgetPages(): Promise<Map<string, string>> {
+  const pages = new Map<string, string>();
+  let next: Record<string, string> | undefined = {};
+  while (next) {
+    const query: Record<string, string> = {
+      action: "query",
+      generator: "allpages",
+      gapnamespace: WIDGET_NAMESPACE,
+      gaplimit: "50",
+      prop: "revisions",
+      rvprop: "content",
+      rvslots: "main",
+      format: "json",
+      formatversion: "2",
+      ...next,
+    };
+    const resp = await withRetry(() => request({ query }));
+    if (resp.error) throw new Error(`读取 Widget 页面失败：${resp.error.code}`);
+    for (const { title, revisions } of resp.query?.pages ?? []) {
+      const content = revisions?.[0]?.slots.main.content;
+      if (content !== undefined)
+        pages.set(title.slice(title.indexOf(":") + 1), content);
+    }
+    next = resp.continue;
+  }
+  return pages;
+}
+
+async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt === attempts) throw error;
+      await sleep(attempt * 2000);
+    }
+  }
 }
 
 async function view(pagename: string): Promise<Response> {

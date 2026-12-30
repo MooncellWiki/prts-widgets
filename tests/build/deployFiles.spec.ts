@@ -11,10 +11,11 @@ import {
   collectPublishFiles,
   listPruneRemoteFiles,
   listRemoteFiles,
-  obsoleteFiles,
   remotePrefix,
   sameScript,
 } from "../../scripts/deploy/files";
+
+const lastModified = "2026-12-01T00:00:00.000Z";
 
 describe("standalone deployment", () => {
   it("publishes nested pages and assets, excluding wiki templates, metadata and symlinks", () => {
@@ -75,17 +76,17 @@ describe("standalone deployment", () => {
     const listV2 = vi
       .fn()
       .mockResolvedValueOnce({
-        objects: [{ name: "widgets/production/old.js" }],
+        objects: [{ name: "widgets/production/old.js", lastModified }],
         isTruncated: true,
         nextContinuationToken: "next",
       })
       .mockResolvedValueOnce({
-        objects: [{ name: "widgets/production/pages/Old.html" }],
+        objects: [{ name: "widgets/production/pages/Old.html", lastModified }],
         isTruncated: false,
       });
     expect(await listRemoteFiles({ listV2 }, "widgets/production/")).toEqual([
-      "widgets/production/old.js",
-      "widgets/production/pages/Old.html",
+      { name: "widgets/production/old.js", lastModified },
+      { name: "widgets/production/pages/Old.html", lastModified },
     ]);
     expect(listV2.mock.calls).toEqual([
       [{ prefix: "widgets/production/", "max-keys": 1000 }],
@@ -124,11 +125,11 @@ describe("standalone deployment", () => {
     const listV2 = vi
       .fn()
       .mockResolvedValueOnce({
-        objects: [{ name: "widgets/production/old.js" }],
+        objects: [{ name: "widgets/production/old.js", lastModified }],
         isTruncated: false,
       })
       .mockResolvedValueOnce({
-        objects: [{ name: "widgets/production/pages/Old.html" }],
+        objects: [{ name: "widgets/production/pages/Old.html", lastModified }],
         isTruncated: false,
       });
 
@@ -137,37 +138,12 @@ describe("standalone deployment", () => {
     expect(
       await listPruneRemoteFiles({ listV2 }, "widgets/production/", owned),
     ).toEqual([
-      "widgets/production/old.js",
-      "widgets/production/pages/Old.html",
+      { name: "old.js", lastModified },
+      { name: "pages/Old.html", lastModified },
     ]);
     expect(listV2.mock.calls).toEqual([
       [{ prefix: "widgets/production/", delimiter: "/", "max-keys": 1000 }],
       [{ prefix: "widgets/production/pages/", "max-keys": 1000 }],
     ]);
-  });
-
-  it("only removes obsolete objects within the exact prefix and owned subdirs, retaining legacy and external subdir assets", () => {
-    const prefix = "widgets/production/";
-    const owned = collectOwnedSubdirs(["pages/StoryPlayer.html"]);
-    expect(
-      obsoleteFiles(
-        [
-          `${prefix}pages/StoryPlayer.html`,
-          `${prefix}pages/Old.html`,
-          `${prefix}manual/keep.png`,
-          `${prefix}old.js`,
-          `${prefix}legacy.js`,
-          `${prefix}legacy.js.map`,
-          prefix,
-          `${prefix}pages/`,
-          "widgets/production-backup/keep.js",
-          "widgets/development/keep.js",
-        ],
-        prefix,
-        new Set(["pages/StoryPlayer.html"]),
-        new Set(["legacy.js"]),
-        owned,
-      ),
-    ).toEqual([`${prefix}pages/Old.html`, `${prefix}old.js`]);
   });
 });

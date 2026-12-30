@@ -98,7 +98,7 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 | `sw.ts`                      | `sw.js`                | wiki 根目录的 `/sw.js` | Service Worker                                  |
 
 这些产物必须自包含（不 import 任何带 hash 的 chunk）：站内引用的是固定 URL，CDN 和浏览器
-会缓存旧版，而 `pnpm run prune` 会把 OSS 上不在本次 `dist/` 里的文件删掉，一旦它们依赖了
+会缓存旧版，而退役的文件会被 `prune` 清理掉，一旦它们依赖了
 带 hash 的 chunk，缓存里的旧产物就会指向已经被删掉的文件。反过来，带 hash 的 chunk 也不能 import 它们，否则
 固定入口更新后导出对不上，旧页面会白屏。两个方向都由 `isolateFixedEntries` 插件在构建时检查
 （覆盖构建器记录的同次构建 chunk 依赖、指向发布目录的显式 URL 引用及误被并入的固定入口源码；通过变量或常量间接传入
@@ -113,15 +113,23 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 ## 发布
 
 > [!WARNING]
-> 部署更新包需要上传到站内 OSS 后才会生效，发布小部件应仅在 Pull Request 被合并后由 GitHub Actions 机器人自动操作。
->
-> 在未获确认的情况下请勿执行，hash 变动会导致其他线上组件出错。
+> 发布和清理只由 GitHub Actions 执行，不要在本地运行 `upload` / `update` / `prune`：文件名里的 hash 一变，
+> 其他线上页面就可能引用到不存在的文件。
 
-```bash
-pnpm run build
-# ... 上传 dist/ 至 OSS
-pnpm run update username password
-```
+PR 合并进 `main` 后，`upload.yml` 依次：
+
+1. 确认自己还是 `main` 的最新提交，不是就跳过（GitHub 不保证排队的任务按顺序执行）。
+2. 构建并上传带 hash 的文件，在 OSS 的 `releases/` 里写下一份 `pending` 的发布记录，再上传固定文件名的入口和独立页。
+3. 逐个更新 `Widget:` 页面，全部成功后把记录改成 `committed`。
+
+旧文件由 `prune.yml` 清理，手动触发，默认只列出不删除。一个文件**退役满 30 天**才会删：从包含它的最后一个版本被替换那天算起，
+和文件本身的日期无关。下面这些不管多旧都保留：
+
+- 当前版本的文件；
+- 旧皮肤兼容用的文件（`build/legacy-skin-gate`）；
+- `Widget:` 页面正在引用的文件，以及它们会动态加载的文件。
+
+读不到发布记录、读不到 `Widget:` 页面或旧皮肤文件缺失时直接中止，一个都不删。规则见 `scripts/deploy/prune-plan.ts`。
 
 ## License
 
