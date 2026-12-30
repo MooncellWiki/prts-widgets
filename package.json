@@ -8,7 +8,6 @@
     "create": "tsx scripts/create-widget.ts",
     "upload": "tsx scripts/deploy/upload.ts",
     "update": "tsx scripts/deploy/update.ts",
-    "update:ssr": "tsx scripts/deploy/update-ssr.ts",
     "prune": "tsx scripts/deploy/prune.ts",
     "dev": "vite",
     "build": "vue-tsc -b && vite build && vite build -c build/vite.sentry.ts && pnpm run prerender",
@@ -18,6 +17,7 @@
     "lint:fix": "eslint --fix .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:dist": "vitest run -c vitest.config.bundle.ts",
     "test:story-log": "vitest run -c vitest.config.storylog.ts",
     "prepare": "simple-git-hooks"
   },

@@ -25,7 +25,7 @@ function main() {
   let spineData: SpineMeta | null = null;
   if (!ele.dataset.id) {
     spineData = JSON.parse(
-      document.querySelector("#SPINEDATA")!.innerHTML,
+      document.querySelector("#SPINEDATA")!.textContent,
     ) as SpineMeta;
     spineData.prefix = spineData.prefix.replace(
       "https://static.prts.wiki/spine/",

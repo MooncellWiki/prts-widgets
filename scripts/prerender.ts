@@ -10,7 +10,7 @@ const templatesDir = path.join(__dirname, "../dist/templates");
 
 if (!fs.existsSync(bundlePath)) {
   throw new Error(
-    `SSR bundle not found at ${bundlePath}, run "vite build -c vite.config.prerender.ts" first`,
+    `SSR bundle not found at ${bundlePath}, run "vite build -c build/vite.prerender.ts" first`,
   );
 }
 

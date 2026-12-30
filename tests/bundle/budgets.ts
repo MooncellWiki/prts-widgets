@@ -1,0 +1,38 @@
+/**
+ * 各入口首屏 JS 的上限：js 是 gzip 后的 KB（不含每页都有的 polyfills），files 是文件数。
+ * 按现状留约 8% 余量。确实需要放宽时在 PR 里说明原因；体积降下来了就顺手收紧。
+ */
+export const BUDGETS: Record<string, { js: number; files: number }> = {
+  ArkSign: { js: 107, files: 8 },
+  AudioPlayerV2: { js: 275, files: 9 },
+  BaseSkillList: { js: 90, files: 8 },
+  CVList: { js: 89, files: 9 },
+  CharList: { js: 91, files: 9 },
+  CommunicationChannel: { js: 116, files: 10 },
+  CommunicationChannelPage: { js: 116, files: 11 },
+  EnemiesListV2: { js: 87, files: 8 },
+  EquipList: { js: 96, files: 9 },
+  GachaSimulatorV2: { js: 274, files: 11 },
+  HighShop: { js: 88, files: 10 },
+  HrCalculator: { js: 88, files: 8 },
+  ISEvent: { js: 268, files: 8 },
+  ItemDemand: { js: 84, files: 8 },
+  ItemList: { js: 82, files: 7 },
+  MedalList: { js: 281, files: 11 },
+  MedalShowcase: { js: 88, files: 10 },
+  MemoryList: { js: 84, files: 8 },
+  NpcPortrait: { js: 89, files: 10 },
+  PenguinWidget: { js: 263, files: 8 },
+  SOExpCalc: { js: 274, files: 10 },
+  SkinGalleryV2: { js: 82, files: 8 },
+  SkinShop: { js: 83, files: 10 },
+  SpineViewer: { js: 156, files: 8 },
+  StageMap: { js: 123, files: 8 },
+  StageMapPage: { js: 124, files: 9 },
+  StoryAssetExplorer: { js: 100, files: 10 },
+  StoryNavigation: { js: 82, files: 8 },
+  StoryPlayer: { js: 433, files: 12 },
+  StoryPlayerPage: { js: 433, files: 13 },
+  VoiceTable: { js: 75, files: 6 },
+  XbMapViewer: { js: 265, files: 8 },
+};

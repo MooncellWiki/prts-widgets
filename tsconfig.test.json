@@ -13,6 +13,7 @@
     "src/**/*.d.ts",
     "tests/**/*.ts",
     "vitest.config.ts",
+    "vitest.config.bundle.ts",
     "vitest.config.storylog.ts"
   ]
 }

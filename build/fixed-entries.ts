@@ -235,7 +235,7 @@ export function fixedEntryViolations(
     (item): item is [string, Chunk] => item[1].type === "chunk",
   );
   // 固定入口集合直接由 FIXED_ENTRIES 生成，不依赖本次 bundle 是否包含该入口
-  // （例如 sentry.js 由 vite.config.sentry.ts 单独构建，不在主构建的 bundle 里）。
+  // （例如 sentry.js 由 build/vite.sentry.ts 单独构建，不在主构建的 bundle 里）。
   const fixedFiles = new Set<string>(FIXED_ENTRY_FILES);
   for (const [file, chunk] of chunks) {
     if (chunk.isEntry && FIXED_ENTRIES.has(chunk.name)) fixedFiles.add(file);

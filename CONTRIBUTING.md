@@ -80,6 +80,7 @@ pnpm exec tsx scripts/dev/sync.ts <username> <password>
 ```bash
 pnpm test        # 单元测试，CI 也跑这一条
 pnpm lint        # ESLint
+pnpm test:dist   # 检查构建产物（分包、体积上限、样式隔离），要先 pnpm build
 ```
 
 ## 多皮肤样式隔离约定

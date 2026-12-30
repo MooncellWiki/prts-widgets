@@ -299,7 +299,7 @@ const codeSplitting = {
 6. 固定入口不引用其他 chunk，也不被引用。
 7. 每个入口的体积和文件数不超过上限。
 
-这些测试依赖 `dist/`，而 CI 目前先测试后构建。因此放在 `tests/dist/`，用单独的 `pnpm test:dist` 在构建之后运行，普通的 `pnpm test` 不包含它。
+这些测试依赖 `dist/`，而 CI 目前先测试后构建。因此放在 `tests/bundle/`，用单独的 `pnpm test:dist` 在构建之后运行，普通的 `pnpm test` 不包含它。
 
 ## 6. 实施步骤
 
