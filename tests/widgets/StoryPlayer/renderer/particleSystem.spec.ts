@@ -8077,8 +8077,8 @@ function drawTimedEffect(
     durationMs: 0,
     delayMs,
   });
-  return (ms: number) => {
-    view.advanceTime(ms);
+  return (ms: number, timeScale = 1) => {
+    view.advanceTime(ms, timeScale);
     const mesh = layers.battleEffects.children[0]?.children[0] as
       Mesh | undefined;
     if (!mesh?.visible) return 0;
@@ -8156,6 +8156,30 @@ it.each([
     expect(advance(ms)).toBe(count);
   },
 );
+
+it.each([false, true])(
+  "keeps the particle clock independent of paused tweens (useUnscaledTime=%s)",
+  (useUnscaledTime) => {
+    const system = rainEmitter(150);
+    system.useUnscaledTime = useUnscaledTime;
+    const advance = drawTimedEffect(system, { kind: "background" });
+    expect(advance(16)).toBe(2);
+    expect(advance(500, 0)).toBe(useUnscaledTime ? 77 : 2);
+  },
+);
+
+it("keeps FxDelay on the scaled clock of a paused or accelerated scene", () => {
+  const system = rainEmitter(150);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, {
+    kind: "background",
+    nodeDelay: 0.125,
+  });
+  expect(advance(16)).toBe(0);
+  expect(advance(1000, 0)).toBe(0);
+  expect(advance(125, 0.5)).toBe(0);
+  expect(advance(31.25, 2)).toBe(4);
+});
 
 it("keeps the command delay scaled when the particle clock is unscaled", () => {
   const system = rainEmitter(150);

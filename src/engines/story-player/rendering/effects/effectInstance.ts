@@ -16,8 +16,9 @@ export function instantiateEffect(
   instanceRoot: Container,
   warn?: (message: string) => void,
   createdAt = 0,
+  now?: () => number,
 ) {
-  const life = new EffectLifetime(input, asset);
+  const life = new EffectLifetime(input, asset, now);
   const simulation = createEffectSimulation(input, asset, warn, createdAt);
   const draws: (() => void)[] = [];
   const prepare: (() => void)[] = [];
@@ -102,15 +103,17 @@ export function instantiateEffect(
       {
         unscaledSeconds = seconds,
         deltaMs = unscaledSeconds * 1000,
+        timeScale,
         scaledTime,
       }: {
         unscaledSeconds?: number;
         deltaMs?: number;
+        timeScale?: number;
         scaledTime?: number;
       } = {},
     ) {
       if (life.finished) return;
-      life.advanceTime(seconds, deltaMs);
+      life.advanceTime(seconds, deltaMs, timeScale);
       if (life.finished) return;
       // New emitters receive a full frame even when sinceSpawn is zero.
       simulation.advanceTime(seconds, {

@@ -1,5 +1,5 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
-import { battleEffectName, battleEffectUrl } from "../asset";
+import { battleEffectTarget, battleEffectUrl } from "../asset";
 import {
   convertStoryParameter,
   exactArg,
@@ -9,7 +9,7 @@ import {
   tryConvertToSingle,
 } from "../commandParams";
 
-import type { EffectKind, StoryRenderer } from "../types";
+import type { EffectKind, ParsedCommandLine, StoryRenderer } from "../types";
 
 /** AVGBattleEffectPanel._ExecuteEffect (PC 2801 @ 0x1842461F0). */
 export class BattleEffectPanel extends ExecutorComponent {
@@ -17,7 +17,11 @@ export class BattleEffectPanel extends ExecutorComponent {
     private readonly renderer: StoryRenderer,
     private readonly variables: Readonly<Record<string, unknown>> | undefined,
     private readonly quick: () => boolean,
-    private readonly warnUnsupported: (name: string) => void,
+    private readonly warn: (
+      type: "invalid_parameter" | "unsupported_visual",
+      detail: string,
+      line: ParsedCommandLine,
+    ) => void,
   ) {
     super();
   }
@@ -25,8 +29,22 @@ export class BattleEffectPanel extends ExecutorComponent {
   protected getExecutors(): PanelExecutors {
     const run =
       (kind: EffectKind): PanelExecutors[string] =>
-      ({ args }) => {
-        const name = battleEffectName(args, this.variables);
+      (line) => {
+        const { args } = line;
+        const target = battleEffectTarget(args, this.variables);
+        if ("invalid" in target) {
+          // Effect already reports missing, empty and null battle names as
+          // unsupported visuals. Only a parameterless Effect clears them.
+          this.warn(
+            kind === "battle" && target.invalid === "name"
+              ? "unsupported_visual"
+              : "invalid_parameter",
+            `${line.command}: invalid ${target.invalid}`,
+            line,
+          );
+          return "continue";
+        }
+        const { name } = target;
         const param = (key: string) =>
           convertStoryParameter(exactArg(args, key), this.variables, "exact");
         const number = (key: string, fallback = 0) => {
@@ -34,8 +52,7 @@ export class BattleEffectPanel extends ExecutorComponent {
           const n = value === undefined ? null : tryConvertToSingle(value);
           return n !== null && Number.isFinite(n) ? n : fallback;
         };
-        const layer =
-          tryConvertToInt32(param("layer")) ?? (kind === "battle" ? 0 : -1);
+        const layer = target.layer ?? (kind === "battle" ? 0 : -1);
         const background = kind === "background";
         const fadeTime = background ? number("fadetime") : 0;
         const fadeMs = hasTweenDuration(fadeTime) ? fadeTime * 1000 : 0;
@@ -50,7 +67,11 @@ export class BattleEffectPanel extends ExecutorComponent {
         }
         const url = battleEffectUrl(name, kind);
         if (!url) {
-          this.warnUnsupported(name || "missing name");
+          this.warn(
+            "unsupported_visual",
+            `${line.command}: ${name || "missing name"}`,
+            line,
+          );
           return "continue";
         }
         const flip = tryConvertToInt32(param("flip"));

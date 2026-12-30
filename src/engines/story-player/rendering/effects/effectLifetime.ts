@@ -5,6 +5,9 @@ import type { EffectPrefab } from "./effectPrefab";
 
 const f32 = Math.fround;
 
+// TweenManager.Update (0x18452B815) ignores steps strictly below 1 µs.
+export const MIN_TWEEN_STEP_SECONDS = f32(1e-6);
+
 // SmoothStep.GetValue (0x186AAEEE0) rounds each multiplication to float.
 function smoothStep(t: number) {
   if (t >= 1) return 1;
@@ -33,6 +36,7 @@ export class EffectLifetime {
   private readonly fadeType?: number;
   private fade?: {
     elapsedMs: number;
+    lastTickMs: number;
     durationSeconds: number;
     hiding: boolean;
   };
@@ -44,6 +48,7 @@ export class EffectLifetime {
   constructor(
     input: BattleEffectInput,
     asset: Pick<EffectPrefab, "durationMs" | "fadeType">,
+    private readonly now?: () => number,
   ) {
     this.fadeType = asset.fadeType;
     if (input.kind === "battle") {
@@ -57,8 +62,13 @@ export class EffectLifetime {
   }
 
   private startFade(ms: number, hiding: boolean) {
-    // _ProcessTween (0x184302DB0) resets the ScaledStopwatch.
-    this.fade = { elapsedMs: 0, durationSeconds: f32(ms / 1000), hiding };
+    // ScaledStopwatch.Reset (0x186A89AA0) can run between two frames.
+    this.fade = {
+      elapsedMs: 0,
+      lastTickMs: this.now?.() ?? 0,
+      durationSeconds: f32(ms / 1000),
+      hiding,
+    };
   }
 
   requestExit(fadeMs: number) {
@@ -67,10 +77,14 @@ export class EffectLifetime {
     else if (this.fadeType === tween) this.startFade(fadeMs, true);
   }
 
-  advanceTime(seconds: number, deltaMs: number) {
+  advanceTime(
+    seconds: number,
+    deltaMs: number,
+    timeScale = seconds === 0 ? 0 : 1,
+  ) {
     // TweenManager.Update (0x18452B3F0) snapshots its active count before
     // the callback registers DOLocalMove and the destruction sequence.
-    if (this.started) {
+    if (this.started && seconds >= MIN_TWEEN_STEP_SECONDS) {
       this.sinceSpawn = f32(this.sinceSpawn + seconds);
       if (
         this.lifetimeSeconds !== undefined &&
@@ -79,10 +93,15 @@ export class EffectLifetime {
         this.finished = true;
         return;
       }
-      if (this.fade) this.fade.elapsedMs += deltaMs;
+    }
+    const fade = this.fade;
+    if (this.started && fade) {
+      // Tick (0x186A89AE0) samples realtime. Manual stepping has no wall clock.
+      const tick = this.now?.() ?? fade.lastTickMs + deltaMs;
+      fade.elapsedMs += Math.max(0, tick - fade.lastTickMs) * timeScale;
+      fade.lastTickMs = tick;
     }
     this.started = true;
-    const fade = this.fade;
     if (!fade) return;
     // ScaledStopwatch.TotalSeconds (0x186A89B70) narrows only when read.
     const t = f32(f32(fade.elapsedMs / 1000) / fade.durationSeconds);

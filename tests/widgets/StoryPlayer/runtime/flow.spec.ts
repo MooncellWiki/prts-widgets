@@ -876,6 +876,70 @@ describe("StoryRuntime", () => {
     ]);
   });
 
+  it.each([
+    ['[BgEffect(layer="bad")]', "layer"],
+    ["[BgEffect(layer=2147483648)]", "layer"],
+    ['[BgEffect(name="rain",layer="-2147483649")]', "layer"],
+    ['[Effect(name="spark",layer="invalid")]', "layer"],
+    ['[BgEffect(layer="$invalidLayer")]', "layer"],
+    ["[BgEffect(name=null)]", "name"],
+    ['[BgEffect(name="$invalid",layer=1)]', "name"],
+  ])("warns and skips an invalid effect target in %s", async (command, key) => {
+    const context = createContext([command, '[name="A"]after']);
+    context.storyVariables = { invalid: null, invalidLayer: "bad" };
+    const renderer = new FakeRenderer();
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const warnings: RuntimeWarning[] = [];
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
+      onWarning: (warning) => warnings.push(warning),
+    });
+    await runtime.start();
+    expect(warnings).toEqual([
+      expect.objectContaining({
+        type: "invalid_parameter",
+        lineNumber: 1,
+        detail: expect.stringContaining(key),
+      }),
+    ]);
+    expect(clear).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+    expect(
+      collectContextAssetUrls(context).filter((url) =>
+        url.endsWith(".avgfx.tar"),
+      ),
+    ).toEqual([]);
+    runtime.destroy();
+  });
+
+  it("distinguishes missing and negative layers from an explicit null layer", async () => {
+    const renderer = new FakeRenderer();
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const runtime = new StoryRuntime(
+      createContext([
+        "[BgEffect]",
+        '[BgEffect(name="")]',
+        "[BgEffect(layer=-1)]",
+        '[BgEffect(layer="-2")]',
+        "[BgEffect(layer=null)]",
+        '[BgEffect(name="",layer=3)]',
+        '[name="A"]after',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(clear.mock.calls).toEqual([
+      ["background", -1, 0],
+      ["background", -1, 0],
+      ["background", -1, 0],
+      ["background", -2, 0],
+      ["background", 0, 0],
+      ["background", 3, 0],
+    ]);
+    runtime.destroy();
+  });
+
   it("spawns and clears background effects without waiting", async () => {
     const renderer = new FakeRenderer();
     const show = vi.spyOn(renderer, "showBattleEffect");

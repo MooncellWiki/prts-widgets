@@ -6,6 +6,14 @@ import { LayerGraph } from "@/engines/story-player/rendering/core/LayerGraph";
 import type { EffectAsset } from "@/engines/story-player/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/engines/story-player/rendering/effects/effectInstance";
 import { BattleEffectView } from "@/engines/story-player/rendering/panels/BattleEffectView";
+import { StoryRuntime } from "@/engines/story-player/runtime";
+import type { StoryRenderer } from "@/engines/story-player/types";
+
+import {
+  createContext,
+  FakeAudio,
+  FakeRenderer,
+} from "../helpers/runtimeFakes";
 
 const url = "https://example.org/battle/test.avgfx.tar";
 const input = {
@@ -330,6 +338,44 @@ it("clears only layers 0 through 4 when no layer is specified", async () => {
   layers.world.destroy({ children: true });
 });
 
+it("keeps visible weather when a clear has an invalid name or layer", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const renderer: StoryRenderer = new FakeRenderer();
+  renderer.showBattleEffect = view.show.bind(view);
+  renderer.resetBattleEffects = view.clear.bind(view);
+  const context = createContext([
+    '[BgEffect(layer="bad")]',
+    "[BgEffect(layer=2147483648)]",
+    "[BgEffect(name=null)]",
+    '[BgEffect(name="$invalid",layer=1)]',
+    '[name="A"]after',
+  ]);
+  context.storyVariables = { invalid: null };
+  const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+  try {
+    for (const layer of [1, 2])
+      view.show({ ...input, kind: "background", layer });
+    view.advanceTime(16);
+    const visible = [...layers.battleEffects.children];
+    expect(visible).toHaveLength(2);
+    for (const root of visible) {
+      expect(root.visible).toBe(true);
+      expect(root.children.some((draw) => draw.visible)).toBe(true);
+    }
+    await runtime.start();
+    view.advanceTime(16);
+    expect(layers.battleEffects.children).toEqual(visible);
+    expect(runtime.getState()).toBe("waiting_input");
+  } finally {
+    runtime.destroy();
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
 it("ignores fadetime when clearing the entire background group", async () => {
   await loadEffect();
   const layers = new LayerGraph();
@@ -355,19 +401,44 @@ it("shows a background with fade type NONE at full opacity", async () => {
   layers.world.destroy({ children: true });
 });
 
-it("removes a background without AVGEffectItem immediately on a timed layer clear", async () => {
+it("retains a disabled slot when a faded background lacks AVGEffectItem", async () => {
   await loadEffect(undefined, { fadeType: null });
   const layers = new LayerGraph();
   layers.attach(new Container());
   const view = new BattleEffectView(layers);
-  view.show({ ...input, kind: "background" });
-  view.advanceTime(16);
-  view.clear("background", input.layer, 1000);
-  expect(layers.battleEffects.children).toHaveLength(0);
-  view.show({ ...input, kind: "background", fade: true });
-  view.advanceTime(16);
-  expect(layers.battleEffects.children).toHaveLength(0);
-  layers.world.destroy({ children: true });
+  const weather = { ...input, kind: "background" as const };
+  try {
+    const initialDraws = layers.sceneDraw.renderLayerChildren.length;
+    view.show(weather);
+    view.advanceTime(16);
+    const [old] = layers.battleEffects.children;
+    view.show({ ...weather, fade: true, delayMs: 100 });
+    view.advanceTime(50);
+    expect(old.destroyed).toBe(false);
+    view.advanceTime(50);
+    expect(old.destroyed).toBe(true);
+    const [disabled] = layers.battleEffects.children;
+    expect(disabled?.visible).toBe(false);
+    expect(disabled.children).toHaveLength(0);
+    expect(layers.sceneDraw.renderLayerChildren).toHaveLength(initialDraws);
+    view.show(weather);
+    view.advanceTime(16);
+    expect(disabled.destroyed).toBe(true);
+    view.clear("background", input.layer, 1000);
+    expect(layers.battleEffects.children).toHaveLength(0);
+    for (const layer of [1, 5]) view.show({ ...weather, layer, fade: true });
+    view.advanceTime(16);
+    const [first, extra] = layers.battleEffects.children;
+    view.clear("background", 1, 1000);
+    expect(first.destroyed).toBe(true);
+    view.clear("background");
+    expect(extra.destroyed).toBe(false);
+    view.clear();
+    expect(extra.destroyed).toBe(true);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
 });
 
 it("detaches a TWEEN hide before a replacement and finishes it independently", async () => {
@@ -391,6 +462,60 @@ it("detaches a TWEEN hide before a replacement and finishes it independently", a
   expect(layers.battleEffects.children).toEqual([current]);
   view.clear();
   layers.world.destroy({ children: true });
+});
+
+it("waits for a DOTween step before replacing a layer or starting a move", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const weather = { ...input, kind: "background" as const };
+  try {
+    view.show(weather);
+    view.advanceTime(16);
+    const [old] = layers.battleEffects.children;
+    view.show({
+      ...weather,
+      move: { x: 100, y: 0, delay: 0, duration: 0 },
+    });
+    view.advanceTime(0);
+    view.advanceTime(16, 0);
+    view.advanceTime(0.0005);
+    expect(old.destroyed).toBe(false);
+    view.advanceTime(0.001);
+    expect(old.destroyed).toBe(true);
+    const mesh = layers.battleEffects.children[0].children[0] as Mesh;
+    view.advanceTime(0.001, 0.5);
+    expect(mesh.geometry.getBuffer("aPosition").data[0]).toBe(-2);
+    view.advanceTime(0.001);
+    expect(mesh.geometry.getBuffer("aPosition").data[0]).toBe(98);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
+it("caps frame time before scaling both the delay and battle lifetime", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  try {
+    view.show({ ...input, delayMs: 200, durationMs: 500 });
+    view.advanceTime(100, 0.5);
+    view.advanceTime(100, 0.5);
+    expect(layers.battleEffects.children).toHaveLength(0);
+    view.advanceTime(50, 2);
+    const [active] = layers.battleEffects.children;
+    view.advanceTime(1000, 0.5);
+    view.advanceTime(125, 2);
+    expect(active.destroyed).toBe(false);
+    view.advanceTime(100);
+    expect(active.destroyed).toBe(true);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
 });
 
 it("keeps a delayed spawn across a group clear and ignores a missing prefab", async () => {
@@ -614,6 +739,66 @@ it("skips timed destruction when the root duration compares equal to zero", asyn
     view.advanceTime(125);
     view.advanceTime(125);
     expect(layers.battleEffects.children).toHaveLength(1);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
+it("scales uncapped exit time without catching up paused ticks", async () => {
+  await loadEffect(undefined, { fadeType: 2 });
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  let now = 0;
+  const view = new BattleEffectView(layers, undefined, () => now);
+  try {
+    view.show({ ...input, kind: "background" });
+    view.advanceTime(16);
+    const [active] = layers.battleEffects.children;
+    view.clear("background", input.layer, 1000);
+    now += 1000;
+    view.advanceTime(1000, 0);
+    expect(active.destroyed).toBe(false);
+    now += 1000;
+    view.advanceTime(1000, 0.5);
+    now += 249;
+    view.advanceTime(249, 2);
+    expect(active.destroyed).toBe(false);
+    now += 1;
+    view.advanceTime(1, 2);
+    expect(active.destroyed).toBe(true);
+  } finally {
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
+it("starts the exit stopwatch when the layer is cleared between frames", async () => {
+  await loadEffect(undefined, { fadeType: 2 });
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  let now = 0;
+  const view = new BattleEffectView(layers, undefined, () => now);
+  const weather = { ...input, kind: "background" as const, fadeMs: 1000 };
+  try {
+    view.show(weather);
+    view.advanceTime(16);
+    const [old] = layers.battleEffects.children;
+    now = 990;
+    view.clear("background", input.layer, 1000);
+    view.show(weather);
+    now = 1000;
+    view.advanceTime(1000);
+    const replacement = layers.battleEffects.children.at(-1);
+    expect(old.destroyed).toBe(false);
+    expect(layers.battleEffects.children).toHaveLength(2);
+    now = 1989;
+    view.advanceTime(989);
+    expect(old.destroyed).toBe(false);
+    now = 1990;
+    view.advanceTime(1);
+    expect(old.destroyed).toBe(true);
+    expect(layers.battleEffects.children).toEqual([replacement]);
   } finally {
     view.clear();
     layers.world.destroy({ children: true });

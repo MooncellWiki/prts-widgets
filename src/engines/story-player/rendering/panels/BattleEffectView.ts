@@ -8,6 +8,7 @@ import {
 } from "../core/LayerGraph";
 import { MAX_SCALED_FRAME_DELTA_MS } from "../core/TweenRunner";
 import { instantiateEffect } from "../effects/effectInstance";
+import { MIN_TWEEN_STEP_SECONDS } from "../effects/effectLifetime";
 
 import type { LoadedEffect } from "../effects/effectAsset";
 
@@ -34,11 +35,13 @@ export class BattleEffectView {
   // DelayedCallManager (0x3583D0) compares absolute double scaled times.
   private scaledTime = 0;
   // Delayed spawns and effects finishing HideEffect do not occupy a layer.
-  private readonly backgrounds = new Map<number, number>();
+  // A disabled root occupies its slot without a running sequence.
+  private readonly backgrounds = new Map<number, number | Container>();
 
   constructor(
     private readonly layers: LayerGraph,
     private readonly warn?: (message: string) => void,
+    private readonly now?: () => number,
   ) {}
 
   show(input: BattleEffectInput): void {
@@ -67,19 +70,27 @@ export class BattleEffectView {
     // _ExcuteBgEffect callback (0x184261C70) removes first, then generates.
     if (input.kind === "background") this.clearLayer(input.layer, 0);
     if ("unsupported" in asset) return;
-    if (input.kind === "background") {
-      // The fade path only reactivates the instance if GetComponent succeeded.
-      if ((input.fade || input.fadeMs > 0) && asset.fadeType === undefined)
-        return;
-    }
     const root = new Container({ eventMode: "none" });
     root.position.set(STORY_WIDTH / 2, STORY_HEIGHT / 2);
+    if (
+      input.kind === "background" &&
+      (input.fade || input.fadeMs > 0) &&
+      asset.fadeType === undefined
+    ) {
+      // Dictionary.Add (0x184261E07) also runs when GetComponent failed
+      // and the fade path left the root inactive. No renderers are needed.
+      root.visible = false;
+      this.backgrounds.set(input.layer, root);
+      this.layers.battleEffects.addChild(root);
+      return;
+    }
     const playback = instantiateEffect(
       input,
       asset,
       root,
       this.warn,
       this.scaledTime,
+      this.now,
     );
     // A reset during binding invalidates this request. IDs are never reused.
     if (!this.sequences.has(id)) {
@@ -101,21 +112,29 @@ export class BattleEffectView {
     return playback;
   }
 
-  advanceTime(deltaMs: number): void {
-    // TimeManager::Update (0x465860) caps the scaled delta for DOTween
-    // and Invoke. BeginUpdate (0xAC752A) selects the clock per system.
-    const delta = Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000;
+  advanceTime(deltaMs: number, timeScale = 1): void {
+    if (deltaMs <= 0) return;
+    // TimeManager::Update (0x465860) caps elapsed time before applying the
+    // global scale. BeginUpdate (0xAC752A) selects the clock per system.
+    const delta =
+      (Math.min(deltaMs, MAX_SCALED_FRAME_DELTA_MS) / 1000) * timeScale;
     this.scaledTime += delta;
     const seconds = f32(delta);
     const unscaledSeconds = f32(deltaMs / 1000);
     // TweenManager.Update (0x18452B750) accumulates float seconds. Entries
     // registered during a callback cannot consume this same tick.
     const last = this.lastId;
-    const frame = { unscaledSeconds, deltaMs, scaledTime: this.scaledTime };
+    const frame = {
+      unscaledSeconds,
+      deltaMs,
+      timeScale,
+      scaledTime: this.scaledTime,
+    };
     for (const [id, sequence] of this.sequences) {
       if (id > last) break;
       let instance;
       if (sequence.phase === "pending") {
+        if (seconds < MIN_TWEEN_STEP_SECONDS) continue;
         sequence.elapsedSeconds = f32(sequence.elapsedSeconds + seconds);
         if (sequence.elapsedSeconds < f32(sequence.input.delayMs / 1000))
           continue;
@@ -143,6 +162,10 @@ export class BattleEffectView {
     if (id === undefined) return;
     // _TryRemoveBgEffectWithLayer (0x1842477B0) detaches even on a timed hide.
     this.backgrounds.delete(layer);
+    if (typeof id !== "number") {
+      id.destroy();
+      return;
+    }
     const instance = this.sequences.get(id);
     if (!instance || instance.phase === "pending") return;
     instance.requestExit(fade);
@@ -156,7 +179,8 @@ export class BattleEffectView {
       else for (let i = 0; i < 5; i++) this.clearLayer(i, 0);
       return;
     }
-    if (!kind) this.backgrounds.clear();
+    if (!kind)
+      for (const slot of this.backgrounds.keys()) this.clearLayer(slot, 0);
     for (const [id, sequence] of this.sequences) {
       if (sequence.phase === "pending") {
         if (!kind || sequence.input.kind === kind) this.sequences.delete(id);

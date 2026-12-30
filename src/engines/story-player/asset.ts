@@ -3,6 +3,7 @@ import {
   convertStoryParameter,
   exactArg,
   toString,
+  tryConvertToInt32,
 } from "./commandParams";
 
 import type { EffectKind, StoryCommandArgs } from "./types";
@@ -127,19 +128,31 @@ export function resolveStoryAudioByKey(
   return audioUrlFromValue(key);
 }
 
-/** AVGBattleEffectPanel.GatherResRefs and _ExecuteEffect (PC 2801). */
+/** PC 2801 Command.TryGetParam (0x18425E7E0, 0x18425EA40). */
+export function battleEffectTarget(
+  args: StoryCommandArgs,
+  variables?: Readonly<Record<string, unknown>>,
+): { name: string; layer?: number } | { invalid: "name" | "layer" } {
+  const param = (key: string) =>
+    convertStoryParameter(exactArg(args, key), variables, "exact");
+  // Invalid conversions abort before _ExcuteBgEffect tests for a clear.
+  // A present null fails ToString, but Convert.ToInt32(null) returns zero.
+  const name = param("name");
+  if (name === null) return { invalid: "name" };
+  const rawLayer = param("layer");
+  const layer =
+    rawLayer === undefined ? undefined : tryConvertToInt32(rawLayer);
+  if (layer === null) return { invalid: "layer" };
+  return { name: boxedParamString(name), layer };
+}
+
+/** Only valid targets contribute to the preload manifest. */
 export function battleEffectName(
   args: StoryCommandArgs,
   variables?: Readonly<Record<string, unknown>>,
 ): string {
-  const value = convertStoryParameter(
-    exactArg(args, "name"),
-    variables,
-    "exact",
-  );
-  // _ExcuteBgEffect (0x184245440) tests this name before bundle lookup.
-  // Only an empty parameter clears a layer. A missing asset leaves it alone.
-  return boxedParamString(value);
+  const target = battleEffectTarget(args, variables);
+  return "invalid" in target ? "" : target.name;
 }
 
 export function battleEffectUrl(
