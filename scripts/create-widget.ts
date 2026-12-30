@@ -47,32 +47,27 @@ const scopeTheme = useHostTheme();
   const entry = path.join(widgetDir, "wiki.ts");
   writeFileSync(
     entry,
-    `import { createApp } from "vue";
+    `import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
 
-import ${name} from "./App.vue";
+import App from "./App.vue";
 
-const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
-const ele = document.getElementById("root");
-if (ele) {
-  (window.RLQ = window.RLQ || []).push([
-    STYLE_MODULES,
-    () => {
-      createApp(${name}).mount(ele);
-    },
-  ]);
-} else {
-  console.error("#root not found");
-}
+mountWikiApp(App, { root: "#root" });
 `,
   );
   console.log(`${entry} created`);
 
-  const tmplEntry = path.join(widgetDir, "template.html");
+  const manifest = path.join(widgetDir, "manifest.ts");
   writeFileSync(
-    tmplEntry,
-    `<includeonly><div id="root"></div><head></head><script type="module" src="./wiki.ts"></script></includeonly><noinclude>{{Documentation}}[[分类:由机器人维护的小部件]]</noinclude>\n`,
+    manifest,
+    `import type { AppManifest } from "@/hosts/manifest";
+
+export default {
+  title: "${name}",
+  wiki: {},
+} satisfies AppManifest;
+`,
   );
-  console.log(`${tmplEntry} created`);
+  console.log(`${manifest} created，记得把 title 改成中文名`);
 
   await login(username, password);
   console.log(`login as ${username}`);
@@ -96,7 +91,7 @@ if (ele) {
 
   await create(`Widget:${name}/dev`, devWidget(name));
   console.log(`https://prts.wiki/w/Widget:${name}/dev created`);
-  console.log("success!");
+  console.log("success! 运行 pnpm readme 更新 README 里的子应用列表");
 }
 
 await main();

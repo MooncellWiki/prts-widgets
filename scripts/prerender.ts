@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { SSR_OUTLET } from "../build/html.ts";
+
 import type { PrerenderBundle } from "../src/prerender/types.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -20,28 +22,12 @@ const { renderShell, shells } = (await import(
 
 for (const name of Object.keys(shells)) {
   const templatePath = path.join(templatesDir, `${name}.html`);
-  if (!fs.existsSync(templatePath)) {
-    console.warn(`[prerender] template not found, skipped: ${templatePath}`);
-    continue;
-  }
-
-  const rendered = await renderShell(name);
-  if (!rendered) continue;
-  const { html, styles, container } = rendered;
-
   const source = fs.readFileSync(templatePath, { encoding: "utf8" });
-  const containerPattern = new RegExp(`(<div id="${container}"[^>]*>)(</div>)`);
-  if (!containerPattern.test(source)) {
-    console.warn(
-      `[prerender] container #${container} not found in ${name}.html, skipped`,
-    );
-    continue;
-  }
+  if (!source.includes(SSR_OUTLET))
+    throw new Error(`[prerender] ${name}.html 里没有 ${SSR_OUTLET}`);
 
-  let result = source.replace(
-    containerPattern,
-    (_, open: string, close: string) => `${open}${html}${close}`,
-  );
+  const { html, styles } = await renderShell(name);
+  let result = source.replace(SSR_OUTLET, () => html);
   // 注入到 <head> 开头、bundle 样式 <link> 之前:与运行时 css-render 挂载到
   // document.head(位于正文里 uno 样式之前)的层叠顺序一致,同优先级时 uno 工具类胜出
   if (styles) result = result.replace("<head>", () => `<head>${styles}`);

@@ -17,24 +17,21 @@ import {
   gateTemplate,
   LEGACY_WIDGETS,
 } from "./build/legacy-skin-gate/index.ts";
+import {
+  buildAppHtml,
+  resolveWidgetDevEntries,
+  serveAppHtml,
+} from "./build/plugins/app-html.ts";
 import { channelAssets } from "./build/plugins/channel-assets.ts";
 import { devWidgetLinks } from "./build/plugins/dev-widget-links.ts";
-import {
-  emitStandalonePages,
-  serveStandalonePages,
-} from "./build/plugins/standalone-pages.ts";
-import {
-  emitWidgetTemplates,
-  resolveWidgetDevEntries,
-} from "./build/plugins/widget-templates.ts";
 
 const BASE_DIR = path.dirname(fileURLToPath(import.meta.url));
-const { widgets, pages } = discoverApps(BASE_DIR);
+const { widgets, pages } = await discoverApps(BASE_DIR);
 
 /**
  * 旧皮肤上的干员一览 / 公招计算 / 敌人一览 / 道具一览照旧用改版前的构建产物（清单与原因见 build/legacy-skin-gate）。
  * 把这几个模板里 Vite 注入的 <script> / <link> 换成按皮肤分流的内联引导脚本。
- * enforce: "post" 的 generateBundle 排在 vite:build-html 与 emitWidgetTemplates 之后，
+ * enforce: "post" 的 generateBundle 排在 vite:build-html 与 buildAppHtml 之后，
  * 这时模板已经归一化到 templates/<Name>.html、标签（含 plugin-legacy 的 polyfills）已注入完。
  */
 function legacySkinGate(): Plugin {
@@ -54,17 +51,16 @@ function legacySkinGate(): Plugin {
   };
 }
 
-// src/site/ 的全站脚本不在这里，由 scripts/build-site.ts 逐个单独构建
+// src/site/ 的全站脚本不在这里，由 scripts/build-site.ts 逐个单独构建。
+// 构建时入口是清单生成的 HTML；开发时没有这些文件，用脚本入口让 Vite 扫描依赖
+const buildInput: Record<string, string> = {};
 const devInput: Record<string, string> = {};
-const templatesInput: Record<string, string> = {};
-for (const widget of widgets) {
-  devInput[widget.name] = widget.entry;
-  templatesInput[widget.name] = widget.template;
-}
-
-const pagesInput: Record<string, string> = {};
-for (const page of pages) {
-  pagesInput[page.inputName] = page.html;
+for (const { name, html, entry } of [
+  ...widgets,
+  ...pages.map((page) => ({ ...page, name: page.inputName })),
+]) {
+  buildInput[name] = html;
+  devInput[name] = entry;
 }
 
 /** 匹配 node_modules 里的包（兼容 pnpm 的 .pnpm 目录与 Windows 分隔符） */
@@ -130,7 +126,7 @@ export default defineConfig(({ command }) => {
     },
     plugins: [
       resolveWidgetDevEntries(widgets, BASE_DIR),
-      serveStandalonePages(pages),
+      serveAppHtml({ pages }),
       channelAssets(),
       devWidgetLinks(widgets.map((widget) => widget.name)),
       vue(),
@@ -140,8 +136,7 @@ export default defineConfig(({ command }) => {
         modernPolyfills: true,
         renderLegacyChunks: false,
       }),
-      emitWidgetTemplates(widgets),
-      emitStandalonePages(pages),
+      buildAppHtml({ widgets, pages }, BASE_DIR),
       legacySkinGate(),
       isolateFixedEntries(),
       visualizer({ sourcemap: true }),
@@ -174,9 +169,7 @@ export default defineConfig(({ command }) => {
       manifest: true,
       cssCodeSplit: true,
       rollupOptions: {
-        input: useHtmlMode
-          ? { ...templatesInput, ...pagesInput }
-          : { ...devInput, ...pagesInput },
+        input: useHtmlMode ? buildInput : devInput,
         output: {
           sourcemapBaseUrl: PRODUCTION_BASE,
           codeSplitting,

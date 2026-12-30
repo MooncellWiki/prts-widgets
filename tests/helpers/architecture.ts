@@ -20,6 +20,7 @@ const LAYERS: Record<string, readonly string[]> = {
 
 /** 应用内的职责，数字大的可以引用数字小的；data 和 engine 同级但互不引用 */
 const ROLES: Record<string, number> = {
+  manifest: -1,
   model: 0,
   data: 1,
   engine: 1,
@@ -33,12 +34,11 @@ const ROLES: Record<string, number> = {
 const ROLE_NAMES = ["state", "data", "engine", "model"];
 const APP_DIRS = new Set([...ROLE_NAMES, "ui", "assets", "tests"]);
 const APP_FILES = new Set([
+  "manifest.ts",
   "App.vue",
   "Page.vue",
   "wiki.ts",
   "page.ts",
-  "page.html",
-  "template.html",
   ...ROLE_NAMES.map((role) => `${role}.ts`),
 ]);
 /** 只在开发环境异步加载的调试工具 */
@@ -143,6 +143,7 @@ function roleOf(file: string): string {
   if (rest.length > 0) return head;
   const base = head.replace(/\.(?:ts|vue)$/, "");
   if (ROLE_NAMES.includes(base)) return base;
+  if (base === "manifest") return "manifest";
   if (base === "App") return "app";
   if (base === "Page") return "page";
   if (base === "wiki" || base === "page") return "entry";
@@ -172,6 +173,8 @@ export function layoutViolations(): string[] {
     const dirs = new Set(
       appFiles.filter((file) => file.includes("/")).map((f) => f.split("/")[0]),
     );
+    for (const file of ["manifest.ts", "App.vue"])
+      if (!appFiles.includes(file)) report(`缺少 ${file}`);
     for (const dir of dirs)
       if (!APP_DIRS.has(dir) && !(dir === "debug" && DEBUG_APPS.has(app)))
         report(`不认识的目录 ${dir}/`);
@@ -187,7 +190,11 @@ export function layoutViolations(): string[] {
         report(`根目录不能放 ${file}`);
 
     const size = appFiles.filter(
-      (file) => isCode(file) && !isTest(file) && !file.includes("runtime/"),
+      (file) =>
+        isCode(file) &&
+        !isTest(file) &&
+        !file.includes("runtime/") &&
+        file !== "manifest.ts",
     ).length;
     if (size > FLAT_LIMIT && extra.length > 0)
       report(`有 ${size} 个代码文件，${extra.join("、")} 要放进 ui/`);
@@ -239,6 +246,8 @@ export function dependencyViolations(): string[] {
       }
     }
 
+    if (role === "manifest" && imports.some(({ typeOnly }) => !typeOnly))
+      report("是清单，只能有仅类型的 import（构建脚本用 Node 直接读它）");
     if (role === "model")
       for (const name of globals) report(`是 model，不能用 ${name}`);
     if ((role === "ui" || role === "app") && globals.has("fetch"))

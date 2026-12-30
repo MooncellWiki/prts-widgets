@@ -6,6 +6,7 @@
   "private": true,
   "scripts": {
     "create": "tsx scripts/create-widget.ts",
+    "readme": "tsx scripts/readme.ts",
     "upload": "tsx scripts/deploy/upload.ts",
     "update": "tsx scripts/deploy/update.ts",
     "prune": "tsx scripts/deploy/prune.ts",

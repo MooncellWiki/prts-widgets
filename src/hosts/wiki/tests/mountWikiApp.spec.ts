@@ -128,17 +128,15 @@ describe("mountWikiApp", () => {
   });
 
   it("props 返回 null 时跳过这一份，不影响其他几份", () => {
-    document.body.innerHTML =
-      '<i class="w"></i><i class="w" data-a="2"><b></b></i>';
+    document.body.innerHTML = '<i class="w"></i><i class="w" data-a="2"></i>';
     vi.spyOn(console, "error").mockImplementation(() => {});
     mountWikiApp(Probe, {
       root: ".w",
       props: ({ dataset: { a } }) => (a ? { label: a } : null),
-      target: (root) => root.firstElementChild!,
       styles: false,
     });
     expect(document.body.innerHTML).toContain('<i class="w"></i>');
-    expect(document.querySelector("b")?.textContent).toBe("2");
+    expect(texts()).toEqual(["2"]);
   });
 });
 

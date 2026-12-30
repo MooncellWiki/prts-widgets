@@ -3,41 +3,49 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { discoverApps } from "../../build/apps";
+import { discoverApps, type Apps } from "../../build/apps";
 import {
-  emitStandalonePages,
-  serveStandalonePages,
-} from "../../build/plugins/standalone-pages";
-import {
-  emitWidgetTemplates,
+  buildAppHtml,
   resolveWidgetDevEntries,
-} from "../../build/plugins/widget-templates";
+} from "../../build/plugins/app-html";
+import { prerenderShells } from "../../build/plugins/prerender-shells";
+import { updateReadme } from "../../build/readme";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const apps: Apps = await discoverApps(REPO_ROOT);
+
+type Hook = (this: unknown, ...args: never[]) => unknown;
+const call = (hook: unknown, self: unknown, ...args: unknown[]) =>
+  (hook as Hook).apply(self, args as never[]);
 
 describe("discoverApps", () => {
-  it("一个目录一个子应用，按文件认出两种宿主", () => {
-    const { widgets, pages } = discoverApps(REPO_ROOT);
-
-    expect(widgets).toHaveLength(29);
-    expect(widgets.find(({ name }) => name === "HighShop")).toEqual({
-      name: "HighShop",
+  it("一个目录一个子应用，宿主按清单来", () => {
+    expect(apps.widgets).toHaveLength(29);
+    expect(apps.widgets.find(({ name }) => name === "HighShop")).toMatchObject({
       entry: "src/apps/HighShop/wiki.ts",
-      template: "src/apps/HighShop/template.html",
+      component: "src/apps/HighShop/App.vue",
+      html: "src/apps/HighShop/wiki.html",
+      output: "templates/HighShop.html",
+      prerender: false,
     });
-    expect(pages).toEqual(
-      ["CommunicationChannel", "StageMap", "StoryPlayer"].map((name) => ({
+    expect(
+      apps.pages.map(({ name, inputName, output }) => [
         name,
-        inputName: `${name}Page`,
-        html: `src/apps/${name}/page.html`,
-        entry: `src/apps/${name}/page.ts`,
-      })),
+        inputName,
+        output,
+      ]),
+    ).toEqual(
+      ["CommunicationChannel", "StageMap", "StoryPlayer"].map((name) => [
+        name,
+        `${name}Page`,
+        `pages/${name}.html`,
+      ]),
     );
   });
 
-  describe("目录不合规时报错", () => {
+  describe("不合规时报错", () => {
     let root: string;
     beforeEach(() => {
       root = fs.mkdtempSync(path.join(os.tmpdir(), "prts-apps-"));
@@ -46,264 +54,145 @@ describe("discoverApps", () => {
       fs.rmSync(root, { recursive: true, force: true });
     });
 
-    it.each([
-      ["Broken", ["template.html"], "缺少入口文件：src/apps/Broken/wiki.ts"],
-      ["Broken", ["page.html"], "缺少入口文件：src/apps/Broken/page.ts"],
-      ["Empty", ["App.vue"], "没有任何宿主"],
-      ["bad-name", ["template.html", "wiki.ts"], "非法子应用名称"],
-    ])("%s 只有 %j", (name, files, message) => {
+    const manifest = (hosts: string) =>
+      `export default { title: "测试", ${hosts} };`;
+
+    it.each<[string, Record<string, string>, string]>([
+      [
+        "NoManifest",
+        { "App.vue": "" },
+        "缺少文件：src/apps/NoManifest/manifest.ts",
+      ],
+      ["NoHost", { "manifest.ts": manifest("") }, "没有声明任何宿主"],
+      [
+        "NoEntry",
+        { "manifest.ts": manifest("wiki: {}"), "App.vue": "" },
+        "缺少文件：src/apps/NoEntry/wiki.ts",
+      ],
+      [
+        "NoPage",
+        { "manifest.ts": manifest('page: { loading: "", noscript: "" }') },
+        "缺少文件：src/apps/NoPage/page.ts",
+      ],
+      ["bad-name", {}, "非法子应用名称"],
+    ])("%s", async (name, files, message) => {
       const dir = path.join(root, "src/apps", name);
       fs.mkdirSync(dir, { recursive: true });
-      for (const file of files) fs.writeFileSync(path.join(dir, file), "");
-      expect(() => discoverApps(root)).toThrow(message);
+      for (const [file, content] of Object.entries(files))
+        fs.writeFileSync(path.join(dir, file), content);
+      await expect(discoverApps(root)).rejects.toThrow(message);
     });
   });
 });
 
-describe("widget template & dev entry plugins", () => {
-  it("resolves canonical and legacy dev entry URLs", () => {
-    const { widgets } = discoverApps(REPO_ROOT);
-    const plugin = resolveWidgetDevEntries(widgets, REPO_ROOT);
-    const resolveId = plugin.resolveId as (id: string) => string | null;
+describe("开发入口地址", () => {
+  it("认当前地址和两种旧地址", () => {
+    const { resolveId } = resolveWidgetDevEntries(apps.widgets, REPO_ROOT);
+    const resolve = (id: string) => call(resolveId, null, id);
+    const entry = (name: string) =>
+      path.resolve(REPO_ROOT, `src/apps/${name}/wiki.ts`);
 
-    expect(resolveId("/widgets/CharList.ts")).toBe(
-      path.resolve(REPO_ROOT, "src/apps/CharList/wiki.ts"),
+    expect(resolve("/widgets/CharList.ts")).toBe(entry("CharList"));
+    expect(resolve("/widgets/HighShop.ts?t=123")).toBe(
+      `${entry("HighShop")}?t=123`,
     );
-    expect(resolveId("/widgets/HighShop.ts?t=123")).toBe(
-      `${path.resolve(REPO_ROOT, "src/apps/HighShop/wiki.ts")}?t=123`,
+    expect(resolve("/src/entries/widgets/MedalShowcase.ts")).toBe(
+      entry("MedalShowcase"),
     );
-    expect(resolveId("/src/entries/widgets/MedalShowcase.ts")).toBe(
-      path.resolve(REPO_ROOT, "src/apps/MedalShowcase/wiki.ts"),
+    expect(resolve("/src/entries/CharList.ts")).toBe(entry("CharList"));
+    expect(resolve("/widgets/DoesNotExist.ts")).toBeNull();
+  });
+});
+
+describe("生成的 HTML", () => {
+  const [source, output] = buildAppHtml(
+    {
+      widgets: [
+        {
+          name: "A",
+          entry: "src/apps/A/wiki.ts",
+          component: "src/apps/A/App.vue",
+          prerender: false,
+          html: "src/apps/A/wiki.html",
+          source: "<p>A</p>",
+          output: "templates/A.html",
+        },
+      ],
+      pages: [],
+    },
+    "/repo",
+  );
+
+  it("像真实文件一样被解析和读取，其他路径不管", () => {
+    expect(call(source.resolveId, null, "src/apps/A/wiki.html")).toBe(
+      "/repo/src/apps/A/wiki.html",
     );
-    expect(resolveId("/src/entries/CharList.ts")).toBe(
-      path.resolve(REPO_ROOT, "src/apps/CharList/wiki.ts"),
+    expect(call(source.load, null, "/repo/src/apps/A/wiki.html")).toBe(
+      "<p>A</p>",
     );
-    expect(resolveId("/widgets/DoesNotExist.ts")).toBeNull();
+    expect(call(source.resolveId, null, "src/apps/B/wiki.html")).toBeNull();
+    expect(call(source.load, null, "/repo/src/apps/A/wiki.ts")).toBeNull();
   });
 
-  it("remaps colocated widget templates to dist/templates/<Name>.html", () => {
-    const widgets = [
-      {
-        name: "CharList",
-        entry: "src/apps/CharList/wiki.ts",
-        template: "src/apps/CharList/template.html",
-      },
-      {
-        name: "HighShop",
-        entry: "src/apps/HighShop/wiki.ts",
-        template: "src/apps/HighShop/template.html",
-      },
-    ];
-    const plugin = emitWidgetTemplates(widgets);
-    const generateBundle = plugin.generateBundle as (
-      this: {
-        emitFile: (file: {
-          type: "asset";
-          fileName: string;
-          source: string;
-        }) => void;
-      },
-      options: unknown,
-      bundle: Record<
-        string,
-        { type: "asset"; fileName: string; source: string }
-      >,
-    ) => void;
-
-    const bundle: Record<
-      string,
-      { type: "asset"; fileName: string; source: string }
-    > = {
-      "src/apps/CharList/template.html": {
-        type: "asset",
-        fileName: "src/apps/CharList/template.html",
-        source: "<includeonly>char</includeonly>",
-      },
-      "src/apps/HighShop/template.html": {
-        type: "asset",
-        fileName: "src/apps/HighShop/template.html",
-        source: "<includeonly>shop</includeonly>",
-      },
+  it("产物移到 dist/templates，构建漏掉时报错", () => {
+    const bundle: Record<string, unknown> = {
+      "src/apps/A/wiki.html": { type: "asset", source: "built" },
     };
-    const emitted: Array<{ type: "asset"; fileName: string; source: string }> =
-      [];
-
-    generateBundle.call(
-      {
-        emitFile(file) {
-          emitted.push(file);
-        },
-      },
-      {},
-      bundle,
-    );
-
-    expect(Object.keys(bundle)).toEqual([]);
+    const emitted: unknown[] = [];
+    const context = { emitFile: (file: unknown) => emitted.push(file) };
+    call(output.generateBundle, context, {}, bundle);
+    expect(bundle).toEqual({});
     expect(emitted).toEqual([
+      { type: "asset", fileName: "templates/A.html", source: "built" },
+    ]);
+    expect(() => call(output.generateBundle, context, {}, {})).toThrow(
+      "构建产物里没有 src/apps/A/wiki.html",
+    );
+  });
+});
+
+describe("预渲染登记表", () => {
+  it("只收声明了 prerender 的子应用，带上初始 props", () => {
+    const { load, resolveId } = prerenderShells([
+      { name: "A", component: "src/apps/A/App.vue", prerender: true },
+      { name: "B", component: "src/apps/B/App.vue", prerender: false },
       {
-        type: "asset",
-        fileName: "templates/CharList.html",
-        source: "<includeonly>char</includeonly>",
+        name: "C",
+        component: "src/apps/C/App.vue",
+        prerender: { props: { id: "" } },
       },
-      {
-        type: "asset",
-        fileName: "templates/HighShop.html",
-        source: "<includeonly>shop</includeonly>",
-      },
+    ]);
+    const id = call(resolveId, null, "virtual:prerender-shells");
+    expect(call(load, null, id)).toBe(`import A from "/src/apps/A/App.vue";
+import C from "/src/apps/C/App.vue";
+export const shells = {
+  A: { component: A, props: {} },
+  C: { component: C, props: {"id":""} },
+};
+`);
+  });
+
+  it("和改用清单之前预渲染的是同一批", () => {
+    expect(
+      apps.widgets
+        .filter(({ prerender }) => prerender !== false)
+        .map(({ name }) => name),
+    ).toEqual([
+      "BaseSkillList",
+      "CVList",
+      "EnemiesListV2",
+      "EquipList",
+      "GachaSimulatorV2",
+      "HrCalculator",
+      "MedalList",
+      "MemoryList",
     ]);
   });
 });
 
-describe("standalone page plugins", () => {
-  const samplePages = [
-    {
-      name: "StageMap",
-      inputName: "StageMapPage",
-      html: "src/apps/StageMap/page.html",
-      entry: "src/apps/StageMap/page.ts",
-    },
-    {
-      name: "StoryPlayer",
-      inputName: "StoryPlayerPage",
-      html: "src/apps/StoryPlayer/page.html",
-      entry: "src/apps/StoryPlayer/page.ts",
-    },
-  ];
-
-  it("rewrites /pages/<Name>.html dev routes and resolves relative HTML asset paths", () => {
-    const plugin = serveStandalonePages(samplePages);
-    type Middleware = (
-      req: { url?: string },
-      res: unknown,
-      next: () => void,
-    ) => void;
-    let middleware: Middleware | undefined;
-    const configureServer = plugin.configureServer as (server: {
-      middlewares: { use: (fn: Middleware) => void };
-    }) => void;
-    configureServer({
-      middlewares: {
-        use(fn) {
-          middleware = fn;
-        },
-      },
-    });
-
-    const next = vi.fn();
-    const withQuery = { url: "/pages/StoryPlayer.html?path=test.txt&debug" };
-    middleware!(withQuery, {}, next);
-    expect(withQuery.url).toBe(
-      "/src/apps/StoryPlayer/page.html?path=test.txt&debug",
-    );
-
-    const bare = { url: "/pages/StageMap.html" };
-    middleware!(bare, {}, next);
-    expect(bare.url).toBe("/src/apps/StageMap/page.html");
-
-    const unknown = { url: "/pages/Unknown.html?x=1" };
-    middleware!(unknown, {}, next);
-    expect(unknown.url).toBe("/pages/Unknown.html?x=1");
-    expect(next).toHaveBeenCalledTimes(3);
-
-    const hook = plugin.transformIndexHtml as {
-      order: string;
-      handler: (html: string, ctx: { path: string }) => string;
-    };
-    expect(hook.order).toBe("pre");
-    expect(
-      hook.handler(
-        '<link href="../../hosts/page/page.css"><script type="module" src="./page.ts"></script><a href="https://prts.wiki/"></a>',
-        { path: "/src/apps/StageMap/page.html" },
-      ),
-    ).toBe(
-      '<link href="/src/hosts/page/page.css"><script type="module" src="/src/apps/StageMap/page.ts"></script><a href="https://prts.wiki/"></a>',
-    );
-    expect(
-      hook.handler('<script src="./page.ts"></script>', {
-        path: "/other/index.html",
-      }),
-    ).toBe('<script src="./page.ts"></script>');
-  });
-
-  it("remaps colocated standalone pages to dist/pages/<Name>.html", () => {
-    const plugin = emitStandalonePages(samplePages);
-    const generateBundle = plugin.generateBundle as (
-      this: {
-        emitFile: (file: {
-          type: "asset";
-          fileName: string;
-          source: string;
-        }) => void;
-      },
-      options: unknown,
-      bundle: Record<
-        string,
-        { type: "asset"; fileName: string; source: string }
-      >,
-    ) => void;
-
-    const bundle: Record<
-      string,
-      { type: "asset"; fileName: string; source: string }
-    > = {
-      "src/apps/StageMap/page.html": {
-        type: "asset",
-        fileName: "src/apps/StageMap/page.html",
-        source: "<!doctype html><title>StageMap</title>",
-      },
-      "src/apps/StoryPlayer/page.html": {
-        type: "asset",
-        fileName: "src/apps/StoryPlayer/page.html",
-        source: "<!doctype html><title>StoryPlayer</title>",
-      },
-    };
-    const emitted: Array<{ type: "asset"; fileName: string; source: string }> =
-      [];
-
-    generateBundle.call(
-      {
-        emitFile(file) {
-          emitted.push(file);
-        },
-      },
-      {},
-      bundle,
-    );
-
-    expect(Object.keys(bundle)).toEqual([]);
-    expect(emitted).toEqual([
-      {
-        type: "asset",
-        fileName: "pages/StageMap.html",
-        source: "<!doctype html><title>StageMap</title>",
-      },
-      {
-        type: "asset",
-        fileName: "pages/StoryPlayer.html",
-        source: "<!doctype html><title>StoryPlayer</title>",
-      },
-    ]);
-  });
-
-  it("throws when an expected standalone page asset is missing from bundle", () => {
-    const plugin = emitStandalonePages(samplePages);
-    const generateBundle = plugin.generateBundle as (
-      this: {
-        emitFile: (file: {
-          type: "asset";
-          fileName: string;
-          source: string;
-        }) => void;
-      },
-      options: unknown,
-      bundle: Record<
-        string,
-        { type: "asset"; fileName: string; source: string }
-      >,
-    ) => void;
-
-    expect(() => generateBundle.call({ emitFile() {} }, {}, {})).toThrow(
-      "构建产物里没有 src/apps/StageMap/page.html",
-    );
+describe("README", () => {
+  it("子应用列表是最新的（不是的话运行 pnpm readme）", () => {
+    const readme = fs.readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
+    expect(updateReadme(readme, apps)).toBe(readme);
   });
 });

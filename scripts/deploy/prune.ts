@@ -42,7 +42,8 @@ const remote = await listPruneRemoteFiles(
 console.log(`[INFO] Remote files: ${remote.length}`);
 
 const pages = await getWidgetPages();
-const managed = new Set(discoverApps(ROOT_DIR).widgets.map(({ name }) => name));
+const { widgets } = await discoverApps(ROOT_DIR);
+const managed = new Set(widgets.map(({ name }) => name));
 
 // 拿不准就抛错退出，走不到下面的删除
 const plan = planPrune({

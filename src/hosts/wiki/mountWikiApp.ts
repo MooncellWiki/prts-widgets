@@ -16,8 +16,6 @@ export interface WikiAppOptions {
   plugins?: (root: HTMLElement) => Plugin[];
   /** 挂载前要等的皮肤样式；false 表示不等，给还没迁到 PRTS Design 的微件用 */
   styles?: readonly string[] | false;
-  /** 实际挂载的元素，默认就是挂载点 */
-  target?: (root: HTMLElement) => Element;
   /** 一页挂多份、组件里又用了 useId 时，给每份一个不同的前缀 */
   idPrefix?: string;
 }
@@ -36,7 +34,7 @@ export function mountWikiApp(
   component: Component,
   options: WikiAppOptions,
 ): void {
-  const { idPrefix, plugins, props, styles, target } = options;
+  const { idPrefix, plugins, props, styles } = options;
 
   for (const [index, root] of findRoots(options.root).entries()) {
     const rootProps = props?.(root);
@@ -50,7 +48,7 @@ export function mountWikiApp(
     for (const plugin of plugins?.(root) ?? []) app.use(plugin);
 
     const mount = () => {
-      app.mount(target?.(root) ?? root);
+      app.mount(root);
     };
     if (styles === false) mount();
     else whenStylesReady(mount, styles);

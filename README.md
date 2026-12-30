@@ -8,35 +8,39 @@
 
 会逐步迁移一些没人会去搜，而且需要复杂 lua/smw 查询的模板过来
 
+<!-- apps:start 由 pnpm readme 按各子应用的 manifest.ts 生成，不要手改 -->
+
 - 签名生成 [Widget:ArkSign/dev](https://prts.wiki/w/Widget:ArkSign/dev)
+- AudioPlayerV2 [Widget:AudioPlayerV2/dev](https://prts.wiki/w/Widget:AudioPlayerV2/dev)
+- 后勤技能一览 [Widget:BaseSkillList/dev](https://prts.wiki/w/Widget:BaseSkillList/dev)
 - 干员一览 [Widget:CharList/dev](https://prts.wiki/w/Widget:CharList/dev)
+- 罗德岛动态频道 [Widget:CommunicationChannel/dev](https://prts.wiki/w/Widget:CommunicationChannel/dev)、独立页 `/pages/CommunicationChannel.html`
 - 配音一览 [Widget:CVList/dev](https://prts.wiki/w/Widget:CVList/dev)
 - 敌人一览 [Widget:EnemiesListV2/dev](https://prts.wiki/w/Widget:EnemiesListV2/dev)
 - 模组一览 [Widget:EquipList/dev](https://prts.wiki/w/Widget:EquipList/dev)
 - 抽卡模拟器 [Widget:GachaSimulatorV2/dev](https://prts.wiki/w/Widget:GachaSimulatorV2/dev)
+- 高级凭证区 [Widget:HighShop/dev](https://prts.wiki/w/Widget:HighShop/dev)
 - 公招计算 [Widget:HrCalculator/dev](https://prts.wiki/w/Widget:HrCalculator/dev)
 - 不期而遇事件 [Widget:ISEvent/dev](https://prts.wiki/w/Widget:ISEvent/dev)
 - 材料需求 [Widget:ItemDemand/dev](https://prts.wiki/w/Widget:ItemDemand/dev)
-- 蚀刻章（光荣之路）[Widget:MedalList/dev](https://prts.wiki/w/Widget:MedalList/dev)
+- 道具一览 [Widget:ItemList/dev](https://prts.wiki/w/Widget:ItemList/dev)
+- 蚀刻章（光荣之路） [Widget:MedalList/dev](https://prts.wiki/w/Widget:MedalList/dev)
 - 蚀刻章展示 [Widget:MedalShowcase/dev](https://prts.wiki/w/Widget:MedalShowcase/dev)
 - 干员密录一览 [Widget:MemoryList/dev](https://prts.wiki/w/Widget:MemoryList/dev)
+- 泰拉人名录剧情立绘 [Widget:NpcPortrait/dev](https://prts.wiki/w/Widget:NpcPortrait/dev)
 - 企鹅数据小组件 [Widget:PenguinWidget/dev](https://prts.wiki/w/Widget:PenguinWidget/dev)
+- 时装回廊 [Widget:SkinGalleryV2/dev](https://prts.wiki/w/Widget:SkinGalleryV2/dev)
+- 时装商店 [Widget:SkinShop/dev](https://prts.wiki/w/Widget:SkinShop/dev)
+- 特勤经验表 [Widget:SOExpCalc/dev](https://prts.wiki/w/Widget:SOExpCalc/dev)
 - Spine [Widget:SpineViewer/dev](https://prts.wiki/w/Widget:SpineViewer/dev)
+- 关卡地图 [Widget:StageMap/dev](https://prts.wiki/w/Widget:StageMap/dev)、独立页 `/pages/StageMap.html`
+- 剧情资源概览 [Widget:StoryAssetExplorer/dev](https://prts.wiki/w/Widget:StoryAssetExplorer/dev)
+- 剧情导航 [Widget:StoryNavigation/dev](https://prts.wiki/w/Widget:StoryNavigation/dev)（默认定位当前页面，可用 `page=TW-ST-1 老栎树下/NBT` 指定剧情页）
+- 剧情播放器 [Widget:StoryPlayer/dev](https://prts.wiki/w/Widget:StoryPlayer/dev)、独立页 `/pages/StoryPlayer.html`
 - 语音表格 [Widget:VoiceTable/dev](https://prts.wiki/w/Widget:VoiceTable/dev)
 - 生息演算地图 [Widget:XbMapViewer/dev](https://prts.wiki/w/Widget:XbMapViewer/dev)
-- 特勤经验表 [Widget:SOExpCalc/dev](https://prts.wiki/w/Widget:SOExpCalc/dev)
-- AudioPlayerV2 [Widget:AudioPlayerV2/dev](https://prts.wiki/w/Widget:AudioPlayerV2/dev)
-- 道具一览 [Widget:ItemList/dev](https://prts.wiki/w/Widget:ItemList/dev)
-- 剧情播放器 [Widget:StoryPlayer/dev](https://prts.wiki/w/Widget:StoryPlayer/dev)
-- 剧情导航 [Widget:StoryNavigation/dev](https://prts.wiki/w/Widget:StoryNavigation/dev)（默认定位当前页面，可用 `page=TW-ST-1 老栎树下/NBT` 指定剧情页）
-- 剧情资源概览 [Widget:StoryAssetExplorer/dev](https://prts.wiki/w/Widget:StoryAssetExplorer/dev)
-- 时装商店 [Widget:SkinShop/dev](https://prts.wiki/w/Widget:SkinShop/dev)
-- 时装回廊 [Widget:SkinGalleryV2/dev](https://prts.wiki/w/Widget:SkinGalleryV2/dev)
-- 高级凭证区 [Widget:HighShop/dev](https://prts.wiki/w/Widget:HighShop/dev)
-- 泰拉人名录剧情立绘 [Widget:NpcPortrait/dev](https://prts.wiki/w/Widget:NpcPortrait/dev)
-- 后勤技能一览 [Widget:BaseSkillList/dev](https://prts.wiki/w/Widget:BaseSkillList/dev)
-- 关卡地图 [Widget:StageMap/dev](https://prts.wiki/w/Widget:StageMap/dev)
-- 罗德岛动态频道 [Widget:CommunicationChannel/dev](https://prts.wiki/w/Widget:CommunicationChannel/dev)
+
+<!-- apps:end -->
 
 ## 罗德岛动态频道
 
@@ -70,16 +74,16 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 
 打开预览地址下的同一路径。生产字体有跨源限制，本地预览可能退回系统字体；字体效果使用 `pnpm dev` 的代理检查。
 
-### 接入独立页模式
+### 给子应用加一个独立页
 
 以 StoryPlayer 为例：
 
-1. 在 `src/apps/<Name>/page.html` 创建 HTML 壳，包含 viewport、挂载节点及 `./page.ts` 入口。
-2. 在 `src/apps/<Name>/page.ts` 创建入口，导入 `@mooncellwiki/prts-design-css/standalone.css` 和 `@/hosts/page/page.css`，页面 `body` 加 `ak-scope`。
-3. 在 `src/apps/<Name>/Page.vue` 编写 Vue 页面壳，调用 `usePageTheme()`，负责取数、加载与错误状态，通过 props 挂载同目录的 `App.vue`。跨源数据接口须支持 CORS。
-4. Vite 自动收集带 `page.html` 的子应用，`pnpm dev` 映射到 `/pages/<Name>.html`，`pnpm build` 产出到 `dist/pages/<Name>.html`。Wiki 宿主同理：`template.html` 与 `wiki.ts` 产出到 `dist/templates/<Name>.html`。
+1. 在 [manifest.ts](src/apps/StoryPlayer/manifest.ts) 里加上 `page`，写好加载提示和没开 JavaScript 时的提示。HTML 由它生成，标题取自 `title`。
+2. 在 [page.ts](src/apps/StoryPlayer/page.ts) 里用 `mountPageApp()` 挂载，需要 Pinia 时通过 `plugins` 传入。设计系统全套样式、整页样式和主题由它负责。
+3. 在 [Page.vue](src/apps/StoryPlayer/Page.vue) 里从 URL 读参数，处理加载与错误状态，把数据通过 props 传给同目录的 `App.vue`。跨源数据接口须支持 CORS。
+4. 站内链接用 `useHost().wikiUrl()`，独立页上会补全成 `https://prts.wiki/w/…`。
 
-参考 [StoryPlayer 入口](src/apps/StoryPlayer/page.ts) 和 [页面壳](src/apps/StoryPlayer/Page.vue)。
+`pnpm dev` 的地址是 `/pages/<Name>.html`，`pnpm build` 产出到 `dist/pages/<Name>.html`。
 
 ## 贡献代码
 

@@ -3,8 +3,13 @@ import path from "node:path";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 
+import { discoverApps } from "./build/apps.ts";
+import { prerenderShells } from "./build/plugins/prerender-shells.ts";
+
+const { widgets } = await discoverApps(import.meta.dirname);
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), prerenderShells(widgets)],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),

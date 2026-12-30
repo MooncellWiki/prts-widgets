@@ -21,7 +21,8 @@ async function main(): Promise<void> {
 
   if (!dryRun) await login(username, password);
 
-  const names = discoverApps(ROOT_DIR).widgets.map((widget) => widget.name);
+  const { widgets } = await discoverApps(ROOT_DIR);
+  const names = widgets.map((widget) => widget.name);
 
   for (const name of names) {
     const title = `Widget:${name}/dev`;
