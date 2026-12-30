@@ -103,21 +103,29 @@ function drawOrder(
 // Both quad jobs use the same per-particle UV flips (0xED1170 -> 0xED1490).
 // Surviving particles can change buffer slots, so retain the choice by identity.
 function quadUVs({ x, y }: Vector3 = vec()) {
-  if ((x === 0 || x === 1) && (y === 0 || y === 1)) {
-    const uv = { u: x, v: 1 - y };
+  // PrepareForRender (0xABBE66) tests every nonzero flip. Random01 can
+  // equal 1, and both comparisons in 0xED1170 are strict (cmpltps).
+  if (x === 0 && y === 0) {
+    const uv = { u: 0, v: 1 };
     return { firstUV: () => uv };
   }
   const flips = new WeakMap<Particle, FlipUV>();
+  // A visible prewarmed system can draw before the first advanceTime.
+  function firstUV(p: Particle) {
+    let uv = flips.get(p);
+    if (!uv) {
+      const { u, v } = flipSamples(p.seed);
+      uv = { u: u < x ? 1 : 0, v: v < y ? 0 : 1 };
+      flips.set(p, uv);
+    }
+    return uv;
+  }
   return {
     // Prepare once, even if rendering this frame is skipped or repeated.
     prepare(particles: readonly Particle[]) {
-      for (const p of particles)
-        if (p.alive && !flips.has(p)) {
-          const { u, v } = flipSamples(p.seed);
-          flips.set(p, { u: u < x ? 1 : 0, v: v < y ? 0 : 1 });
-        }
+      for (const p of particles) if (p.alive) firstUV(p);
     },
-    firstUV: (p: Particle) => flips.get(p)!,
+    firstUV,
   };
 }
 
@@ -353,6 +361,9 @@ export function createParticleRenderer(
         local ? sortInverse : undefined,
         offset,
       );
+      // PrepareForRenderThreaded sorts indices first (0xABBF92), then
+      // updates UVs in simulation slot order (0xABBFBD).
+      frame.prepareForRender();
       for (const p of particles) {
         if (!p.alive) continue;
         if (!fixedCenter) {

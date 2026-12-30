@@ -1,4 +1,8 @@
-import { createParticleSystem, type Particle } from "./particleSystem";
+import {
+  createParticleSystem,
+  prepareParticleCurves,
+  type Particle,
+} from "./particleSystem";
 import {
   add,
   direction,
@@ -58,15 +62,15 @@ export function createParticleEmitter(
       : sortInverse(scaledBasis(node.world.rotation, node.local.scale));
   const emitter = () => ({
     position: local ? vec() : origin(),
-    // InitialModule::GetGravity (0xB0FF00) supplies a world-space vector.
-    gravity:
-      local && system.InitialModule.gravityModifier.scalar !== 0
-        ? toLocalVector(vec(0, -9.81))
-        : undefined,
+    toLocalVector: local ? toLocalVector : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
   });
-  const create = (capacity?: number) =>
-    createParticleSystem(system, emitter, capacity);
+  // Retain field caches across activations, never on the shared prefab.
+  let curves: ReturnType<typeof prepareParticleCurves> | undefined;
+  const create = (capacity?: number) => {
+    curves ??= prepareParticleCurves(system);
+    return createParticleSystem(system, emitter, capacity, curves);
+  };
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
   // lowers the cap. Delayed activations below use the cap at that time.
   let instance =
@@ -84,6 +88,7 @@ export function createParticleEmitter(
       toWorldVector,
       toLocalVector,
       sortInverse: toSortInverse,
+      prepareForRender: () => instance?.prepareForRender(),
       // A borrowed view of the current slots, valid until the next update.
       get particles(): readonly Particle[] {
         return instance?.particles ?? [];
