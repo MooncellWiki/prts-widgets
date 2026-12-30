@@ -3,10 +3,10 @@ import { onMounted, ref, watch } from "vue";
 
 import { AkButton, AkMessage, AkPanel } from "@mooncellwiki/prts-design-vue";
 
-import LogAllList, { type LogSeekMode } from "./LogAllList.vue";
+import type { LogDocument } from "@/engines/story-player/log";
+import type { RuntimeChoiceSelection } from "@/engines/story-player/types";
 
-import type { LogDocument } from "../engine/log";
-import type { RuntimeChoiceSelection } from "../engine/types";
+import LogAllList, { type LogSeekMode } from "./LogAllList.vue";
 
 const props = defineProps<{
   document: LogDocument;

@@ -1,5 +1,5 @@
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { getImagePath } from "@/utils/utils";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { getImagePath } from "@/shared/utils/utils";
 
 import { itemOptions, type FilterId } from "./filters";
 

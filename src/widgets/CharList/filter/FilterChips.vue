@@ -3,7 +3,8 @@ import { computed } from "vue";
 
 import { AkChip } from "@mooncellwiki/prts-design-vue";
 
-import MaskIcon from "../MaskIcon.vue";
+import MaskIcon from "@/shared/components/MaskIcon.vue";
+
 import { branchLine, professionLine } from "../assets";
 import { optionShown, type FilterState } from "../filter";
 import { useCharListStore } from "../store";

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, useTemplateRef } from "vue";
 
-import { onImageError } from "@/utils/charImage";
+import { onImageError } from "@/shared/domain/charImage";
 
 import { condText, MAX_HOLDERS } from "../consts";
 import { holderPass } from "../filter";

@@ -8,7 +8,7 @@ import {
   watch,
 } from "vue";
 
-import { onImageError } from "@/utils/charImage";
+import { onImageError } from "@/shared/domain/charImage";
 
 import { enemyIcon, enemyLink } from "./enemies";
 import { useStageMap } from "./store";

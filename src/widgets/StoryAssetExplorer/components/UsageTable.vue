@@ -149,8 +149,9 @@ function splitPath(path: string): [dir: string, name: string] {
                 {{ row.story.page }}
               </a>
               <span v-else class="sae-usage__path" :title="row.scriptPath">
-                <span>{{ splitPath(row.scriptPath)[0] }}</span
-                >{{ splitPath(row.scriptPath)[1] }}
+                <span>{{ splitPath(row.scriptPath)[0] }}</span>{{
+                  splitPath(row.scriptPath)[1]
+                }}
               </span>
             </td>
             <td class="sae-usage__type">{{ row.story?.storyType ?? "—" }}</td>

@@ -3,14 +3,14 @@ import { computed } from "vue";
 
 import { useQuery } from "@pinia/colada";
 
-import { useTheme } from "@/utils/theme";
+import { useWikiDark } from "@/shared/composables/useHostTheme";
 
 import PriceTag from "./components/PriceTag.vue";
 import SkinPortrait from "./components/SkinPortrait.vue";
 import { skinGalleryQuery, skinShopQuery } from "./data";
 import { formatCstTime } from "./utils";
 
-const { isDark } = useTheme();
+const isDark = useWikiDark();
 
 const nowSeconds = Date.now() / 1000;
 const { data: shop, error } = useQuery(skinShopQuery);

@@ -1,3 +1,8 @@
+import type { InjectionKey, Ref } from "vue";
+
+export const mapDarkKey: InjectionKey<Readonly<Ref<boolean>>> =
+  Symbol("XbMapViewer.isDark");
+
 export interface BlockDefine {
   icon?: string;
   img?: string;

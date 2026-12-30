@@ -1,4 +1,4 @@
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
 import { RarityRank } from "./consts";
 

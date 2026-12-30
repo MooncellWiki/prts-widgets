@@ -3,7 +3,7 @@ import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
 
 import { useEventListener } from "@vueuse/core";
 
-import { positionTip } from "@/utils/useHoverTip";
+import { positionTip } from "@/shared/composables/useHoverTip";
 
 import { GLOSS, groupAnims, type AnimSummary } from "../engine/anims";
 

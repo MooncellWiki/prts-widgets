@@ -4,7 +4,7 @@ import { computed } from "vue";
 import { AkButton, AkPopover } from "@mooncellwiki/prts-design-vue";
 import { storeToRefs } from "pinia";
 
-import ListResultBar from "@/components/list/ListResultBar.vue";
+import ListResultBar from "@/shared/components/list/ListResultBar.vue";
 
 import { wikiLink } from "./assets";
 import { PAGE_STEPS } from "./consts";

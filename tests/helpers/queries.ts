@@ -4,7 +4,7 @@ import { useQueryCache, type EntryKey } from "@pinia/colada";
 import { createPinia, type Pinia } from "pinia";
 import { vi } from "vitest";
 
-import { createStores } from "../../src/utils/pinia";
+import { createStores } from "@/shared/store/pinia";
 
 /**
  * 装上 pinia + Pinia Colada（同入口），并摆好一个查询的状态：

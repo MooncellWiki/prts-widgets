@@ -9,7 +9,7 @@ import {
 } from "@mooncellwiki/prts-design-vue";
 import { storeToRefs } from "pinia";
 
-import ListToolbar from "@/components/list/ListToolbar.vue";
+import ListToolbar from "@/shared/components/list/ListToolbar.vue";
 
 import { useExplorerStore, type SortKey, type ViewMode } from "../store";
 import { CHARACTER_CATEGORIES, type CharacterCategory } from "../utils";

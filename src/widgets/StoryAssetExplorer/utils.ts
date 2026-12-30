@@ -1,13 +1,12 @@
-import { normalizeCharacterMap } from "../StoryPlayer/context";
 import {
   resolveStoryAssetByKey,
   resolveStoryCharacterAssetByKey,
-} from "../StoryPlayer/engine/asset";
-
+} from "@/engines/story-player/asset";
+import { normalizeCharacterMap } from "@/engines/story-player/context";
 import type {
   StoryCharacterFaceAsset,
   StoryFaceRect,
-} from "../StoryPlayer/engine/types";
+} from "@/engines/story-player/types";
 
 export type StoryResourceType = "background" | "image" | "item" | "character";
 

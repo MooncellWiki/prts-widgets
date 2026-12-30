@@ -3,8 +3,8 @@ import { ref, shallowRef } from "vue";
 
 import { AkButton, AkScope } from "@mooncellwiki/prts-design-vue";
 
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { useHostTheme } from "@/utils/useHostTheme";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
 import SpineViewer from "./SpineViewer.vue";
 

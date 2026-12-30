@@ -20,8 +20,8 @@ import {
   useTimeoutFn,
 } from "@vueuse/core";
 
-import { useHostTheme } from "@/utils/useHostTheme";
-import { WIDGET_LAYOUT } from "@/utils/useWidgetLayout";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { WIDGET_LAYOUT } from "@/shared/composables/useWidgetLayout";
 
 import Background from "./Background.vue";
 import Categories from "./Categories.vue";
@@ -30,8 +30,8 @@ import Detail from "./Detail.vue";
 import FirstPaint from "./FirstPaint.vue";
 import Likes from "./Likes.vue";
 import RichText from "./RichText.vue";
+import { useEntry } from "./cardEntry";
 import { useDragScroll } from "./dragScroll";
-import { useEntry } from "./entry";
 import { useChannelSound } from "./sound";
 import { channelQuery, ui, typeLabels, type Note } from "./source";
 

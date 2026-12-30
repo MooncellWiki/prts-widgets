@@ -12,9 +12,8 @@ import {
   type LogDocument,
   type LogLineBlock,
   type LogLineEntry,
-} from "../engine/log";
-
-import type { RuntimeChoiceSelection } from "../engine/types";
+} from "@/engines/story-player/log";
+import type { RuntimeChoiceSelection } from "@/engines/story-player/types";
 
 export type LogSeekMode = "button" | "row";
 

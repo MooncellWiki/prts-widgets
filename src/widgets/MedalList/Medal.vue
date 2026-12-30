@@ -3,8 +3,8 @@ import { ref } from "vue";
 
 import { AkCard, AkTag, AkTooltip } from "@mooncellwiki/prts-design-vue";
 
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { getImagePath } from "@/utils/utils";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { getImagePath } from "@/shared/utils/utils";
 
 import MedalImage from "./MedalImage.vue";
 import MiniMedalComponent from "./MiniMedal.vue";

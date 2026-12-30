@@ -5,9 +5,9 @@ import { AkScope, AkToastProvider } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 import { isClient } from "@vueuse/core";
 
-import { useHostTheme } from "@/utils/useHostTheme";
-import { useHoverTip } from "@/utils/useHoverTip";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHoverTip } from "@/shared/composables/useHoverTip";
+import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
 import ResultView from "./ResultView.vue";
 import TagPanel from "./TagPanel.vue";

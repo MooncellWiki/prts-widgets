@@ -9,10 +9,10 @@ import {
   AkTag,
 } from "@mooncellwiki/prts-design-vue";
 
+import type { StoryCharacterFaceAsset } from "@/engines/story-player/types";
+
 import CharacterFacePreview from "./CharacterFacePreview.vue";
 import { downloadAsset, saveBlob } from "./download";
-
-import type { StoryCharacterFaceAsset } from "../engine/types";
 
 const props = defineProps<{
   faces: readonly StoryCharacterFaceAsset[];
