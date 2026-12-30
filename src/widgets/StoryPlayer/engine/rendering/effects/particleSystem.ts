@@ -211,7 +211,7 @@ function spawn(
   const sign = samples.reverse <= reverse ? -1 : 1;
   return {
     seed: samples.seed,
-    forceZ,
+    forceZ: f32(forceZ),
     rotationSign: sign,
     startColor,
     baseVelocity,
@@ -302,6 +302,13 @@ interface SimulationFrame {
   limit: { magnitude: CurveSampler; dampen: number } | undefined;
 }
 
+// ForceModule::Update (0xAF2C90 → 0xAEFBE0) rounds each multiply and
+// stores the sum as a float before the next step or speed-based UV lookup.
+function applyForce(speed: number, axis: number, force: number, dt: number) {
+  const acceleration = f32(f32(axis) * force);
+  return f32(f32(speed) + f32(acceleration * dt));
+}
+
 // UpdateModulesPreSimulationIncremental (0xADAA50). Only base velocity
 // carries over. Force changes it permanently, noise is added for this step.
 function integrate(
@@ -351,10 +358,14 @@ function integrate(
   if (angular)
     particle.rotation +=
       particle.rotationSign * angular(t, random.rotation) * dt;
-  const impulse = forceZ * dt;
-  velocity.x = baseVelocity.x + forceAxis.x * impulse + drift.x;
-  velocity.y = baseVelocity.y + forceAxis.y * impulse + drift.y;
-  velocity.z = baseVelocity.z + forceAxis.z * impulse + drift.z;
+  if (forceZ !== 0) {
+    baseVelocity.x = applyForce(baseVelocity.x, forceAxis.x, forceZ, dt);
+    baseVelocity.y = applyForce(baseVelocity.y, forceAxis.y, forceZ, dt);
+    baseVelocity.z = applyForce(baseVelocity.z, forceAxis.z, forceZ, dt);
+  }
+  velocity.x = baseVelocity.x + drift.x;
+  velocity.y = baseVelocity.y + drift.y;
+  velocity.z = baseVelocity.z + drift.z;
   if (limit)
     limitVelocity(velocity, limit.magnitude(t, random.limit), limit.dampen, dt);
   baseVelocity.x = velocity.x - drift.x;
@@ -426,7 +437,8 @@ function createCurvePadding(
 // UVModule::Transfer (0xF12960, 0x1CEF90) bounds each serialized scalar.
 // The later sum of start frame and animated progress can still wrap.
 function sheetCurve(curve: Curve): Curve {
-  const clamp = (n: number) => Math.max(0, Math.min(f32(0.9999), n));
+  // Transfer stores the clamped scalars as float32.
+  const clamp = (n: number) => f32(Math.max(0, Math.min(f32(0.9999), n)));
   return {
     ...curve,
     scalar: clamp(curve.scalar),
@@ -450,7 +462,7 @@ function prepareSheetTiming(uv: Sheet): {
     // UpdateSheetTpl<2> (0xF13FB0) advances by elapsed seconds, independent
     // of the lifetime curve and cycles. A single row loops after tilesX.
     const count = uv.animationType === 1 ? uv.tilesX : uv.tilesX * uv.tilesY;
-    const rate = f32(uv.fps / count);
+    const rate = f32(f32(uv.fps) / count);
     return {
       progress({ agePercent, inverseLifetime }) {
         const age =
@@ -464,11 +476,12 @@ function prepareSheetTiming(uv: Sheet): {
   if (uv.timeMode === 1) {
     // 0xAB7D70 constructs a linear speed remap, including reversed ranges.
     // UpdateSheetTpl<1> (0xF13580) keeps the upper endpoint on the last tile.
-    const { x, y } = uv.speedRange;
+    const x = f32(uv.speedRange.x),
+      y = f32(uv.speedRange.y);
     const span = f32(y - x);
     const scale = Math.abs(span) > 1e-9 ? f32(1 / span) : x;
     const offset = f32(-x * scale);
-    const cycles = f32(uv.cycles * f32(0.999999));
+    const cycles = f32(f32(uv.cycles) * f32(0.999999));
     return {
       progress({ velocity }) {
         // 0xF392F0 rounds the speed product and offset separately.
@@ -482,18 +495,19 @@ function prepareSheetTiming(uv: Sheet): {
   // UpdateSheetTpl<0> (0xF141F0) repeats the curve over each cycle.
   // Only the whole-sheet, two-single-constant fast path scales its value.
   const curve = sheetCurve(uv.frameOverTime);
+  const cycles = f32(uv.cycles);
   if (
     uv.animationType === 0 &&
     curve.minMaxState === 0 &&
     uv.startFrame.minMaxState === 0
   ) {
-    const progress = f32(curve.scalar * uv.cycles);
+    const progress = f32(curve.scalar * cycles);
     return { progress: () => progress };
   }
   // 0xF3F0C0 -> 0xACC270 keeps the segment across lanes and frames.
   const sampleFrame = createCurveSampler(curve);
   function frameAtAge(age: number, random: number) {
-    const t = f32(age * uv.cycles);
+    const t = f32(age * cycles);
     return sampleFrame(t - Math.floor(t), random);
   }
   return {
@@ -516,8 +530,9 @@ function updateFrame(sheet: ReturnType<typeof prepareSheet>, particle: State) {
   const { tilesX, tilesY } = uv;
   let progress = f32(frame - Math.floor(frame));
   if (uv.animationType === 1) {
-    // UpdateSingleRow2Tpl (0xF2F930). Billboard renderers have no meshes,
-    // so Mesh Index selects the first row regardless of the saved rowIndex.
+    // UpdateSingleRow2Tpl (0xF2F930). The mesh count passed to rowMode=2 is
+    // zero unless RenderMode Mesh (4) fills it (0xED40C0 -> 0xABB060); admitted
+    // RenderMode 0/1 renderers therefore select row 0 for any rowIndex.
     const height = f32(f32(1 / (tilesX * tilesY)) * tilesX);
     let row = 0;
     if (uv.rowMode === 0) {

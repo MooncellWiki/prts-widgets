@@ -18,13 +18,17 @@ import {
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleCurveRange";
 import { createParticleEmitter } from "@/widgets/StoryPlayer/engine/rendering/effects/particleEmitter";
 import {
+  colorByte,
   createCurveSampler,
   particleCapacity,
+  prepareLifetimeColor,
   readParticleSystem,
   sample,
+  sampleColor,
   unsupportedModule,
   type ColorCurve,
   type Curve,
+  type Gradient,
   type ParticleSystem,
 } from "@/widgets/StoryPlayer/engine/rendering/effects/particleModules";
 import * as noise from "@/widgets/StoryPlayer/engine/rendering/effects/particleNoise";
@@ -4928,6 +4932,80 @@ it.each([
   },
 );
 
+// PC 2801 Update1b (0xAD7530) → UVModule::Update (0xF40C90).
+// The last integration step puts the particle on a tile boundary.
+it.each([
+  {
+    start: 3,
+    force: -10,
+    max: 1,
+    side: 2,
+    dt: 1 / 60,
+    steps: 22,
+    velocity: -0.500000536441803,
+    frame: 2,
+  },
+  {
+    start: 8,
+    force: 1,
+    max: 16,
+    side: 8,
+    dt: 0.02,
+    steps: 26,
+    velocity: 8.500011444091797,
+    frame: 34,
+  },
+  {
+    start: 4,
+    force: 1,
+    max: 8,
+    side: 8,
+    dt: 0.01,
+    steps: 26,
+    velocity: 4.250005722045898,
+    frame: 34,
+  },
+  {
+    start: 5,
+    force: -5,
+    max: 2,
+    side: 2,
+    dt: 0.016,
+    steps: 51,
+    velocity: 1.0000022649765015,
+    frame: 2,
+  },
+])(
+  "selects speed tile $frame after $steps steps of $dt seconds under Z force $force",
+  ({ start, force, max, side, dt, steps, velocity, frame }) => {
+    const s = localBurst();
+    s.autoRandomSeed = false;
+    s.randomSeed = 608;
+    s.InitialModule.size3D = false;
+    s.InitialModule.startSpeed = constant(start);
+    s.ForceModule = {
+      x: constant(0),
+      y: constant(0),
+      z: constant(force),
+      inWorldSpace: false,
+      randomizePerFrame: false,
+    };
+    s.UVModule = {
+      ...grid(),
+      tilesX: side,
+      tilesY: side,
+      cycles: 1,
+      timeMode: 1,
+      speedRange: { x: 0, y: max },
+    };
+    const system = burst(bindWeather(s));
+    for (let i = 0; i < steps; i++) system.advanceTime(dt);
+    const p = system.particles[0];
+    expect(p.frame).toBe(frame);
+    expect(p.velocity.z).toBe(velocity);
+  },
+);
+
 it("rejects non-grid sheets or missing frame rates before binding", () => {
   const s = localBurst();
   s.UVModule = { ...grid(), mode: 1 };
@@ -5011,6 +5089,20 @@ it.each([
     expect(system.particles[0].frame).toBe(expected);
   },
 );
+
+it("rounds sheet constants before multiplying by three cycles at the wrap boundary", () => {
+  const s = localBurst();
+  s.UVModule = {
+    ...grid(),
+    tilesY: 2,
+    startFrame: constant(0.3),
+    frameOverTime: constant(0.9),
+  };
+  const system = burst(bindWeather(s));
+  system.advanceTime(0.02);
+  expect(system.particles[0].framePosition).toBe(3.9999990463256836);
+  expect(system.particles[0].frame).toBe(3);
+});
 
 // UVModule::UpdateSheetTpl<0> (0xF141F0), single row, billboard.
 it.each([
@@ -5275,4 +5367,954 @@ it("matches the shuihua alpha at a gradient weight boundary", () => {
   expect(p.agePercent).toBe(0.5050795674324036);
   const { r, g, b, a } = p.color;
   expect([r, g, b, a]).toEqual([227, 249, 255, 7].map((c) => c / 255));
+});
+
+// UVModule float fields are stored and multiplied as float32 after Transfer
+// (cycles at 0xF1423E/0xF14B81, scalars via 0x1CEF90 and mulss in 0xACC270).
+// Decimals like 1.3 or 0.73 are not exact float32 values when parsed as doubles.
+function sheetFloatSystem(
+  life: number,
+  speed: number,
+  rate: number,
+  seed: number,
+) {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.size3D = false;
+  s.InitialModule.maxNumParticles = 64;
+  s.InitialModule.startLifetime = constant(life);
+  s.InitialModule.startSpeed = constant(speed);
+  s.EmissionModule.rateOverTime = constant(rate);
+  s.EmissionModule.m_Bursts = [];
+  s.autoRandomSeed = false;
+  s.randomSeed = seed;
+  return s;
+}
+
+it("rounds sheet cycles and curve scalars to float32 before sampling (tile boundary)", () => {
+  const s = sheetFloatSystem(0.5, 1, 80, 1000);
+  s.UVModule = {
+    ...grid(),
+    tilesX: 3,
+    tilesY: 2,
+    cycles: 1.3,
+    startFrame: constant(0.13),
+    frameOverTime: loopCurve(0.73),
+  };
+  const draw = drawParticle(emitter(), bindWeather(s), billboard);
+  for (const dt of [0.007, 0.013, 0.029, 0.037, 0.021, 0.011, 0.007])
+    draw.advance(dt);
+  // PC 2801 UVModule::Update + quad job: tile 5 (row 1 col 2), not tile 0.
+  expect(draw.frame.particles.filter((p) => p.alive)[2].agePercent).toBe(20);
+  expect(Array.from(draw.batch.mesh.geometry.uvs).slice(16, 24)).toEqual([
+    0.6666666865348816, 0.5, 1, 0.5, 1, 0, 0.6666666865348816, 0,
+  ]);
+});
+
+it("rounds sheet float fields for grid loop curves on another column count", () => {
+  const s = sheetFloatSystem(0.5, 1, 80, 1204);
+  s.UVModule = {
+    ...grid(),
+    tilesX: 9,
+    tilesY: 2,
+    cycles: 1.3,
+    startFrame: constant(0),
+    frameOverTime: loopCurve(0.73),
+  };
+  const draw = drawParticle(emitter(), bindWeather(s), billboard);
+  for (const dt of [0.007, 0.013, 0.029, 0.037, 0.021, 0.011, 0.007])
+    draw.advance(dt);
+  expect(Array.from(draw.batch.mesh.geometry.uvs).slice(16, 24)).toEqual([
+    0.444444477558136, 0.5, 0.5555555820465088, 0.5, 0.5555555820465088, 0,
+    0.444444477558136, 0,
+  ]);
+});
+
+// Speed timing (0xF13580 -> 0xAB7D70/0xF392F0) reads float32 speedRange/cycles.
+it("rounds speedRange endpoints to float32 in sheet speed timing", () => {
+  const s = sheetFloatSystem(2, 3.1, 120, 8002);
+  s.UVModule = {
+    ...grid(),
+    tilesX: 7,
+    tilesY: 4,
+    cycles: 1,
+    startFrame: constant(0.27),
+    frameOverTime: constant(0.37),
+    timeMode: 1,
+    speedRange: { x: 1.3, y: 4.7 },
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.013);
+  const p = sim.particles.find((p) => p.seed === 3802727870)!;
+  expect(p.agePercent).toBe(0.23333334922790527);
+  expect(p.framePosition).toBe(22.383516311645508);
+});
+
+// FPS timing (0xF13FB0 -> 0xF3A270) divides float32 fps by the tile count.
+it("rounds fps to float32 before computing sheet FPS rate", () => {
+  const s = sheetFloatSystem(1.3, 0, 80, 8001);
+  s.UVModule = {
+    ...grid(),
+    tilesX: 9,
+    tilesY: 3,
+    cycles: 1,
+    startFrame: constant(0.13),
+    frameOverTime: constant(0.37),
+    timeMode: 2,
+    fps: 23.7,
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.013);
+  const p = sim.particles.find((p) => p.seed === 2003055289)!;
+  expect(p.agePercent).toBe(0.038461506366729736);
+  expect(p.framePosition).toBe(3.5218496322631836);
+});
+
+// Gradient::Evaluate (0xF8E50) clamps the 65535-scaled tick to the ramp's own
+// first/last key time before picking the first segment with end >= tick.
+function shortTailGradient(shortColors = false): Gradient {
+  const cols = shortColors
+    ? [
+        [1, 0.2, 0.3],
+        [0.8, 0.4, 0.5],
+        [0.5, 0.7, 0.9],
+        [0.2, 1, 0.4],
+      ]
+    : [
+        [1, 1, 1],
+        [1, 1, 1],
+        [1, 1, 1],
+        [1, 1, 1],
+      ];
+  const alphas = [0.2, 0.4, 0.6, 1];
+  const out: Gradient = {
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 4,
+    ctime0: 0,
+    ctime1: 65535,
+    atime0: 0,
+    atime1: 20000,
+    atime2: 50000,
+    atime3: 50000,
+  };
+  for (let i = 0; i < 4; i++) {
+    const [r, g, b] = cols[i];
+    out[`key${i}`] = { r, g, b, a: alphas[i] };
+  }
+  return out;
+}
+
+it.each([1, 4] as const)(
+  "keeps coincident final alpha keys transparent in start color mode %i",
+  (minMaxState) => {
+    const s = localBurst();
+    const white = { r: 1, g: 1, b: 1, a: 1 };
+    s.InitialModule.startColor = {
+      minMaxState,
+      maxGradient: {
+        m_Mode: 0,
+        m_NumColorKeys: 2,
+        m_NumAlphaKeys: 3,
+        ctime0: 0,
+        ctime1: 65535,
+        atime0: 0,
+        atime1: 1000,
+        atime2: 1000,
+        key0: white,
+        key1: { ...white, a: 0 },
+        key2: white,
+      },
+    };
+    mockBirths({ color: 0.5 });
+    const sim = burst(bindWeather(s));
+    sim.advanceTime(0.02);
+    expect(sim.particles[0].color.a).toBe(0);
+  },
+);
+
+it("clamps start gradient ticks to the ramp's last alpha time (0xAE1D00 -> 0xF8E50)", () => {
+  const g = shortTailGradient();
+  const c1: ColorCurve = { minMaxState: 1, maxGradient: g };
+  const times = [1, 0.5, 0.76307294, 0.3];
+  // Unicorn AE1D00 expected RGBA bytes for the four lanes.
+  const expected1 = [
+    [255, 255, 255, 153],
+    [255, 255, 255, 124],
+    [255, 255, 255, 153],
+    [255, 255, 255, 101],
+  ];
+  times.forEach((t, i) => {
+    const c = sampleColor(c1, t, 0.5);
+    expect([
+      colorByte(c.r),
+      colorByte(c.g),
+      colorByte(c.b),
+      colorByte(c.a),
+    ]).toEqual(expected1[i]);
+  });
+
+  // RandomColor (minMaxState 4) samples the same clamped ramp at random r.
+  const c4: ColorCurve = { minMaxState: 4, maxGradient: g };
+  const rands = [0.9, 0.3, 0.95, 0.1];
+  const expected4 = [
+    [255, 255, 255, 153],
+    [255, 255, 255, 101],
+    [255, 255, 255, 153],
+    [255, 255, 255, 68],
+  ];
+  rands.forEach((r, i) => {
+    const c = sampleColor(c4, 0.3, r);
+    expect([
+      colorByte(c.r),
+      colorByte(c.g),
+      colorByte(c.b),
+      colorByte(c.a),
+    ]).toEqual(expected4[i]);
+  });
+});
+
+it("builds lifetime gradient keys from ramp-clamped alpha times (0xAF2BC0)", () => {
+  // Unicorn AF2BC0 expected bytes at ages [50,90,85,100,30,80,77,95].
+  const expected1 = [
+    [229, 77, 102, 124],
+    [209, 97, 122, 153],
+    [212, 94, 120, 153],
+    [204, 102, 128, 153],
+    [187, 39, 36, 99],
+    [168, 54, 46, 150],
+    [169, 53, 45, 150],
+    [162, 58, 49, 150],
+  ];
+  const ages1 = [50, 90, 85, 100, 30, 80, 77, 95];
+  const starts1 = Array.from({ length: 4 }, () => [255, 255, 255, 255]).concat(
+    Array.from({ length: 4 }, () => [200, 150, 100, 250]),
+  );
+  const seeds1 = [101, 102, 103, 104, 105, 106, 107, 108];
+  const fn1 = prepareLifetimeColor({
+    minMaxState: 1,
+    maxGradient: shortTailGradient(true),
+  });
+  ages1.forEach((age, i) => {
+    const [r, g, b, a] = starts1[i];
+    const out = { r: 0, g: 0, b: 0, a: 0 };
+    fn1(
+      age,
+      particleRandom.lifetimeSamples(seeds1[i]).color,
+      { r: r / 255, g: g / 255, b: b / 255, a: a / 255 },
+      out,
+    );
+    expect([out.r, out.g, out.b, out.a]).toEqual(
+      expected1[i].map((byte) => byte / 255),
+    );
+  });
+
+  // RandomColor lifetime tint on the same short alpha tail.
+  const expected4 = [
+    [255, 255, 255, 153],
+    [255, 255, 255, 105],
+    [255, 255, 255, 153],
+    [255, 255, 255, 150],
+  ];
+  const ages4 = [10, 20, 30, 40];
+  const seeds4 = [11, 22, 33, 44];
+  const fn4 = prepareLifetimeColor({
+    minMaxState: 4,
+    maxGradient: shortTailGradient(),
+  });
+  ages4.forEach((age, i) => {
+    const out = { r: 0, g: 0, b: 0, a: 0 };
+    fn4(
+      age,
+      particleRandom.lifetimeSamples(seeds4[i]).color,
+      { r: 1, g: 1, b: 1, a: 1 },
+      out,
+    );
+    expect([out.r, out.g, out.b, out.a]).toEqual(
+      expected4[i].map((byte) => byte / 255),
+    );
+  });
+});
+
+it("does not let UV0 channel masking bypass Sprites-mode UVModule rejection", () => {
+  // UVModule::Transfer (0xF12960) clamps mode into [0, 1]; PrepareForRender
+  // (0xABB770) sets bit 25 whenever (uvChannelMask & 0x3F) != 0, enabling
+  // sprite quad adjustments in mode 1 even when UV0 bit 0 is clear.
+  const gridMasked = {
+    ...localBurst(),
+    UVModule: { ...grid(), uvChannelMask: 2 },
+  };
+  expect(readParticleSystem(gridMasked).UVModule).toBeUndefined();
+
+  for (const mode of [1, 2]) {
+    const sprites = {
+      ...localBurst(),
+      UVModule: { ...grid(), mode, uvChannelMask: 2 },
+    };
+    const read = readParticleSystem(sprites);
+    expect(read.UVModule?.mode).toBe(1);
+    expect(unsupportedModule(read)).toBe("UVModule");
+    expect(() => bindWeather(sprites)).toThrow("UVModule");
+  }
+
+  // With all six channels disabled the renderer also skips sprite geometry.
+  for (const uvChannelMask of [0, 64]) {
+    const s = localBurst();
+    s.UVModule = { ...grid(), mode: 1, uvChannelMask };
+    expect(bindWeather(s).UVModule).toBeUndefined();
+  }
+
+  // Negative mode clamps to Grid (0) and UV0 stays the default quad UV.
+  const negativeMode = {
+    ...localBurst(),
+    UVModule: { ...grid(), mode: -1, uvChannelMask: 2 },
+  };
+  expect(readParticleSystem(negativeMode).UVModule).toBeUndefined();
+});
+
+// Color32 packing in InitialModule::Start (0xAE1D00) and ColorModule::Update
+// (0xAF2BC0) uses 0xAE1D2F mulps 255.0f -> 0xAE1D36 addps 0.5f -> 0xAE1D3D
+// cvttps2dq. At c = 0x3B008080f the float32 product is 0.49999997f and the
+// float32 add rounds to 1.0f. Unicorn expectations in native_verify_r3.py.
+it("packs gradient colors with a float32 +0.5f addend before truncation", () => {
+  const c = 0.0019607841968536377;
+  expect(Math.fround(c)).toBe(c);
+  const view = new DataView(new ArrayBuffer(4));
+  view.setUint32(0, 0x3b00807f);
+  expect(colorByte(view.getFloat32(0))).toBe(0);
+  expect(colorByte(c)).toBe(1);
+
+  const s1 = localBurst();
+  s1.InitialModule.startColor = {
+    minMaxState: 0,
+    minColor: { r: c, g: 0, b: 1, a: 1 },
+    maxColor: { r: c, g: 0, b: 1, a: 1 },
+  };
+  const sim1 = burst(s1);
+  sim1.advanceTime(0.016);
+  const p1 = sim1.particles.find((p) => p.alive)!;
+  expect([p1.color.r, p1.color.g, p1.color.b, p1.color.a]).toEqual(
+    [1, 0, 255, 255].map((b) => b / 255),
+  );
+
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  const tint = { r: c, g: 0.5, b: 0.25, a: 1 };
+  const s2 = localBurst();
+  s2.InitialModule.startColor = {
+    minMaxState: 0,
+    minColor: white,
+    maxColor: white,
+  };
+  s2.ColorModule = {
+    gradient: { minMaxState: 0, minColor: tint, maxColor: tint },
+  };
+  expect(unsupportedModule(s2)).toBeUndefined();
+  const sim2 = burst(bindWeather(s2));
+  sim2.advanceTime(0.016);
+  const p2 = sim2.particles.find((p) => p.alive)!;
+  expect([p2.color.r, p2.color.g, p2.color.b, p2.color.a]).toEqual(
+    [1, 128, 64, 255].map((b) => b / 255),
+  );
+});
+
+// Gradient::EvaluateHDR (0xF8E50) and TwoColors (0xAE1D00 case 2) load float32
+// channels from memory, whereas JSON decimals like 0.060348 parse to doubles.
+// Expected RGBA bytes from Unicorn 0xAE1D00 (native_verify_r3.py).
+it("rounds gradient keys and TwoColors endpoints to float32 before sampling", () => {
+  const gDec: Gradient = {
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 2,
+    ctime0: 0,
+    ctime1: 65535,
+    atime0: 0,
+    atime1: 65535,
+    key0: { r: 0.060348, g: 0.25, b: 0.5, a: 0.75 },
+    key1: { r: 0.710232, g: 0.75, b: 0.5, a: 0.25 },
+  };
+  const gc = sampleColor({ minMaxState: 1, maxGradient: gDec }, 0.923913, 0.5);
+  expect([gc.r, gc.g, gc.b, gc.a].map(colorByte)).toEqual([169, 182, 128, 73]);
+
+  const minC = { r: 0.691353, g: 0.2, b: 0.4, a: 0.6 };
+  const maxC = { r: 0.249213, g: 0.8, b: 0.6, a: 0.4 };
+  const r = Math.fround(0.6811347603797913);
+  const tc = sampleColor(
+    { minMaxState: 2, minColor: minC, maxColor: maxC },
+    0.3,
+    r,
+  );
+  expect([tc.r, tc.g, tc.b, tc.a].map(colorByte)).toEqual([100, 155, 137, 118]);
+
+  mockBirths({ color: r });
+  const s = localBurst();
+  s.InitialModule.startColor = {
+    minMaxState: 2,
+    minColor: minC,
+    maxColor: maxC,
+  };
+  const sim = burst(s);
+  sim.advanceTime(0.016);
+  const p = sim.particles.find((p) => p.alive)!;
+  expect([p.color.r, p.color.g, p.color.b, p.color.a]).toEqual(
+    [100, 155, 137, 118].map((b) => b / 255),
+  );
+});
+
+// PrepareForRender (0xABB770) packs tilesX into 10 bits and tilesY into 9 bits
+// (0xABBD93 shl eax, 0Ah, 0xABBD96 and ecx, 3FFh, 0xABBDA4 and eax, 7FC00h,
+// stored to rstate+0x148 at 0xABBDAB), multiplies the masked fields into rstate+0x140
+// (0xABBDEA..0xABBE00) for 0xEA8E10, and 0xED0B10 decodes them at 0xED0B81
+// (and eax, 3FFh) and 0xED0B8A (and r10d, 1FFh). Unicorn 0xED0B10 with packed
+// columns = 1 (raw tilesX = 1025) at framePosition 0.4 outputs left u = 0 and
+// right u = 1 (tile 0 of a 1-column sheet), not 1/1025. UVModule::Update itself
+// reads full tilesX/tilesY, so Web rejects grids past the packed bit widths.
+it("rejects sheet grids beyond the packed 10-bit column and 9-bit row fields", () => {
+  for (const dims of [
+    { tilesX: 1024, tilesY: 2 },
+    { tilesX: 1025, tilesY: 1 },
+    { tilesX: 1025, tilesY: 2 },
+    { tilesX: 2, tilesY: 512 },
+    { tilesX: 2, tilesY: 513 },
+  ]) {
+    const s = localBurst();
+    s.UVModule = { ...grid(), ...dims };
+    const bound = readParticleSystem(s);
+    expect(bound.UVModule?.tilesX).toBe(dims.tilesX);
+    expect(unsupportedModule(bound)).toBe("UVModule");
+    expect(() => bindWeather(s)).toThrow("UVModule");
+  }
+  const maxFit = localBurst();
+  maxFit.UVModule = { ...grid(), tilesX: 1023, tilesY: 511 };
+  expect(unsupportedModule(readParticleSystem(maxFit))).toBeUndefined();
+  expect(bindWeather(maxFit).UVModule?.tilesX).toBe(1023);
+});
+
+// Color32 packing clamps to [0, 1] before mulps 255 / addps 0.5 / cvttps2dq, and
+// cvttps2dq(NaN) = 0x80000000 packs to byte 0. Expectations from Unicorn 0xAE1D00
+// and 0xAF2BC0 (native_verify_r4.py).
+it("packs NaN to byte 0 and saturates HDR infinities like native Color32 packing", () => {
+  expect(colorByte(NaN)).toBe(0);
+  expect(colorByte(Infinity)).toBe(255);
+  expect(colorByte(-Infinity)).toBe(0);
+  expect(colorByte(2)).toBe(255);
+  expect(colorByte(-1)).toBe(0);
+
+  const special = { r: NaN, g: Infinity, b: -Infinity, a: 0.5 };
+  const sc0: ColorCurve = {
+    minMaxState: 0,
+    minColor: special,
+    maxColor: special,
+  };
+  const c0 = sampleColor(sc0, 0, 0);
+  expect([c0.r, c0.g, c0.b, c0.a].map(colorByte)).toEqual([0, 255, 0, 128]);
+
+  const c3: ColorCurve = {
+    minMaxState: 3,
+    minGradient: {
+      m_Mode: 0,
+      m_NumColorKeys: 2,
+      m_NumAlphaKeys: 2,
+      ctime0: 0,
+      ctime1: 65535,
+      atime0: 0,
+      atime1: 65535,
+      key0: { r: NaN, g: 0.25, b: 0.5, a: 0.75 },
+      key1: { r: 0.5, g: 0.5, b: 0.5, a: 1 },
+    },
+    maxGradient: {
+      m_Mode: 0,
+      m_NumColorKeys: 2,
+      m_NumAlphaKeys: 2,
+      ctime0: 0,
+      ctime1: 65535,
+      atime0: 0,
+      atime1: 65535,
+      key0: { r: 0.8, g: 0.6, b: 0.4, a: 0.2 },
+      key1: { r: 0.2, g: 0.8, b: 1, a: 0.9 },
+    },
+  };
+  for (const [t, r, expected] of [
+    [0.3, 0.6, [94, 134, 140, 147]],
+    [0, 0.9, [182, 144, 105, 66]],
+    [0.8, 0.1, [8, 123, 137, 237]],
+  ] as const) {
+    const c = sampleColor(c3, t, r);
+    expect([c.r, c.g, c.b, c.a].map(colorByte)).toEqual([...expected]);
+  }
+
+  const fn0 = prepareLifetimeColor({
+    minMaxState: 0,
+    minColor: { r: 0.1, g: 0.2, b: 0.3, a: 0.4 },
+    maxColor: { r: NaN, g: 0.5, b: 2, a: -1 },
+  });
+  const out0 = { r: 0, g: 0, b: 0, a: 0 };
+  fn0(0, 0, { r: 1, g: 1, b: 1, a: 1 }, out0);
+  expect([out0.r, out0.g, out0.b, out0.a]).toEqual(
+    [0, 128, 255, 0].map((b) => b / 255),
+  );
+
+  const fn1 = prepareLifetimeColor({
+    minMaxState: 1,
+    maxGradient: {
+      m_Mode: 0,
+      m_NumColorKeys: 2,
+      m_NumAlphaKeys: 2,
+      ctime0: 0,
+      ctime1: 65535,
+      atime0: 0,
+      atime1: 65535,
+      key0: { r: NaN, g: 0.2, b: 0.4, a: 0.6 },
+      key1: { r: 0.8, g: NaN, b: 1, a: 0.3 },
+    },
+  });
+  const expected1 = [
+    [0, 0, 40, 153],
+    [0, 0, 70, 115],
+    [0, 0, 94, 85],
+  ];
+  [0, 50, 90].forEach((age, i) => {
+    const out = { r: 0, g: 0, b: 0, a: 0 };
+    fn1(
+      age,
+      particleRandom.lifetimeSamples(101).color,
+      { r: 200 / 255, g: 150 / 255, b: 100 / 255, a: 1 },
+      out,
+    );
+    expect([out.r, out.g, out.b, out.a]).toEqual(
+      expected1[i].map((b) => b / 255),
+    );
+  });
+});
+
+// Gradient::Transfer (0x480700) → InitialModule::Start (0xAE1D00).
+// RGB and alpha share key slots but have independent counts and times.
+it.each([
+  { rgb: 2, alpha: 1, bytes: [54, 105, 155, 64] },
+  { rgb: 1, alpha: 2, bytes: [51, 102, 153, 67] },
+  { rgb: 1, alpha: 1, bytes: [51, 102, 153, 64] },
+  { rgb: 0, alpha: 2, bytes: [51, 102, 153, 67] },
+  { rgb: 2, alpha: 0, bytes: [54, 105, 155, 64] },
+])(
+  "expands $rgb RGB and $alpha alpha keys independently without mutating the manifest",
+  ({ rgb, alpha, bytes }) => {
+    const gradient: Gradient = {
+      m_Mode: 0,
+      m_NumColorKeys: rgb,
+      m_NumAlphaKeys: alpha,
+      ctime0: 120,
+      ctime1: 47000,
+      atime0: 345,
+      atime1: 40000,
+      key0: { r: 0.2, g: 0.4, b: 0.6, a: 0.25 },
+      key1: { r: 0.7, g: 0.8, b: 0.9, a: 0.8 },
+    };
+    const original = structuredClone(gradient);
+    const s = localBurst();
+    s.InitialModule.startColor = { minMaxState: 1, maxGradient: gradient };
+    const bound = bindWeather(s);
+    expect(bound.InitialModule.startColor).toMatchObject({
+      maxGradient: {
+        m_NumColorKeys: 2,
+        m_NumAlphaKeys: 2,
+        ctime0: rgb < 2 ? 0 : 120,
+        ctime1: rgb < 2 ? 65535 : 47000,
+        atime0: alpha < 2 ? 0 : 345,
+        atime1: alpha < 2 ? 65535 : 40000,
+      },
+    });
+    expect(gradient).toEqual(original);
+    const sim = burst(bound);
+    sim.advanceTime(0.02);
+    const { r, g, b, a } = sim.particles[0].color;
+    expect([r, g, b, a]).toEqual(bytes.map((byte) => byte / 255));
+  },
+);
+
+it("expands both lifetime gradients when only the first key is serialized", () => {
+  const g: Gradient = {
+    m_Mode: 0,
+    m_NumColorKeys: 1,
+    m_NumAlphaKeys: 1,
+    key0: { r: 0.2, g: 0.4, b: 0.6, a: 0.25 },
+  };
+  const s = localBurst();
+  s.ColorModule = {
+    gradient: { minMaxState: 3, minGradient: g, maxGradient: g },
+  };
+  const sim = burst(bindWeather(s));
+  sim.advanceTime(0.02);
+  sim.advanceTime(0.5);
+  const { r, g: green, b, a } = sim.particles[0].color;
+  expect([r, green, b, a]).toEqual(
+    [51, 102, 153, 64].map((byte) => byte / 255),
+  );
+  expect(g.key1).toBeUndefined();
+});
+
+it("rejects invalid serialized gradient key counts", () => {
+  const makeGrad = (nc: number, na: number): Gradient => {
+    const g: Gradient = {
+      m_Mode: 0,
+      m_NumColorKeys: nc,
+      m_NumAlphaKeys: na,
+    };
+    for (let i = 0; i < 8; i++) {
+      g[`key${i}`] = { r: 0.5, g: 0.25, b: 0.75, a: (i + 1) / 8 };
+      g[`ctime${i}`] = Math.round((65535 * i) / 7);
+      g[`atime${i}`] = Math.round((65535 * i) / 7);
+    }
+    return g;
+  };
+
+  for (const count of [-1, 0.5, 9, 2.5]) {
+    for (const [nc, na] of [
+      [count, 2],
+      [2, count],
+    ]) {
+      for (const mode of [1, 3, 4] as const) {
+        const s1 = localBurst();
+        const startColor: ColorCurve =
+          mode === 1
+            ? { minMaxState: 1, maxGradient: makeGrad(nc, na) }
+            : mode === 4
+              ? { minMaxState: 4, maxGradient: makeGrad(nc, na) }
+              : {
+                  minMaxState: 3,
+                  minGradient: makeGrad(2, 2),
+                  maxGradient: makeGrad(nc, na),
+                };
+        s1.InitialModule.startColor = startColor;
+        expect(unsupportedModule(readParticleSystem(s1))).toBe("InitialModule");
+
+        const s3 = localBurst();
+        const gradient: ColorCurve =
+          mode === 1
+            ? { minMaxState: 1, maxGradient: makeGrad(nc, na) }
+            : mode === 4
+              ? { minMaxState: 4, maxGradient: makeGrad(nc, na) }
+              : {
+                  minMaxState: 3,
+                  minGradient: makeGrad(2, 2),
+                  maxGradient: makeGrad(nc, na),
+                };
+        s3.ColorModule = { gradient };
+        expect(unsupportedModule(readParticleSystem(s3))).toBe("ColorModule");
+      }
+    }
+  }
+
+  for (const [nc, na] of [
+    [2, 2],
+    [8, 8],
+    [2, 8],
+    [8, 2],
+  ]) {
+    const s = localBurst();
+    s.InitialModule.startColor = {
+      minMaxState: 1,
+      maxGradient: makeGrad(nc, na),
+    };
+    s.ColorModule = {
+      gradient: { minMaxState: 4, maxGradient: makeGrad(nc, na) },
+    };
+    expect(unsupportedModule(readParticleSystem(s))).toBeUndefined();
+  }
+});
+
+// Gradient::Transfer (0x480700 at 0x480800/0x480840) reads ctime/atime through
+// movzx word into UInt16 slots and fills 8 inline float32 key structs; 0xF8E50
+// reads those uint16 words directly. A missing ctime0 in JSON makes channel's
+// Math.max(time, undefined) NaN (packed as byte 0) while native post-Transfer
+// bytes are non-black, and -1/70000 cannot exist in a post-Transfer UInt16 slot.
+// Verified by Unicorn 0xAB4280 Transfer + 0xAE1D00 (native_verify_r5.py) at t=0.3:
+// ctime0=-1 native [255,0,0,92] vs R4 Web [188,109,110,92]; ctime0=70000 native
+// [199,100,104,92] vs R4 Web [255,0,0,92]; omitted ctime0 native [188,109,110,92]
+// vs R4 Web [0,0,0,92] (NaN tick packed to black RGB).
+it("rejects gradients with missing or non-UInt16 referenced key times", () => {
+  const baseGrad = (): Record<string, unknown> => ({
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 3,
+    ctime0: 10000,
+    ctime1: 60000,
+    atime0: 0,
+    atime1: 12000,
+    atime2: 65535,
+    key0: { r: 1, g: 0.2, b: 0.3, a: 0.1 },
+    key1: { r: 0.8, g: 0.5, b: 0.7, a: 0.9 },
+    key2: { r: 0.4, g: 0.6, b: 0.8, a: 0.5 },
+  });
+  const badPatches: ((g: Record<string, unknown>) => void)[] = [
+    (g) => {
+      g.ctime0 = -1;
+    },
+    (g) => {
+      g.ctime0 = 70000;
+    },
+    (g) => {
+      g.ctime1 = 123.5;
+    },
+    (g) => {
+      delete g.ctime0;
+    },
+    (g) => {
+      g.atime1 = -5;
+    },
+    (g) => {
+      g.atime2 = 65536;
+    },
+    (g) => {
+      delete g.atime2;
+    },
+    (g) => {
+      g.atime0 = "NaN";
+    },
+  ];
+  for (const patch of badPatches) {
+    for (const mode of [1, 3, 4] as const) {
+      const s1 = localBurst();
+      const g1 = baseGrad();
+      patch(g1);
+      s1.InitialModule.startColor =
+        mode === 3
+          ? {
+              minMaxState: 3,
+              minGradient: baseGrad() as unknown as Gradient,
+              maxGradient: g1 as unknown as Gradient,
+            }
+          : ({
+              minMaxState: mode,
+              maxGradient: g1,
+            } as unknown as ColorCurve);
+      expect(unsupportedModule(readParticleSystem(s1))).toBe("InitialModule");
+
+      const s3 = localBurst();
+      const g3 = baseGrad();
+      patch(g3);
+      s3.ColorModule = {
+        gradient: (mode === 3
+          ? {
+              minMaxState: 3,
+              minGradient: baseGrad(),
+              maxGradient: g3,
+            }
+          : { minMaxState: mode, maxGradient: g3 }) as unknown as ColorCurve,
+      };
+      expect(unsupportedModule(readParticleSystem(s3))).toBe("ColorModule");
+    }
+  }
+
+  // Valid UInt16 endpoints (0 and 65535) and independent nc != na counts pass.
+  const ok = localBurst();
+  ok.InitialModule.startColor = {
+    minMaxState: 1,
+    maxGradient: baseGrad() as unknown as Gradient,
+  };
+  expect(unsupportedModule(readParticleSystem(ok))).toBeUndefined();
+});
+
+// Post-Transfer Gradient keys and MinMaxGradient minColor/maxColor are inline
+// structs (0x480700, 0xAB4280), never missing slots. R4 admitted these and Web
+// either threw TypeError mid-playback or evaluated NaN channels after preload.
+it("rejects color curves with missing key slots or color components", () => {
+  const baseGrad = (): Record<string, unknown> => ({
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 3,
+    ctime0: 0,
+    ctime1: 65535,
+    atime0: 0,
+    atime1: 32768,
+    atime2: 65535,
+    key0: { r: 0.2, g: 0.3, b: 0.4, a: 0.5 },
+    key1: { r: 0.6, g: 0.7, b: 0.8, a: 0.9 },
+    key2: { r: 0.4, g: 0.5, b: 0.6, a: 1 },
+  });
+  const gradPatches: ((g: Record<string, unknown>) => void)[] = [
+    (g) => {
+      delete g.key1;
+    },
+    // key2 is only referenced by alpha keys (nc=2 < na=3) via key2.a.
+    (g) => {
+      delete g.key2;
+    },
+    (g) => {
+      delete (g.key2 as Record<string, unknown>).a;
+    },
+    (g) => {
+      delete (g.key0 as Record<string, unknown>).r;
+    },
+    (g) => {
+      g.key1 = null;
+    },
+  ];
+  for (const patch of gradPatches) {
+    const s1 = localBurst();
+    const g1 = baseGrad();
+    patch(g1);
+    s1.InitialModule.startColor = {
+      minMaxState: 1,
+      maxGradient: g1 as unknown as Gradient,
+    };
+    expect(unsupportedModule(readParticleSystem(s1))).toBe("InitialModule");
+
+    const s3 = localBurst();
+    const g3 = baseGrad();
+    patch(g3);
+    s3.ColorModule = {
+      gradient: {
+        minMaxState: 4,
+        maxGradient: g3 as unknown as Gradient,
+      },
+    };
+    expect(unsupportedModule(readParticleSystem(s3))).toBe("ColorModule");
+  }
+
+  const white = { r: 1, g: 1, b: 1, a: 1 };
+  const missingB: Partial<typeof white> = { r: 1, g: 1, a: 1 };
+  for (const minMaxState of [0, 2] as const) {
+    const s1 = localBurst();
+    s1.InitialModule.startColor = {
+      minMaxState,
+      minColor: missingB as typeof white,
+      maxColor: white,
+    };
+    expect(unsupportedModule(readParticleSystem(s1))).toBe("InitialModule");
+
+    const s2 = localBurst();
+    s2.ColorModule = {
+      gradient: {
+        minMaxState,
+        minColor: white,
+        maxColor: undefined,
+      } as unknown as ColorCurve,
+    };
+    expect(unsupportedModule(readParticleSystem(s2))).toBe("ColorModule");
+  }
+});
+
+// Independent RGB and alpha ramps with nc != na and disjoint time axes through
+// full channel(), prepareGradient (0x482DC0), and prepareLifetimeColor.
+// Expected bytes verified by Unicorn 0xAE1D00 and 0xAF2BC0 (native_verify_r5.py).
+it("samples and optimizes gradients with independent color and alpha key counts", () => {
+  const g1: Gradient = {
+    m_Mode: 0,
+    m_NumColorKeys: 2,
+    m_NumAlphaKeys: 5,
+    ctime0: 5000,
+    ctime1: 60000,
+    atime0: 0,
+    atime1: 12000,
+    atime2: 27000,
+    atime3: 41000,
+    atime4: 65535,
+    key0: { r: 0.2, g: 0.4, b: 0.6, a: 0.1 },
+    key1: { r: 0.8, g: 0.5, b: 0.1, a: 0.9 },
+    key2: { r: 0.3, g: 0.7, b: 0.2, a: 0.4 },
+    key3: { r: 0.6, g: 0.2, b: 0.9, a: 0.75 },
+    key4: { r: 0.9, g: 0.3, b: 0.5, a: 0.55 },
+  };
+  const g2: Gradient = {
+    m_Mode: 0,
+    m_NumColorKeys: 6,
+    m_NumAlphaKeys: 3,
+    ctime0: 0,
+    ctime1: 8000,
+    ctime2: 17000,
+    ctime3: 29000,
+    ctime4: 45000,
+    ctime5: 65000,
+    atime0: 11000,
+    atime1: 33000,
+    atime2: 65535,
+    key0: { r: 0.9, g: 0.1, b: 0.2, a: 0.2 },
+    key1: { r: 0.7, g: 0.3, b: 0.4, a: 0.95 },
+    key2: { r: 0.5, g: 0.5, b: 0.6, a: 0.6 },
+    key3: { r: 0.3, g: 0.7, b: 0.8, a: 0 },
+    key4: { r: 0.1, g: 0.9, b: 0.1, a: 1 },
+    key5: { r: 0.4, g: 0.8, b: 0.3, a: 0.5 },
+  };
+
+  const sc1 = [0.1, 0.35, 0.8, 0.42].map((t) => {
+    const c = sampleColor({ minMaxState: 1, maxGradient: g1 }, t, 0.5);
+    return [c.r, c.g, c.b, c.a].map(colorByte);
+  });
+  expect(sc1).toEqual([
+    [55, 103, 149, 137],
+    [101, 110, 111, 137],
+    [183, 124, 43, 167],
+    [114, 112, 101, 105],
+  ]);
+
+  const sc4 = [0.13, 0.52, 0.91, 0.77].map((r) => {
+    const c = sampleColor({ minMaxState: 4, maxGradient: g2 }, 0.3, r);
+    return [c.r, c.g, c.b, c.a].map(colorByte);
+  });
+  expect(sc4).toEqual([
+    [176, 79, 105, 51],
+    [60, 195, 147, 239],
+    [81, 211, 63, 169],
+    [46, 223, 39, 194],
+  ]);
+
+  const starts1 = [
+    [200, 150, 100, 255],
+    [255, 255, 255, 255],
+    [128, 220, 90, 180],
+    [255, 200, 160, 220],
+  ];
+  const fn1 = prepareLifetimeColor({ minMaxState: 1, maxGradient: g1 });
+  const cm1 = [0, 20, 55, 90].map((age, i) => {
+    const s = starts1[i];
+    const o = { r: 0, g: 0, b: 0, a: 0 };
+    fn1(
+      age,
+      particleRandom.lifetimeSamples([11, 22, 33, 44][i]).color,
+      { r: s[0] / 255, g: s[1] / 255, b: s[2] / 255, a: s[3] / 255 },
+      o,
+    );
+    return [o.r, o.g, o.b, o.a].map((v) => Math.round(v * 255));
+  });
+  expect(cm1).toEqual([
+    [40, 60, 60, 26],
+    [73, 105, 135, 221],
+    [69, 100, 29, 112],
+    [201, 100, 18, 133],
+  ]);
+
+  const starts3 = [
+    [255, 255, 255, 255],
+    [180, 210, 240, 255],
+    [200, 180, 150, 200],
+    [255, 255, 255, 128],
+  ];
+  const fn3 = prepareLifetimeColor({
+    minMaxState: 3,
+    minGradient: g2,
+    maxGradient: g1,
+  });
+  const cm3 = [10, 40, 75, 88].map((age, i) => {
+    const s = starts3[i];
+    const o = { r: 0, g: 0, b: 0, a: 0 };
+    fn3(
+      age,
+      particleRandom.lifetimeSamples([101, 102, 103, 104][i]).color,
+      { r: s[0] / 255, g: s[1] / 255, b: s[2] / 255, a: s[3] / 255 },
+      o,
+    );
+    return [o.r, o.g, o.b, o.a].map((v) => Math.round(v * 255));
+  });
+  expect(cm3).toEqual([
+    [185, 68, 94, 53],
+    [73, 108, 126, 135],
+    [53, 145, 23, 151],
+    [106, 191, 51, 85],
+  ]);
+
+  const admit = localBurst();
+  admit.InitialModule.startColor = { minMaxState: 1, maxGradient: g1 };
+  admit.ColorModule = {
+    gradient: { minMaxState: 3, minGradient: g2, maxGradient: g1 },
+  };
+  expect(unsupportedModule(readParticleSystem(admit))).toBeUndefined();
 });
