@@ -1,2 +1,2 @@
 *.html
-src/widgets/SpineViewer/runtime
+src/apps/SpineViewer/engine/runtime

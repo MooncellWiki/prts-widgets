@@ -1,13 +1,13 @@
 import path from "node:path";
 
-import type { PageDefinition } from "../pages.ts";
+import type { PageDefinition } from "../apps.ts";
 import type { Plugin } from "vite";
 
 const RELATIVE_ATTR_RE = /(\b(?:src|href)\s*=\s*["'])(\.\.?\/[^"']+)/g;
 
 /**
- * 开发服务器下把 `/pages/<Name>.html` 映射到内聚在 `src/pages/<Name>/index.html` 的页面壳，
- * 并在 HTML 转换前展开其中的相对资源引用（如 `./main.ts`），
+ * 开发服务器下把 `/pages/<Name>.html` 映射到 `src/apps/<Name>/page.html` 的页面壳，
+ * 并在 HTML 转换前展开其中的相对资源引用（如 `./page.ts`），
  * 保持 dev、preview 与线上部署的 `/pages/<Name>.html` 访问地址一致。
  */
 export function serveStandalonePages(pages: readonly PageDefinition[]): Plugin {
@@ -52,7 +52,7 @@ export function serveStandalonePages(pages: readonly PageDefinition[]): Plugin {
 }
 
 /**
- * 把内聚在 `src/pages/<Name>/index.html` 的独立页产物统一输出到 `dist/pages/<Name>.html`，
+ * 把 `src/apps/<Name>/page.html` 的独立页产物统一输出到 `dist/pages/<Name>.html`，
  * 保持与 OSS 部署、scripts/deploy/files.ts（PRUNE_SUBDIRS）及 vite preview 的路径契约一致。
  */
 export function emitStandalonePages(pages: readonly PageDefinition[]): Plugin {

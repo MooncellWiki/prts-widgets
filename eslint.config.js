@@ -352,9 +352,9 @@ const storyPlayer = [
   {
     files: [
       "src/engines/story-player/**/*.?([cm])[jt]s?(x)",
-      "src/widgets/StoryPlayer/**/*.?([cm])[jt]s?(x)",
-      "src/widgets/StoryPlayer/**/*.vue",
-      "tests/**/*.?([cm])[jt]s?(x)",
+      "src/apps/StoryPlayer/**/*.?([cm])[jt]s?(x)",
+      "src/apps/StoryPlayer/**/*.vue",
+      "**/tests/**/*.?([cm])[jt]s?(x)",
     ],
     rules: {
       "no-void": ["error", { allowAsStatement: true }],
@@ -369,7 +369,7 @@ const storyPlayer = [
 const weakMatcher = "断言具体值（toBe / toEqual），不要只证明值存在";
 const tests = [
   {
-    files: ["tests/**/*.?([cm])[jt]s?(x)"],
+    files: ["**/tests/**/*.?([cm])[jt]s?(x)"],
     plugins: { vitest },
     rules: {
       ...vitest.configs.recommended.rules,
@@ -397,7 +397,7 @@ const tests = [
 const ignores = [
   gitignore(),
   {
-    ignores: ["**/SpineViewer/runtime", "**/.husky", "**/dist"],
+    ignores: ["**/SpineViewer/engine/runtime", "**/.husky", "**/dist"],
   },
 ];
 

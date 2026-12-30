@@ -44,7 +44,7 @@ Wiki 使用 `{{#widget:CommunicationChannel}}`。读取 WeedySecret 归档的 `h
 
 运行 `pnpm dev` 后打开独立页 `/pages/CommunicationChannel.html`，追加 `?still` 切换至静态背景。使用 `WEEDY_BACKUP_DIR=/path/to/WeedySecret/backup pnpm dev` 可预览本地导出的归档。
 
-频道图标、背景模型、字体和 BGM 位于 `src/widgets/CommunicationChannel/assets`，由 Vite 随页面打包。独立页面尝试播放背景音乐，浏览器限制自动播放时会在第一次点击页面后重试。Wiki 内默认静音。将鼠标移到右上角或用 Tab 键聚焦可以开关背景音乐。媒体文件的权利归原权利人所有，字体许可文件见资源目录。
+频道图标、背景模型、字体和 BGM 位于 `src/apps/CommunicationChannel/assets`，由 Vite 随页面打包。独立页面尝试播放背景音乐，浏览器限制自动播放时会在第一次点击页面后重试。Wiki 内默认静音。将鼠标移到右上角或用 Tab 键聚焦可以开关背景音乐。媒体文件的权利归原权利人所有，字体许可文件见资源目录。
 
 ## 独立页面
 
@@ -74,12 +74,12 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 
 以 StoryPlayer 为例：
 
-1. 在 `src/pages/<Name>/index.html` 创建 HTML 壳，包含 viewport、挂载节点及 `./main.ts` 入口。
-2. 在 `src/pages/<Name>/main.ts` 创建入口，导入 `@mooncellwiki/prts-design-css/standalone.css` 和 `../shared/page.css`，页面 `body` 加 `ak-scope`。
-3. 在 `src/pages/<Name>/App.vue` 编写 Vue 页面壳，调用 `usePageTheme()`，负责取数、加载与错误状态，通过 props 挂载 `src/widgets/` 中的共享组件。跨源数据接口须支持 CORS。
-4. Wiki 微件的 `template.html` 与 `entry.ts` 内聚在 `src/widgets/<Name>/`（多微件目录使用 `<Name>.template.html` 与 `<Name>.entry.ts`），构建时自动产出到 `dist/templates/<Name>.html`。独立页的 `index.html`、`main.ts` 与 `App.vue` 内聚在 `src/pages/<Name>/`，Vite 自动收集并在 `pnpm dev` 映射到 `/pages/<Name>.html`、在 `pnpm build` 后产出到 `dist/pages/<Name>.html`。
+1. 在 `src/apps/<Name>/page.html` 创建 HTML 壳，包含 viewport、挂载节点及 `./page.ts` 入口。
+2. 在 `src/apps/<Name>/page.ts` 创建入口，导入 `@mooncellwiki/prts-design-css/standalone.css` 和 `@/hosts/page/page.css`，页面 `body` 加 `ak-scope`。
+3. 在 `src/apps/<Name>/Page.vue` 编写 Vue 页面壳，调用 `usePageTheme()`，负责取数、加载与错误状态，通过 props 挂载同目录的 `App.vue`。跨源数据接口须支持 CORS。
+4. Vite 自动收集带 `page.html` 的子应用，`pnpm dev` 映射到 `/pages/<Name>.html`，`pnpm build` 产出到 `dist/pages/<Name>.html`。Wiki 宿主同理：`template.html` 与 `wiki.ts` 产出到 `dist/templates/<Name>.html`。
 
-参考 [StoryPlayer 入口](src/pages/StoryPlayer/main.ts) 和 [页面壳](src/pages/StoryPlayer/App.vue)。
+参考 [StoryPlayer 入口](src/apps/StoryPlayer/page.ts) 和 [页面壳](src/apps/StoryPlayer/Page.vue)。
 
 ## 贡献代码
 

@@ -8,17 +8,18 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
+      "@tests": path.resolve(import.meta.dirname, "./tests"),
     },
   },
   test: {
     environment: "happy-dom",
-    include: ["tests/**/*.spec.ts"],
+    include: ["src/**/tests/**/*.spec.ts", "tests/**/*.spec.ts"],
     // 构建产物检查走 pnpm test:dist（要先构建），不进普通单测
     // 全语料回归走 pnpm test:story-log（独立配置），不进普通单测
     exclude: [
       "**/node_modules/**",
       "tests/bundle/**",
-      "tests/widgets/StoryPlayer/story-log-corpus.spec.ts",
+      "src/engines/story-player/tests/story-log-corpus.spec.ts",
     ],
   },
 });

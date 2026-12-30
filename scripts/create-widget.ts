@@ -21,10 +21,10 @@ async function main(): Promise<void> {
   const username = process.argv[3];
   const password = process.argv[4];
 
-  const widgetDir = path.resolve(__dirname, `../src/widgets/${name}`);
+  const widgetDir = path.resolve(__dirname, `../src/apps/${name}`);
   mkdirSync(widgetDir, { recursive: true });
 
-  const component = path.join(widgetDir, "index.vue");
+  const component = path.join(widgetDir, "App.vue");
   writeFileSync(
     component,
     `<script setup lang="ts">
@@ -44,12 +44,12 @@ const scopeTheme = useHostTheme();
   );
   console.log(`${component} created`);
 
-  const entry = path.join(widgetDir, "entry.ts");
+  const entry = path.join(widgetDir, "wiki.ts");
   writeFileSync(
     entry,
     `import { createApp } from "vue";
 
-import ${name} from "./index.vue";
+import ${name} from "./App.vue";
 
 const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
 const ele = document.getElementById("root");
@@ -70,7 +70,7 @@ if (ele) {
   const tmplEntry = path.join(widgetDir, "template.html");
   writeFileSync(
     tmplEntry,
-    `<includeonly><div id="root"></div><head></head><script type="module" src="./entry.ts"></script></includeonly><noinclude>{{Documentation}}[[分类:由机器人维护的小部件]]</noinclude>\n`,
+    `<includeonly><div id="root"></div><head></head><script type="module" src="./wiki.ts"></script></includeonly><noinclude>{{Documentation}}[[分类:由机器人维护的小部件]]</noinclude>\n`,
   );
   console.log(`${tmplEntry} created`);
 

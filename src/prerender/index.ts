@@ -3,15 +3,15 @@ import { createSSRApp, type Component } from "vue";
 import { setup } from "@css-render/vue3-ssr";
 import { renderToString } from "vue/server-renderer";
 
+import BaseSkillList from "@/apps/BaseSkillList/App.vue";
+import CVList from "@/apps/CVList/App.vue";
+import EnemiesListV2 from "@/apps/EnemiesListV2/App.vue";
+import EquipList from "@/apps/EquipList/App.vue";
+import GachaSimulatorV2 from "@/apps/GachaSimulatorV2/App.vue";
+import HrCalculator from "@/apps/HrCalculator/App.vue";
+import MedalList from "@/apps/MedalList/App.vue";
+import MemoryList from "@/apps/MemoryList/App.vue";
 import { createStores } from "@/shared/store/pinia";
-import BaseSkillList from "@/widgets/BaseSkillList/index.vue";
-import CVList from "@/widgets/CVList/index.vue";
-import EnemiesListV2 from "@/widgets/EnemiesListV2/index.vue";
-import EquipList from "@/widgets/EquipList/index.vue";
-import GachaSimulatorV2 from "@/widgets/GachaSimulatorV2/index.vue";
-import HrCalculator from "@/widgets/HrCalculator/index.vue";
-import MedalList from "@/widgets/MedalList/MedalList.vue";
-import MemoryList from "@/widgets/MemoryList/index.vue";
 
 import type { RenderedShell } from "./types";
 

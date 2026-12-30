@@ -1,7 +1,7 @@
 import path from "node:path";
 import process from "node:process";
 
-import { discoverWidgets } from "../../build/widgets.ts";
+import { discoverApps } from "../../build/apps.ts";
 import { edit, getContent, login } from "../api.ts";
 
 import { syncDevPage } from "./widget.ts";
@@ -21,7 +21,7 @@ async function main(): Promise<void> {
 
   if (!dryRun) await login(username, password);
 
-  const names = discoverWidgets(ROOT_DIR).map((widget) => widget.name);
+  const names = discoverApps(ROOT_DIR).widgets.map((widget) => widget.name);
 
   for (const name of names) {
     const title = `Widget:${name}/dev`;

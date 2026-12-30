@@ -7,6 +7,7 @@ import { visualizer } from "rollup-plugin-visualizer";
 import UnoCSS from "unocss/vite";
 import { defineConfig, type Plugin } from "vite";
 
+import { discoverApps } from "./build/apps.ts";
 import {
   BROWSER_TARGET,
   isolateFixedEntries,
@@ -16,7 +17,6 @@ import {
   gateTemplate,
   LEGACY_WIDGETS,
 } from "./build/legacy-skin-gate/index.ts";
-import { discoverPages } from "./build/pages.ts";
 import { channelAssets } from "./build/plugins/channel-assets.ts";
 import { devWidgetLinks } from "./build/plugins/dev-widget-links.ts";
 import {
@@ -27,11 +27,9 @@ import {
   emitWidgetTemplates,
   resolveWidgetDevEntries,
 } from "./build/plugins/widget-templates.ts";
-import { discoverWidgets } from "./build/widgets.ts";
 
 const BASE_DIR = path.dirname(fileURLToPath(import.meta.url));
-const widgets = discoverWidgets(BASE_DIR);
-const pages = discoverPages(BASE_DIR);
+const { widgets, pages } = discoverApps(BASE_DIR);
 
 /**
  * 旧皮肤上的干员一览 / 公招计算 / 敌人一览 / 道具一览照旧用改版前的构建产物（清单与原因见 build/legacy-skin-gate）。
@@ -182,7 +180,13 @@ export default defineConfig(({ command }) => {
         output: {
           sourcemapBaseUrl: PRODUCTION_BASE,
           codeSplitting,
-          chunkFileNames: "[name].[hash].js",
+          // Wiki 和独立页共用的根组件会自动成块，默认都叫 App，换成子应用名才认得出来
+          chunkFileNames: ({ name, moduleIds }) => {
+            const app = moduleIds
+              .map((id) => /\/src\/apps\/(\w+)\/App\.vue/.exec(id)?.[1])
+              .find(Boolean);
+            return `${name === "App" && app ? app : "[name]"}.[hash].js`;
+          },
           entryFileNames: "[name].[hash].js",
           assetFileNames: "[name].[hash].[ext]",
         },

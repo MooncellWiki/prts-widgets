@@ -1,5 +1,5 @@
+import { discoverApps } from "../../build/apps.ts";
 import { legacyFiles } from "../../build/legacy-skin-gate/index.ts";
-import { discoverWidgets } from "../../build/widgets.ts";
 import { getWidgetPages } from "../api.ts";
 
 import {
@@ -42,7 +42,7 @@ const remote = await listPruneRemoteFiles(
 console.log(`[INFO] Remote files: ${remote.length}`);
 
 const pages = await getWidgetPages();
-const managed = new Set(discoverWidgets(ROOT_DIR).map(({ name }) => name));
+const managed = new Set(discoverApps(ROOT_DIR).widgets.map(({ name }) => name));
 
 // 拿不准就抛错退出，走不到下面的删除
 const plan = planPrune({

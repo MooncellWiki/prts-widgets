@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { discoverWidgets } from "../../build/widgets";
+import { discoverApps } from "../../build/apps";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "../..");
 const SMARTY_OUTPUT_RE = /<!--\{\$[^}]*\}-->/g;
@@ -27,7 +27,10 @@ describe("Widget 模板参数转义", () => {
 
   // Widgets 扩展不会自动转义：漏一处，能编辑普通页面的人就能往站内注入 HTML
   it.each(
-    discoverWidgets(ROOT_DIR).map(({ name, template }) => [name, template]),
+    discoverApps(ROOT_DIR).widgets.map(({ name, template }) => [
+      name,
+      template,
+    ]),
   )("%s 的参数全部转义", (_name, template) => {
     const html = fs.readFileSync(path.join(ROOT_DIR, template), "utf8");
     expect(unescapedParams(html)).toEqual([]);

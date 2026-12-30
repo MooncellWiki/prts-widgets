@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { WidgetDefinition } from "../widgets.ts";
+import type { WidgetDefinition } from "../apps.ts";
 import type { Plugin } from "vite";
 
 const DEV_ENTRY_RE =
@@ -34,7 +34,7 @@ export function resolveWidgetDevEntries(
 }
 
 /**
- * 把内聚在 `src/widgets/<Dir>/*template.html` 的模板产物统一输出到 `dist/templates/<Name>.html`，
+ * 把 `src/apps/<Name>/template.html` 的模板产物统一输出到 `dist/templates/<Name>.html`，
  * 保持与 legacySkinGate、scripts/prerender.ts、scripts/deploy/update.ts 的路径契约一致。
  */
 export function emitWidgetTemplates(
