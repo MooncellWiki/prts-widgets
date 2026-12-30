@@ -6529,9 +6529,10 @@ it("retains 100% lanes in a partially expired procedural group until the next st
   expect(system.particles.filter((p) => p.alive)).toHaveLength(3);
 });
 
-it("commits the surviving tail after skipping four expired lanes", () => {
+function prewarmedTail() {
   const s = prewarmed(constant(170), 6);
-  s.InitialModule.startSpeed = constant(5);
+  s.autoRandomSeed = false;
+  s.randomSeed = 609;
   const low = Math.fround(0.97);
   s.InitialModule.startLifetime = keyedCurve(
     1,
@@ -6539,15 +6540,58 @@ it("commits the surviving tail after skipping four expired lanes", () => {
     curveKey(0.5, low),
     curveKey(1, 1),
   );
+  return s;
+}
+
+it("commits the surviving tail after skipping four expired lanes", () => {
+  const s = prewarmedTail();
+  s.InitialModule.startSpeed = constant(5);
   // 0xB0F1F6 decrements the output budget only on the live path.
   const live = burst(bindWeather(s)).particles.filter((p) => p.alive);
   expect(live.map((p) => Math.round(p.agePercent * 100))).toEqual([
     10000, 9966, 9966, 9966, 9642,
   ]);
-  // UpdateProcedural reconstructs motion from the compacted record.
+  // UpdateProcedural applies initial speed over the compacted record time.
   expect(live.map((p) => Math.round(p.position.z * 10000))).toEqual([
     48529, 48823, 49118, 49412, 46765,
   ]);
+});
+
+function speedSheet(
+  tilesX: number,
+  maxSpeed: number,
+): ParticleSystem["UVModule"] {
+  return {
+    ...grid(),
+    timeMode: 1,
+    tilesX,
+    tilesY: 1,
+    cycles: 1,
+    speedRange: { x: 0, y: maxSpeed },
+  };
+}
+
+// ForceModule::UpdateProcedural (0xAE99E0) reads the same stored age for
+// all three zero-offset survivors, even though their record times differ.
+it("applies local force over the actual age of each surviving tail particle", () => {
+  const s = prewarmedTail();
+  s.ForceModule = {
+    inWorldSpace: false,
+    randomizePerFrame: false,
+    x: constant(0),
+    y: constant(0),
+    z: constant(4),
+  };
+  s.UVModule = speedSheet(32, 4);
+  const sim = burst(bindWeather(s));
+  const tail = () => sim.particles.slice(1, 4);
+  expect(tail().map((p) => p.frame)).toEqual([30, 30, 30]);
+  for (const p of tail()) {
+    expect(p.velocity.z).toBe(3.8666629791259766);
+    expect(p.position.z).toBe(1.8688852787017822);
+  }
+  sim.advanceTime(0.001);
+  expect(tail().map((p) => p.frame)).toEqual([30, 30, 30]);
 });
 
 it("records a burst before rate births and samples their speed at the same endpoint", () => {
@@ -6642,6 +6686,51 @@ it("integrates the velocity curve up to each procedural particle's age", () => {
   expect(p.velocity.y).toBeCloseTo(6, 4);
   system.advanceTime(0.016);
   expect(p.position.y).toBeCloseTo(1.596, 4);
+});
+
+function prewarmedBurst(time: number, count: number, seed: number) {
+  const s = fixedBurst(seed);
+  s.prewarm = s.looping = true;
+  s.InitialModule.maxNumParticles = count;
+  const entry = s.EmissionModule.m_Bursts[0];
+  entry.time = Math.fround(time);
+  entry.countCurve = constant(count);
+  return s;
+}
+
+// VelocityModule::UpdateProcedural (0xF81027) samples one float below
+// the 0.8f key when it converts the stored 80% back to normalized time.
+it("samples procedural velocity from the stored age at a stepped key", () => {
+  const s = prewarmedBurst(0.21, 1, 609);
+  s.InitialModule.startLifetime = constant(
+    Math.fround(30 * Math.fround(0.0333333)),
+  );
+  s.VelocityModule = localVelocity(
+    linearRamp(0),
+    steppedCurve(0.8),
+    linearRamp(0),
+  );
+  s.UVModule = speedSheet(4, 10);
+  const p = burst(bindWeather(s)).particles[0];
+  expect(p.agePercent).toBe(80);
+  expect(p.velocity.y).toBe(0);
+  expect(p.frame).toBe(0);
+});
+
+// PC 2801, 0xACEBA0. Repeating the second particle's age keeps the size
+// sampler above the coincident keys until the first particle hits them.
+it("pads the last prewarm group before sampling size", () => {
+  const s = prewarmedBurst(0.91, 2, 1);
+  s.InitialModule.startLifetime = randomRange(0.125, 1);
+  s.SizeModule = {
+    curve: clampedJump(1, 0.11603192239999771),
+    y: constant(1),
+    separateAxes: false,
+  };
+  const sim = burst(bindWeather(s));
+  expect(sim.particles.map((p) => p.sizeX)).toEqual([0, 2]);
+  sim.advanceTime(0.016);
+  expect(sim.particles[0]).toMatchObject({ sizeX: 2, sizeY: 1 });
 });
 
 it("integrates signed rotation and constant local force during prewarm", () => {

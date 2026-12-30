@@ -315,32 +315,48 @@ function applyForce(speed: number, axis: number, force: number, dt: number) {
   return f32(f32(speed) + f32(acceleration * dt));
 }
 
-// UpdateProcedural (0xADAD10) reconstructs motion at the final age. Gravity
-// and local force change base velocity. Velocity over lifetime only adds drift.
+// UpdateProcedural (0xADAD10) reconstructs initial motion and gravity from
+// the compacted emission record. Modules read the stored age percentage.
 function integrateProcedural(
   system: ParticleSystem,
   p: State,
   { gravity, forceAxis, linear }: SimulationFrame,
-  age: number,
+  recordAge: number,
   remainingLifetime: number,
 ) {
   const remaining = f32(remainingLifetime * p.inverseLifetime);
-  const t = Math.max(0, Math.min(1, f32(1 - remaining)));
-  p.agePercent = f32(100 * t);
+  const elapsed = Math.max(0, Math.min(1, f32(1 - remaining)));
+  p.agePercent = f32(100 * elapsed);
+  // 0xF81027 multiplies by 0.01f again, which can change the sampled key.
+  const t = normalizedAge(p.agePercent);
   const g = system.InitialModule.gravityModifier.scalar;
   for (const axis of ["x", "y", "z"] as const) {
-    const acceleration = gravity[axis] * g + forceAxis[axis] * p.forceZ;
-    const delta = acceleration * age;
-    p.position[axis] += (p.baseVelocity[axis] + 0.5 * delta) * age;
+    const delta = gravity[axis] * g * recordAge;
+    p.position[axis] += (p.baseVelocity[axis] + 0.5 * delta) * recordAge;
     p.baseVelocity[axis] += delta;
-    p.velocity[axis] = p.baseVelocity[axis];
+    let drift = 0;
     if (linear && system.VelocityModule) {
       // VelocityModule::UpdateProcedural (0xF86210).
       const curve = system.VelocityModule[axis];
       const r = p.random[axis];
       p.position[axis] += curveIntegral(curve, t, r) / p.inverseLifetime;
-      p.velocity[axis] += linear[axis](t, r);
+      drift = linear[axis](t, r);
     }
+    if (p.forceZ !== 0 && forceAxis[axis] !== 0) {
+      // ForceModule::UpdateProcedural (0xAE99E0) integrates in normalized
+      // time, then scales velocity by lifetime and distance by its square.
+      const lifetime = particleReciprocal(p.inverseLifetime);
+      const impulse = f32(p.forceZ * t);
+      const speed = f32(impulse * lifetime);
+      const distance = f32(f32(0.5 * impulse * t) * squareFloat(lifetime));
+      p.baseVelocity[axis] = f32(
+        f32(p.baseVelocity[axis]) + f32(forceAxis[axis] * speed),
+      );
+      p.position[axis] = f32(
+        f32(p.position[axis]) + f32(forceAxis[axis] * distance),
+      );
+    }
+    p.velocity[axis] = p.baseVelocity[axis] + drift;
   }
   if (system.RotationModule) {
     // RotationModule::UpdateProcedural (0xB01F80).
@@ -1001,6 +1017,12 @@ export function createParticleSystem(
         particles[liveCount++] = p;
       },
     );
+    // UpdateProcedural (0xADB103 → 0xACEBA0) repeats the last particle
+    // across the unused lanes before the first size and UV samples.
+    if (procedural && padding && liveCount) {
+      for (let i = liveCount; i % 4 !== 0; i++)
+        padding.save(i, particles[liveCount - 1]);
+    }
     updateAppearance();
   }
 
