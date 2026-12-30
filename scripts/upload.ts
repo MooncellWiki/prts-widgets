@@ -14,7 +14,7 @@ const BUILD_DIR = "dist";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // 文件名里带构建 hash（base64url，8 位）的产物内容不可变，可以让 CDN 和浏览器
-// 永久缓存。vite.config.ts 里 nohashEntries 指定的固定文件名入口（sentry.js、
+// 永久缓存。scripts/build/fixed-entries.ts 里 FIXED_ENTRIES 指定的固定文件名入口（sentry.js、
 // sw.js、Tooltip.js、DisplayController.js）是站内按名字引用的，改完要尽快生效，
 // 只给短缓存。static.prts.wiki 的 CDN 在 /widgets/production/ 上开了「优先遵循
 // 源站缓存策略」，两类文件的 CDN 缓存时长都以这里写进 OSS 的 Cache-Control 为准；

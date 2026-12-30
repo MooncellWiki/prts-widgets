@@ -60,6 +60,8 @@ const props = defineProps<{
   autoStart?: boolean;
   /** 调试采集时以剧情逻辑分辨率渲染。 */
   lockCanvasResolution?: boolean;
+  /** 宿主是否提供问题反馈入口（仅 Wiki `<head>` 加载 sentry.js，独立页不开启）。 */
+  feedbackEnabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -443,6 +445,9 @@ function setAutoPlaySpeedLevel(level: SelectValue | null | undefined): void {
 }
 
 async function openFeedback(): Promise<void> {
+  const showFeedback = window.Sentry?.showFeedback;
+  if (!showFeedback) return;
+
   const currentAutoPlay = player?.getAutoPlayState();
   const fullscreen = isFullscreen.value;
   // Sentry 的反馈表单挂在 body 上，原生全屏时会被全屏元素盖住，先退出。
@@ -450,7 +455,7 @@ async function openFeedback(): Promise<void> {
   await exitNativeFullscreen();
 
   try {
-    await window.Sentry?.showFeedback?.({
+    await showFeedback({
       widget: "story_player",
       story_id: context?.storyMetadata?.id ?? "",
       player_state: player?.getState() ?? state.value,
@@ -887,6 +892,7 @@ defineExpose({
               {{ isFullscreen ? "退出全屏" : "全屏" }}
             </AkButton>
             <AkButton
+              v-if="props.feedbackEnabled"
               size="sm"
               variant="ghost"
               icon="talk"

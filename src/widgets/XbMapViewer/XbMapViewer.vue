@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeMount, ref } from "vue";
+import { computed, onBeforeMount, provide, ref } from "vue";
 
 import { NButton, NConfigProvider, NModal, NSkeleton } from "naive-ui";
 
-import { getNaiveUILocale } from "@/utils/i18n";
+import { getNaiveUILocale } from "@/utils/naiveLocale";
 import { useTheme } from "@/utils/theme";
 
 import Map, { type Props } from "./Map.vue";
-import { getConstData, type XbConstData } from "./consts";
+import { getConstData, mapDarkKey, type XbConstData } from "./consts";
 
 const xbMapConst = ref<XbConstData>();
 onBeforeMount(async () => {
   xbMapConst.value = await getConstData();
 });
 const { theme, themeOverrides, isDark } = useTheme();
+// 普通地图和放大弹窗共用同一份主题，避免每个格子单独监听宿主配色。
+provide(mapDarkKey, isDark);
 const i18nConfig = getNaiveUILocale();
 
 const props = defineProps<Pick<Props, "map">>();

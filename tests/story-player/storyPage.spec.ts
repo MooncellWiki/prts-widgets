@@ -6,11 +6,19 @@ import StoryPage from "@/pages/StoryPlayer.vue";
 
 vi.mock("@/widgets/StoryPlayer/index.vue", () => ({
   default: defineComponent({
-    props: { script: String, autoStart: Boolean },
+    props: {
+      script: String,
+      autoStart: Boolean,
+      feedbackEnabled: Boolean,
+    },
     setup: (props) => () =>
       h(
         "div",
-        { class: "player-stub", "data-auto-start": props.autoStart },
+        {
+          class: "player-stub",
+          "data-auto-start": props.autoStart,
+          "data-feedback-enabled": props.feedbackEnabled,
+        },
         props.script,
       ),
   }),
@@ -55,6 +63,9 @@ describe("unified story page", () => {
     expect(
       host.querySelector(".player-stub")?.getAttribute("data-auto-start"),
     ).toBe("true");
+    expect(
+      host.querySelector(".player-stub")?.getAttribute("data-feedback-enabled"),
+    ).toBe("false");
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(
       "https://torappu.prts.wiki/gamedata/latest/story/test.txt",
     );

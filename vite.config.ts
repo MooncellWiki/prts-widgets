@@ -8,18 +8,22 @@ import { visualizer } from "rollup-plugin-visualizer";
 import UnoCSS from "unocss/vite";
 import { defineConfig, type Plugin } from "vite";
 
+import {
+  BROWSER_TARGET,
+  FIXED_ENTRIES,
+  isolateFixedEntries,
+  PRODUCTION_BASE,
+} from "./scripts/build/fixed-entries.ts";
 import { channelAssets } from "./scripts/dev/channel-assets.ts";
 import { devWidgetLinks } from "./scripts/dev/vite-plugin.ts";
 import { gateTemplate, LEGACY_WIDGETS } from "./scripts/legacy/index.ts";
 
-const TARGET = ["since 2020"];
 const BASE_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const entries = readdirSync(path.join(BASE_DIR, "src/entries/widgets/")).filter(
   (entry) => entry.endsWith(".ts"),
 );
 const templates = readdirSync(path.join(BASE_DIR, "templates/"));
-const nohashEntries = new Set(["sentry", "sw", "DisplayController", "Tooltip"]);
 
 const TIPPY_MODULE_RE = /[/\\]node_modules[/\\]tippy\.js[/\\]/;
 // 改写后必须出现的记号，tippy 升级时用来兜住上游改类名的情况。
@@ -91,8 +95,8 @@ for (const entry of entries) {
   input[entry.replace(".ts", "")] = `src/entries/widgets/${entry}`;
 }
 
+// sentry 也是固定文件名的入口，由 vite.config.sentry.ts 单独构建
 const templatesInput: Record<string, string> = {
-  sentry: "src/entries/widgets/sentry.ts",
   sw: "src/entries/widgets/sw.prts.ts",
   DisplayController: "src/entries/widgets/DisplayController.ts",
   Tooltip: "src/entries/widgets/Tooltip.ts",
@@ -112,7 +116,7 @@ export default defineConfig(({ command }) => {
   const useHtmlMode = command === "build";
 
   return {
-    base: useHtmlMode ? "https://static.prts.wiki/widgets/production" : "/",
+    base: useHtmlMode ? PRODUCTION_BASE : "/",
     resolve: {
       alias: [
         { find: "@", replacement: path.resolve(BASE_DIR, "./src") },
@@ -134,12 +138,13 @@ export default defineConfig(({ command }) => {
       vue(),
       UnoCSS(),
       legacy({
-        modernTargets: TARGET,
+        modernTargets: BROWSER_TARGET,
         modernPolyfills: true,
         renderLegacyChunks: false,
       }),
       tippyNamespace(),
       legacySkinGate(),
+      isolateFixedEntries(),
       visualizer({ sourcemap: true }),
     ],
     server: {
@@ -174,7 +179,7 @@ export default defineConfig(({ command }) => {
           ? { ...templatesInput, ...pagesInput }
           : { ...input, ...pagesInput },
         output: {
-          sourcemapBaseUrl: "https://static.prts.wiki/widgets/production/",
+          sourcemapBaseUrl: PRODUCTION_BASE,
           codeSplitting: {
             groups: [
               {
@@ -182,6 +187,18 @@ export default defineConfig(({ command }) => {
                 name: "preload-helper",
                 test: /vite\/preload-helper/,
                 priority: 10,
+              },
+              {
+                // 类字段降级等编译 helper，不单独拿出来会被某个大依赖的递归依赖收编，用到的小部件就得连它一起下载
+                name: "runtime-helpers",
+                test: /@oxc-project[\\/+]runtime/,
+                priority: 10,
+              },
+              {
+                // 先于下面的规则，免得 Vue 被 common / naive-ui 的递归依赖收编、跟着业务代码一起换 hash
+                name: "vue",
+                test: /node_modules[\\/](?:vue|@vue|@vueuse)[\\/]/,
+                priority: 9,
               },
               {
                 debugName: "manual-chunks",
@@ -197,8 +214,14 @@ export default defineConfig(({ command }) => {
 
                   if (id.includes("workbox") || id.includes("hammer")) return;
 
-                  if (id.includes("sentry")) return "sentry";
-                  if (id.includes("naive-ui")) return "naive-ui";
+                  // 依赖 naive-ui 的工具函数跟它放一起：分组会带上递归依赖，进了 common 就等于
+                  // 所有小部件都要下载 naive-ui 的主题和语言包
+                  if (
+                    id.includes("naive-ui") ||
+                    id.includes("src/utils/theme.ts") ||
+                    id.includes("src/utils/naiveLocale.ts")
+                  )
+                    return "naive-ui";
                   if (id.includes("@mooncellwiki/prts-design-vue"))
                     return "prts-design";
                   if (id.includes("node_modules/pinia/")) return "pinia";
@@ -215,11 +238,15 @@ export default defineConfig(({ command }) => {
                     return "pinyin-pro";
                   // 只有动态频道的背景会按需加载 three，别并进各页都加载的 vendor
                   if (id.includes("node_modules/three/")) return "three";
-                  // 这些重依赖只在特定小部件或动态 import 时用到，别并进各页都加载的 vendor
+                  // 这些重依赖只在特定小部件或动态 import 时用到，别并进各页都加载的 vendor。
+                  // vendor 里要留着有 JS 的小依赖（mitt、@vicons）：只剩 UnoCSS 时它会变成纯 CSS 块，
+                  // Vite 会把它挪到小部件样式后面，原子类就反过来盖掉小部件自己的样式
                   if (
                     id.includes("@zumer/snapdom") ||
                     id.includes("vue-draggable-plus") ||
-                    id.includes("node_modules/gifenc/")
+                    id.includes("node_modules/gifenc/") ||
+                    id.includes("node_modules/modern-tar/") ||
+                    id.includes("node_modules/@urlpack/")
                   )
                     return;
 
@@ -242,7 +269,7 @@ export default defineConfig(({ command }) => {
           },
           chunkFileNames: "[name].[hash].js",
           entryFileNames: (chunk) =>
-            nohashEntries.has(chunk.name) ? "[name].js" : "[name].[hash].js",
+            FIXED_ENTRIES.has(chunk.name) ? "[name].js" : "[name].[hash].js",
           assetFileNames: "[name].[hash].[ext]",
         },
       },

@@ -24,7 +24,6 @@ import {
   type SelectValue,
 } from "@mooncellwiki/prts-design-vue";
 import { isClient, useEventListener, useResizeObserver } from "@vueuse/core";
-import { snapdom } from "@zumer/snapdom";
 
 import HelpDialog from "./HelpDialog.vue";
 import ImportForm from "./ImportForm.vue";
@@ -599,6 +598,7 @@ async function generateImage() {
     const snapshotFilename = downloadFilename.value;
     const snapshotAlt = bannerAriaLabel.value;
 
+    const { snapdom } = await import("@zumer/snapdom");
     const capture = await snapdom(el, {
       scale: currentScale,
       dpr: 1,

@@ -1,25 +1,12 @@
-import { computed, ref, type ComputedRef, type Ref } from "vue";
+import { computed, type ComputedRef, type Ref } from "vue";
 
-import { isClient, useMutationObserver } from "@vueuse/core";
 import {
   darkTheme,
   type GlobalTheme,
   type GlobalThemeOverrides,
 } from "naive-ui";
 
-// Build-time prerendering (see src/prerender/) runs this module in Node,
-// where there is no DOM; fall back to the light theme there.
-const isWikiNight = () => {
-  if (!isClient) return false;
-
-  const { classList } = document.documentElement;
-  if (classList.contains("skin-theme-clientpref-night")) return true;
-
-  return (
-    classList.contains("skin-theme-clientpref-os") &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
-};
+import { useWikiDark } from "./useHostTheme";
 
 // MediaWiki Codex (Vector 2022) night-mode palette. Naive UI derives hover /
 // pressed states from these via color math that can't parse `var(...)`, so the
@@ -80,17 +67,9 @@ export const useTheme = (
   themeOverrides: ComputedRef<GlobalThemeOverrides>;
   isDark: Ref<boolean>;
 } => {
-  const isDark = ref(isWikiNight());
-
-  if (isClient) {
-    useMutationObserver(
-      document.documentElement,
-      () => {
-        isDark.value = isWikiNight();
-      },
-      { attributeFilter: ["class"] },
-    );
-  }
+  // Build-time prerendering (see src/prerender/) runs this module in Node,
+  // where there is no DOM; useWikiDark() falls back to light mode there.
+  const isDark = useWikiDark();
 
   const theme = computed(() => (isDark.value ? darkTheme : null));
   const themeOverrides = computed(() =>

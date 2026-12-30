@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, inject, onMounted, ref } from "vue";
 
-import { useTheme } from "@/utils/theme";
 import { getImagePath } from "@/utils/utils";
 
-import type { BlockDefine } from "./consts";
+import { mapDarkKey, type BlockDefine } from "./consts";
 
 const props = withDefaults(
   defineProps<{
@@ -20,7 +19,7 @@ const props = withDefaults(
 );
 
 const self = ref();
-const { isDark } = useTheme();
+const isDark = inject(mapDarkKey)!;
 
 const style = computed(() => {
   const result: Record<string, string> = {};

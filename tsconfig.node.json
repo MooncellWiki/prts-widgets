@@ -22,5 +22,9 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["vite.config.ts", "vite.config.prerender.ts"]
+  "include": [
+    "vite.config.ts",
+    "vite.config.sentry.ts",
+    "vite.config.prerender.ts"
+  ]
 }

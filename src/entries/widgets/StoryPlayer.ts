@@ -38,7 +38,12 @@ if (ele && script) {
   const app = createApp({
     setup() {
       const theme = useHostTheme();
-      return () => h(StoryPlayer, { script, hostTheme: theme.value });
+      return () =>
+        h(StoryPlayer, {
+          script,
+          hostTheme: theme.value,
+          feedbackEnabled: true,
+        });
     },
   });
   // Arknights 皮肤已带样式。其它皮肤在 ResourceLoader 就绪后加载共用组件样式。

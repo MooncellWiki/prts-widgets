@@ -268,3 +268,233 @@ describe("StoryPlayer ready hook before autoStart", () => {
     }
   });
 });
+
+describe("StoryPlayer feedback button", () => {
+  const script = '[name="A"]ok';
+
+  it("hides the feedback button by default for standalone hosts", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StoryPlayerWidget, { script, autoStart: true });
+    app.mount(host);
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      const feedbackButton = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent.includes("反馈"),
+      );
+      expect(feedbackButton).toBeUndefined();
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
+  it("shows the feedback button when feedbackEnabled is true and invokes Sentry.showFeedback", async () => {
+    const showFeedback = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("Sentry", { showFeedback });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StoryPlayerWidget, {
+      script,
+      autoStart: true,
+      feedbackEnabled: true,
+    });
+    app.mount(host);
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      const feedbackButton = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent.includes("反馈"),
+      );
+      expect(feedbackButton?.textContent.trim()).toBe("反馈");
+      feedbackButton!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(showFeedback).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          widget: "story_player",
+          has_script: true,
+        }),
+      );
+    } finally {
+      app.unmount();
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not exit native fullscreen when Sentry.showFeedback is unavailable", async () => {
+    const exitFullscreen = vi.fn().mockResolvedValue(undefined);
+    const originalFullscreenElement = Object.getOwnPropertyDescriptor(
+      document,
+      "fullscreenElement",
+    );
+    const originalExitFullscreen = Object.getOwnPropertyDescriptor(
+      document,
+      "exitFullscreen",
+    );
+    vi.stubGlobal("Sentry", undefined);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StoryPlayerWidget, {
+      script,
+      autoStart: true,
+      feedbackEnabled: true,
+    });
+    app.mount(host);
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      const root = host.querySelector<HTMLElement>(".story-player");
+      expect(root?.classList.contains("story-player")).toBe(true);
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        get: () => root,
+      });
+      Object.defineProperty(document, "exitFullscreen", {
+        configurable: true,
+        value: exitFullscreen,
+      });
+      document.dispatchEvent(new Event("fullscreenchange"));
+      await nextTick();
+
+      const feedbackButton = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent.includes("反馈"),
+      );
+      expect(feedbackButton?.textContent.trim()).toBe("反馈");
+      feedbackButton!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(exitFullscreen).not.toHaveBeenCalled();
+    } finally {
+      if (originalFullscreenElement) {
+        Object.defineProperty(
+          document,
+          "fullscreenElement",
+          originalFullscreenElement,
+        );
+      } else {
+        delete (document as { fullscreenElement?: Element | null })
+          .fullscreenElement;
+      }
+      if (originalExitFullscreen) {
+        Object.defineProperty(
+          document,
+          "exitFullscreen",
+          originalExitFullscreen,
+        );
+      } else {
+        delete (document as { exitFullscreen?: () => Promise<void> })
+          .exitFullscreen;
+      }
+      app.unmount();
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("exits native fullscreen before opening feedback and records fullscreen tag", async () => {
+    const events: string[] = [];
+    let currentFullscreen: Element | null = null;
+    let resolveExitFullscreen!: () => void;
+    const exitFullscreen = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          events.push("exitFullscreen:start");
+          resolveExitFullscreen = () => {
+            events.push("exitFullscreen:done");
+            currentFullscreen = null;
+            document.dispatchEvent(new Event("fullscreenchange"));
+            resolve();
+          };
+        }),
+    );
+    const showFeedback = vi.fn().mockImplementation(async () => {
+      events.push("showFeedback");
+    });
+    const originalFullscreenElement = Object.getOwnPropertyDescriptor(
+      document,
+      "fullscreenElement",
+    );
+    const originalExitFullscreen = Object.getOwnPropertyDescriptor(
+      document,
+      "exitFullscreen",
+    );
+    vi.stubGlobal("Sentry", { showFeedback });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(StoryPlayerWidget, {
+      script,
+      autoStart: true,
+      feedbackEnabled: true,
+    });
+    app.mount(host);
+
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      const root = host.querySelector<HTMLElement>(".story-player");
+      expect(root?.classList.contains("story-player")).toBe(true);
+      currentFullscreen = root;
+      Object.defineProperty(document, "fullscreenElement", {
+        configurable: true,
+        get: () => currentFullscreen,
+      });
+      Object.defineProperty(document, "exitFullscreen", {
+        configurable: true,
+        value: exitFullscreen,
+      });
+      document.dispatchEvent(new Event("fullscreenchange"));
+      await nextTick();
+
+      const feedbackButton = [...host.querySelectorAll("button")].find(
+        (button) => button.textContent.includes("反馈"),
+      );
+      expect(feedbackButton?.textContent.trim()).toBe("反馈");
+      feedbackButton!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(["exitFullscreen:start"]);
+      expect(showFeedback).not.toHaveBeenCalled();
+
+      resolveExitFullscreen();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual([
+        "exitFullscreen:start",
+        "exitFullscreen:done",
+        "showFeedback",
+      ]);
+      expect(showFeedback).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          widget: "story_player",
+          fullscreen: true,
+        }),
+      );
+    } finally {
+      if (originalFullscreenElement) {
+        Object.defineProperty(
+          document,
+          "fullscreenElement",
+          originalFullscreenElement,
+        );
+      } else {
+        delete (document as { fullscreenElement?: Element | null })
+          .fullscreenElement;
+      }
+      if (originalExitFullscreen) {
+        Object.defineProperty(
+          document,
+          "exitFullscreen",
+          originalExitFullscreen,
+        );
+      } else {
+        delete (document as { exitFullscreen?: () => Promise<void> })
+          .exitFullscreen;
+      }
+      app.unmount();
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});
