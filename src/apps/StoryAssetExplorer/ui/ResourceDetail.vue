@@ -14,10 +14,11 @@ import {
 import { useQuery } from "@pinia/colada";
 import { storeToRefs } from "pinia";
 
-import { wikiFileName } from "@/apps/NpcPortrait/data/resolve";
+import { wikiFileName } from "@/domains/story/wikiFile";
 
 import { composeCharacter, downloadUrl, saveBlob } from "../data/download";
 import { usagesQuery, wikiFileQuery } from "../data/queries";
+import { assetStorageUrl } from "../data/usages";
 import {
   CHARACTER_CATEGORIES,
   buildFaceGallery,
@@ -27,8 +28,7 @@ import {
   resourceTypeLabel,
   type CharacterPreview,
   type Resource,
-} from "../data/resources";
-import { assetStorageUrl } from "../data/usages";
+} from "../model";
 import { useExplorerStore } from "../state";
 
 import ResourceImage from "./ResourceImage.vue";

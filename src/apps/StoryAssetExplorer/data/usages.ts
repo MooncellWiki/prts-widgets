@@ -1,4 +1,4 @@
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import {
   CARGO_IN_CHUNK,
@@ -12,7 +12,7 @@ import {
   type StoryUsageItem,
   type StoryUsageResponse,
   type UsageRow,
-} from "./resources";
+} from "../model";
 
 export interface UsageResult {
   rows: UsageRow[];

@@ -1,4 +1,4 @@
-import { getImagePath } from "@/shared/utils/utils";
+import { getImagePath } from "@/shared/wikiImage";
 
 import type {
   HighGood,

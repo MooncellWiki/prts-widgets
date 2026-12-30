@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AkChip } from "@mooncellwiki/prts-design-vue";
 
-import { branchLine, professionLine } from "@/apps/CharList/model/assets";
+import { branchLine, professionLine } from "@/domains/operator/icons";
 import MaskIcon from "@/shared/components/MaskIcon.vue";
 
 import type {

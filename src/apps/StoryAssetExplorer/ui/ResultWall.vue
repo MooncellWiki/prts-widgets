@@ -6,7 +6,7 @@ import {
   thumbEdge,
   type Entry,
   type StoryResourceType,
-} from "../data/resources";
+} from "../model";
 import { useExplorerStore } from "../state";
 
 import ResourceImage from "./ResourceImage.vue";

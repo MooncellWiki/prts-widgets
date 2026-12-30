@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { avatar, halfPortrait, onImageError } from "@/shared/domain/charImage";
+import { avatar, halfPortrait, onImageError } from "@/domains/operator/images";
 
 describe("干员头像 / 半身像", () => {
   const amiya = { zh: "阿米娅", charId: "char_002_amiya" };

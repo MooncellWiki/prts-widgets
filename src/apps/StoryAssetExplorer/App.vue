@@ -13,15 +13,12 @@ import {
 import { isClient, useEventListener } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
+import ListPager from "@/features/list/ListPager.vue";
 import { useHostTheme } from "@/hosts/wiki/useHostTheme";
-import ListPager from "@/shared/components/list/ListPager.vue";
 import { useHoverTip } from "@/shared/composables/useHoverTip";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
-import {
-  RESOURCE_TYPE_OPTIONS,
-  type StoryResourceType,
-} from "./data/resources";
+import { RESOURCE_TYPE_OPTIONS, type StoryResourceType } from "./model";
 import { readHash, useExplorerStore } from "./state";
 import ResourceDetail from "./ui/ResourceDetail.vue";
 import ResultBar from "./ui/ResultBar.vue";

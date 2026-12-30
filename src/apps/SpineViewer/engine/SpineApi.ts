@@ -1,5 +1,4 @@
-import { downloadBlob } from "@/shared/utils/utils";
-
+import { downloadBlob } from "./download";
 import spine from "./runtime/spine-webgl";
 
 interface Skeleton {

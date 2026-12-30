@@ -1,6 +1,6 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { WEEDY_ENDPOINT } from "@/shared/domain/consts";
+import { WEEDY_ENDPOINT } from "@/shared/endpoints";
 
 import type { FluidParams } from "./model";
 

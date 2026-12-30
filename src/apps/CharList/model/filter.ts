@@ -1,3 +1,5 @@
+import { BRANCH_BY_NAME } from "@/domains/operator/professions";
+
 import {
   DEFAULT_MATCH,
   FILTERS,
@@ -6,7 +8,6 @@ import {
   type FilterOption,
   type MatchContext,
 } from "./filters";
-import { BRANCH_BY_NAME } from "./professions";
 
 import type { Char } from "./char";
 

@@ -1,3 +1,5 @@
+import { formatSortParam, parseSortParam } from "@/features/list/sortParam";
+
 import {
   DEFAULT_SORT,
   isStatKey,
@@ -34,12 +36,8 @@ export interface HashState {
 const LEGACY_SORT: SortKey[] = ["time", "name", "rarity"];
 
 function parseSort(v: string): Sort | undefined {
-  const stat = /^(\w+)-([ad])$/.exec(v);
-  if (stat) {
-    return isStatKey(stat[1])
-      ? { key: stat[1], dir: stat[2] === "a" ? 1 : -1 }
-      : undefined;
-  }
+  const stat = parseSortParam(v, isStatKey);
+  if (stat) return stat;
   if (!/^[0-5]$/.test(v)) return undefined;
   const n = Number(v);
   // 实装时间的 0 / 1 是顺序 / 倒序，和另外两种一样「偶数升、奇数降」
@@ -49,7 +47,7 @@ function parseSort(v: string): Sort | undefined {
 function formatSort(sort: Sort): string {
   const legacy = LEGACY_SORT.indexOf(sort.key);
   return legacy === -1
-    ? `${sort.key}-${sort.dir > 0 ? "a" : "d"}`
+    ? formatSortParam(sort)
     : String(legacy * 2 + (sort.dir < 0 ? 1 : 0));
 }
 

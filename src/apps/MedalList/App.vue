@@ -23,7 +23,7 @@ import { useMedalMobile } from "@/domains/medal/state";
 import MedalComponent from "@/domains/medal/ui/Medal.vue";
 import MedalGroupComponent from "@/domains/medal/ui/MedalGroup.vue";
 import { useHostTheme } from "@/hosts/wiki/useHostTheme";
-import { getImagePath } from "@/shared/utils/utils";
+import { getImagePath } from "@/shared/wikiImage";
 
 import FilterPanel from "./FilterPanel.vue";
 import MedalStats from "./MedalStats.vue";

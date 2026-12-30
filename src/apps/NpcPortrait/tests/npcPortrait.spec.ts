@@ -10,9 +10,9 @@ import {
   fileBodies,
   parseExclude,
   parseKeys,
-  wikiFileName,
 } from "@/apps/NpcPortrait/data/resolve";
-import { parseCharacterMap } from "@/apps/StoryAssetExplorer/data/resources";
+import { parseCharacterMap } from "@/domains/story/characterMap";
+import { wikiFileName } from "@/domains/story/wikiFile";
 import { createStores } from "@/shared/store/pinia";
 
 const ASSET = "https://torappu.prts.wiki/assets/avg/characters";

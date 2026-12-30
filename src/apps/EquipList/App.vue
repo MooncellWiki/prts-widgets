@@ -11,7 +11,7 @@ import { useQuery } from "@pinia/colada";
 
 import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
-import { getLanguage } from "@/shared/utils/i18n";
+import { getLanguage } from "@/shared/i18n";
 
 import { equipListQuery } from "./data/query";
 import { customLabel, rarityMap } from "./model/consts";
@@ -211,7 +211,10 @@ const clearAdvancedFilters = () => {
 <template>
   <AkScope class="ep ak-not-prose" :theme="scopeTheme">
     <div class="ep-page">
-      <div ref="root" :class="['ep-root', { 'ep--narrow': narrow }]">
+      <div
+        ref="root"
+        :class="['ep-root', { 'ep--narrow list--narrow': narrow }]"
+      >
         <FilterPanel
           v-model:advanced-open="advancedOpen"
           :filters="operatorFilters"

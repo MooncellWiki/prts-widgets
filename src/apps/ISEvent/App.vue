@@ -17,7 +17,7 @@ import {
 } from "naive-ui";
 
 import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
-import { getImagePath } from "@/shared/utils/utils";
+import { getImagePath } from "@/shared/wikiImage";
 
 import ISEventOption from "./ISEventOption.vue";
 import { floorSortStore } from "./state.ts";

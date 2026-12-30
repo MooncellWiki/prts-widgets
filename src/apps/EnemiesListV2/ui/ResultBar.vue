@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import ListResultBar from "@/shared/components/list/ListResultBar.vue";
+import ListResultBar from "@/features/list/ListResultBar.vue";
 
 import { PAGE_STEPS } from "../model/consts";
 import { selectedOptions } from "../model/filter";

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 
+import { branchLine } from "@/domains/operator/icons";
 import MaskIcon from "@/shared/components/MaskIcon.vue";
 
-import { branchLine } from "../../model/assets";
 import { STAT_COLS, type SortKey } from "../../model/consts";
 import { useCharListStore } from "../../state/store";
 

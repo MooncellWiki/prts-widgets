@@ -22,7 +22,7 @@ import {
   readQuery,
   writeQuery,
 } from "@/apps/HrCalculator/state/url";
-import { avatar } from "@/shared/domain/charImage";
+import { avatar } from "@/domains/operator/images";
 
 // 词缀 / 获得方式取自现网 cargoquery（chara ⋈ char_obtain），只留用得到的几位
 const op = (

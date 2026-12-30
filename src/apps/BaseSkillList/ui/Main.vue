@@ -4,7 +4,7 @@ import { provide, useTemplateRef, watch } from "vue";
 import { AkButton, AkEmpty } from "@mooncellwiki/prts-design-vue";
 import { isClient, useEventListener } from "@vueuse/core";
 
-import ListPager from "@/shared/components/list/ListPager.vue";
+import ListPager from "@/features/list/ListPager.vue";
 import { useHoverTip } from "@/shared/composables/useHoverTip";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
@@ -76,6 +76,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
       {
         'rs--embed': store.room,
         'rs--narrow': narrow,
+        'list--narrow': narrow,
         'rs--compact': width < 860,
       },
     ]"

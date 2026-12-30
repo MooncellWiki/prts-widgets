@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import { halfPortrait, media, onImageError } from "@/shared/domain/charImage";
+import { halfPortrait, onImageError } from "@/domains/operator/images";
+import { media } from "@/shared/wikiImage";
 
 import { galleryLink } from "./model/gallery";
 

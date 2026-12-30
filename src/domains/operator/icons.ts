@@ -1,5 +1,5 @@
-import { media } from "@/shared/domain/charImage";
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
+import { media } from "@/shared/wikiImage";
 
 import { BRANCH_BY_NAME, PROFESSION_ICONS } from "./professions";
 
@@ -23,5 +23,3 @@ export const branchLine = (branch: string) => {
     ? `${TORAPPU_ENDPOINT}/assets/subprofession_icon/sub_${key}_icon.png`
     : media(`职业分支图标_${branch}.png`);
 };
-
-export const wikiLink = (zh: string) => `/w/${encodeURIComponent(zh)}`;

@@ -1,5 +1,5 @@
-import { media } from "@/shared/domain/charImage";
-import { STATIC_ENDPOINT, TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { STATIC_ENDPOINT, TORAPPU_ENDPOINT } from "@/shared/endpoints";
+import { media } from "@/shared/wikiImage";
 
 import { isProfessionKey, PROFESSION_LABELS } from "./option";
 

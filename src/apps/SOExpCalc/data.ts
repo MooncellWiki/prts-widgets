@@ -1,6 +1,6 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import type { SpecialOperatorTable } from "./model/types";
 

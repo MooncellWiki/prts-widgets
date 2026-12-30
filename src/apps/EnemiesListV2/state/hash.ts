@@ -1,3 +1,5 @@
+import { formatSortParam, parseSortParam } from "@/features/list/sortParam";
+
 import {
   DEFAULT_SORT,
   isStatKey,
@@ -25,14 +27,6 @@ export interface HashState {
 const isSortKey = (key: string): key is SortKey =>
   key === "index" || key === "name" || isStatKey(key);
 
-function parseSort(v: string): Sort | undefined {
-  const m = /^(\w+)-([ad])$/.exec(v);
-  if (!m || !isSortKey(m[1])) return undefined;
-  return { key: m[1], dir: m[2] === "a" ? 1 : -1 };
-}
-
-const formatSort = (sort: Sort) => `${sort.key}-${sort.dir > 0 ? "a" : "d"}`;
-
 /** 按 # 参数重置 filters 的选择，返回其余状态；hash 带不带开头的 # 都行 */
 export function readHash(
   hash: string,
@@ -48,7 +42,8 @@ export function readHash(
 
   for (const [k, v] of new URLSearchParams(hash.replace(/^#/, ""))) {
     if (k === "_s") state.q = v;
-    else if (k === "_o") state.sort = parseSort(v) ?? state.sort;
+    else if (k === "_o")
+      state.sort = parseSortParam(v, isSortKey) ?? state.sort;
     else if (k === "_d") {
       if (/^[01]$/.test(v)) state.view = Number(v) as ViewMode;
     } else {
@@ -77,8 +72,8 @@ export function buildHash(
     );
   }
   if (state.q) p.set("_s", state.q);
-  const sort = formatSort(state.sort);
-  if (sort !== formatSort(DEFAULT_SORT)) p.set("_o", sort);
+  const sort = formatSortParam(state.sort);
+  if (sort !== formatSortParam(DEFAULT_SORT)) p.set("_o", sort);
   if (state.view !== defaultView) p.set("_d", String(state.view));
   return p.toString();
 }

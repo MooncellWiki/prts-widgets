@@ -19,7 +19,7 @@ import {
 
 import { getNaiveUILocale } from "@/hosts/wiki/legacy-naive/naiveLocale";
 import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
-import { getImagePath } from "@/shared/utils/utils";
+import { getImagePath } from "@/shared/wikiImage";
 
 import LevelInput from "./LevelInput.vue";
 import SOECButton from "./SOECButton.vue";

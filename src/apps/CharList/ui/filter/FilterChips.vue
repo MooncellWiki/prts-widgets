@@ -3,9 +3,9 @@ import { computed } from "vue";
 
 import { AkChip } from "@mooncellwiki/prts-design-vue";
 
+import { branchLine, professionLine } from "@/domains/operator/icons";
 import MaskIcon from "@/shared/components/MaskIcon.vue";
 
-import { branchLine, professionLine } from "../../model/assets";
 import { optionShown, type FilterState } from "../../model/filter";
 import { useCharListStore } from "../../state/store";
 

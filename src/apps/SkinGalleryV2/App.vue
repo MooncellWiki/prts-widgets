@@ -3,8 +3,9 @@ import { computed, ref } from "vue";
 
 import { useQuery } from "@pinia/colada";
 
+import { onImageError } from "@/domains/operator/images";
 import { useWikiDark } from "@/hosts/wiki/useHostTheme";
-import { media, onImageError } from "@/shared/domain/charImage";
+import { media } from "@/shared/wikiImage";
 
 import Card from "./Card.vue";
 import Carousel from "./Carousel.vue";

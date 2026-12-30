@@ -1,6 +1,6 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import { roomGlyph } from "./model/assets";
 import { condId, ROOM_ORDER, TARGET_LABELS } from "./model/consts";

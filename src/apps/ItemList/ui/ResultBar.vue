@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import { storeToRefs } from "pinia";
 
-import ListResultBar from "@/shared/components/list/ListResultBar.vue";
+import ListResultBar from "@/features/list/ListResultBar.vue";
 
 import { PAGE_STEPS } from "../model/consts";
 import { FILTER_IDS, FILTERS } from "../model/filters";

@@ -4,9 +4,9 @@ import { computed } from "vue";
 import { AkButton, AkSpinner } from "@mooncellwiki/prts-design-vue";
 import { storeToRefs } from "pinia";
 
-import ListResultBar from "@/shared/components/list/ListResultBar.vue";
+import ListResultBar from "@/features/list/ListResultBar.vue";
 
-import { CHARACTER_CATEGORIES, resourceTypeUnit } from "../data/resources";
+import { CHARACTER_CATEGORIES, resourceTypeUnit } from "../model";
 import { PAGE_STEPS, useExplorerStore } from "../state";
 
 /** 结果栏：后端匹配数量 · 已选条件 · 复制链接 · 每页条数 · 分页。结果还在屏幕上时，请求失败的提示和重试放这里 */

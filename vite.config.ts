@@ -82,7 +82,9 @@ const CHUNKS: ReadonlyArray<readonly [name: string, ...patterns: string[]]> = [
   // 必须先于 naive-ui：legacy-naive 引用了夜间模式判断，反过来会让所有微件加载 naive-ui
   [
     "common",
-    "[\\\\/]src[\\\\/](?:shared[\\\\/](?!(?:store|components[\\\\/]list)[\\\\/])|hosts[\\\\/]wiki[\\\\/](?!legacy-naive[\\\\/]))",
+    "[\\\\/]src[\\\\/](?:shared[\\\\/](?!store[\\\\/])|hosts[\\\\/]wiki[\\\\/](?!legacy-naive[\\\\/]))",
+    // domains 里的查询依赖 Pinia Colada，整层不能进来。这两个文件不带依赖、又小又被很多微件用到，单独成块反而多一次请求
+    "[\\\\/]src[\\\\/]domains[\\\\/]operator[\\\\/](?:images|professionNames)\\.ts",
   ],
   [
     "pinia-colada",
@@ -95,10 +97,7 @@ const CHUNKS: ReadonlyArray<readonly [name: string, ...patterns: string[]]> = [
     "[\\\\/]src[\\\\/]hosts[\\\\/]wiki[\\\\/]legacy-naive[\\\\/]",
   ],
   // 不用列表的子应用不加载它
-  [
-    "list",
-    "[\\\\/]src[\\\\/](?:features[\\\\/]list|shared[\\\\/]components[\\\\/]list)[\\\\/]",
-  ],
+  ["list", "[\\\\/]src[\\\\/]features[\\\\/]list[\\\\/]"],
   ["howler", pkg("howler")],
   ["pixi", pkg("pixi.js", "@pixi")],
   ["pinyin-pro", pkg("pinyin-pro")],

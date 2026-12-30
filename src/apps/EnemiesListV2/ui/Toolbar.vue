@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import ListToolbar from "@/shared/components/list/ListToolbar.vue";
+import ListToolbar from "@/features/list/ListToolbar.vue";
 
 import { STAT_COLS, View, type ViewMode } from "../model/consts";
 import { useEnemyList } from "../state/store";

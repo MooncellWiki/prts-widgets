@@ -1,4 +1,4 @@
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import type { Brand, CharNames, GalleryCard, Skin, SkinTable } from "./types";
 

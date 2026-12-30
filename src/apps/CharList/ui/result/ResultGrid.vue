@@ -2,9 +2,10 @@
 import { AkOpCard, AkOpGrid } from "@mooncellwiki/prts-design-vue";
 import { storeToRefs } from "pinia";
 
-import { avatar, halfPortrait, onImageError } from "@/shared/domain/charImage";
+import { professionBadge } from "@/domains/operator/icons";
+import { avatar, halfPortrait, onImageError } from "@/domains/operator/images";
 
-import { professionBadge, wikiLink } from "../../model/assets";
+import { wikiLink } from "../../model/link";
 import { useCharListStore } from "../../state/store";
 
 import HiddenBadge from "./HiddenBadge.vue";

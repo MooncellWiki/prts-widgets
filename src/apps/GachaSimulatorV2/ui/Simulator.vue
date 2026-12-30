@@ -11,8 +11,8 @@ import {
 
 import { getNaiveUILocale } from "@/hosts/wiki/legacy-naive/naiveLocale";
 import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
-import { getImagePath } from "@/shared/utils/utils";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
+import { getImagePath } from "@/shared/wikiImage";
 
 import { getPortraitURL, rarityStringToNumber } from "../model/assets";
 import {

@@ -4,11 +4,11 @@ import { computed } from "vue";
 import { AkButton, AkPopover } from "@mooncellwiki/prts-design-vue";
 import { storeToRefs } from "pinia";
 
-import ListResultBar from "@/shared/components/list/ListResultBar.vue";
+import ListResultBar from "@/features/list/ListResultBar.vue";
 
-import { wikiLink } from "../model/assets";
 import { PAGE_STEPS } from "../model/consts";
 import { filterTitle, selectedOptions } from "../model/filter";
+import { wikiLink } from "../model/link";
 import { useCharListStore } from "../state/store";
 
 /**

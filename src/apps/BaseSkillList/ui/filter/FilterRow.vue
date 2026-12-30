@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { computed } from "vue";
 
 import { AkChip } from "@mooncellwiki/prts-design-vue";
+
+import ListFilterRow from "@/features/list/FilterRow.vue";
 
 import { eliteIcon, professionLine } from "../../model/assets";
 import { glyphStyle, roomGlyphStyle, roomVars } from "../../model/room";
@@ -22,7 +24,6 @@ const props = defineProps<{
 }>();
 
 const store = useBaseSkillList();
-const id = useId();
 
 const empty = computed(() => store.empties.value.get(props.filter.id));
 const chip = (option: FilterOption) => ({
@@ -39,200 +40,98 @@ const groupLabel = computed(
 </script>
 
 <template>
-  <div
-    :class="['rs-row', { 'has-active': filter.selected.size > 0 }]"
-    role="group"
-    :aria-labelledby="id"
+  <ListFilterRow
+    :title="filter.def.title"
+    :active="filter.selected.size > 0"
+    @clear="store.clear(filter)"
   >
-    <div class="rs-row__label">
-      <span :id="id">
-        {{ filter.def.title }}
-      </span>
-      <button
-        type="button"
-        class="rs-row__clear"
-        :aria-label="`清除「${filter.def.title}」的选择`"
-        @click="store.clear(filter)"
+    <template v-if="filter.id === 'room'">
+      <AkChip
+        v-for="option in filter.def.options"
+        :key="option.id"
+        v-bind="chip(option)"
+        data-rc
+        :style="roomVars(option.room!)"
       >
-        清除
-      </button>
-    </div>
-    <div class="rs-row__opts">
-      <template v-if="filter.id === 'room'">
-        <AkChip
-          v-for="option in filter.def.options"
-          :key="option.id"
-          v-bind="chip(option)"
-          data-rc
-          :style="roomVars(option.room!)"
+        <span class="rs-gl"
+          ><i
+            class="rs-glyph"
+            :style="roomGlyphStyle(option.room!)"
+            aria-hidden="true"
+          />{{ option.label }}</span
         >
-          <span class="rs-gl"
-            ><i
-              class="rs-glyph"
-              :style="roomGlyphStyle(option.room!)"
-              aria-hidden="true"
-            />{{ option.label }}</span
-          >
-        </AkChip>
-      </template>
-      <template v-else-if="groups">
-        <div
-          v-for="room in groups"
-          :key="room.id"
-          class="rs-group"
-          role="group"
-          :aria-label="room.name"
-        >
-          <span v-if="groupLabel" class="rs-group__label" aria-hidden="true">
-            {{ room.name }}
-          </span>
-          <div class="rs-group__list">
-            <AkChip
-              v-for="option in optionsOf(room)"
-              :key="option.id"
-              v-bind="chip(option)"
-            >
-              {{ option.label }}
-            </AkChip>
-          </div>
-        </div>
-      </template>
-      <template v-else-if="filter.id === 'phase'">
-        <AkChip
-          v-for="option in filter.def.options"
-          :key="option.id"
-          v-bind="chip(option)"
-        >
-          <span class="rs-gl"
-            ><img
-              class="rs-chip-elite"
-              :src="eliteIcon(option.phase ?? 0)"
-              alt=""
-            />{{ option.label }}</span
-          >
-        </AkChip>
-      </template>
-      <template v-else-if="filter.id === 'rarity'">
-        <!-- 外面包一层拿稀有度色（--ak-r-text），display: contents 不影响排布 -->
-        <span
-          v-for="option in filter.def.options"
-          :key="option.id"
-          class="rs-contents"
-          :data-rarity="option.id"
-        >
-          <AkChip v-bind="chip(option)" class="rs-chip-rarity">
-            <i class="rs-star" aria-hidden="true" />{{ option.label
-            }}<span class="ak-sr-only">星</span>
-          </AkChip>
+      </AkChip>
+    </template>
+    <template v-else-if="groups">
+      <div
+        v-for="room in groups"
+        :key="room.id"
+        class="rs-group"
+        role="group"
+        :aria-label="room.name"
+      >
+        <span v-if="groupLabel" class="rs-group__label" aria-hidden="true">
+          {{ room.name }}
         </span>
-      </template>
-      <template v-else>
-        <AkChip
-          v-for="option in filter.def.options"
-          :key="option.id"
-          v-bind="chip(option)"
-        >
-          <span class="rs-gl"
-            ><i
-              class="rs-glyph"
-              :style="glyphStyle(professionLine(option.id))"
-              aria-hidden="true"
-            />{{ option.label }}</span
+        <div class="rs-group__list">
+          <AkChip
+            v-for="option in optionsOf(room)"
+            :key="option.id"
+            v-bind="chip(option)"
           >
+            {{ option.label }}
+          </AkChip>
+        </div>
+      </div>
+    </template>
+    <template v-else-if="filter.id === 'phase'">
+      <AkChip
+        v-for="option in filter.def.options"
+        :key="option.id"
+        v-bind="chip(option)"
+      >
+        <span class="rs-gl"
+          ><img
+            class="rs-chip-elite"
+            :src="eliteIcon(option.phase ?? 0)"
+            alt=""
+          />{{ option.label }}</span
+        >
+      </AkChip>
+    </template>
+    <template v-else-if="filter.id === 'rarity'">
+      <!-- 外面包一层拿稀有度色（--ak-r-text），display: contents 不影响排布 -->
+      <span
+        v-for="option in filter.def.options"
+        :key="option.id"
+        class="rs-contents"
+        :data-rarity="option.id"
+      >
+        <AkChip v-bind="chip(option)" class="rs-chip-rarity">
+          <i class="rs-star" aria-hidden="true" />{{ option.label
+          }}<span class="ak-sr-only">星</span>
         </AkChip>
-      </template>
-    </div>
-  </div>
+      </span>
+    </template>
+    <template v-else>
+      <AkChip
+        v-for="option in filter.def.options"
+        :key="option.id"
+        v-bind="chip(option)"
+      >
+        <span class="rs-gl"
+          ><i
+            class="rs-glyph"
+            :style="glyphStyle(professionLine(option.id))"
+            aria-hidden="true"
+          />{{ option.label }}</span
+        >
+      </AkChip>
+    </template>
+  </ListFilterRow>
 </template>
 
 <style scoped lang="scss">
-.rs-row {
-  display: grid;
-  // 不认 subgrid 的浏览器各行自己定宽
-  grid-template-columns: max-content minmax(0, 1fr);
-  grid-column: 1 / -1;
-
-  @supports (grid-template-columns: subgrid) {
-    grid-template-columns: subgrid;
-  }
-
-  & + & {
-    border-top: 1px solid var(--ak-border);
-  }
-
-  &__label {
-    display: flex;
-    align-items: baseline;
-    align-content: start;
-    gap: 10px;
-    padding: var(--ak-space-3) var(--ak-space-4) var(--ak-space-2)
-      var(--ak-space-3);
-    border-left: var(--ak-bar-w) solid transparent;
-    font-weight: 600;
-    font-size: var(--ak-fs-sm);
-    line-height: 1.4;
-    color: var(--ak-fg-secondary);
-    white-space: nowrap;
-  }
-
-  &.has-active > &__label {
-    border-left-color: var(--ak-accent);
-    color: var(--ak-fg);
-  }
-
-  &__clear {
-    all: unset;
-    font-size: var(--ak-fs-xs);
-    font-weight: 500;
-    color: var(--ak-link);
-    cursor: pointer;
-
-    &:hover {
-      text-decoration: underline;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--ak-focus);
-      outline-offset: 2px;
-    }
-  }
-
-  // 没选中时只藏不撤，标签列的宽度不随选中跳动
-  &:not(.has-active) &__clear {
-    visibility: hidden;
-  }
-
-  &__opts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2) 0;
-    min-width: 0;
-  }
-
-  // 窄排布：标签在上、选项在下
-  .rs--narrow & {
-    grid-template-columns: minmax(0, 1fr);
-
-    &__label {
-      align-items: center;
-      padding: var(--ak-space-2) var(--ak-space-3) 0 var(--ak-space-2);
-      white-space: normal;
-    }
-
-    &__opts {
-      padding: var(--ak-space-2) var(--ak-space-3) 10px
-        calc(var(--ak-space-2) + var(--ak-bar-w));
-    }
-
-    // 青条接着往下画满一行
-    &.has-active > .rs-row__opts {
-      box-shadow: inset var(--ak-bar-w) 0 0 var(--ak-accent);
-    }
-  }
-}
-
 .rs-contents {
   display: contents;
 }

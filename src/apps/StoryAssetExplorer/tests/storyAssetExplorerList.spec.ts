@@ -13,7 +13,7 @@ import {
   type Entry,
   type ExploreResponse,
   type UsageRow,
-} from "@/apps/StoryAssetExplorer/data/resources";
+} from "@/apps/StoryAssetExplorer/model";
 import {
   buildHash,
   readHash,

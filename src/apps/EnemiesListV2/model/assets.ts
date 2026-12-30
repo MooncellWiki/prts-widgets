@@ -1,4 +1,4 @@
-import { media } from "@/shared/domain/charImage";
+import { media } from "@/shared/wikiImage";
 
 import type { Enemy } from "./enemy";
 

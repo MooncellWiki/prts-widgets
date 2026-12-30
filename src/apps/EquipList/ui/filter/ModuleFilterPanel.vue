@@ -10,6 +10,8 @@ import {
   AkTag,
 } from "@mooncellwiki/prts-design-vue";
 
+import FilterRow from "@/features/list/FilterRow.vue";
+
 import {
   EQUIP_ADVANCED_TABS,
   filterModeDef,
@@ -22,8 +24,6 @@ import {
   type FilterOption,
   type FilterValueKind,
 } from "../../model/filters";
-
-import FilterRow from "./FilterRow.vue";
 
 /**
  * 高级筛选里的模组筛选（同 CharList 的高级筛选）：

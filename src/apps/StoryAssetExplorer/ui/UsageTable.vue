@@ -8,8 +8,8 @@ import {
   AkSearch,
 } from "@mooncellwiki/prts-design-vue";
 
-import { faceNameOf, groupUsages, type UsageRow } from "../data/resources";
 import { scriptSourceUrl } from "../data/usages";
+import { faceNameOf, groupUsages, type UsageRow } from "../model";
 
 /**
  * 使用这个资源的剧本：按剧情页面所属的活动 / 章节分组（cargo 的 storyGroup），没收录到剧情页面的放最后。

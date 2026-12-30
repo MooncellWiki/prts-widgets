@@ -1,4 +1,4 @@
-import { BRANCHES, PROFESSION_ORDER } from "./professions";
+import { BRANCHES, PROFESSION_ORDER } from "@/domains/operator/professions";
 
 import type { Char } from "./char";
 

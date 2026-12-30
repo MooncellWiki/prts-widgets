@@ -1,3 +1,5 @@
+import { formatSortParam, parseSortParam } from "@/features/list/sortParam";
+
 import {
   DEFAULT_SORT,
   SORT_KEYS,
@@ -29,14 +31,6 @@ export interface HashState {
  *   _s 搜索 · _o 排序（order-d / rarity-a / rarity-d，仓库正序不写）· _d 显示方式（1 = 列表，图标不写）
  * 分类行进页面时默认选着「材料」：不写 = 默认，一项都不选写成 category=1-
  */
-function parseSort(v: string): Sort | undefined {
-  const m = /^(\w+)-([ad])$/.exec(v);
-  if (!m || !SORT_KEYS.includes(m[1] as SortKey)) return undefined;
-  return { key: m[1] as SortKey, dir: m[2] === "a" ? 1 : -1 };
-}
-
-const formatSort = (sort: Sort) => `${sort.key}-${sort.dir > 0 ? "a" : "d"}`;
-
 /** 按 FILTERS 里的次序列出一行已选的选项 */
 export const selectedIds = (id: FilterId, selection: Selection) =>
   FILTERS[id].options
@@ -46,6 +40,9 @@ export const selectedIds = (id: FilterId, selection: Selection) =>
 const isDefaultCategory = (selection: Selection) =>
   selection.category.size === DEFAULT_CATEGORY.length &&
   DEFAULT_CATEGORY.every((id) => selection.category.has(id));
+
+const isSortKey = (key: string): key is SortKey =>
+  SORT_KEYS.includes(key as SortKey);
 
 /** 地址栏 → 状态；hash 带不带开头的 # 都行 */
 export function readHash(hash: string): HashState {
@@ -59,7 +56,8 @@ export function readHash(hash: string): HashState {
 
   for (const [k, v] of new URLSearchParams(hash.replace(/^#/, ""))) {
     if (k === "_s") state.q = v;
-    else if (k === "_o") state.sort = parseSort(v) ?? state.sort;
+    else if (k === "_o")
+      state.sort = parseSortParam(v, isSortKey) ?? state.sort;
     else if (k === "_d") {
       if (v === "1") state.view = View.LIST;
     } else if (FILTER_IDS.includes(k as FilterId) && v.startsWith("1-")) {
@@ -85,8 +83,8 @@ export function buildHash(state: HashState): string {
     p.set(id, `1-${ids.join(";")}`);
   }
   if (state.q) p.set("_s", state.q);
-  if (formatSort(state.sort) !== formatSort(DEFAULT_SORT))
-    p.set("_o", formatSort(state.sort));
+  if (formatSortParam(state.sort) !== formatSortParam(DEFAULT_SORT))
+    p.set("_o", formatSortParam(state.sort));
   if (state.view !== View.GRID) p.set("_d", String(state.view));
   return p.toString();
 }

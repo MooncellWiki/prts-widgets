@@ -8,8 +8,8 @@ import {
   watch,
 } from "vue";
 
+import { onImageError } from "@/domains/operator/images";
 import { useHost } from "@/hosts/host";
-import { onImageError } from "@/shared/domain/charImage";
 
 import { enemyIcon } from "../model/enemies";
 import {

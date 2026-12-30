@@ -15,7 +15,7 @@ import type { Medal, MiniMedal, PreMedalItem } from "@/domains/medal/model";
 import MedalComponent from "@/domains/medal/ui/Medal.vue";
 import MedalGroupComponent from "@/domains/medal/ui/MedalGroup.vue";
 import { useHostTheme } from "@/hosts/wiki/useHostTheme";
-import { getImagePath } from "@/shared/utils/utils";
+import { getImagePath } from "@/shared/wikiImage";
 
 const props = withDefaults(
   defineProps<{

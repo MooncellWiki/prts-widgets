@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import { AkOpCard } from "@mooncellwiki/prts-design-vue";
 
-import { avatar } from "@/shared/domain/charImage";
+import { avatar } from "@/domains/operator/images";
 
 import {
   eliteLarge,

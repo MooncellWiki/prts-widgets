@@ -3,8 +3,8 @@ import { computed } from "vue";
 
 import { AkDivider, AkPopover, AkScope } from "@mooncellwiki/prts-design-vue";
 
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
-import { getImagePath } from "@/shared/utils/utils";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
+import { getImagePath } from "@/shared/wikiImage";
 
 import type { CharMemory } from "../model/types";
 

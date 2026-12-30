@@ -544,7 +544,7 @@ describe("BaseSkillList UI smoke", () => {
   const rows = (host: HTMLElement) =>
     [...host.querySelectorAll(".rs-item .rs-name")].map((h) => h.textContent);
   const rowLabels = (host: HTMLElement) =>
-    [...host.querySelectorAll(".rs-row__label > span")].map((s) =>
+    [...host.querySelectorAll(".list-row__label > span")].map((s) =>
       s.textContent?.trim(),
     );
 

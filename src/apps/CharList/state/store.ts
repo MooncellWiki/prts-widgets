@@ -2,6 +2,8 @@ import { computed, markRaw, reactive, shallowRef, watch } from "vue";
 
 import { defineStore } from "pinia";
 
+import { PROFESSION_ORDER, PROFESSIONS } from "@/domains/operator/professions";
+
 import {
   DEFAULT_SORT,
   firstDir,
@@ -24,7 +26,6 @@ import {
   type FilterState,
 } from "../model/filter";
 import { ADVANCED_TABS, FILTERS } from "../model/filters";
-import { PROFESSION_ORDER, PROFESSIONS } from "../model/professions";
 import { sortChars } from "../model/sort";
 import { charStats, type CharStats } from "../model/stats";
 

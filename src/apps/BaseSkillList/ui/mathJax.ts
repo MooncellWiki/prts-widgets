@@ -1,4 +1,4 @@
-import { STATIC_ENDPOINT } from "@/shared/domain/consts";
+import { STATIC_ENDPOINT } from "@/shared/endpoints";
 
 /**
  * 编辑写的备注里有 MathJax 公式（天道酬勤·α / β 的 \( … \)）。现网页面靠 {{#Widget:MathJax4}} 在载入时排一遍，

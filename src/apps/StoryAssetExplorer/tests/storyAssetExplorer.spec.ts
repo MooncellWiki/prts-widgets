@@ -4,11 +4,11 @@ import {
   buildFaceGallery,
   cargoTextPathIn,
   chunk,
-  parseCharacterMap,
   resolveCharacterPreview,
   resourceTypeLabel,
   storyResourceImageUrl,
-} from "@/apps/StoryAssetExplorer/data/resources";
+} from "@/apps/StoryAssetExplorer/model";
+import { parseCharacterMap } from "@/domains/story/characterMap";
 
 describe("resourceTypeLabel", () => {
   it("maps known types to labels", () => {

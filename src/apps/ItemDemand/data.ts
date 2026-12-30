@@ -1,7 +1,8 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
-import { professionMap, sum } from "@/shared/utils/utils";
+import { professionMap } from "@/domains/operator/professionNames";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
+import { sum } from "@/shared/math";
 
 import type { Rarity } from "@mooncellwiki/prts-design-vue";
 

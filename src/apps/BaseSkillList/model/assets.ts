@@ -1,4 +1,4 @@
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 /** 图都从 torappu 取（游戏解包，同干员一览 / 公招计算），站内 media 上那几张手传的不用 */
 const torappu = (path: string) => `${TORAPPU_ENDPOINT}/assets/${path}.png`;

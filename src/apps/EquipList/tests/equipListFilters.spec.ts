@@ -223,7 +223,7 @@ describe("干员筛选面板", () => {
     await nextTick();
 
     expect(
-      Array.from(host.querySelectorAll(".ep-row__label span")).map(
+      Array.from(host.querySelectorAll(".list-row__label span")).map(
         (el) => el.textContent,
       ),
     ).toEqual(["职业", "稀有度"]);
@@ -233,7 +233,7 @@ describe("干员筛选面板", () => {
     await nextTick();
     expect(selection.type).toEqual(["先锋"]);
     expect(
-      Array.from(host.querySelectorAll(".ep-row__label span")).map(
+      Array.from(host.querySelectorAll(".list-row__label span")).map(
         (el) => el.textContent,
       ),
     ).toEqual(["职业", "职业分支", "稀有度"]);
@@ -257,7 +257,7 @@ describe("干员筛选面板", () => {
 
     chip("先锋").click();
     await nextTick();
-    host.querySelector<HTMLButtonElement>(".ep-row__clear")!.click();
+    host.querySelector<HTMLButtonElement>(".list-row__clear")!.click();
     await nextTick();
     expect(selection.type).toEqual([]);
   });
@@ -335,7 +335,7 @@ describe("高级筛选里的模组筛选", () => {
 
     tab("数值").click();
     await nextTick();
-    expect(panel("stats").querySelectorAll(".ep-row")).toHaveLength(8);
+    expect(panel("stats").querySelectorAll(".list-row")).toHaveLength(8);
     chip("stats", "有").click();
     await nextTick();
     expect(selection.value.hp).toEqual(["yes"]);

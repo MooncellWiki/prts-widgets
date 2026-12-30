@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AkElite } from "@mooncellwiki/prts-design-vue";
 
-import { onImageError } from "@/shared/domain/charImage";
+import { onImageError } from "@/domains/operator/images";
 
 import { eliteIcon, wikiLink } from "../../model/assets";
 import { condText } from "../../model/consts";

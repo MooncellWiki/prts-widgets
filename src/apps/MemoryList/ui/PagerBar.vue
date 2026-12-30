@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import { AkSelect, type SelectValue } from "@mooncellwiki/prts-design-vue";
 
-import ListPager from "@/shared/components/list/ListPager.vue";
+import ListPager from "@/features/list/ListPager.vue";
 
 /** 分页条：每页条数 + 页码；结果上下各一条，只有一页时 AkPagination 自己不出 */
 const props = withDefaults(

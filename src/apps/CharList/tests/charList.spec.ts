@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import CharList from "@/apps/CharList/App.vue";
 import { Char } from "@/apps/CharList/data";
-import { branchLine, professionLine } from "@/apps/CharList/model/assets";
 import { View, type ViewMode } from "@/apps/CharList/model/consts";
 import { convertFeature } from "@/apps/CharList/model/feature";
 import {
@@ -27,7 +26,8 @@ import { sortChars } from "@/apps/CharList/model/sort";
 import { charStats, splitUnit } from "@/apps/CharList/model/stats";
 import { buildHash, readHash } from "@/apps/CharList/state/hash";
 import { useCharListStore } from "@/apps/CharList/state/store";
-import { avatar, halfPortrait } from "@/shared/domain/charImage";
+import { branchLine, professionLine } from "@/domains/operator/icons";
+import { avatar, halfPortrait } from "@/domains/operator/images";
 
 function makeChar(attrs: Record<string, string> = {}, html = "") {
   const el = document.createElement("div");

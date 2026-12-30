@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, useId } from "vue";
+import { computed } from "vue";
 
 import { AkChip } from "@mooncellwiki/prts-design-vue";
+
+import ListFilterRow from "@/features/list/FilterRow.vue";
 
 import { useItemListStore } from "../../state/store";
 
@@ -14,7 +16,6 @@ import type { FilterDef, FilterOption } from "../../model/filters";
 const props = defineProps<{ filter: FilterDef }>();
 
 const store = useItemListStore();
-const id = useId();
 
 const selected = computed(() => store.state.selection[props.filter.id]);
 const chip = (option: FilterOption) => ({
@@ -25,158 +26,59 @@ const chip = (option: FilterOption) => ({
 </script>
 
 <template>
-  <div
-    :class="['il-row', { 'has-active': selected.size > 0 }]"
-    role="group"
-    :aria-labelledby="id"
+  <ListFilterRow
+    :title="filter.title"
+    :active="selected.size > 0"
+    @clear="store.clear(filter.id)"
   >
-    <div class="il-row__label">
-      <span :id="id">{{ filter.title }}</span>
-      <button
-        type="button"
-        class="il-row__clear"
-        :aria-label="`清除「${filter.title}」的选择`"
-        @click="store.clear(filter.id)"
+    <template v-if="filter.groups">
+      <div
+        v-for="group in filter.groups"
+        :key="group.label"
+        class="il-group"
+        role="group"
+        :aria-label="group.label"
       >
-        清除
-      </button>
-    </div>
-    <div class="il-row__opts">
-      <template v-if="filter.groups">
-        <div
-          v-for="group in filter.groups"
-          :key="group.label"
-          class="il-group"
-          role="group"
-          :aria-label="group.label"
-        >
-          <span class="il-group__label" aria-hidden="true">
-            {{ group.label }}
-          </span>
-          <div class="il-group__list">
-            <AkChip
-              v-for="option in group.options"
-              :key="option.id"
-              v-bind="chip(option)"
-            >
-              {{ option.label }}
-            </AkChip>
-          </div>
-        </div>
-      </template>
-      <template v-else-if="filter.id === 'rarity'">
-        <!-- 外面包一层拿稀有度色（--ak-r-text），display: contents 不影响排布 -->
-        <span
-          v-for="option in filter.options"
-          :key="option.id"
-          class="il-contents"
-          :data-rarity="Number(option.id) + 1"
-        >
-          <AkChip v-bind="chip(option)">
-            <i class="il-ring" aria-hidden="true" />{{ option.label }}
-          </AkChip>
+        <span class="il-group__label" aria-hidden="true">
+          {{ group.label }}
         </span>
-      </template>
-      <template v-else>
-        <AkChip
-          v-for="option in filter.options"
-          :key="option.id"
-          v-bind="chip(option)"
-        >
-          {{ option.label }}
+        <div class="il-group__list">
+          <AkChip
+            v-for="option in group.options"
+            :key="option.id"
+            v-bind="chip(option)"
+          >
+            {{ option.label }}
+          </AkChip>
+        </div>
+      </div>
+    </template>
+    <template v-else-if="filter.id === 'rarity'">
+      <!-- 外面包一层拿稀有度色（--ak-r-text），display: contents 不影响排布 -->
+      <span
+        v-for="option in filter.options"
+        :key="option.id"
+        class="il-contents"
+        :data-rarity="Number(option.id) + 1"
+      >
+        <AkChip v-bind="chip(option)">
+          <i class="il-ring" aria-hidden="true" />{{ option.label }}
         </AkChip>
-      </template>
-    </div>
-  </div>
+      </span>
+    </template>
+    <template v-else>
+      <AkChip
+        v-for="option in filter.options"
+        :key="option.id"
+        v-bind="chip(option)"
+      >
+        {{ option.label }}
+      </AkChip>
+    </template>
+  </ListFilterRow>
 </template>
 
 <style scoped lang="scss">
-.il-row {
-  display: grid;
-  // 不认 subgrid 的浏览器各行自己定宽
-  grid-template-columns: max-content minmax(0, 1fr);
-  grid-column: 1 / -1;
-
-  @supports (grid-template-columns: subgrid) {
-    grid-template-columns: subgrid;
-  }
-
-  & + & {
-    border-top: 1px solid var(--ak-border);
-  }
-
-  &__label {
-    display: flex;
-    align-items: baseline;
-    align-content: start;
-    gap: 10px;
-    padding: var(--ak-space-3) var(--ak-space-4) var(--ak-space-2)
-      var(--ak-space-3);
-    border-left: var(--ak-bar-w) solid transparent;
-    font-weight: 600;
-    font-size: var(--ak-fs-sm);
-    line-height: 1.4;
-    color: var(--ak-fg-secondary);
-    white-space: nowrap;
-  }
-
-  &.has-active > &__label {
-    border-left-color: var(--ak-accent);
-    color: var(--ak-fg);
-  }
-
-  &__clear {
-    all: unset;
-    font-size: var(--ak-fs-xs);
-    font-weight: 500;
-    color: var(--ak-link);
-    cursor: pointer;
-
-    &:hover {
-      text-decoration: underline;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--ak-focus);
-      outline-offset: 2px;
-    }
-  }
-
-  // 没选中时只藏不撤，标签列的宽度不随选中跳动
-  &:not(.has-active) &__clear {
-    visibility: hidden;
-  }
-
-  &__opts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: var(--ak-space-2) var(--ak-space-3) var(--ak-space-2) 0;
-    min-width: 0;
-  }
-
-  // 窄排布：标签在上、选项在下
-  .il--narrow & {
-    grid-template-columns: minmax(0, 1fr);
-
-    &__label {
-      align-items: center;
-      padding: var(--ak-space-2) var(--ak-space-3) 0 var(--ak-space-2);
-    }
-
-    &__opts {
-      padding: var(--ak-space-2) var(--ak-space-3) 10px
-        calc(var(--ak-space-2) + var(--ak-bar-w));
-    }
-
-    // 青条接着往下画满一行
-    &.has-active > .il-row__opts {
-      box-shadow: inset var(--ak-bar-w) 0 0 var(--ak-accent);
-    }
-  }
-}
-
 .il-contents {
   display: contents;
 }

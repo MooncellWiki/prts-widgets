@@ -3,10 +3,11 @@ import { defineQueryOptions } from "@pinia/colada";
 import {
   fetchCharacterMap,
   type CharacterLinkMap,
-} from "@/apps/StoryAssetExplorer/data/resources";
+} from "@/domains/story/characterMap";
+import { wikiFileName } from "@/domains/story/wikiFile";
 import { resolveStoryCharacterAssetByKey } from "@/engines/story-player/asset";
 import type { StoryFaceRect } from "@/engines/story-player/types";
-import { getImagePath } from "@/shared/utils/utils";
+import { getImagePath } from "@/shared/wikiImage";
 
 export interface PortraitFace {
   /** character.json 里的表情名（如 `1$1`） */
@@ -55,16 +56,6 @@ export function basesOf(key: string, bases: Iterable<string>): string[] {
       matched.push(base);
   }
   return matched.sort(baseCollator.compare);
-}
-
-/**
- * 同一张立绘在 wiki 上的文件名。条目里的 `nottitleregexp` 是按 wiki 文件名写的，
- * 排除规则照旧对它匹配。叠图表情（名字以数字开头，如 `1$1`）是 `Avg_<base>-<表情>.png`，
- * 其余是 `Avg_<名字>.png`；文件名里不能有 `#`，上传时换成了 `-`。
- */
-export function wikiFileName(base: string, name: string): string {
-  const stem = /^\d/.test(name) ? `${base}-${name}` : name;
-  return `Avg_${stem.replaceAll("#", "-")}.png`;
 }
 
 /** `nottitleregexp` → 正则。DPL 原来把空格当下划线，写错的正则当没写。 */

@@ -1,6 +1,6 @@
 import "virtual:uno.css";
 import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
-import { STATIC_ENDPOINT } from "@/shared/domain/consts";
+import { STATIC_ENDPOINT } from "@/shared/endpoints";
 
 import App from "./App.vue";
 

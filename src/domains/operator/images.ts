@@ -1,14 +1,5 @@
-import { getImagePath } from "../utils/utils";
-
-import { TORAPPU_ENDPOINT } from "./consts";
-
-// 一页几十上百处要同一批图，md5 只算一次
-const cache = new Map<string, string>();
-export function media(filename: string) {
-  let url = cache.get(filename);
-  if (!url) cache.set(filename, (url = getImagePath(filename)));
-  return url;
-}
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
+import { media } from "@/shared/wikiImage";
 
 // 头像 / 半身像按游戏内 ID 从 torappu 取；没有 ID 的（旧缓存页面、cargo 里没填）照旧按中文名走 media。
 // torappu 上缺图的（新干员资源还没进来、升变阿米娅只有 _2）加载失败后由 onImageError 换回 media 那张

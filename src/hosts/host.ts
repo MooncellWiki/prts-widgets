@@ -1,6 +1,6 @@
 import { inject, type InjectionKey } from "vue";
 
-import { PRTS_BASE_DOMAIN } from "@/shared/domain/consts";
+import { PRTS_BASE_DOMAIN } from "@/shared/endpoints";
 
 /**
  * 同一个子应用放在 Wiki 页面和独立页里时，两边不一样的能力。

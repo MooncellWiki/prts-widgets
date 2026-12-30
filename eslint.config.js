@@ -1,9 +1,12 @@
+import { readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import js from "@eslint/js";
 import unocss from "@unocss/eslint-config/flat";
 import vitest from "@vitest/eslint-plugin";
 import { defineConfig, globalIgnores } from "eslint/config";
 import gitignore from "eslint-config-flat-gitignore";
-import pluginImport from "eslint-plugin-import-x";
+import pluginImport, { createNodeResolver } from "eslint-plugin-import-x";
 import configPrettierRecommended from "eslint-plugin-prettier/recommended";
 import pluginVue from "eslint-plugin-vue";
 import globals from "globals";
@@ -337,6 +340,53 @@ const imports = {
   },
 };
 
+// 分层规则的编辑器实时提示：上层可以引用下层，反过来不行，应用之间互不引用。
+// 应用内部的职责划分和完整检查在 tests/build/architecture.spec.ts。
+const LAYERS = {
+  apps: ["site"],
+  site: ["apps", "features", "domains", "engines"],
+  features: ["apps", "site", "hosts"],
+  domains: ["apps", "site", "features", "hosts"],
+  hosts: ["apps", "site", "features", "domains", "engines"],
+  engines: ["apps", "site", "features", "domains", "hosts"],
+  shared: ["apps", "site", "features", "domains", "engines", "hosts"],
+};
+const appNames = readdirSync(new URL("src/apps", import.meta.url));
+const boundaries = {
+  files: ["src/**/*.ts", "src/**/*.vue"],
+  ignores: ["**/tests/**"],
+  settings: {
+    // 不配的话认不出 @/ 别名，下面的规则会一条都不报
+    "import-x/resolver-next": [
+      createNodeResolver({
+        alias: { "@": [fileURLToPath(new URL("src", import.meta.url))] },
+        extensions: [".ts", ".vue", ".js", ".json"],
+      }),
+    ],
+  },
+  rules: {
+    "import/no-restricted-paths": [
+      "error",
+      {
+        basePath: import.meta.dirname,
+        zones: [
+          ...Object.entries(LAYERS).map(([layer, forbidden]) => ({
+            target: `./src/${layer}`,
+            from: forbidden.map((name) => `./src/${name}`),
+            message: `${layer} 不能引用这一层`,
+          })),
+          ...appNames.map((name) => ({
+            target: `./src/apps/${name}`,
+            from: "./src/apps",
+            except: [`./${name}`],
+            message: "应用之间不能互相引用，共用代码放进 domains / features",
+          })),
+        ],
+      },
+    ],
+  },
+};
+
 const prettier = [
   configPrettierRecommended,
   {
@@ -407,6 +457,7 @@ export default [
   ...typescript,
   ...vue,
   imports,
+  boundaries,
   ...prettier,
   unocss,
   ...storyPlayer,

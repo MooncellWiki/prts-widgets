@@ -10,8 +10,8 @@ import {
 import { useEventListener } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
+import ListPager from "@/features/list/ListPager.vue";
 import { useHostTheme } from "@/hosts/wiki/useHostTheme";
-import ListPager from "@/shared/components/list/ListPager.vue";
 import { useHoverTip } from "@/shared/composables/useHoverTip";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
@@ -67,7 +67,7 @@ const { tip, handlers: tipHandlers } = useHoverTip(
     <AkToastProvider>
       <div
         ref="root"
-        :class="['ol-root', { 'ol--narrow': narrow }]"
+        :class="['ol-root', { 'ol--narrow list--narrow': narrow }]"
         v-on="tipHandlers"
       >
         <FilterPanel :narrow="narrow" />

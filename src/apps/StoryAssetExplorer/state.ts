@@ -3,7 +3,7 @@ import { computed, onScopeDispose, reactive, shallowRef, watch } from "vue";
 import { useQuery } from "@pinia/colada";
 import { defineStore } from "pinia";
 
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import { characterMapQuery } from "./data/queries";
 import {
@@ -15,7 +15,7 @@ import {
   type ExploreResponse,
   type Resource,
   type StoryResourceType,
-} from "./data/resources";
+} from "./model";
 
 export type SortKey = "id" | "count";
 export type ViewMode = "card" | "wall";

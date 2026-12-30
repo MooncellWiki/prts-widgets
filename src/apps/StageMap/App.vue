@@ -14,7 +14,7 @@ import {
 import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { useHoverTip } from "@/shared/composables/useHoverTip";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import { createStageMap, stageMapKey, TRAIL_SECONDS } from "./state/store";
 import MapBoard from "./ui/MapBoard.vue";

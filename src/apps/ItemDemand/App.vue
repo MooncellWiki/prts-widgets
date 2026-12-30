@@ -23,9 +23,9 @@ import {
 import { useQuery } from "@pinia/colada";
 import { isClient, useEventListener, useResizeObserver } from "@vueuse/core";
 
+import { onImageError } from "@/domains/operator/images";
 import { useHostTheme } from "@/hosts/wiki/useHostTheme";
-import { onImageError } from "@/shared/domain/charImage";
-import { sum } from "@/shared/utils/utils";
+import { sum } from "@/shared/math";
 
 import DemandTier from "./DemandTier.vue";
 import { demandQuery, groupTiers, USES, type DemandUse } from "./data";

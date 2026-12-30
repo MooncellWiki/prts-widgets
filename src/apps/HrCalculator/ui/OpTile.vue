@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import { avatar, onImageError } from "@/shared/domain/charImage";
+import { avatar, onImageError } from "@/domains/operator/images";
 
 import { professionBadge, rarityStars, wikiLink } from "../model/assets";
 

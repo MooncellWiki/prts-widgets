@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 
 import { AkIcon } from "@mooncellwiki/prts-design-vue";
 
-import { cdnImageUrl, type CharacterPreview } from "../data/resources";
+import { cdnImageUrl, type CharacterPreview } from "../model";
 
 /**
  * 一张资源图：单图直接放；叠图角色把脸叠在身体上（同 NpcPortrait：按底图原始尺寸把 faceRect 换算成百分比，

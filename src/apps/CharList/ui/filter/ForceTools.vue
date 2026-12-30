@@ -44,7 +44,7 @@ const store = useCharListStore();
 </template>
 
 <style scoped lang="scss">
-// 占满一行，芯片从下一行接着排（.ol-row__opts 是 flex-wrap 容器）
+// 占满一行，芯片从下一行接着排（筛选行的选项区是 flex-wrap 容器）
 .ol-tools {
   flex: 1 1 100%;
   display: flex;

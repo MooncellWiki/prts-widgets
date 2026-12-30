@@ -11,7 +11,7 @@ import {
   wikiBrandName,
 } from "@/apps/SkinGalleryV2/model/gallery";
 import type { Brand, Skin, SkinTable } from "@/apps/SkinGalleryV2/model/types";
-import { halfPortrait, onImageError } from "@/shared/domain/charImage";
+import { halfPortrait, onImageError } from "@/domains/operator/images";
 
 function brand(overrides: Partial<Brand> = {}): Brand {
   return {

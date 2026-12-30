@@ -3,7 +3,8 @@ import { computed } from "vue";
 
 import { AkAvatar, AkRarity } from "@mooncellwiki/prts-design-vue";
 
-import { avatar, media } from "@/shared/domain/charImage";
+import { avatar } from "@/domains/operator/images";
+import { media } from "@/shared/wikiImage";
 
 import DemandParts from "./DemandParts.vue";
 

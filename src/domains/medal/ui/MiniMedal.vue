@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AkTooltip } from "@mooncellwiki/prts-design-vue";
 
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import type { MiniMedal } from "../model";
 

@@ -1,6 +1,6 @@
 import type { StoryFaceRect } from "@/engines/story-player/types";
 
-import { safeFilename } from "./resources";
+import { safeFilename } from "../model";
 
 /**
  * 下载：torappu 的图是跨源的，<a download> 对跨源地址不生效（浏览器会直接打开），

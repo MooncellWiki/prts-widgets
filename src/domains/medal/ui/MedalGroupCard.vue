@@ -8,7 +8,7 @@ import {
   AkTooltip,
 } from "@mooncellwiki/prts-design-vue";
 
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 
 import MedalImage from "./MedalImage.vue";
 

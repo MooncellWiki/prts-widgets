@@ -3,8 +3,9 @@ import { computed, useId } from "vue";
 
 import { AkButton, AkTag } from "@mooncellwiki/prts-design-vue";
 
+import FilterRow from "@/features/list/FilterRow.vue";
+
 import FilterChips from "./FilterChips.vue";
-import FilterRow from "./FilterRow.vue";
 
 import type {
   OperatorFilterDef,

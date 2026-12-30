@@ -1,7 +1,10 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { fetchCharacterMap, type StoryResourceType } from "./resources";
+import { fetchCharacterMap } from "@/domains/story/characterMap";
+
 import { fetchUsages, wikiFileExists } from "./usages";
+
+import type { StoryResourceType } from "../model";
 
 /**
  * 角色缩略图和详情要的几份数据，缓存交给 Pinia Colada。列表本身（/story-resources/explore）

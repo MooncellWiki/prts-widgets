@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { AkRarity } from "@mooncellwiki/prts-design-vue";
 
-import { wikiLink } from "../../model/assets";
+import { wikiLink } from "../../model/link";
 
 import type { Char } from "../../data";
 

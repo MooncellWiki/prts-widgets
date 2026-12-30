@@ -4,8 +4,9 @@ import { onBeforeMount, onBeforeUpdate, onMounted, ref, watch } from "vue";
 import { AkSpinner } from "@mooncellwiki/prts-design-vue";
 
 import { useWikiDark } from "@/hosts/wiki/useHostTheme";
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
-import { getImagePath, isMobile } from "@/shared/utils/utils";
+import { isMobile } from "@/shared/device";
+import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
+import { getImagePath } from "@/shared/wikiImage";
 
 import { fixAtkRange, processLink } from "../data/wikitext";
 import { colorMap, customLabel, statsStyleMap } from "../model/consts";
