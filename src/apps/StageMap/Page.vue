@@ -4,19 +4,16 @@ import { computed } from "vue";
 import { AkButton, AkMessage, AkSpinner } from "@mooncellwiki/prts-design-vue";
 import { useAsyncState, useTitle } from "@vueuse/core";
 
-import { usePageTheme } from "@/hosts/page/usePageTheme";
-
 import StageMap from "./App.vue";
 import {
   EXAMPLE_STAGE_QUERY,
   fetchStageMapExtras,
   loadStageMapLevel,
   parseStageMapParams,
-} from "./data/page";
+} from "./data/stage";
 
 const params = parseStageMapParams(new URLSearchParams(window.location.search));
 if (params.theme) document.documentElement.dataset.theme = params.theme;
-usePageTheme();
 
 const titleLabel = params.stageId || params.levelId;
 if (titleLabel) useTitle(`${titleLabel} · 关卡地图 · PRTS`);

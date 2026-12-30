@@ -30,7 +30,7 @@ async function main(): Promise<void> {
     `<script setup lang="ts">
 import { AkScope } from "@mooncellwiki/prts-design-vue";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 
 const scopeTheme = useHostTheme();
 </script>

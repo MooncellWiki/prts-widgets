@@ -1,9 +1,6 @@
-import { createApp } from "vue";
-
-import "@mooncellwiki/prts-design-css/standalone.css";
+import { mountPageApp } from "@/hosts/page/mountPageApp";
 import "virtual:uno.css";
 
-import StoryPlayerPage from "./Page.vue";
-import "@/hosts/page/page.css";
+import Page from "./Page.vue";
 
-createApp(StoryPlayerPage).mount("#root");
+mountPageApp(Page);

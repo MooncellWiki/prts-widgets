@@ -1,14 +1,13 @@
 import "virtual:uno.css";
-import { createApp } from "vue";
+import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
 
-import XbMapViewer from "./App.vue";
+import App from "./App.vue";
 
-const ele = document.querySelector("#root");
-const data = document.querySelector("#MAPDATA")?.textContent;
-if (!ele || !data) {
-  console.error("data or ele not found", ele, data);
-} else {
-  createApp(XbMapViewer, {
-    map: JSON.parse(data),
-  }).mount(ele);
-}
+mountWikiApp(App, {
+  root: "#root",
+  props: () => {
+    const data = document.querySelector("#MAPDATA")?.textContent;
+    return data ? { map: JSON.parse(data) } : null;
+  },
+  styles: false,
+});

@@ -1,8 +1,5 @@
-import { createApp } from "vue";
+import { mountPageApp } from "@/hosts/page/mountPageApp";
 
-import "@mooncellwiki/prts-design-css/standalone.css";
-import "@/hosts/page/page.css";
+import Page from "./Page.vue";
 
-import StageMapPage from "./Page.vue";
-
-createApp(StageMapPage).mount("#root");
+mountPageApp(Page);

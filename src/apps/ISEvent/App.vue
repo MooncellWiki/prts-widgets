@@ -16,7 +16,7 @@ import {
   type DropdownOption,
 } from "naive-ui";
 
-import { useTheme } from "@/shared/legacy-naive/theme";
+import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
 import { getImagePath } from "@/shared/utils/utils";
 
 import ISEventOption from "./ISEventOption.vue";
@@ -363,7 +363,7 @@ const title = computed(() => {
 </template>
 
 <style scoped>
-@import "@/shared/legacy-naive/dark-mode.scss";
+@import "@/hosts/wiki/legacy-naive/dark-mode.scss";
 @import "./dark-mode.css";
 :deep(.n-breadcrumb .n-breadcrumb-item .n-breadcrumb-item__separator) {
   margin: 0 !important;

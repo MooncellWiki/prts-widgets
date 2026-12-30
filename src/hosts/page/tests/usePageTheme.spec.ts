@@ -3,7 +3,7 @@ import { effectScope, type EffectScope } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { usePageTheme } from "@/hosts/page/usePageTheme";
-import { useHostTheme, useWikiDark } from "@/shared/composables/useHostTheme";
+import { useHostTheme, useWikiDark } from "@/hosts/wiki/useHostTheme";
 
 let scope: EffectScope | undefined;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));

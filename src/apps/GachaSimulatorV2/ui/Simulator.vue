@@ -9,9 +9,9 @@ import {
   NLayout,
 } from "naive-ui";
 
+import { getNaiveUILocale } from "@/hosts/wiki/legacy-naive/naiveLocale";
+import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
 import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
-import { getNaiveUILocale } from "@/shared/legacy-naive/naiveLocale";
-import { useTheme } from "@/shared/legacy-naive/theme";
 import { getImagePath } from "@/shared/utils/utils";
 
 import { getPortraitURL, rarityStringToNumber } from "../model/assets";
@@ -344,7 +344,7 @@ const displayStars = [5, 4, 3, 2];
 </template>
 
 <style scoped>
-@import "@/shared/legacy-naive/dark-mode.scss";
+@import "@/hosts/wiki/legacy-naive/dark-mode.scss";
 .text-shadow-base {
   text-shadow:
     -1px -1px 0 #ffffff,

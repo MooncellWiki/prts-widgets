@@ -86,7 +86,7 @@ const CHUNKS: ReadonlyArray<readonly [name: string, ...patterns: string[]]> = [
   // 必须先于 naive-ui：legacy-naive 引用了夜间模式判断，反过来会让所有微件加载 naive-ui
   [
     "common",
-    "[\\\\/]src[\\\\/](?:shared[\\\\/](?!(?:legacy-naive|store|components[\\\\/]list)[\\\\/])|hosts[\\\\/]wiki[\\\\/](?!legacy-naive[\\\\/]))",
+    "[\\\\/]src[\\\\/](?:shared[\\\\/](?!(?:store|components[\\\\/]list)[\\\\/])|hosts[\\\\/]wiki[\\\\/](?!legacy-naive[\\\\/]))",
   ],
   [
     "pinia-colada",
@@ -96,7 +96,7 @@ const CHUNKS: ReadonlyArray<readonly [name: string, ...patterns: string[]]> = [
   [
     "naive-ui",
     pkg("naive-ui"),
-    "[\\\\/]src[\\\\/](?:shared|hosts[\\\\/]wiki)[\\\\/]legacy-naive[\\\\/]",
+    "[\\\\/]src[\\\\/]hosts[\\\\/]wiki[\\\\/]legacy-naive[\\\\/]",
   ],
   // 不用列表的子应用不加载它
   [

@@ -1,16 +1,11 @@
-import { createApp } from "vue";
-
+import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
 import { createStores, pagePinia } from "@/shared/store/pinia";
 
-import SkinGallery from "./App.vue";
+import App from "./App.vue";
 
-for (const element of document.querySelectorAll<HTMLElement>(
-  ".prts-skin-gallery-v2",
-)) {
-  createApp(SkinGallery, {
-    brand: element.dataset.brand,
-    mode: element.dataset.mode,
-  })
-    .use(createStores({ pinia: pagePinia() }))
-    .mount(element);
-}
+mountWikiApp(App, {
+  root: ".prts-skin-gallery-v2",
+  props: ({ dataset }) => ({ brand: dataset.brand, mode: dataset.mode }),
+  plugins: () => [createStores({ pinia: pagePinia() })],
+  styles: false,
+});

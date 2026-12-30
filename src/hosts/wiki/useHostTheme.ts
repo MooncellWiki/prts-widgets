@@ -2,7 +2,8 @@ import { computed, onScopeDispose, ref, type ComputedRef, type Ref } from "vue";
 
 import { isClient, useEventListener, useMutationObserver } from "@vueuse/core";
 
-import { isWikiNight } from "@/hosts/wiki/night";
+import { isWikiNight } from "./night";
+import { isArknightsSkin } from "./skin";
 
 /**
  * 监听 Wiki 宿主是否处于夜间模式（不引入 naive-ui，且响应系统配色变化）。
@@ -37,8 +38,7 @@ export function useWikiDark(): Ref<boolean> {
  * 外壳预渲染（src/prerender/）在 Node 里跑，没有 DOM，也不指定。
  */
 export function useHostTheme(): ComputedRef<"light" | "dark" | undefined> {
-  if (!isClient || document.body.classList.contains("skin-arknights"))
-    return computed(() => undefined);
+  if (!isClient || isArknightsSkin()) return computed(() => undefined);
 
   const isDark = useWikiDark();
   return computed(() => (isDark.value ? "dark" : "light"));

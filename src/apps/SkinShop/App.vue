@@ -6,7 +6,7 @@ import { useQuery } from "@pinia/colada";
 import { skinGalleryQuery, skinShopQuery } from "@/domains/shop/data";
 import { formatCstTime } from "@/domains/shop/model/goods";
 import PriceTag from "@/domains/shop/ui/PriceTag.vue";
-import { useWikiDark } from "@/shared/composables/useHostTheme";
+import { useWikiDark } from "@/hosts/wiki/useHostTheme";
 
 import SkinPortrait from "./SkinPortrait.vue";
 

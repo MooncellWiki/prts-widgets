@@ -14,7 +14,7 @@ import {
   NTooltip,
 } from "naive-ui";
 
-import { useTheme } from "@/shared/legacy-naive/theme";
+import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
 
 import { floorSortStore } from "./state";
 
@@ -219,7 +219,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-@import "@/shared/legacy-naive/dark-mode.scss";
+@import "@/hosts/wiki/legacy-naive/dark-mode.scss";
 @import "./dark-mode.css";
 a {
   text-decoration: none;

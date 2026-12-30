@@ -1273,7 +1273,7 @@ describe("敌人数据", () => {
       root.dataset.stageId = "easy_09-01";
       document.body.append(root);
 
-      const rlqQueue: [string[], () => void | Promise<void>][] = [];
+      const rlqQueue: [string[], () => void][] = [];
       (window as unknown as { RLQ: typeof rlqQueue }).RLQ = rlqQueue;
 
       await import("@/apps/StageMap/wiki");
@@ -1297,7 +1297,10 @@ describe("敌人数据", () => {
       );
       await new Promise((r) => setTimeout(r, 20));
       expect(rlqQueue).toHaveLength(1);
-      await rlqQueue[0][1]();
+      vi.stubGlobal("mw", {
+        loader: { using: (_: string[], ready: () => void) => ready() },
+      });
+      rlqQueue[0][1]();
       await new Promise((r) => setTimeout(r, 20));
       await nextTick();
 

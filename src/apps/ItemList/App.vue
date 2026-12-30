@@ -10,8 +10,8 @@ import {
 import { useEventListener } from "@vueuse/core";
 import { storeToRefs } from "pinia";
 
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import ListPager from "@/shared/components/list/ListPager.vue";
-import { useHostTheme } from "@/shared/composables/useHostTheme";
 import { useHoverTip } from "@/shared/composables/useHoverTip";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 

@@ -21,7 +21,8 @@ import {
 import { useQuery } from "@pinia/colada";
 import { isClient, useElementSize, useEventListener } from "@vueuse/core";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { isArknightsSkin } from "@/hosts/wiki/skin";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
 import CvGroupSection from "./CvGroupSection.vue";
@@ -85,7 +86,7 @@ const { height: indexHeight } = useElementSize(indexBar, undefined, {
 function topEdge(): number {
   const bar = indexBarEl();
   if (bar) return bar.getBoundingClientRect().bottom;
-  if (!document.body.classList.contains("skin-arknights")) return 0;
+  if (!isArknightsSkin()) return 0;
   const headerH = Number.parseFloat(
     getComputedStyle(document.documentElement).getPropertyValue(
       "--ak-header-h",

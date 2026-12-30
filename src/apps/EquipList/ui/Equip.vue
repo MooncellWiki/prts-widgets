@@ -3,7 +3,7 @@ import { onBeforeMount, onBeforeUpdate, onMounted, ref, watch } from "vue";
 
 import { AkSpinner } from "@mooncellwiki/prts-design-vue";
 
-import { useWikiDark } from "@/shared/composables/useHostTheme";
+import { useWikiDark } from "@/hosts/wiki/useHostTheme";
 import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 import { getImagePath, isMobile } from "@/shared/utils/utils";
 

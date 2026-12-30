@@ -17,7 +17,7 @@ import {
 import { useQuery } from "@pinia/colada";
 import { useDebounceFn } from "@vueuse/core";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
 import { memoryQuery } from "./data";

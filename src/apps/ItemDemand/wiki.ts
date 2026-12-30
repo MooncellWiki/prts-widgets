@@ -1,19 +1,13 @@
-import { createApp } from "vue";
+import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
+import { createStores } from "@/shared/store/pinia";
 
-import { createPinia } from "pinia";
-
-import { createStores, prefetch } from "@/shared/store/pinia";
-
-import ItemDemand from "./App.vue";
+import App from "./App.vue";
 import { demandQuery } from "./data";
 
-const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
-
-const ele = document.querySelector<HTMLElement>("#root");
-const item = ele?.dataset.item;
-if (ele && item) {
-  const pinia = createPinia();
-  const app = createApp(ItemDemand, { item }).use(createStores({ pinia }));
-  prefetch(pinia, demandQuery(item));
-  (window.RLQ = window.RLQ || []).push([STYLE_MODULES, () => app.mount(ele)]);
-} else console.error("data-item or ele not found", ele);
+mountWikiApp(App, {
+  root: "#root",
+  props: ({ dataset: { item } }) => (item ? { item } : null),
+  plugins: ({ dataset: { item } }) => [
+    createStores({ prefetch: [demandQuery(item!)] }),
+  ],
+});

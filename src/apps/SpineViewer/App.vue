@@ -3,7 +3,7 @@ import { ref, shallowRef } from "vue";
 
 import { AkButton, AkScope } from "@mooncellwiki/prts-design-vue";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 
 import { fetchSpineMeta } from "./data";
 import SpineViewer from "./ui/SpineViewer.vue";

@@ -10,3 +10,15 @@ export async function fetchSpineMeta(charId: string): Promise<SpineMeta> {
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return await resp.json();
 }
+
+/** 页面里 {{spineId}} 写在 #SPINEDATA 的那份清单 */
+export function readSpineMeta(element: Element | null): SpineMeta {
+  const meta = JSON.parse(element!.textContent) as SpineMeta;
+  return {
+    ...meta,
+    prefix: meta.prefix.replace(
+      "https://static.prts.wiki/spine/",
+      "https://static.prts.wiki/spine38/",
+    ),
+  };
+}

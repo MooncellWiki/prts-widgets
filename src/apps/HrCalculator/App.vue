@@ -5,7 +5,7 @@ import { AkScope, AkToastProvider } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 import { isClient } from "@vueuse/core";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { useHoverTip } from "@/shared/composables/useHoverTip";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 

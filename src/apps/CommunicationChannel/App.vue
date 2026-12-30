@@ -20,7 +20,7 @@ import {
   useTimeoutFn,
 } from "@vueuse/core";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { WIDGET_LAYOUT } from "@/shared/composables/useWidgetLayout";
 
 import { channelQuery, ui, typeLabels, type Note } from "./data";
@@ -36,7 +36,12 @@ import Likes from "./ui/Likes.vue";
 import RichText from "./ui/RichText.vue";
 
 const props = defineProps<{
-  standalone?: boolean;
+  /** 占满整页：按 WebView 1920 × 1080 等比布局，带开场动画，滚轮也能下拉刷新 */
+  immersive?: boolean;
+  /** 进页面就放背景音乐；默认静音 */
+  autoplay?: boolean;
+  /** 点退出时先交给宿主，返回 true 表示已经离开；否则收起成一个按钮 */
+  exit?: () => boolean;
   still?: boolean;
 }>();
 const theme = useHostTheme();
@@ -48,9 +53,9 @@ const { width, height } = useElementSize(
   { width: 1920, height: 1080 },
   { box: "border-box" },
 );
-// 独立页按 WebView 1920 × 1080 等比布局，嵌入窄栏时切换为单列阅读。
+// 占满整页时等比布局，嵌入窄栏时切换为单列阅读。
 const compact = computed(
-  () => !props.standalone && width.value < WIDGET_LAYOUT.NARROW,
+  () => !props.immersive && width.value < WIDGET_LAYOUT.NARROW,
 );
 const unit = computed(() =>
   compact.value
@@ -61,9 +66,9 @@ const cardWidth = computed(() => Math.floor(unit.value * 36.875));
 const collapsed = ref(false);
 // 加载完成后内容与加载页交叉淡化，稍后卡片才开始飞入。
 const stage = ref<"loading" | "visible" | "done">(
-  props.standalone ? "loading" : "done",
+  props.immersive ? "loading" : "done",
 );
-const lit = ref(!props.standalone);
+const lit = ref(!props.immersive);
 const origin = shallowRef<HTMLElement>();
 function openPost(note: Note, event: MouseEvent) {
   origin.value =
@@ -73,10 +78,7 @@ function openPost(note: Note, event: MouseEvent) {
   selected.value = note;
 }
 function leave() {
-  if (props.standalone && document.referrer && history.length > 1) {
-    history.back();
-    return;
-  }
+  if (props.exit?.()) return;
   collapsed.value = true;
 }
 
@@ -88,7 +90,7 @@ const phase = ref<"idle" | "leaving" | "entering">("idle");
 const selected = ref<Note>();
 const playingEnabled = computed(() => !!data.value && !collapsed.value);
 const { muted, playing, progress, failed, toggleBgm, togglePost } =
-  useChannelSound(selected, playingEnabled, !!props.standalone);
+  useChannelSound(selected, playingEnabled, props.autoplay);
 const batch = 20;
 const limit = ref(batch);
 const filtered = computed(() => {
@@ -124,7 +126,7 @@ function reveal() {
 watch(
   () => !!data.value,
   async (loaded) => {
-    if (!loaded || props.standalone) return;
+    if (!loaded || props.immersive) return;
     await nextTick();
     entry.start();
   },
@@ -298,10 +300,10 @@ function touchEnd() {
   if (startY !== undefined) release();
   startY = undefined;
 }
-// 独立页在顶部继续向上滚动也会拉出刷新。嵌入 Wiki 时把滚动留给外层页面。
+// 占满整页时，在顶部继续向上滚动也会拉出刷新。嵌在页面里时把滚动留给外层页面。
 const { start: wheelEnd } = useTimeoutFn(release, 120, { immediate: false });
 function wheel(e: WheelEvent) {
-  if (!props.standalone || isLoading.value || selected.value) return;
+  if (!props.immersive || isLoading.value || selected.value) return;
   if (raw === 0 && (e.deltaY >= 0 || (feed.value?.scrollTop ?? 0) > 0)) return;
   e.preventDefault();
   drag(raw - (e.deltaY * 16) / unit.value);
@@ -318,7 +320,7 @@ function wheel(e: WheelEvent) {
       v-else
       ref="root"
       class="channel"
-      :class="{ standalone, 'ricc-compact': compact }"
+      :class="{ immersive, 'ricc-compact': compact }"
       aria-label="罗德岛动态频道"
       :style="{ '--u': `${unit}px`, '--tile': `${cardWidth}px` }"
     >
@@ -490,7 +492,7 @@ function wheel(e: WheelEvent) {
       <div v-else-if="stage === 'done'" class="status">
         <AkSpinner description="正在加载动态…" />
       </div>
-      <div v-if="standalone" class="blackout" :class="{ lit }" />
+      <div v-if="immersive" class="blackout" :class="{ lit }" />
     </section>
   </AkScope>
 </template>
@@ -540,7 +542,7 @@ function wheel(e: WheelEvent) {
   text-size-adjust: none;
   user-select: none;
 }
-.standalone {
+.immersive {
   height: 100vh;
   height: 100dvh;
 }

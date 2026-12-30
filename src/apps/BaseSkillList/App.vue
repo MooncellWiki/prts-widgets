@@ -10,7 +10,7 @@ import {
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 
 import { baseSkillSourceQuery } from "./data";
 import Main from "./ui/Main.vue";

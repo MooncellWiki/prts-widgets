@@ -206,3 +206,57 @@ export function buildDownloads(
 export function unlockText(item: VoiceDataItem): string | undefined {
   return item.cond || (item.title ? DISPLAY_TIPS[item.title] : undefined);
 }
+
+const parseDirectLinks = (directLinks?: string) => {
+  const langToLink: Record<string, string> = {};
+  for (const directLink of directLinks?.split(",") ?? []) {
+    const i = directLink.indexOf(":");
+    langToLink[directLink.slice(0, i)] = directLink.slice(i + 1);
+  }
+  return langToLink;
+};
+
+const parseDetail = (children: HTMLCollection) => {
+  const detail: Record<string, string> = {};
+  for (const child of Array.from(children) as HTMLElement[]) {
+    const { kindName } = child.dataset;
+    if (kindName !== undefined) detail[kindName] = child.innerHTML;
+  }
+  return detail;
+};
+
+/** 模板写在 #voice-data-root 里的语音数据 */
+export function readVoiceData(root: HTMLElement) {
+  const voiceBase: VoiceBaseItem[] =
+    root.dataset.voiceBase?.split(",").map((kvp) => {
+      const [lang, path] = kvp.split(":");
+      return { lang, path };
+    }) ?? [];
+  // 模板参数没填时这里是字面量 "{{{覆盖路径}}}"，拆不出三段，丢掉
+  const overrideVoiceBase: OverrideVoiceBaseItem[] = (
+    root.dataset.overrideVoiceBase?.split(",") ?? []
+  )
+    .map((kvp) => {
+      const [lang, mode, path] = kvp.split(":");
+      return { lang, mode: Number(mode), path };
+    })
+    .filter((item) => item.lang && item.path && !Number.isNaN(item.mode));
+
+  const voiceData: VoiceDataItem[] = Array.from(
+    root.querySelectorAll<HTMLElement>(".voice-data-item"),
+    ({ children, dataset }) => ({
+      title: dataset.title,
+      index: dataset.voiceIndex,
+      fileName: dataset.voiceFilename?.toLowerCase(),
+      directLinks: parseDirectLinks(dataset.directLinks),
+      cond: dataset.cond,
+      detail: parseDetail(children),
+      placeType: dataset.placeType,
+    }),
+  );
+  // 语种按在数据里第一次出现的次序排
+  const langArr = [
+    ...new Set(voiceData.flatMap(({ detail }) => Object.keys(detail))),
+  ];
+  return { langArr, overrideVoiceBase, voiceBase, voiceData };
+}

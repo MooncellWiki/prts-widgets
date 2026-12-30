@@ -23,7 +23,7 @@ import {
 import { useQuery } from "@pinia/colada";
 import { isClient, useEventListener, useResizeObserver } from "@vueuse/core";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { onImageError } from "@/shared/domain/charImage";
 import { sum } from "@/shared/utils/utils";
 

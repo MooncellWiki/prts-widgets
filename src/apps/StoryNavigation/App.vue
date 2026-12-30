@@ -7,13 +7,14 @@ import {
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { wikiPageName } from "@/hosts/wiki/skin";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 
 import Navigation from "./Navigation.vue";
 import { storyNavigationQuery } from "./data";
 
 const props = defineProps<{ page?: string }>();
-const page: string = props.page || window.mw?.config?.get("wgPageName") || "";
+const page: string = props.page || wikiPageName();
 const theme = useHostTheme();
 const { data, status, isLoading, refetch } = useQuery(storyNavigationQuery);
 </script>

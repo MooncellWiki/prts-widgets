@@ -11,7 +11,7 @@ import {
   AkSwitch,
 } from "@mooncellwiki/prts-design-vue";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { useHoverTip } from "@/shared/composables/useHoverTip";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";

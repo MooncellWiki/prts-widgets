@@ -1,19 +1,9 @@
-import { createApp } from "vue";
-
+import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
 import { createStores, pagePinia } from "@/shared/store/pinia";
 
-import CommunicationChannel from "./App.vue";
+import App from "./App.vue";
 
-const styles = ["skins.arknights.components", "skins.arknights.fonts"];
-for (const root of document.querySelectorAll<HTMLElement>(
-  ".communication-channel-root",
-)) {
-  (window.RLQ = window.RLQ || []).push([
-    styles,
-    () => {
-      createApp(CommunicationChannel)
-        .use(createStores({ pinia: pagePinia() }))
-        .mount(root);
-    },
-  ]);
-}
+mountWikiApp(App, {
+  root: ".communication-channel-root",
+  plugins: () => [createStores({ pinia: pagePinia() })],
+});

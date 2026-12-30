@@ -157,7 +157,3 @@ export class EnemyIndex {
 
 export const enemyIcon = (id: string) =>
   `${TORAPPU_ENDPOINT}/assets/enemy_icon/${id}.png`;
-
-/** 敌人页：站内按名称建页，同敌人一览 */
-export const enemyLink = (name: string) =>
-  `/w/${encodeURIComponent(name.replaceAll(" ", "_"))}`;

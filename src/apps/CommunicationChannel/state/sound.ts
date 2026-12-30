@@ -70,9 +70,9 @@ type Voice = ReturnType<typeof voice>;
 export function useChannelSound(
   selected: Ref<Note | undefined>,
   enabled: Ref<boolean>,
-  standalone: boolean,
+  autoplay: boolean,
 ) {
-  const muted = ref(!standalone);
+  const muted = ref(!autoplay);
   const playing = ref(false);
   const progress = ref(0);
   const failed = ref(false);

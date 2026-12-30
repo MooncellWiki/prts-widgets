@@ -1,9 +1,10 @@
-import { createApp, h } from "vue";
+import { defineComponent, h } from "vue";
 
 import "virtual:uno.css";
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 
-import StoryPlayer from "./App.vue";
+import App from "./App.vue";
 
 // Wiki 模板切换前，同页的旧版剧情模拟器仍会加载 krliov.toolbox.js
 // （static.prts.wiki/assets/scenario/krliov.toolbox.js），其中用裸赋值给各原型
@@ -31,27 +32,25 @@ for (const [proto, keys] of toolboxPrototypePatches) {
   }
 }
 
-const ele = document.querySelector<HTMLElement>("#root");
-// Wiki 切换期间，新旧微件都通过 #datas_txt 提供剧情文本。
-const script =
-  document.querySelector<HTMLElement>("#datas_txt")?.textContent?.trim() ?? "";
-if (ele && script) {
-  const app = createApp({
-    setup() {
-      const theme = useHostTheme();
-      return () =>
-        h(StoryPlayer, {
-          script,
-          hostTheme: theme.value,
-          feedbackEnabled: true,
-        });
-    },
-  });
-  // Arknights 皮肤已带样式。其它皮肤在 ResourceLoader 就绪后加载共用组件样式。
-  (window.RLQ = window.RLQ || []).push([
-    ["skins.arknights.components", "skins.arknights.fonts"],
-    () => app.mount(ele),
-  ]);
-} else {
-  console.error("datas_txt or ele not found", ele);
-}
+const Root = defineComponent({
+  props: { script: { type: String, required: true } },
+  setup(props) {
+    const theme = useHostTheme();
+    return () =>
+      h(App, {
+        script: props.script,
+        hostTheme: theme.value,
+        feedbackEnabled: true,
+      });
+  },
+});
+
+mountWikiApp(Root, {
+  root: "#root",
+  props: () => {
+    const script = document
+      .querySelector<HTMLElement>("#datas_txt")
+      ?.textContent?.trim();
+    return script ? { script } : null;
+  },
+});

@@ -3,8 +3,8 @@ import { computed, onBeforeMount, provide, ref } from "vue";
 
 import { NButton, NConfigProvider, NModal, NSkeleton } from "naive-ui";
 
-import { getNaiveUILocale } from "@/shared/legacy-naive/naiveLocale";
-import { useTheme } from "@/shared/legacy-naive/theme";
+import { getNaiveUILocale } from "@/hosts/wiki/legacy-naive/naiveLocale";
+import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
 
 import Map, { type Props } from "./Map.vue";
 import { getConstData, type XbConstData } from "./data";
@@ -66,5 +66,5 @@ const showModal = ref(false);
 </template>
 
 <style scoped>
-@import "@/shared/legacy-naive/dark-mode.scss";
+@import "@/hosts/wiki/legacy-naive/dark-mode.scss";
 </style>

@@ -3,8 +3,8 @@ import { ref } from "vue";
 
 import { NConfigProvider, NRadioButton, NRadioGroup } from "naive-ui";
 
-import { getNaiveUILocale } from "@/shared/legacy-naive/naiveLocale";
-import { useTheme } from "@/shared/legacy-naive/theme";
+import { getNaiveUILocale } from "@/hosts/wiki/legacy-naive/naiveLocale";
+import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
 
 defineProps<{
   type?: string;
@@ -91,7 +91,7 @@ const selectedStage = ref(stages[0].value);
 </template>
 
 <style scoped>
-@import "@/shared/legacy-naive/dark-mode.scss";
+@import "@/hosts/wiki/legacy-naive/dark-mode.scss";
 
 /* 移动端不一定是 Minerva 皮肤（Arknights 皮肤是响应式的），宽高按可用宽度走，不按皮肤判断 */
 .penguin-widget {

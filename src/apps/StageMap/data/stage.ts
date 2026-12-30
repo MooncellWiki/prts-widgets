@@ -39,11 +39,14 @@ export function parseStageMapParams(params: URLSearchParams): StageMapParams {
   return { levelId, stageId, theme };
 }
 
+// 挂载前（等皮肤样式与关卡加载期间）若这些请求提前失败，避免触发未处理的 rejection；
+// 原 Promise 本身仍保持 rejected，组件挂载后的错误处理照常执行。
 function observeUnhandled<T>(promise: Promise<T>): Promise<T> {
   promise.catch(() => {});
   return promise;
 }
 
+/** 不挡地图渲染的数据：敌人、预制体数值、地块说明与装置元信息，由组件自己等 */
 export function fetchStageMapExtras(): StageMapExtras {
   return {
     enemyDb: observeUnhandled(

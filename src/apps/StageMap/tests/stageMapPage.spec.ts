@@ -1,4 +1,4 @@
-import { createApp, defineComponent, h, type App } from "vue";
+import { defineComponent, h, type App } from "vue";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -6,17 +6,18 @@ import StageMapPage from "@/apps/StageMap/Page.vue";
 import {
   EXAMPLE_STAGE_QUERY,
   parseStageMapParams,
-} from "@/apps/StageMap/data/page";
+} from "@/apps/StageMap/data/stage";
 import type { LevelData } from "@/apps/StageMap/model/level";
+import { mountPageApp } from "@/hosts/page/mountPageApp";
 
 const { loadStageMapLevelMock, fetchStageMapExtrasMock } = vi.hoisted(() => ({
   loadStageMapLevelMock: vi.fn(),
   fetchStageMapExtrasMock: vi.fn(),
 }));
 
-vi.mock("@/apps/StageMap/data/page", async (importOriginal) => {
+vi.mock("@/apps/StageMap/data/stage", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("@/apps/StageMap/data/page")>();
+    await importOriginal<typeof import("@/apps/StageMap/data/stage")>();
   return {
     ...actual,
     loadStageMapLevel: loadStageMapLevelMock,
@@ -54,9 +55,9 @@ let host: HTMLElement | undefined;
 function mount(query: string) {
   window.history.replaceState(null, "", `/pages/StageMap.html${query}`);
   host = document.createElement("div");
+  host.id = "root";
   document.body.append(host);
-  app = createApp(StageMapPage);
-  app.mount(host);
+  app = mountPageApp(StageMapPage);
 }
 
 afterEach(() => {

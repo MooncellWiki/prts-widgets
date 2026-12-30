@@ -26,7 +26,7 @@ import {
 } from "@/domains/shop/model/goods";
 import type { CharInfo, HighGood } from "@/domains/shop/model/types";
 import PriceTag from "@/domains/shop/ui/PriceTag.vue";
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 
 import ContractIcon from "./ui/ContractIcon.vue";
 import ItemIcon from "./ui/ItemIcon.vue";

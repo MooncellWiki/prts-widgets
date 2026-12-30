@@ -24,6 +24,8 @@ import {
   useResizeObserver,
 } from "@vueuse/core";
 
+import { isArknightsSkin } from "@/hosts/wiki/skin";
+
 import {
   FPS,
   chainMembers,
@@ -102,7 +104,7 @@ const grid = ref(false);
  * 背景没手动选过就跟页面：Arknights 皮肤上白天浅色、夜间深色——看令牌解析出来的 color-scheme，
  * 夜间模式的几种开法（clientpref 类、data-theme、跟随系统）都认，切了不用刷新；别的皮肤（旧版）固定浅色
  */
-const ARKNIGHTS = document.body.classList.contains("skin-arknights");
+const ARKNIGHTS = isArknightsSkin();
 const night = ref(false);
 function syncNight() {
   night.value =

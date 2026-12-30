@@ -6,7 +6,7 @@ import {
   type GlobalThemeOverrides,
 } from "naive-ui";
 
-import { useWikiDark } from "../composables/useHostTheme";
+import { useWikiDark } from "../useHostTheme";
 
 // MediaWiki Codex (Vector 2022) night-mode palette. Naive UI derives hover /
 // pressed states from these via color math that can't parse `var(...)`, so the

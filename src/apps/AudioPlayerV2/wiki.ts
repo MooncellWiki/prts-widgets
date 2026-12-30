@@ -1,19 +1,16 @@
-import { createApp } from "vue";
-
 import "virtual:uno.css";
-import AudioPlayerV2 from "./App.vue";
+import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
 
-const players: NodeListOf<HTMLElement> =
-  document.querySelectorAll("div.audio-player");
+import App from "./App.vue";
 
-for (const element of Array.from(players)) {
-  const props = {
-    name: element.dataset?.name || "",
-    lowSource: element.dataset?.low || "",
-    highSource: element.dataset?.high || "",
-    title: element.innerHTML,
-    p: Number(element.dataset?.p || "0"),
-  };
-
-  createApp(AudioPlayerV2, props).mount(element);
-}
+mountWikiApp(App, {
+  root: "div.audio-player",
+  props: ({ dataset, innerHTML }) => ({
+    name: dataset.name || "",
+    lowSource: dataset.low || "",
+    highSource: dataset.high || "",
+    title: innerHTML,
+    p: Number(dataset.p || "0"),
+  }),
+  styles: false,
+});

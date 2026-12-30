@@ -1,19 +1,11 @@
 import "virtual:uno.css";
-import { createApp } from "vue";
-
-import { createPinia } from "pinia";
-
 import { medalMetaQuery } from "@/domains/medal/data";
-import { createStores, prefetch } from "@/shared/store/pinia";
+import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
+import { createStores } from "@/shared/store/pinia";
 
-import MedalList from "./App.vue";
+import App from "./App.vue";
 
-const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
-
-const ele = document.querySelector("#root");
-if (ele) {
-  const pinia = createPinia();
-  const app = createApp(MedalList, {}).use(createStores({ pinia }));
-  prefetch(pinia, medalMetaQuery);
-  (window.RLQ = window.RLQ || []).push([STYLE_MODULES, () => app.mount(ele)]);
-}
+mountWikiApp(App, {
+  root: "#root",
+  plugins: () => [createStores({ prefetch: [medalMetaQuery] })],
+});

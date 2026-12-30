@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 
 import { useQuery } from "@pinia/colada";
 
-import { useWikiDark } from "@/shared/composables/useHostTheme";
+import { useWikiDark } from "@/hosts/wiki/useHostTheme";
 import { media, onImageError } from "@/shared/domain/charImage";
 
 import Card from "./Card.vue";

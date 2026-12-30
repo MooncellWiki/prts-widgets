@@ -8,9 +8,10 @@ import {
   watch,
 } from "vue";
 
+import { useHost } from "@/hosts/host";
 import { onImageError } from "@/shared/domain/charImage";
 
-import { enemyIcon, enemyLink } from "../model/enemies";
+import { enemyIcon } from "../model/enemies";
 import {
   sameSpawnOrigin,
   spawnOriginOf,
@@ -28,6 +29,7 @@ const props = withDefaults(defineProps<{ visible?: boolean }>(), {
   visible: true,
 });
 const store = useStageMap();
+const { wikiUrl } = useHost();
 const { state, groups, timeline, spawnFrames } = store;
 const tableId = useId();
 const expandedOrigin = shallowRef<SpawnOrigin | null>(null);
@@ -219,7 +221,7 @@ const sections = computed(() => {
                 <a
                   v-if="store.enemyOf(g.key).name"
                   class="sm-enemy__name"
-                  :href="enemyLink(store.enemyOf(g.key).name)"
+                  :href="wikiUrl(store.enemyOf(g.key).name)"
                   @click.stop
                 >
                   {{ store.enemyOf(g.key).name }}

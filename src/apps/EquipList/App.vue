@@ -9,7 +9,7 @@ import {
 } from "@mooncellwiki/prts-design-vue";
 import { useQuery } from "@pinia/colada";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 import { getLanguage } from "@/shared/utils/i18n";
 

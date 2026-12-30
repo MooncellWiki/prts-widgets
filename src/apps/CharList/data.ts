@@ -132,3 +132,11 @@ export class Char implements CharData {
     }
   }
 }
+
+/** 读页面上 #filter-data 里 模板输出的全部干员 */
+export function readChars(container: ParentNode | null): Char[] {
+  return Array.from(
+    container?.children ?? [],
+    (el) => new Char(el as HTMLDivElement),
+  );
+}

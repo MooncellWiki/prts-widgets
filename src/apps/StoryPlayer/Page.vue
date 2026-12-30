@@ -4,12 +4,9 @@ import { computed, defineAsyncComponent } from "vue";
 import { AkButton, AkMessage, AkSpinner } from "@mooncellwiki/prts-design-vue";
 import { useAsyncState, useTitle } from "@vueuse/core";
 
-import { usePageTheme } from "@/hosts/page/usePageTheme";
-
 import StoryPlayer from "./App.vue";
 import { EXAMPLE_STORY_PATH, loadPageStory } from "./data/story";
 
-usePageTheme();
 const params = new URLSearchParams(window.location.search);
 // DEV 条件使整个调试分支（工具栏、seek、recorder）从生产构建中消除。
 const DebugPage =

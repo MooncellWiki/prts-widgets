@@ -11,7 +11,7 @@ import {
   zhTW,
 } from "naive-ui";
 
-import { getLanguage, LANGUAGES } from "../utils/i18n";
+import { getLanguage, LANGUAGES } from "@/shared/utils/i18n";
 
 export function getNaiveUILocale() {
   const language = getLanguage();

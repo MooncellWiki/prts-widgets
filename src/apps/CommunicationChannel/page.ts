@@ -1,10 +1,6 @@
-import { createApp } from "vue";
-
-import "@mooncellwiki/prts-design-css/standalone.css";
-import "@/hosts/page/page.css";
-
+import { mountPageApp } from "@/hosts/page/mountPageApp";
 import { createStores } from "@/shared/store/pinia";
 
-import CommunicationChannel from "./Page.vue";
+import Page from "./Page.vue";
 
-createApp(CommunicationChannel).use(createStores()).mount("#root");
+mountPageApp(Page, { plugins: [createStores()] });
