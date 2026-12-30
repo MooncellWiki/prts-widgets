@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useVModel } from "@vueuse/core";
 
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
-import { getImagePath } from "@/utils/utils";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
+import { getImagePath } from "@/shared/utils/utils";
 
 import { shadowColor } from "../consts";
 import { useEquipListStore } from "../store";

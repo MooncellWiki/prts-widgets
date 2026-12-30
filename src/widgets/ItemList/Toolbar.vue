@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-import ListToolbar from "@/components/list/ListToolbar.vue";
+import ListToolbar from "@/shared/components/list/ListToolbar.vue";
 
 import { View, type ViewMode } from "./consts";
 import { useItemListStore } from "./store";

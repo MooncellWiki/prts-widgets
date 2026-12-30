@@ -1,4 +1,4 @@
-import { STORY_HEIGHT, STORY_WIDTH } from "../engine/types";
+import { STORY_HEIGHT, STORY_WIDTH } from "@/engines/story-player/types";
 
 /**
  * 剧情渲染对比用的画布抓帧器（仅独立调试页使用，不进 build 产物）。

@@ -2,7 +2,7 @@
 import { AkOpCard, AkOpGrid } from "@mooncellwiki/prts-design-vue";
 import { storeToRefs } from "pinia";
 
-import { avatar, halfPortrait, onImageError } from "@/utils/charImage";
+import { avatar, halfPortrait, onImageError } from "@/shared/domain/charImage";
 
 import { professionBadge, wikiLink } from "../assets";
 import { useCharListStore } from "../store";

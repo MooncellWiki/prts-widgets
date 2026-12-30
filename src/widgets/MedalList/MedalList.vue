@@ -13,8 +13,8 @@ import {
 import { useQuery } from "@pinia/colada";
 import { useEventListener } from "@vueuse/core";
 
-import { useHostTheme } from "@/utils/useHostTheme";
-import { getImagePath } from "@/utils/utils";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { getImagePath } from "@/shared/utils/utils";
 
 import MedalComponent from "./Medal.vue";
 import MedalGroupComponent from "./MedalGroup.vue";

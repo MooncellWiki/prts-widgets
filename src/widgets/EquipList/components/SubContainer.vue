@@ -8,7 +8,7 @@ import {
   AkProfession,
 } from "@mooncellwiki/prts-design-vue";
 
-import { getLanguage } from "@/utils/i18n";
+import { getLanguage } from "@/shared/utils/i18n";
 
 import { branchLine } from "../../CharList/assets";
 import { useEquipListStore } from "../store";

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, ref } from "vue";
 
-import { getImagePath } from "@/utils/utils";
+import { getImagePath } from "@/shared/utils/utils";
 
 import { mapDarkKey, type BlockDefine } from "./consts";
 
@@ -59,7 +59,7 @@ onMounted(() => {
         : ` ${props.blockmap[token].desc}`;
   }
 
-  // 这里的内容不是 .mc-tooltips 结构，仍要自己挂；tippy6 由 src/entries/widgets/Tooltip.ts 注入
+  // 这里的内容不是 .mc-tooltips 结构，仍要自己挂；tippy6 由 src/site/Tooltip/index.ts 注入
   if (content.length > 0 && self.value) {
     window.tippy6?.(self.value, {
       allowHTML: true,

@@ -2,7 +2,7 @@ import { computed } from "vue";
 
 import { useStorage } from "@vueuse/core";
 
-import type { StoryVolumes } from "./engine/types";
+import type { StoryVolumes } from "@/engines/story-player/types";
 
 const STORAGE_KEY = "prts.storyPlayer.volume";
 

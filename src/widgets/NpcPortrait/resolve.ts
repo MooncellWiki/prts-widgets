@@ -1,14 +1,13 @@
 import { defineQueryOptions } from "@pinia/colada";
 
-import { getImagePath } from "@/utils/utils";
+import { resolveStoryCharacterAssetByKey } from "@/engines/story-player/asset";
+import type { StoryFaceRect } from "@/engines/story-player/types";
+import { getImagePath } from "@/shared/utils/utils";
 
 import {
   fetchCharacterMap,
   type CharacterLinkMap,
 } from "../StoryAssetExplorer/utils";
-import { resolveStoryCharacterAssetByKey } from "../StoryPlayer/engine/asset";
-
-import type { StoryFaceRect } from "../StoryPlayer/engine/types";
 
 export interface PortraitFace {
   /** character.json 里的表情名（如 `1$1`） */

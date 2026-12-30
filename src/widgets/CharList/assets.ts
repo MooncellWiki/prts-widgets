@@ -1,5 +1,5 @@
-import { media } from "@/utils/charImage";
-import { TORAPPU_ENDPOINT } from "@/utils/consts";
+import { media } from "@/shared/domain/charImage";
+import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
 import { BRANCH_BY_NAME, PROFESSION_ICONS } from "./professions";
 

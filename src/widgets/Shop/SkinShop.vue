@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import { useQuery } from "@pinia/colada";
 
-import { useWikiDark } from "@/utils/useHostTheme";
+import { useWikiDark } from "@/shared/composables/useHostTheme";
 
 import PriceTag from "./components/PriceTag.vue";
 import SkinPortrait from "./components/SkinPortrait.vue";

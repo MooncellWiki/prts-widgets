@@ -51,7 +51,7 @@
 `/dev` 页面按当前页面 URL 的 `vitePort` 参数连接本地 Vite，如 `?vitePort=8082`（已有查询参数时
 用 `&vitePort=8082`），不带参数时连 `http://localhost:8080`。8080 被占用时 Vite 会自动换端口，
 终端会列出带上实际端口的全部调试链接；同时开多个实例时各自用各自的链接即可。
-加载失败的原因见控制台。旧的 `/src/entries/<Name>.ts` 加载 URL 由本地 Vite alias 兼容，新生成的片段使用 `/src/entries/widgets/<Name>.ts`。
+加载失败的原因见控制台。旧的 `/src/entries/<Name>.ts` 与 `/src/entries/widgets/<Name>.ts` 加载 URL 由本地 Vite 插件兼容，新生成的片段使用 `/widgets/<Name>.ts`。
 
 `/dev` 页面里加载 Vite 的片段由 `scripts/dev/widget.ts` 生成，新建应用时自动带上。
 改了片段，或者还有页面写死端口时，运行：
@@ -92,8 +92,8 @@ pnpm lint        # ESLint
 
 ### 剧情日志全语料回归（可选）
 
-`tests/story-player/story-log-corpus.spec.ts` 会把全部剧情脚本跑一遍 Log All 分析，并与
-`tests/story-player/helpers/storyOracle.ts` 里的独立解释器逐条选择路径对拍。它依赖游戏
+`tests/widgets/StoryPlayer/story-log-corpus.spec.ts` 会把全部剧情脚本跑一遍 Log All 分析，并与
+`tests/widgets/StoryPlayer/helpers/storyOracle.ts` 里的独立解释器逐条选择路径对拍。它依赖游戏
 文本语料，默认在仓库同级目录找：
 
 ```
@@ -107,4 +107,4 @@ STORY_CORPUS_ROOT=/path/to/story pnpm test:story-log
 ```
 
 语料目录不存在时该测试整组跳过，所以它不进 CI，改动
-`src/widgets/StoryPlayer/engine/log/` 时请在本地跑一次。
+`src/engines/story-player/log/` 时请在本地跑一次。

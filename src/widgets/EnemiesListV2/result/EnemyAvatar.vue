@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onImageError } from "@/utils/charImage";
+import { onImageError } from "@/shared/domain/charImage";
 
 import { enemyAvatar } from "../assets";
 

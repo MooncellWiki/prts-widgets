@@ -24,7 +24,8 @@
   },
   "include": [
     "vite.config.ts",
-    "vite.config.sentry.ts",
-    "vite.config.prerender.ts"
+    "build/**/*.ts",
+    "scripts/**/*.ts",
+    "src/prerender/types.ts"
   ]
 }

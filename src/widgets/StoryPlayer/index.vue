@@ -24,32 +24,35 @@ import {
   type SelectValue,
 } from "@mooncellwiki/prts-design-vue";
 
-import AssetListModal from "./components/AssetListModal.vue";
-import LogAllPanel from "./components/LogAllPanel.vue";
-import { loadContextByScript, type Context } from "./context";
-import { createStoryPlayer } from "./engine/createStoryPlayer";
-import { preloadDialogFont } from "./engine/font";
+import {
+  loadContextByScript,
+  type Context,
+} from "@/engines/story-player/context";
+import { createStoryPlayer } from "@/engines/story-player/createStoryPlayer";
+import { preloadDialogFont } from "@/engines/story-player/font";
 import {
   analyzeStoryFlow,
   buildLogDocument,
   planChoicesForLine,
-} from "./engine/log";
-import { parseStory } from "./engine/parser";
+} from "@/engines/story-player/log";
+import { parseStory } from "@/engines/story-player/parser";
 import {
   collectContextAssetManifest,
   preloadContextAssets,
   type StoryCharacterFaceAsset,
-} from "./engine/preload";
-import { useStageFullscreen } from "./fullscreen";
-import { useVolumeSettings, volumeLabels } from "./volume";
-
+} from "@/engines/story-player/preload";
 import type {
   AutoPlayMode,
   LineSeekUpdate,
   PlayerState,
   RuntimeChoiceSelection,
   StoryPlayer,
-} from "./engine/types";
+} from "@/engines/story-player/types";
+
+import AssetListModal from "./components/AssetListModal.vue";
+import LogAllPanel from "./components/LogAllPanel.vue";
+import { useStageFullscreen } from "./fullscreen";
+import { useVolumeSettings, volumeLabels } from "./volume";
 
 const props = defineProps<{
   /** 剧情 txt 全文，由入口壳提供 */

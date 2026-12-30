@@ -1,6 +1,6 @@
 import { computed, inject, reactive, watch, type InjectionKey } from "vue";
 
-import { PRTS_BASE_DOMAIN } from "@/utils/consts";
+import { PRTS_BASE_DOMAIN } from "@/shared/domain/consts";
 
 import {
   DEFAULT_SORT,

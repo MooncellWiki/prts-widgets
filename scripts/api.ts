@@ -76,7 +76,7 @@ async function request({
     }
   }
 
-  const headers: HeadersInit = {};
+  const headers: Record<string, string> = {};
 
   // Add cookies if we have any
   const cookieHeader = getCookieHeader();
@@ -84,7 +84,7 @@ async function request({
     headers.Cookie = cookieHeader;
   }
 
-  let requestBody: BodyInit | undefined;
+  let requestBody: URLSearchParams | undefined;
 
   if (body && method === "POST") {
     const formData = new URLSearchParams(body);

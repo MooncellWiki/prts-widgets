@@ -21,8 +21,8 @@ import {
 import { useQuery } from "@pinia/colada";
 import { isClient, useElementSize, useEventListener } from "@vueuse/core";
 
-import { useHostTheme } from "@/utils/useHostTheme";
-import { useWidgetLayout } from "@/utils/useWidgetLayout";
+import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
 
 import CvGroupSection from "./CvGroupSection.vue";
 import CvIndexBar from "./CvIndexBar.vue";

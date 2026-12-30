@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { AkSpinner } from "@mooncellwiki/prts-design-vue";
 
-import type { StoryFaceRect } from "../engine/types";
+import type { StoryFaceRect } from "@/engines/story-player/types";
 
 const props = defineProps<{
   baseUrl: string;

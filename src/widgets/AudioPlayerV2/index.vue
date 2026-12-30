@@ -17,7 +17,7 @@ import {
   NTooltip,
 } from "naive-ui";
 
-import { useTheme } from "@/utils/theme";
+import { useTheme } from "@/shared/legacy-naive/theme";
 
 import Volume from "./Volume.vue";
 import { useAudio } from "./hooks/useAudio";
@@ -216,7 +216,7 @@ function handleQualityChange(value: Quality) {
 </template>
 
 <style scoped>
-@import "@/styles/dark-mode.scss";
+@import "@/shared/legacy-naive/dark-mode.scss";
 .audio-player {
   box-sizing: border-box;
   width: 100%;

@@ -1,5 +1,5 @@
-import { media } from "@/utils/charImage";
-import { STATIC_ENDPOINT, TORAPPU_ENDPOINT } from "@/utils/consts";
+import { media } from "@/shared/domain/charImage";
+import { STATIC_ENDPOINT, TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
 import { isProfessionKey, PROFESSION_LABELS } from "./option";
 

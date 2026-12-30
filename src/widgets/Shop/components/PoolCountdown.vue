@@ -27,8 +27,9 @@ const remaining = computed(() =>
       >更换还有{{ formatRemaining(remaining) }}
     </template>
     <template v-else>
-      <a :href="wikiLink('卡池一览', anchor)">{{ pool }}</a
-      >已更换，等待商店数据刷新
+      <a :href="wikiLink('卡池一览', anchor)">{{
+        pool
+      }}</a>已更换，等待商店数据刷新
     </template>
   </li>
 </template>

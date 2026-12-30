@@ -1,5 +1,5 @@
-import spine from "@/spine/runtime/spine-webgl";
-import { downloadBlob } from "@/utils/utils";
+import { downloadBlob } from "@/shared/utils/utils";
+import spine from "@/widgets/SpineViewer/runtime/spine-webgl";
 
 interface Skeleton {
   skeleton: spine.Skeleton;

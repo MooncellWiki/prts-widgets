@@ -1,4 +1,4 @@
-import { professionMap } from "@/utils/utils";
+import { professionMap } from "@/shared/utils/utils";
 
 /**
  * 有后勤技能的设施，按游戏 rooms 表的次序（同现网页面各章节的次序；活动室 / 电梯 / 走廊没有技能）。

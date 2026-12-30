@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import type { RenderedShell, shells as shellsType } from "../src/prerender";
+import type { PrerenderBundle } from "../src/prerender/types.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const bundlePath = path.join(__dirname, "../dist-ssr/index.js");
@@ -16,10 +16,7 @@ if (!fs.existsSync(bundlePath)) {
 
 const { renderShell, shells } = (await import(
   pathToFileURL(bundlePath).href
-)) as {
-  renderShell: (name: string) => Promise<RenderedShell | null>;
-  shells: typeof shellsType;
-};
+)) as PrerenderBundle;
 
 for (const name of Object.keys(shells)) {
   const templatePath = path.join(templatesDir, `${name}.html`);
