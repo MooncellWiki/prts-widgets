@@ -28,6 +28,13 @@ export function cacheControlFor(file: string): string {
     : "public, max-age=300";
 }
 
+/** 两份脚本内容是否相同，不计 sourcemap 注释（线上那份是手工部署的，map 地址可能不同） */
+export function sameScript(a: string, b: string): boolean {
+  const strip = (code: string) =>
+    code.replace(/^\/\/# sourceMappingURL=.*$/gm, "").trim();
+  return strip(a) === strip(b);
+}
+
 /** 末尾必须有 /，避免 production 前缀误匹配 production-backup。 */
 export function remotePrefix(remotePath: string): string {
   const prefix = remotePath.replace(/^\/+|\/+$/g, "");

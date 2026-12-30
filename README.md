@@ -90,12 +90,12 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 `src/site/` 下是几个不对应 `Widget:` 页面的全站脚本，由站内按固定文件名引用，所以
 产物不带 hash（见 `build/fixed-entries.ts` 的 `FIXED_ENTRIES`）：
 
-| 入口                             | 产物                   | 引用位置               | 作用                                            |
-| -------------------------------- | ---------------------- | ---------------------- | ----------------------------------------------- |
-| `sentry.ts`                      | `sentry.js`            | `<head>`               | 前端错误上报                                    |
-| `DisplayController/index.ts`     | `DisplayController.js` | `<head>`               | 森空岛内嵌浏览器的显示调整                      |
-| `Tooltip/index.ts`               | `Tooltip.js`           | `<head>`               | 全站 tippy（`tippy6`）+ `.mc-tooltips` 自动挂载 |
-| `sw.ts`                          | `sw.js`                | wiki 根目录的 `/sw.js` | Service Worker                                  |
+| 入口                         | 产物                   | 引用位置               | 作用                                            |
+| ---------------------------- | ---------------------- | ---------------------- | ----------------------------------------------- |
+| `sentry.ts`                  | `sentry.js`            | `<head>`               | 前端错误上报                                    |
+| `DisplayController/index.ts` | `DisplayController.js` | `<head>`               | 森空岛内嵌浏览器的显示调整                      |
+| `Tooltip/index.ts`           | `Tooltip.js`           | `<head>`               | 全站 tippy（`tippy6`）+ `.mc-tooltips` 自动挂载 |
+| `sw.ts`                      | `sw.js`                | wiki 根目录的 `/sw.js` | Service Worker                                  |
 
 这些产物必须自包含（不 import 任何带 hash 的 chunk）：站内引用的是固定 URL，CDN 和浏览器
 会缓存旧版，而 `pnpm run prune` 会把 OSS 上不在本次 `dist/` 里的文件删掉，一旦它们依赖了
@@ -104,8 +104,11 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 （覆盖构建器记录的同次构建 chunk 依赖、指向发布目录的显式 URL 引用及误被并入的固定入口源码；通过变量或常量间接传入
 `import()` 的 URL、运行时拼接的动态 URL 及 `@vite-ignore` 可能未被构建器记录而漏检），违反时构建失败。
 
-`sentry.js` 和小部件会用到同样的编译 helper，所以由 `build/vite.sentry.ts` 单独构建，
-`pnpm build` 会在主构建之后自动执行。
+它们不参加主构建，由 `scripts/build-site.ts` 逐个单独构建（配置见 `build/vite.site.ts`），`pnpm build` 会在
+主构建之后自动执行。用到的代码直接打进自己的文件，所以可以放心引用 `src/shared`、`src/hosts` 里的代码。
+
+`sw.js` 例外：Service Worker 只能放在站点根目录，`https://prts.wiki/sw.js` 由维护者手工部署。每次发布后 CI 会拿它和
+本次构建比较，不同时给出警告（不影响发布），这时把 OSS 上的 `sw.js` 复制到站点根目录即可。
 
 ## 发布
 

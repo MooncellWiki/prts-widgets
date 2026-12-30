@@ -9,8 +9,6 @@ import { defineConfig, type Plugin } from "vite";
 
 import {
   BROWSER_TARGET,
-  FIXED_ENTRIES,
-  FIXED_ENTRY_SOURCES,
   isolateFixedEntries,
   PRODUCTION_BASE,
 } from "./build/fixed-entries.ts";
@@ -25,10 +23,6 @@ import {
   emitStandalonePages,
   serveStandalonePages,
 } from "./build/plugins/standalone-pages.ts";
-import {
-  TIPPY_MODULE_RE,
-  tippyNamespace,
-} from "./build/plugins/tippy-namespace.ts";
 import {
   emitWidgetTemplates,
   resolveWidgetDevEntries,
@@ -62,18 +56,9 @@ function legacySkinGate(): Plugin {
   };
 }
 
-// sentry 也是固定文件名的入口，由 build/vite.sentry.ts 单独构建
-const siteInput: Record<string, string> = {
-  sw: FIXED_ENTRY_SOURCES.sw,
-  DisplayController: FIXED_ENTRY_SOURCES.DisplayController,
-  Tooltip: FIXED_ENTRY_SOURCES.Tooltip,
-};
-
-const devInput: Record<string, string> = {
-  ...siteInput,
-  sentry: FIXED_ENTRY_SOURCES.sentry,
-};
-const templatesInput: Record<string, string> = { ...siteInput };
+// src/site/ 的全站脚本不在这里，由 scripts/build-site.ts 逐个单独构建
+const devInput: Record<string, string> = {};
+const templatesInput: Record<string, string> = {};
 for (const widget of widgets) {
   devInput[widget.name] = widget.entry;
   templatesInput[widget.name] = widget.template;
@@ -105,7 +90,6 @@ export default defineConfig(({ command }) => {
         modernPolyfills: true,
         renderLegacyChunks: false,
       }),
-      tippyNamespace(),
       emitWidgetTemplates(widgets),
       emitStandalonePages(pages),
       legacySkinGate(),
@@ -178,20 +162,6 @@ export default defineConfig(({ command }) => {
                   // 规则并入 Wiki 各入口都会加载的公共样式。
                   if (normalized.includes("@mooncellwiki/prts-design-css"))
                     return "prts-design-css";
-                  // Tooltip 入口是 <head> 里以固定文件名引用的，不能依赖带 hash 的共享
-                  // chunk，tippy 必须内联进去。
-                  if (
-                    TIPPY_MODULE_RE.test(id) ||
-                    normalized.includes("@popperjs")
-                  )
-                    return;
-
-                  if (
-                    normalized.includes("workbox") ||
-                    normalized.includes("hammer")
-                  )
-                    return;
-
                   // 依赖 naive-ui 的旧兼容层按目录跟它放一起：分组会带上递归依赖，进了 common 就等于
                   // 所有小部件都要下载 naive-ui 的主题和语言包
                   if (
@@ -242,8 +212,7 @@ export default defineConfig(({ command }) => {
             ],
           },
           chunkFileNames: "[name].[hash].js",
-          entryFileNames: (chunk) =>
-            FIXED_ENTRIES.has(chunk.name) ? "[name].js" : "[name].[hash].js",
+          entryFileNames: "[name].[hash].js",
           assetFileNames: "[name].[hash].[ext]",
         },
       },

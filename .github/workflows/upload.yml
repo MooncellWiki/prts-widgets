@@ -80,3 +80,7 @@ jobs:
 
       - name: Update PRTS Website
         run: pnpm run update ${{ secrets.PRTS_USERNAME }} ${{ secrets.PRTS_PASSWORD }}
+
+      # /sw.js 由维护者手工部署，这里只提醒
+      - name: Compare deployed service worker
+        run: pnpm exec tsx scripts/deploy/check-sw.ts

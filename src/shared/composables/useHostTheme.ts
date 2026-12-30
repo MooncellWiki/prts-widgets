@@ -2,12 +2,7 @@ import { computed, onScopeDispose, ref, type ComputedRef, type Ref } from "vue";
 
 import { isClient, useEventListener, useMutationObserver } from "@vueuse/core";
 
-// 与 naive-ui 主题配置解耦，供 useTheme() 与不依赖 naive-ui 的组件共用。
-function isWikiNight(prefersDark: boolean) {
-  const { classList } = document.documentElement;
-  if (classList.contains("skin-theme-clientpref-night")) return true;
-  return classList.contains("skin-theme-clientpref-os") && prefersDark;
-}
+import { isWikiNight } from "@/hosts/wiki/night";
 
 /**
  * 监听 Wiki 宿主是否处于夜间模式（不引入 naive-ui，且响应系统配色变化）。

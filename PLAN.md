@@ -315,7 +315,7 @@ const codeSplitting = {
 
 ### 第 1 步：全站脚本单独构建
 
-- 把 `build/vite.sentry.ts` 扩展为 `build/vite.site.ts`，逐个构建 4 个全站脚本。
+- 把 `build/vite.sentry.ts` 扩展为 `build/vite.site.ts`，由 `scripts/build-site.ts` 逐个构建 4 个全站脚本。
 - 从 `vite.config.ts` 删除 `siteInput`、`tippyNamespace` 和针对 tippy、workbox、hammer 的特判。
 - `Tooltip` 改为复用 `isWikiNight()`。该函数要先拆到不引用 Vue 的文件里。
 - 发布后比较线上 `https://prts.wiki/sw.js` 与本次产物，内容不同时在 CI 里输出警告，提醒维护者手工更新，不阻断发布。README 写明手工部署的步骤。

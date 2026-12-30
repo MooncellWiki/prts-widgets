@@ -6,6 +6,8 @@ import tippy, {
 import tippyStyle from "tippy.js/dist/tippy.css?inline";
 import lightBorderStyle from "tippy.js/themes/light-border.css?inline";
 
+import { isWikiNight } from "@/hosts/wiki/night";
+
 import darkBorderStyle from "./dark-border.css?inline";
 
 /**
@@ -13,7 +15,7 @@ import darkBorderStyle from "./dark-border.css?inline";
  * `https://static.prts.wiki/npm/tippy.js/tippy.js` + `tippy-light-border.css`，
  * 以及 MediaWiki:Gadget-popup.js。
  *
- * - tippy 的类名 / data 属性前缀在打包时被改写成 `tippy6`（见 vite.config.ts 里的
+ * - tippy 的类名 / data 属性前缀在打包时被改写成 `tippy6`（见 build/vite.site.ts 里的
  *   tippyNamespace 插件）。站内 SMW 自带一份 tippy 占用了 `window.tippy` 和
  *   `.tippy-box`，而 MediaWiki:Gadget-darkModeFix.css、微件:CharShow、
  *   MediaWiki:Gadget-TippyRef.js、微件:MemoryMedalCatcher 都依赖 `tippy6` 这套命名，
@@ -32,19 +34,10 @@ const DARK_THEME = "dark-border";
 // `.mc-tooltips` 里），MutationObserver 会因此反复扫到同一批节点，所以额外记一份。
 const mounted = new WeakSet<Element>();
 
-// 与 src/shared/composables/useHostTheme.ts 的 isWikiNight 同义。这个入口在 <head> 里以固定文件名加载，
-// 必须是自包含产物，不能引用会被打进 common chunk 的 src/shared/。
-function isWikiNight(): boolean {
-  const { classList } = document.documentElement;
-  if (classList.contains("skin-theme-clientpref-night")) return true;
-
-  return (
-    classList.contains("skin-theme-clientpref-os") &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
-}
-
-const currentTheme = () => (isWikiNight() ? DARK_THEME : LIGHT_THEME);
+const currentTheme = () =>
+  isWikiNight(window.matchMedia("(prefers-color-scheme: dark)").matches)
+    ? DARK_THEME
+    : LIGHT_THEME;
 
 // 夜间模式是不刷新页面就能切的，所以每次显示时按当时的主题重写 data-theme。
 // tippy 只在 setProps 时才会重刷这个属性，这里直接改不会被覆盖回去。

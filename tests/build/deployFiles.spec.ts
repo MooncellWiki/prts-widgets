@@ -13,6 +13,7 @@ import {
   listRemoteFiles,
   obsoleteFiles,
   remotePrefix,
+  sameScript,
 } from "../../scripts/deploy/files";
 
 describe("standalone deployment", () => {
@@ -51,6 +52,17 @@ describe("standalone deployment", () => {
     ["main.Ab12_-CD.js.map", "public, max-age=31536000, immutable"],
   ])("sets cache policy for %s", (file, expected) => {
     expect(cacheControlFor(file)).toBe(expected);
+  });
+
+  it("compares deployed scripts regardless of their sourcemap comment", () => {
+    const code = "self.x=1;";
+    expect(
+      sameScript(
+        `${code}\n//# sourceMappingURL=https://a.example/sw.old.js.map`,
+        `${code}\n//# sourceMappingURL=https://a.example/sw.js.map\n`,
+      ),
+    ).toBe(true);
+    expect(sameScript(code, "self.x=2;")).toBe(false);
   });
 
   it("normalizes the directory boundary and refuses a bucket-root prefix", () => {
