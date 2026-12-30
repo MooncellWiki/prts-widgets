@@ -63,6 +63,20 @@ function resolveAppendTo(selector: string): Props["appendTo"] | undefined {
   }
 }
 
+// Tippy 会把内容节点移进气泡。保留原节点，供 CharList 等小部件随后读取。
+function cloneContent(source: HTMLElement): HTMLElement {
+  if (!(source instanceof HTMLTemplateElement))
+    return source.cloneNode(true) as HTMLElement;
+
+  // <template> 让释义里的 <div> 不会截断外层段落。它本身不渲染，
+  // 把内容样式和完整片段放到可见的容器上，保留首尾文本和多个子节点。
+  const content = document.createElement("div");
+  content.className = source.className;
+  content.style.cssText = source.style.cssText;
+  content.append(document.importNode(source.content, true));
+  return content;
+}
+
 function mount(root: Element) {
   if (mounted.has(root)) return;
 
@@ -71,15 +85,11 @@ function mount(root: Element) {
   // reference._tippy：别的脚本（比如切换期间还留着的旧 gadget）已经挂过就不再重复挂
   if (!reference || !source || reference._tippy) return;
 
-  // tippy 是把 content 节点「搬」进 popper 的（setContent 走 appendChild），直接传原节点
-  // 会把 `.mc-tooltips` 的第二个子节点从文档里摘走。像 CharList 这种先把 DOM 当数据源读
-  // innerHTML 的小部件（#filter-data 在 head 的本入口扫描时就已经解析完了），拿到的就是
-  // 残缺结构。所以传副本，原节点留在原地继续 display:none。
-  const content = source.cloneNode(true) as HTMLElement;
+  const content = cloneContent(source);
   // 模板:Popup 里内容节点是 display:none 的，交给 tippy 之前要放出来。
   content.style.display = "block";
 
-  const { appendTo, interactive, size, theme, trigger } = content.dataset;
+  const { appendTo, interactive, size, theme, trigger } = source.dataset;
   const props: Partial<Props> = {
     content,
     arrow: true,

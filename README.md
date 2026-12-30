@@ -100,6 +100,22 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 会缓存旧版，而 `pnpm run prune` 会把 OSS 上不在本次 `dist/` 里的文件删掉，一旦它们依赖了
 带 hash 的 chunk，缓存里的旧产物就会指向已经被删掉的文件。修改构建配置时需检查这些固定入口的依赖；当前没有自动断言插件。
 
+### Tooltip 的内容节点
+
+`.mc-tooltips` 的第一个子元素是触发器，第二个子元素提供弹窗内容和 `data-*` 选项。
+旧版隐藏 `span` 仍可使用。段落中的弹窗包含 `div` 等块级元素时，使用原生 `template`
+可以避免解析器提前闭合外层 `p`。下面是微件或扩展应输出的 HTML，直接写在 Wikitext 里的
+`<template>` 会被 PRTS 转义。
+
+```html
+<span class="mc-tooltips">
+  <span class="term">神经损伤</span>
+  <template data-size="350" data-interactive="true" data-append-to="body">
+    第一段释义<div class="divider"></div>第二段释义
+  </template>
+</span>
+```
+
 ## 发布
 
 > [!WARNING]

@@ -11,7 +11,8 @@ function convert(node: Node): string {
 
   if (node.classList.contains("mc-tooltips")) {
     const term = node.children[0];
-    const tip = node.children[1]?.cloneNode(true) as HTMLElement | undefined;
+    const clone = node.children[1]?.cloneNode(true) as Element | undefined;
+    const tip = clone instanceof HTMLTemplateElement ? clone.content : clone;
     if (tip) for (const br of tip.querySelectorAll("br")) br.replaceWith("\n");
     const text = (tip?.textContent ?? "")
       // 首行「术语: xx」就是触发词自己，去掉

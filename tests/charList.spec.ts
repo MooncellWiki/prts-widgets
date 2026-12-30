@@ -624,6 +624,18 @@ describe("特性 HTML", () => {
     expect(el.querySelectorAll(".mc-tooltips br").length).toBe(2);
   });
 
+  it("从 template 读取术语释义，保留原文中的换行标签", () => {
+    const el = document.createElement("div");
+    el.innerHTML =
+      '<span class="mc-tooltips"><span>鼓舞</span><template><strong>术语: 鼓舞</strong><br>获得加成<br>同类取最高</template></span>';
+    expect(convertFeature(el)).toBe(
+      '<span class="ak-term" tabindex="0" data-tip="获得加成\n同类取最高">鼓舞</span>',
+    );
+    expect(
+      el.querySelector("template")!.content.querySelectorAll("br"),
+    ).toHaveLength(2);
+  });
+
   it("文字与属性里的特殊字符都转义", () => {
     const el = document.createElement("div");
     el.innerHTML =
