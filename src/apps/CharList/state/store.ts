@@ -1,4 +1,4 @@
-import { computed, reactive, shallowRef, watch } from "vue";
+import { computed, markRaw, reactive, shallowRef, watch } from "vue";
 
 import { defineStore } from "pinia";
 
@@ -23,7 +23,7 @@ import {
   setAnd,
   type FilterState,
 } from "../model/filter";
-import { ADVANCED_TABS } from "../model/filters";
+import { ADVANCED_TABS, FILTERS } from "../model/filters";
 import { PROFESSION_ORDER, PROFESSIONS } from "../model/professions";
 import { sortChars } from "../model/sort";
 import { charStats, type CharStats } from "../model/stats";
@@ -31,6 +31,9 @@ import { charStats, type CharStats } from "../model/stats";
 import { buildHash, readHash, type HashState } from "./hash";
 
 import type { Char } from "../data";
+
+// 固定定义不进 Vue 响应式，响应式部分只有各实例的 selection。
+for (const def of Object.values(FILTERS)) markRaw(def);
 
 /** 高级筛选开没开、停在哪个页签，记在 localStorage */
 const ADVANCED_KEY = "olFilterAdvanced";

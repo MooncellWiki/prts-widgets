@@ -1,4 +1,4 @@
-import type { Char } from "../data";
+import type { Char } from "./char";
 import type { StatKey } from "./consts";
 
 export interface CharStats {

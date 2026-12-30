@@ -33,6 +33,7 @@ import {
   resolveReimportTarget,
   SklandError,
   type SklandCredentials,
+  inlineNoReferrerFallback,
 } from "../data";
 import { DEFAULT_SHOW_INFO, DEFAULT_SIGN, SHOW_ITEMS } from "../model/option";
 import {
@@ -537,31 +538,6 @@ async function readPngDimensions(
     return w > 0 && h > 0 ? { width: w, height: h } : null;
   } catch {
     return null;
-  }
-}
-
-/** 若 snapdom 默认 fetch 因防盗链失败，对显式标记 no-referrer 的图片按无来源重试内联 */
-async function inlineNoReferrerFallback(info: {
-  src?: string;
-  element?: HTMLImageElement;
-}): Promise<string> {
-  if (!info.src || info.element?.referrerPolicy !== "no-referrer") return "";
-  try {
-    const resp = await fetch(info.src, {
-      referrerPolicy: "no-referrer",
-      mode: "cors",
-    });
-    if (!resp.ok) return "";
-    const blob = await resp.blob();
-    return await new Promise<string>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () =>
-        resolve(typeof reader.result === "string" ? reader.result : "");
-      reader.onerror = () => resolve("");
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return "";
   }
 }
 

@@ -2,7 +2,7 @@ import { defineQueryOptions } from "@pinia/colada";
 
 import { WEEDY_ENDPOINT } from "@/shared/domain/consts";
 
-import type { FluidParams } from "./engine/fluid";
+import type { FluidParams } from "./model";
 
 type Author = { name: string; avatar?: string };
 interface Asset {

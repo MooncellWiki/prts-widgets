@@ -1,8 +1,6 @@
-import { markRaw } from "vue";
-
 import { BRANCHES, PROFESSION_ORDER } from "./professions";
 
-import type { Char } from "../data";
+import type { Char } from "./char";
 
 /** 匹配一行时可参考的行级开关：目前只有「势力」行用（档案 / 作战、隐藏势力）。 */
 export interface MatchContext {
@@ -332,9 +330,6 @@ export const FILTERS = {
     ),
   },
 } satisfies Record<string, FilterDef>;
-
-// 固定定义不进 Vue 响应式，响应式部分只有各实例的 selection。
-for (const def of Object.values(FILTERS)) markRaw(def);
 
 export type FilterId = keyof typeof FILTERS;
 

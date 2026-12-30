@@ -4,8 +4,8 @@ import { ref, shallowRef } from "vue";
 import { AkButton, AkScope } from "@mooncellwiki/prts-design-vue";
 
 import { useHostTheme } from "@/shared/composables/useHostTheme";
-import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 
+import { fetchSpineMeta } from "./data";
 import SpineViewer from "./ui/SpineViewer.vue";
 
 import type { SpineMeta } from "./model";
@@ -29,11 +29,7 @@ async function load() {
   error.value = "";
   try {
     if (props.id) {
-      const resp = await fetch(
-        `${TORAPPU_ENDPOINT}/assets/char_spine/${props.id}/meta.json`,
-      );
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      meta.value = await resp.json();
+      meta.value = await fetchSpineMeta(props.id);
     } else if (props.conf) {
       meta.value = props.conf;
     } else {

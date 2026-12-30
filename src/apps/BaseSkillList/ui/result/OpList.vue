@@ -13,7 +13,7 @@ import HolderCard from "./HolderCard.vue";
 import RoomTag from "./RoomTag.vue";
 import SkillTile from "./SkillTile.vue";
 
-import type { Holding } from "../../data";
+import type { Holding } from "../../model/types";
 
 /**
  * 结果 · 干员（现网没有：要看某位干员有哪些后勤技能得去干员页）。一张卡一位干员：头像（职业 / 星级在角上）· 名字，

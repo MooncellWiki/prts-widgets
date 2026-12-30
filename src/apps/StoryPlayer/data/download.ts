@@ -10,11 +10,15 @@ export function saveBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
+export async function fetchAsset(url: string): Promise<Blob> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
+  return await response.blob();
+}
+
 export async function downloadAsset(
   url: string,
   filename: string,
 ): Promise<void> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`);
-  saveBlob(await response.blob(), filename);
+  saveBlob(await fetchAsset(url), filename);
 }

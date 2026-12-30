@@ -13,7 +13,7 @@ import {
 } from "../../model/assets";
 import { professionName } from "../../model/consts";
 
-import type { Char, Holding } from "../../data";
+import type { Char, Holding } from "../../model/types";
 
 /**
  * 干员头像 = 设计系统的干员卡（同首页「亮点干员」：纯头像、不出名字栏）。

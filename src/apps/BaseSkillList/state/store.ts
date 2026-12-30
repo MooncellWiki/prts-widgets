@@ -29,7 +29,7 @@ import { sortBuffs, sortChars } from "../model/sort";
 
 import { buildHash, readHash, type HashState } from "./hash";
 
-import type { Room, Source } from "../data";
+import type { Room, Source } from "../model/types";
 
 /** 设施页嵌着的那份：room 写设施的游戏 ID（MANUFACTURE）或名字（制造站），认不出来就当一览页 */
 export function resolveRoom(source: Source, room = ""): Room | undefined {

@@ -18,7 +18,7 @@ import {
 
 import { buildHash, readHash, type HashState } from "./hash";
 
-import type { Item } from "../data";
+import type { Item } from "../model/item";
 
 /**
  * 道具一览的全部状态：筛选 / 搜索 / 排序 / 显示方式 / 分页，以及和地址栏 # 参数的同步。

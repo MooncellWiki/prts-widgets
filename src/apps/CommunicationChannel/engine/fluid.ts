@@ -1,20 +1,4 @@
-export interface FluidParams {
-  scale?: number;
-  yStretch?: number;
-  octaves?: number;
-  warp?: number;
-  hue?: number;
-  edgePos?: number;
-  edgeWidth?: number;
-  glowIntensity?: number;
-  speed?: number;
-  windSpeed?: number;
-  colorOverrides?: {
-    bgWhite?: string;
-    shadowGray?: string;
-    accentGlow?: string;
-  };
-}
+import type { FluidParams } from "../model";
 
 // 帖文没有给出的参数使用频道网页的默认值。
 const DEFAULTS = {

@@ -3,7 +3,7 @@ import { createApp } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 
 import XbMapViewer from "@/apps/XbMapViewer/App.vue";
-import * as mapConsts from "@/apps/XbMapViewer/state";
+import * as mapConsts from "@/apps/XbMapViewer/data";
 
 // 宽度达到 25 格才有「放大查看」入口。
 const wideMap = {

@@ -1,6 +1,6 @@
 import { statNumber, type CharStats } from "./stats";
 
-import type { Char } from "../data";
+import type { Char } from "./char";
 import type { Sort } from "./consts";
 
 /**

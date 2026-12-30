@@ -17,9 +17,9 @@ import {
   EMPTY_MEDAL_META,
   HIDDEN_CATEGORY_NAME,
   medalMetaQuery,
-  useMedalMobile,
 } from "@/domains/medal/data";
 import type { Medal, MedalMetaData, MiniMedal } from "@/domains/medal/model";
+import { useMedalMobile } from "@/domains/medal/state";
 import MedalComponent from "@/domains/medal/ui/Medal.vue";
 import MedalGroupComponent from "@/domains/medal/ui/MedalGroup.vue";
 import { useHostTheme } from "@/shared/composables/useHostTheme";

@@ -7,7 +7,8 @@ import { getNaiveUILocale } from "@/shared/legacy-naive/naiveLocale";
 import { useTheme } from "@/shared/legacy-naive/theme";
 
 import Map, { type Props } from "./Map.vue";
-import { getConstData, mapDarkKey, type XbConstData } from "./state";
+import { getConstData, type XbConstData } from "./data";
+import { mapDarkKey } from "./state";
 
 const xbMapConst = ref<XbConstData>();
 onBeforeMount(async () => {

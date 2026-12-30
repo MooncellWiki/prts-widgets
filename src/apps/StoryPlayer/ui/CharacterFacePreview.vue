@@ -5,6 +5,8 @@ import { AkSpinner } from "@mooncellwiki/prts-design-vue";
 
 import type { StoryFaceRect } from "@/engines/story-player/types";
 
+import { fetchAsset } from "../data/download";
+
 const props = defineProps<{
   baseUrl: string;
   faceUrl: string;
@@ -36,10 +38,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
 async function loadDownloadImage(
   url: string,
 ): Promise<{ image: HTMLImageElement; objectUrl: string }> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`failed to fetch image: ${url}`);
-
-  const objectUrl = URL.createObjectURL(await response.blob());
+  const objectUrl = URL.createObjectURL(await fetchAsset(url));
   try {
     return { image: await loadImage(objectUrl), objectUrl };
   } catch (error) {

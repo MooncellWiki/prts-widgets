@@ -72,9 +72,9 @@ import {
 import { createReplay, routeKey, scopeKey, type ReplayActor } from "./replay";
 import { createRuneChoices } from "./runes";
 
+import type { BoardRoute, BoardToken } from "../model/board";
 import type { ViewMode } from "../model/camera";
 import type { TileInfoMap } from "../model/tiles";
-import type { BoardRoute, BoardToken } from "../ui/MapBoard.vue";
 
 /** 同时画出的其它路线：选中那组出发前这么多秒内出发的（同 map.ark-nights.com 的默认值） */
 export const TRAIL_SECONDS = 10;

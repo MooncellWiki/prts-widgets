@@ -1,5 +1,4 @@
 import { defineQueryOptions } from "@pinia/colada";
-import { createSharedComposable, useMediaQuery } from "@vueuse/core";
 
 import type {
   MedalCategory,
@@ -10,11 +9,6 @@ import type {
 } from "./model";
 
 export const HIDDEN_CATEGORY_NAME = "加密奖章";
-
-/** 与 PRTS CSS 断点对齐；多个奖章卡片共用同一个 matchMedia 监听 */
-export const useMedalMobile = createSharedComposable(() =>
-  useMediaQuery("(max-width: 640px)"),
-);
 
 function normalizeExtraDesc(cate: RawMedalCategory): Array<string> | undefined {
   if (!Array.isArray(cate.extraDesc) || cate.extraDesc.length < 2)

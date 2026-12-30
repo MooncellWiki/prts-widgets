@@ -3,7 +3,9 @@ import { onMounted, onScopeDispose, useTemplateRef, watch } from "vue";
 
 import { usePreferredReducedMotion } from "@vueuse/core";
 
-import { fluidRenderer, type FluidParams } from "../engine/fluid";
+import { fluidRenderer } from "../engine/fluid";
+
+import type { FluidParams } from "../model";
 
 const props = defineProps<{ params: FluidParams; playing: boolean }>();
 const emit = defineEmits<{ failed: [] }>();

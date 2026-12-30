@@ -15,8 +15,8 @@ import {
 
 import DeviceGlyph from "./DeviceGlyph.vue";
 
+import type { BoardToken } from "../model/board";
 import type { Board } from "../model/level";
-import type { BoardToken } from "./MapBoard.vue";
 
 /**
  * 图例：只列这张图上有的。底色五种按高低排；起点 / 终点等有专门画法的各一项；

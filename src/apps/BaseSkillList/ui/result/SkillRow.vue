@@ -12,7 +12,7 @@ import { hasMath, typesetMath } from "../mathJax";
 import HolderCard from "./HolderCard.vue";
 import SkillTile from "./SkillTile.vue";
 
-import type { Buff, Holding } from "../../data";
+import type { Buff, Holding } from "../../model/types";
 
 /**
  * 一行一条技能：方砖 ‖ 名字 · 效率 / 替换关系 / 描述 / 备注 ‖ 持有干员。三列垂直居中。

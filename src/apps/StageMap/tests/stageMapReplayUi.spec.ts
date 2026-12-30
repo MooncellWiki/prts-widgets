@@ -11,9 +11,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import StageMap from "@/apps/StageMap/App.vue";
+import type { BoardRoute } from "@/apps/StageMap/model/board";
 import { Board, type MapData } from "@/apps/StageMap/model/level";
 import type { PreviewMarker } from "@/apps/StageMap/state/replay";
-import MapBoard, { type BoardRoute } from "@/apps/StageMap/ui/MapBoard.vue";
+import MapBoard from "@/apps/StageMap/ui/MapBoard.vue";
 
 import level0107 from "./fixtures/level_main_01-07.json";
 

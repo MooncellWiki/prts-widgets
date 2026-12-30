@@ -10,8 +10,8 @@ import {
   type ScreenPoint,
   type ViewMode,
 } from "../model/camera";
-import { deviceLabels, type DeviceKind } from "../model/devices";
-import { gridLabel, type Board, type GridPos, type Vec2 } from "../model/level";
+import { deviceLabels } from "../model/devices";
+import { gridLabel, type Board, type Vec2 } from "../model/level";
 import {
   clipPolyline,
   inArea,
@@ -29,6 +29,7 @@ import {
 
 import DeviceGlyph from "./DeviceGlyph.vue";
 
+import type { BoardRoute, BoardToken } from "../model/board";
 import type { RoutePath } from "../model/routes";
 import type { PreviewMarker } from "../state/replay";
 
@@ -39,22 +40,6 @@ import type { PreviewMarker } from "../state/replay";
  * 底色按高度深浅（越高越接近前景色），其余功能地块画右上角的黄色角标；
  * 每格的 data-tip 是「坐标 · 名称 · 说明」，提示气泡由外层的 useHoverTip 接。
  */
-export interface BoardRoute {
-  path: RoutePath;
-  /** active：当前选中的那组；dim：同时在场的其它路线 */
-  state: "active" | "dim";
-}
-
-export interface BoardToken {
-  id?: string;
-  pos: GridPos;
-  name: string;
-  kind?: DeviceKind;
-  icon?: string;
-  /** 默认不出场（hidden 预设，由出兵动作激活） */
-  hidden: boolean;
-}
-
 const props = defineProps<{
   board: Board;
   area?: MapArea;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { roomGlyphStyle, roomVars } from "../../model/room";
 
-import type { Room } from "../../data";
+import type { Room } from "../../model/types";
 
 /** 一枚设施名（线稿取设施色）：干员视图的每级技能带一枚（技能视图看组头） */
 defineProps<{ room: Room }>();

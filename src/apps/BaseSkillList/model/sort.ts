@@ -1,5 +1,5 @@
-import type { Buff, Char } from "../data";
 import type { Sort } from "./consts";
+import type { Buff, Char } from "./types";
 
 /**
  * 技能：结果始终按设施分组，先按设施次序（倒序也不倒设施），组内再排——

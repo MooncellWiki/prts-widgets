@@ -8,8 +8,6 @@ import {
   baseSkillSourceQuery,
   buildSource,
   parseNote,
-  type BuildingBuffData,
-  type RawSource,
 } from "@/apps/BaseSkillList/data";
 import { DEFAULT_SORT, View } from "@/apps/BaseSkillList/model/consts";
 import {
@@ -28,6 +26,10 @@ import {
 } from "@/apps/BaseSkillList/model/richText";
 import { roomGlyphStyle } from "@/apps/BaseSkillList/model/room";
 import { sortBuffs, sortChars } from "@/apps/BaseSkillList/model/sort";
+import type {
+  BuildingBuffData,
+  RawSource,
+} from "@/apps/BaseSkillList/model/types";
 import { buildHash, readHash } from "@/apps/BaseSkillList/state/hash";
 import { createBaseSkillList } from "@/apps/BaseSkillList/state/store";
 

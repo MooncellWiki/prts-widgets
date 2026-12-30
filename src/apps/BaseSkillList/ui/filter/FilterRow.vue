@@ -7,8 +7,8 @@ import { eliteIcon, professionLine } from "../../model/assets";
 import { glyphStyle, roomGlyphStyle, roomVars } from "../../model/room";
 import { useBaseSkillList } from "../../state/store";
 
-import type { Room } from "../../data";
 import type { FilterOption, FilterState } from "../../model/filter";
+import type { Room } from "../../model/types";
 
 /**
  * 一行筛选 = 标签列 + 选项芯片（排布同道具一览的筛选行）。选中后标签左缘出青条、露出「清除」；不设「全选」。

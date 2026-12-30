@@ -1,7 +1,7 @@
 import { FILTER_IDS, FILTERS, type FilterId } from "./filters";
 
-import type { Item } from "../data";
 import type { Sort } from "./consts";
+import type { Item } from "./item";
 
 /** 各行已选的选项 */
 export type Selection = Record<FilterId, Set<string>>;

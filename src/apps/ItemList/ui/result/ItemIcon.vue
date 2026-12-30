@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { PLACEHOLDER_ICON, type Item } from "../../data";
+import { PLACEHOLDER_ICON } from "../../data";
+
+import type { Item } from "../../model/item";
 
 /**
  * 道具图标：设计系统 .ak-item 的结构（合成图自带底框，占满框）。

@@ -17,7 +17,7 @@ import FilterPanel from "./filter/FilterPanel.vue";
 import OpList from "./result/OpList.vue";
 import SkillList from "./result/SkillList.vue";
 
-import type { Source } from "../data";
+import type { Source } from "../model/types";
 
 /**
  * 数据到了以后的整页：建状态、和地址栏同步、量宽度、画提示气泡。

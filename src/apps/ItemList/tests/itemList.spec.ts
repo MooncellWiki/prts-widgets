@@ -4,13 +4,14 @@ import { createPinia, disposePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ItemList from "@/apps/ItemList/App.vue";
-import { PLACEHOLDER_ICON, readItems, type Item } from "@/apps/ItemList/data";
+import { PLACEHOLDER_ICON, readItems } from "@/apps/ItemList/data";
 import { DEFAULT_SORT, View } from "@/apps/ItemList/model/consts";
 import {
   FILTER_IDS,
   FILTERS,
   itemOptions,
 } from "@/apps/ItemList/model/filters";
+import type { Item } from "@/apps/ItemList/model/item";
 import {
   emptyOptions,
   emptySelection,

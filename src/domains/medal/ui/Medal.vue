@@ -6,7 +6,7 @@ import { AkCard, AkTag, AkTooltip } from "@mooncellwiki/prts-design-vue";
 import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 import { getImagePath } from "@/shared/utils/utils";
 
-import { useMedalMobile } from "../data";
+import { useMedalMobile } from "../state";
 
 import MedalImage from "./MedalImage.vue";
 import MiniMedalComponent from "./MiniMedal.vue";

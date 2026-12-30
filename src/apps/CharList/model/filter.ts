@@ -8,7 +8,7 @@ import {
 } from "./filters";
 import { BRANCH_BY_NAME } from "./professions";
 
-import type { Char } from "../data";
+import type { Char } from "./char";
 
 export interface FilterSelection {
   selected: Set<string>;

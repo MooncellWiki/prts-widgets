@@ -1,34 +1,9 @@
 import { TORAPPU_ENDPOINT } from "@/shared/domain/consts";
 import { getImagePath } from "@/shared/utils/utils";
 
-import { itemOptions, type FilterId } from "./model/filters";
+import { itemOptions } from "./model/filters";
 
-export interface Item {
-  /** 在模板输出里的次序：列表的 key（道具名、itemId 都有重复的） */
-  index: number;
-  name: string;
-  itemId: string;
-  /** 0–5 = 游戏的 ItemRarity TIER_1…TIER_6 */
-  rarity: number;
-  sortId: number;
-  /** category1–3 里填了的 */
-  categories: string[];
-  usage: string;
-  usageHtml: string;
-  description: string;
-  descriptionHtml: string;
-  /** 获取途径按「、，,」拆开的各段 */
-  obtain: string[];
-  obtainHtml: string;
-  icon: string;
-  /** 图标是白色线稿，要垫深色底 */
-  dark: boolean;
-  href: string;
-  /** 搜索用：名称 + 用途 + 描述，已转小写 */
-  haystack: string;
-  /** 落在各行筛选的哪些选项里 */
-  options: Record<FilterId, ReadonlySet<string>>;
-}
+import type { Item } from "./model/item";
 
 /** 取不到图时的占位图 */
 export const PLACEHOLDER_ICON = getImagePath("无图片占位符.png");

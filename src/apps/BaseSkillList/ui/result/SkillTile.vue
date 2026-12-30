@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { skillIcon } from "../../model/assets";
 
-import type { Buff } from "../../data";
+import type { Buff } from "../../model/types";
 
 /**
  * 技能方砖：游戏技能名条的底色（BuildingBuffDescView 的 _bkgTitle = buffColor）+ 白色技能图标。

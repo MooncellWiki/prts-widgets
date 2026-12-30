@@ -6,7 +6,7 @@ import { useBaseSkillList } from "../../state/store";
 
 import SkillRow from "./SkillRow.vue";
 
-import type { Buff, Room } from "../../data";
+import type { Buff, Room } from "../../model/types";
 
 /**
  * 结果 · 技能。不分页，始终按设施分组（排序只在组内排，见 sort.ts），同现网每个设施一张默认折叠的表：

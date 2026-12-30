@@ -3,7 +3,9 @@ import { computed, inject, onMounted, ref } from "vue";
 
 import { getImagePath } from "@/shared/utils/utils";
 
-import { mapDarkKey, type BlockDefine } from "./state";
+import { mapDarkKey } from "./state";
+
+import type { BlockDefine } from "./data";
 
 const props = withDefaults(
   defineProps<{

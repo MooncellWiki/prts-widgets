@@ -443,3 +443,28 @@ export async function getPlayerInfo(
     corruptedCharIds,
   };
 }
+
+/** 若 snapdom 默认 fetch 因防盗链失败，对显式标记 no-referrer 的图片按无来源重试内联 */
+export async function inlineNoReferrerFallback(info: {
+  src?: string;
+  element?: HTMLImageElement;
+}): Promise<string> {
+  if (!info.src || info.element?.referrerPolicy !== "no-referrer") return "";
+  try {
+    const resp = await fetch(info.src, {
+      referrerPolicy: "no-referrer",
+      mode: "cors",
+    });
+    if (!resp.ok) return "";
+    const blob = await resp.blob();
+    return await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () =>
+        resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return "";
+  }
+}

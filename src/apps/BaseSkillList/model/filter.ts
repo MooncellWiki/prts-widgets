@@ -1,6 +1,6 @@
 import { condText, professionName, PROFESSIONS } from "./consts";
 
-import type { Buff, Char, Holding, Room, Source } from "../data";
+import type { Buff, Char, Holding, Room, Source } from "./types";
 
 export type FilterId = "room" | "target" | "phase" | "rarity" | "prof";
 

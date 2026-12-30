@@ -23,7 +23,7 @@ import FilterPanel from "./ui/filter/FilterPanel.vue";
 import ResultGrid from "./ui/result/ResultGrid.vue";
 import ResultList from "./ui/result/ResultList.vue";
 
-import type { Item } from "./data";
+import type { Item } from "./model/item";
 
 /**
  * 道具一览（PRTS Design 视觉，排布同干员一览）：

@@ -1,5 +1,6 @@
 import { convertFeature } from "./model/feature";
 
+import type { Char as CharData } from "./model/char";
 import type { Rarity } from "@mooncellwiki/prts-design-vue";
 
 const getLast = (str: string) => {
@@ -10,7 +11,7 @@ const getLast = (str: string) => {
   return Number.parseInt(str);
 };
 
-export class Char {
+export class Char implements CharData {
   zh: string;
   profession: string;
   rarity: number;

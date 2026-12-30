@@ -1,4 +1,4 @@
-import type { Room } from "../data";
+import type { Room } from "./types";
 
 /** 白色线稿当遮罩：颜色由 background: currentColor 定（.rs-glyph） */
 export const glyphStyle = (src: string) => ({ maskImage: `url("${src}")` });

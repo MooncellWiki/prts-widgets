@@ -3,8 +3,8 @@ import { computed, onMounted, ref } from "vue";
 
 import Block from "./Block.vue";
 
+import type { XbConstData } from "./data";
 import type { LevelData } from "./model";
-import type { XbConstData } from "./state";
 
 export interface Props {
   map: LevelData;
