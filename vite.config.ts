@@ -1,4 +1,3 @@
-import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,8 +19,13 @@ import {
   gateTemplate,
   LEGACY_WIDGETS,
 } from "./build/legacy-skin-gate/index.ts";
+import { discoverPages } from "./build/pages.ts";
 import { channelAssets } from "./build/plugins/channel-assets.ts";
 import { devWidgetLinks } from "./build/plugins/dev-widget-links.ts";
+import {
+  emitStandalonePages,
+  serveStandalonePages,
+} from "./build/plugins/standalone-pages.ts";
 import { tippyNamespace } from "./build/plugins/tippy-namespace.ts";
 import {
   emitWidgetTemplates,
@@ -31,6 +35,7 @@ import { discoverWidgets } from "./build/widgets.ts";
 
 const BASE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const widgets = discoverWidgets(BASE_DIR);
+const pages = discoverPages(BASE_DIR);
 
 /**
  * 旧皮肤上的干员一览 / 公招计算 / 敌人一览 / 道具一览照旧用改版前的构建产物（清单与原因见 build/legacy-skin-gate）。
@@ -73,9 +78,8 @@ for (const widget of widgets) {
 }
 
 const pagesInput: Record<string, string> = {};
-for (const page of readdirSync(path.join(BASE_DIR, "pages/"))) {
-  if (page.endsWith(".html"))
-    pagesInput[`${page.slice(0, -5)}Page`] = `pages/${page}`;
+for (const page of pages) {
+  pagesInput[page.inputName] = page.html;
 }
 
 // https://vitejs.dev/config/
@@ -89,6 +93,7 @@ export default defineConfig(({ command }) => {
     },
     plugins: [
       resolveWidgetDevEntries(widgets, BASE_DIR),
+      serveStandalonePages(pages),
       channelAssets(),
       devWidgetLinks(widgets.map((widget) => widget.name)),
       vue(),
@@ -100,6 +105,7 @@ export default defineConfig(({ command }) => {
       }),
       tippyNamespace(),
       emitWidgetTemplates(widgets),
+      emitStandalonePages(pages),
       legacySkinGate(),
       isolateFixedEntries(),
       visualizer({ sourcemap: true }),
