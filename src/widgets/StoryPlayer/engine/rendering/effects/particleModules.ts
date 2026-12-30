@@ -1,3 +1,5 @@
+import { particleReciprocal } from "./particleLifetime";
+
 // Torappu v1 serializes enabled Unity modules only. Check their modes when
 // binding the prefab, before decoding textures or allocating any particles.
 export interface Vector3 {
@@ -60,6 +62,16 @@ interface Shape {
   randomPositionAmount: number;
 }
 
+export type ColorCurve =
+  | { minMaxState: 0 | 2; minColor: Color; maxColor: Color }
+  | { minMaxState: 1 | 4; maxGradient: Gradient }
+  | { minMaxState: 3; minGradient: Gradient; maxGradient: Gradient };
+
+type SheetTiming =
+  | { timeMode?: 0 }
+  | { timeMode: 1; speedRange: { x: number; y: number } }
+  | { timeMode: 2; fps: number };
+
 export interface ParticleSystem {
   VelocityModule?: {
     x: Curve;
@@ -73,6 +85,19 @@ export interface ParticleSystem {
     radial: Curve;
   };
   RotationModule?: { curve: Curve; x: Curve; y: Curve; separateAxes: boolean };
+  UVModule?: SheetTiming & {
+    mode?: number;
+    uvChannelMask?: number;
+    tilesX: number;
+    tilesY: number;
+    cycles: number;
+    frameOverTime: Curve;
+    startFrame: Curve;
+    animationType: number;
+    rowMode: number;
+    rowIndex: number;
+  };
+
   lengthInSec: number;
   stopAction?: number;
   ringBufferMode?: number;
@@ -101,7 +126,7 @@ export interface ParticleSystem {
     startLifetime: Curve;
     startSize: Curve;
     startSpeed: Curve;
-    startColor: { minMaxState: 0 | 2; minColor: Color; maxColor: Color };
+    startColor: ColorCurve;
   };
   EmissionModule: {
     rateOverTime: Curve;
@@ -115,7 +140,7 @@ export interface ParticleSystem {
   };
   ShapeModule?: Shape;
   SizeModule?: { curve: Curve; y: Curve; separateAxes: boolean };
-  ColorModule?: { gradient: { minMaxState: number; maxGradient: Gradient } };
+  ColorModule?: { gradient: ColorCurve };
   ClampVelocityModule?: {
     magnitude: Curve;
     dampen: number;
@@ -165,6 +190,40 @@ const f32 = Math.fround;
 const minPositive = f32(1e-4);
 const maxAngle = f32(1745.3292236328125);
 
+// Gradient::Transfer (0x48091F–0x480980) expands short ramps using the
+// first inline key. RGB and alpha share key1 but have independent times.
+function readGradient(g: Gradient): Gradient {
+  if (!g?.key0) return g;
+  const rgb = g.m_NumColorKeys === 0 || g.m_NumColorKeys === 1;
+  const alpha = g.m_NumAlphaKeys === 0 || g.m_NumAlphaKeys === 1;
+  if (!rgb && !alpha) return g;
+  return {
+    ...g,
+    ...(rgb ? { m_NumColorKeys: 2, ctime0: 0, ctime1: 65535 } : {}),
+    ...(alpha ? { m_NumAlphaKeys: 2, atime0: 0, atime1: 65535 } : {}),
+    key1: {
+      ...(rgb ? g.key0 : g.key1),
+      a: alpha ? g.key0.a : g.key1?.a,
+    },
+  };
+}
+
+function readColorCurve(curve: ColorCurve): ColorCurve {
+  switch (curve?.minMaxState) {
+    case 1:
+    case 4:
+      return { ...curve, maxGradient: readGradient(curve.maxGradient) };
+    case 3:
+      return {
+        ...curve,
+        minGradient: readGradient(curve.minGradient),
+        maxGradient: readGradient(curve.maxGradient),
+      };
+    default:
+      return curve;
+  }
+}
+
 // Apply PC 2801 Transfer<StreamedBinaryRead> and CheckConsistency (0xAC8520)
 // bounds for every admitted module without mutating the source manifest.
 export function readParticleSystem(source: ParticleSystem): ParticleSystem {
@@ -195,6 +254,7 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
     system.InitialModule = {
       ...initial,
       maxNumParticles: clampValue(initial.maxNumParticles, 0),
+      startColor: readColorCurve(initial.startColor),
       startLifetime: initial.startLifetime
         ? clampScalars(initial.startLifetime, minPositive)
         : initial.startLifetime,
@@ -226,6 +286,9 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
         : initial.gravityModifier,
     };
   }
+  const color = source.ColorModule;
+  if (color)
+    system.ColorModule = { ...color, gradient: readColorCurve(color.gradient) };
   const emission = source.EmissionModule;
   if (emission) {
     // EmissionModule::Transfer (0xAE5FA0, 0xAE7630) and CheckConsistency
@@ -312,11 +375,43 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
       randomPositionAmount: clampValue(shape.randomPositionAmount, 0),
     };
   }
+  // UVModule::Transfer (0xF12960) bounds the grid and its timing.
+  const uv = source.UVModule;
+  if (!uv) return system;
+  // PrepareForRender (0xABB770) enables sprite geometry for any of the
+  // six UV channels. Grid mode only affects the UV0 our shaders sample.
+  const channels = (uv.uvChannelMask ?? -1) & 0x3f;
+  const mode = clampValue(uv.mode ?? 0, 0, 1);
+  if (channels === 0 || (mode === 0 && (channels & 1) === 0)) {
+    delete system.UVModule;
+    return system;
+  }
+  const timing = (n: number) => Math.max(minPositive, Math.min(100000, n));
+  const sheet = {
+    ...uv,
+    mode,
+    animationType: clampValue(uv.animationType, 0, 1),
+    rowMode: clampValue(uv.rowMode, 0, 2),
+    tilesX: Math.max(1, uv.tilesX),
+    tilesY: Math.max(1, uv.tilesY),
+    cycles: timing(uv.cycles),
+  };
+  // The serialized integer can be outside the SheetTiming union.
+  if (sheet.timeMode !== undefined)
+    sheet.timeMode = clampValue(sheet.timeMode, 0, 2) as 0 | 1 | 2;
+  if (sheet.timeMode === 2) sheet.fps = timing(sheet.fps);
+  if (sheet.timeMode === 1 && sheet.speedRange)
+    sheet.speedRange = {
+      x: Math.max(0, sheet.speedRange.x),
+      y: Math.max(0, sheet.speedRange.y),
+    };
+  system.UVModule = sheet;
   return system;
 }
 
 const modules = new Set<string>([
   "VelocityModule",
+  "UVModule",
   "RotationModule",
   "InitialModule",
   "EmissionModule",
@@ -346,6 +441,94 @@ function overLifetime(curve: Curve) {
     (valid(curve.maxCurve.m_Curve) &&
       (curve.minMaxState !== 2 || valid(curve.minCurve.m_Curve)))
   );
+}
+
+function supportedColor32(c: Color | undefined) {
+  return (
+    !!c &&
+    c.r !== undefined &&
+    c.g !== undefined &&
+    c.b !== undefined &&
+    c.a !== undefined
+  );
+}
+
+function supportedTimeSlot(t: number | undefined) {
+  return typeof t === "number" && Number.isInteger(t) && t >= 0 && t <= 0xffff;
+}
+
+// Callers can check a raw system or one already normalized by Transfer.
+function supportedGradient(raw: Gradient | undefined) {
+  if (!raw || raw.m_Mode !== 0) return false;
+  const g = readGradient(raw);
+  if (
+    !Number.isInteger(g.m_NumColorKeys) ||
+    g.m_NumColorKeys < 2 ||
+    g.m_NumColorKeys > 8 ||
+    !Number.isInteger(g.m_NumAlphaKeys) ||
+    g.m_NumAlphaKeys < 2 ||
+    g.m_NumAlphaKeys > 8
+  )
+    return false;
+  // Post-Transfer time slots are UInt16 integers and key structs are always
+  // present (0x480800, 0x480840); 0xF8E50 and 0x482DC0 read ctime[0..nc) and
+  // atime[0..na). Missing/non-UInt16 JSON times would evaluate differently.
+  for (let i = 0; i < g.m_NumColorKeys; i++)
+    if (!supportedColor32(g[`key${i}`]) || !supportedTimeSlot(g[`ctime${i}`]))
+      return false;
+  for (let i = 0; i < g.m_NumAlphaKeys; i++)
+    if (!supportedColor32(g[`key${i}`]) || !supportedTimeSlot(g[`atime${i}`]))
+      return false;
+  return true;
+}
+
+function supportedColor(curve: ColorCurve) {
+  switch (curve?.minMaxState) {
+    case 0:
+    case 2:
+      // MinMaxGradient::Transfer (0xAB4280) always fills both inline colors.
+      return (
+        supportedColor32(curve.minColor) && supportedColor32(curve.maxColor)
+      );
+    case 1:
+    case 4:
+      return supportedGradient(curve.maxGradient);
+    case 3:
+      return (
+        supportedGradient(curve.minGradient) &&
+        supportedGradient(curve.maxGradient)
+      );
+    default:
+      return false;
+  }
+}
+
+function supportedSheet(uv: NonNullable<ParticleSystem["UVModule"]>) {
+  // PrepareForRender (0xABB770) packs tilesX into 10 bits and tilesY into
+  // 9 bits for the quad jobs (0xEA8E10 total tiles, 0xED0B10 row/column
+  // reciprocals), while UVModule::Update reads the full fields. Only admit
+  // grids where both representations agree.
+  if (
+    (uv.mode ?? 0) !== 0 ||
+    !(uv.tilesX > 0 && uv.tilesY > 0) ||
+    uv.tilesX > 0x3ff ||
+    uv.tilesY > 0x1ff ||
+    !overLifetime(uv.startFrame)
+  )
+    return false;
+  switch (uv.timeMode) {
+    case undefined:
+    case 0:
+      return overLifetime(uv.frameOverTime);
+    case 1:
+      return (
+        Number.isFinite(uv.speedRange?.x) && Number.isFinite(uv.speedRange?.y)
+      );
+    case 2:
+      return Number.isFinite(uv.fps);
+    default:
+      return false;
+  }
 }
 
 // VelocityModule::Update and UpdateProcedural (0xF85940, 0xF86210)
@@ -435,7 +618,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     (initial.size3D && !overLifetime(initial.startSizeY)) ||
     (initial.rotation3D &&
       ![initial.startRotationX, initial.startRotationY].every(startValue)) ||
-    ![0, 2].includes(initial.startColor.minMaxState)
+    !supportedColor(initial.startColor)
   )
     return "InitialModule";
   const burst = emission?.m_Bursts[0];
@@ -468,6 +651,8 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   const rotation = system.RotationModule;
   if (rotation && (rotation.separateAxes || !overLifetime(rotation.curve)))
     return "RotationModule";
+  const uv = system.UVModule;
+  if (uv && !supportedSheet(uv)) return "UVModule";
   if (
     shape &&
     (![4, 5, 8].includes(shape.type) ||
@@ -512,12 +697,7 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
     (!overLifetime(size.curve) || (size.separateAxes && !overLifetime(size.y)))
   )
     return "SizeModule";
-  if (
-    color &&
-    (color.gradient.minMaxState !== 1 ||
-      color.gradient.maxGradient.m_Mode !== 0)
-  )
-    return "ColorModule";
+  if (color && !supportedColor(color.gradient)) return "ColorModule";
 }
 
 export function mix(a: number, b: number, t: number): number {
@@ -797,38 +977,55 @@ export function normalizedAge(agePercent: number) {
 }
 
 export function colorByte(value: number) {
-  return Math.round(f32(Math.min(1, Math.max(0, value)) * 255));
+  // Gradient Color32 packing (0xAE1D2F mulps 255, 0xAE1D36 addps 0.5,
+  // 0xAE1D3D cvttps2dq; same sequence in 0x482DC0, 0xAE2E40, 0x4821C0 and
+  // 0xAEDB60) truncates after a float32 +0.5f; rounding the product alone
+  // differs for c = 0x3B008080f whose scaled float32 is 0.49999997f.
+  const v = f32(Math.min(1, Math.max(0, value)));
+  // cvttps2dq(NaN) produces 0x80000000 whose packed low byte is 0 (0xAE1D00,
+  // 0x482DC0, 0xAE2E40, 0xAEDB60); returning NaN would poison mixByte and vertex colors.
+  if (Number.isNaN(v)) return 0;
+  return Math.trunc(f32(f32(v * 255) + 0.5));
 }
 
 // Gradient::Evaluate (0xF8E50) samples the original RGB and alpha ramps
-// independently at each merged key. A ramp without a segment defaults to 1.
+// independently at each merged key.
 function channel(gradient: Gradient, name: keyof Color, time: number): number {
   const count =
     name === "a" ? gradient.m_NumAlphaKeys : gradient.m_NumColorKeys;
-  if (count < 2) return 1;
+  if (count < 2) return f32(gradient.key0[name]);
   const prefix = name === "a" ? "atime" : "ctime";
+  // 0xF8E50 clamps tick to the ramp's own time range before picking the
+  // first segment whose right endpoint is >= tick.
+  const tick = Math.min(
+    Math.max(time, gradient[`${prefix}0`]),
+    gradient[`${prefix}${count - 1}`],
+  );
   for (let i = 1; i < count; i++) {
     const end = gradient[`${prefix}${i}`];
-    if (time > end) continue;
+    if (tick > end) continue;
     const start = gradient[`${prefix}${i - 1}`];
-    const a = gradient[`key${i - 1}`][name];
-    const b = gradient[`key${i}`][name];
-    const t = f32(Math.max(0, time - start) / Math.max(1, end - start));
-    return f32(a + f32(f32(b - a) * t));
+    // Gradient keys are float32 fields in memory (0xF8E50 loads 32-bit RGBA).
+    const a = f32(gradient[`key${i - 1}`][name]);
+    const b = f32(gradient[`key${i}`][name]);
+    const u = Math.min(
+      1,
+      f32(f32(tick - start) / Math.max(f32(1e-6), f32(end - start))),
+    );
+    return f32(a + f32(u * f32(b - a)));
   }
-  return gradient[`key${count - 1}`][name];
+  return f32(gradient[`key${count - 1}`][name]);
 }
 
-// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor
-// of 256. ColorModule::Update (0xAF2BC0) then multiplies by the start Color32.
-function tint(start: number, a: number, b: number, weight: number) {
-  const value = a + (((b - a) * weight + 128) >> 8);
-  return Math.round(start * value) / 255;
+// OptimizedGradient::Evaluate (0xAE2000) interpolates bytes with a divisor of 256.
+function mixByte(a: number, b: number, weight: number) {
+  return a + (((b - a) * weight + 128) >> 8);
 }
 
 // Gradient::InitializeOptimized (0x482DC0). Compile once per system so all
 // four channels share a segment and a single byte weight on each update.
-export function prepareGradient(gradient: Gradient) {
+function prepareGradient(raw: Gradient) {
+  const gradient = readGradient(raw);
   const times = new Set<number>();
   // 2801 uses a float reciprocal for RGB times and division for alpha.
   for (let i = 0; i < gradient.m_NumColorKeys; i++)
@@ -843,24 +1040,86 @@ export function prepareGradient(gradient: Gradient) {
     const span = i ? f32(time - sorted[i - 1]) : 0;
     return {
       time,
-      inverseSpan: f32(1 / Math.max(span, 1e-6)),
+      // 0x48333D refines RCPPS twice before the byte weight is truncated.
+      inverseSpan: particleReciprocal(Math.max(span, f32(1e-6))),
       r: colorByte(channel(gradient, "r", tick)),
       g: colorByte(channel(gradient, "g", tick)),
       b: colorByte(channel(gradient, "b", tick)),
       a: colorByte(channel(gradient, "a", tick)),
     };
   });
-  return (agePercent: number, start: Color, out: Color) => {
-    const t = f32(agePercent * f32(0.01));
+  return (agePercent: number, out: Color) => {
+    const t = normalizedAge(agePercent);
     let i = 0;
     while (i + 1 < keys.length && t >= keys[i + 1].time) i++;
     const left = keys[i];
     const right = keys[i + 1] ?? left;
     const delta = f32(Math.max(0, t - left.time));
     const weight = Math.trunc(f32(f32(delta * right.inverseSpan) * 255));
-    out.r = tint(start.r, left.r, right.r, weight);
-    out.g = tint(start.g, left.g, right.g, weight);
-    out.b = tint(start.b, left.b, right.b, weight);
-    out.a = tint(start.a, left.a, right.a, weight);
+    out.r = mixByte(left.r, right.r, weight);
+    out.g = mixByte(left.g, right.g, weight);
+    out.b = mixByte(left.b, right.b, weight);
+    out.a = mixByte(left.a, right.a, weight);
   };
+}
+
+// ColorModule::Update (0xAF2BC0) packs the sampled tint as Color32 before
+// multiplying it by the particle's initial color. Reuse the output as scratch.
+export function prepareLifetimeColor(g: ColorCurve) {
+  const high =
+    g.minMaxState === 1 || g.minMaxState === 3
+      ? prepareGradient(g.maxGradient)
+      : undefined;
+  const low = g.minMaxState === 3 ? prepareGradient(g.minGradient) : undefined;
+  const lower = { r: 0, g: 0, b: 0, a: 0 };
+  return (age: number, random: number, start: Color, out: Color) => {
+    if (high) {
+      high(age, out);
+      if (low) {
+        // 0xAECE10 evaluates both optimized gradients before the byte lerp.
+        low(age, lower);
+        const w = Math.trunc(f32(random * 255));
+        out.r = mixByte(lower.r, out.r, w);
+        out.g = mixByte(lower.g, out.g, w);
+        out.b = mixByte(lower.b, out.b, w);
+        out.a = mixByte(lower.a, out.a, w);
+      }
+    } else {
+      const c = sampleColor(g, age / 100, random);
+      out.r = colorByte(c.r);
+      out.g = colorByte(c.g);
+      out.b = colorByte(c.b);
+      out.a = colorByte(c.a);
+    }
+    out.r = Math.round(start.r * out.r) / 255;
+    out.g = Math.round(start.g * out.g) / 255;
+    out.b = Math.round(start.b * out.b) / 255;
+    out.a = Math.round(start.a * out.a) / 255;
+  };
+}
+
+export function sampleColor(g: ColorCurve, t: number, r: number): Color {
+  const tick = f32(f32(g.minMaxState === 4 ? r : t) * 65535);
+  const weight = g.minMaxState === 3 ? Math.trunc(f32(f32(r) * 255)) : 0;
+  function get(k: keyof Color) {
+    switch (g.minMaxState) {
+      case 1:
+      case 4:
+        return channel(g.maxGradient, k, tick);
+      case 2:
+        return mixFloat(f32(g.minColor[k]), f32(g.maxColor[k]), r);
+      case 3:
+        // 0xAE2E40 packs each HDR gradient before interpolating bytes.
+        return (
+          mixByte(
+            colorByte(channel(g.minGradient, k, tick)),
+            colorByte(channel(g.maxGradient, k, tick)),
+            weight,
+          ) / 255
+        );
+      default:
+        return f32(g.maxColor[k]);
+    }
+  }
+  return { r: get("r"), g: get("g"), b: get("b"), a: get("a") };
 }

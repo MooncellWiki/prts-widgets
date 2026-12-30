@@ -8,6 +8,7 @@ import {
   planeDistance,
   type ParticleFrame,
 } from "./particleEmitter";
+import { particleReciprocal } from "./particleLifetime";
 import { particleCapacity, type Vector3 } from "./particleModules";
 import { flipSamples } from "./particleRandom";
 import { sortParticles } from "./particleSort";
@@ -47,6 +48,7 @@ interface QuadBatch {
   style: Style;
   sizeScale: Vector3;
   firstUV: (particle: Particle) => FlipUV;
+  sheet?: { columns: number; width: number; height: number };
 }
 
 const nearClip = Math.fround(0.3);
@@ -120,7 +122,7 @@ function quadUVs({ x, y }: Vector3 = vec()) {
 }
 
 function writeQuad(
-  { batch, style, firstUV }: QuadBatch,
+  { batch, style, firstUV, sheet }: QuadBatch,
   first: number,
   particle: Particle,
   a: Vector3,
@@ -130,10 +132,29 @@ function writeQuad(
 ) {
   const { u, v } = firstUV(particle);
   const { color } = particle;
-  batch.vertex(first, a, u, v, color, style);
-  batch.vertex(first + 1, b, 1 - u, v, color, style);
-  batch.vertex(first + 2, c, 1 - u, 1 - v, color, style);
-  batch.vertex(first + 3, d, u, 1 - v, color, style);
+  let left = 0,
+    right = 1,
+    bottom = 0,
+    top = 1;
+  if (sheet) {
+    // 0xED0B10 floors the tile and row independently. At seven columns
+    // the refined reciprocal times seven is just below one.
+    const f32 = Math.fround;
+    const { columns, width, height } = sheet;
+    const row = Math.floor(f32(particle.framePosition * width));
+    left = f32((particle.frame - row * columns) * width);
+    right = f32(left + width);
+    bottom = f32(f32(1 - height) - f32(row * height));
+    top = f32(bottom + height);
+  }
+  const u0 = u ? right : left,
+    u1 = u ? left : right;
+  const v0 = v ? top : bottom,
+    v1 = v ? bottom : top;
+  batch.vertex(first, a, u0, v0, color, style);
+  batch.vertex(first + 1, b, u1, v0, color, style);
+  batch.vertex(first + 2, c, u1, v1, color, style);
+  batch.vertex(first + 3, d, u0, v1, color, style);
 }
 
 // ParticleSystemGeometryJob::RenderJobCommon -> 0xE9C7A0 -> 0xEB8A00.
@@ -270,6 +291,12 @@ export function createParticleRenderer(
   const localBillboard =
     renderer.m_RenderAlignment === 2 || system.ShapeModule?.alignToDirection;
   const { firstUV, prepare } = quadUVs(renderer.m_Flip);
+  const uv = system.UVModule;
+  const sheet = uv && {
+    columns: uv.tilesX,
+    width: particleReciprocal(uv.tilesX),
+    height: particleReciprocal(uv.tilesY),
+  };
   const count = particleCapacity(system);
   const indices = new Uint32Array(count * 6);
   for (let i = 0; i < count; i++) {
@@ -294,6 +321,7 @@ export function createParticleRenderer(
         renderer,
         style,
         firstUV,
+        sheet,
         sizeScale: vec(s.x, s.z, s.y),
       };
       const min = vec(Infinity, Infinity, Infinity);
