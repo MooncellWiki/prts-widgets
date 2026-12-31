@@ -830,6 +830,22 @@ describe("StoryRuntime", () => {
     expect(renderer.stickerCalls[1]?.delayMs).toBe(40);
   });
 
+  it.each([
+    ["9007199254740993", "9007199254740993"],
+    ["1e15", "1E+15"],
+    ["false", "False"],
+  ])("reads boxed sticker text %s as %s", async (value, expected) => {
+    const renderer = new FakeRenderer();
+    const runtime = new StoryRuntime(
+      createContext([`[Sticker("id":"s","text":${value},delay=0)]`]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(renderer.stickerCalls[0]?.text).toBe(expected);
+    runtime.destroy();
+  });
+
   it("uses native sticker id state for show, append, and hide", async () => {
     const renderer = new FakeRenderer();
     const runtime = new StoryRuntime(

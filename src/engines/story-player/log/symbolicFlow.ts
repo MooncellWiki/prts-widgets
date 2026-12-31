@@ -1,4 +1,5 @@
 import { joinAnimText } from "../animText";
+import { boxedParamString, exactArg } from "../commandParams";
 import { expandStoryText } from "../textVariables";
 
 import { ConditionStore } from "./condition";
@@ -319,7 +320,7 @@ export function analyzeStoryFlow(
           // name 取该段首片段的（原生 UpdateCell 传 null 不改单元格名）
           const base = current.multiline ?? {
             lastLineIndex: lineIndex,
-            name: typeof line.args.name === "string" ? line.args.name : "",
+            name: boxedParamString(exactArg(line.args, "name")),
             source: "multiline" as const,
             text: "",
           };
@@ -365,7 +366,9 @@ export function analyzeStoryFlow(
             nextStates.push(state);
             break;
           }
-          const text = typeof line.args.text === "string" ? line.args.text : "";
+          // _HandleStickerCommand (2801 @ 0x1842B64B0) reads the same boxed
+          // text as StickerPanel._ExecuteSticker, including numeric values.
+          const text = boxedParamString(exactArg(line.args, "text"));
           if (!text) {
             nextStates.push(state);
             break;
@@ -408,7 +411,7 @@ export function analyzeStoryFlow(
               ? appendLine(
                   state,
                   lineIndex,
-                  typeof line.args.name === "string" ? line.args.name : "",
+                  boxedParamString(exactArg(line.args, "name")),
                   line.content,
                   "dialogue",
                   pending,

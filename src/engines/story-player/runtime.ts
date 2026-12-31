@@ -78,8 +78,10 @@ interface AutoSpeed {
   typeWriterDelayMs: number;
 }
 
-// A seek/debug policy can pick a different option on a later visit.
-const MAX_AUTOMATED_WARP_VISITS = 16;
+// The same warp can make progress before a wait. StickerPanel._ExecuteSticker
+// (2801 @ 0x1842A6E10) can hide a slot on one pass and block on the next.
+// A seek/debug policy can also pick a different option on a later visit.
+const MAX_WARP_VISITS_WITHOUT_WAIT = 16;
 
 const BUTTON_AUTO_SPEEDS: readonly AutoSpeed[] = [
   {
@@ -1244,12 +1246,9 @@ export class StoryRuntime {
         if (gotoIndex !== undefined) {
           if (gotoIndex < this.cursor) {
             backwardWarps ??= new Map();
-            // The warp passed the current gate. Only the selected value
-            // affects the next predicate on this path.
             const key = `${this.cursor}:${this.decisionPredicator.decisionValue}`;
             const visits = (backwardWarps.get(key) ?? 0) + 1;
-            const limit = this.decisionPolicy ? MAX_AUTOMATED_WARP_VISITS : 1;
-            if (visits > limit)
+            if (visits > MAX_WARP_VISITS_WITHOUT_WAIT)
               throw new Error(
                 `Repeated warp without a wait at line ${this.lines[this.cursor - 1].lineNumber}`,
               );

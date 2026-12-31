@@ -320,16 +320,19 @@ describe("parser", () => {
     }
   });
 
-  it("preserves signed integers beyond Number precision without changing doubles or small values", () => {
+  it("keeps 16-digit Int64 values distinct from doubles even within Number precision", () => {
     const line = parseCommand(
-      "[test(a=9007199254740991,b=-9007199254740993,c=0x8000000000000001,d=01777777777777777777777,e=9007199254740993.0)]",
+      "[test(a=9007199254740991,b=-9007199254740993,c=0x8000000000000001,d=01777777777777777777777,e=9007199254740993.0,f=999999999999999,g=1e15,h=0x38d7ea4c68000)]",
     );
     expect(line.args).toEqual({
-      a: Number.MAX_SAFE_INTEGER,
+      a: BigInt(Number.MAX_SAFE_INTEGER),
       b: BigInt("-9007199254740993"),
       c: BigInt("-9223372036854775807"),
       d: -1,
       e: Number("9007199254740993.0"),
+      f: 999999999999999,
+      g: 1e15,
+      h: BigInt("1000000000000000"),
     });
   });
 
@@ -382,18 +385,75 @@ describe("parser", () => {
     ).toBeUndefined();
   });
 
-  it("checks for Date tokens only in leading reference metadata", () => {
+  it("leaves non-dates as strings and only restricts leading reference metadata", () => {
     for (const body of [
       'meta={$ref:"2026-02-29T00:00:00Z"}',
       'meta={$ref:"2026-01-01T24:00:00.001Z"}',
       'meta={$ref:"2026-01-01T00:00:00.12345678Z"}',
       'meta={$ref:"2026-01-01"}',
       'meta={$ref:"/Date(no)/"}',
+      'meta={$ref:"/Date(9223372036854775808)/"}',
       'meta={x:0,$ref:"2026-01-01T00:00:00Z"}',
       'meta={x:{$ref:"2026-01-01T00:00:00Z"}}',
     ]) {
       expect(parseCommand(`[test(${body})]`).argsInvalid, body).toBeUndefined();
     }
+  });
+
+  it("checks DateTime overflow before stripping metadata or retaining nested text", () => {
+    for (const body of [
+      '$id="/Date(253402300800000)/"',
+      '$type="\\/Date(-62135596800001+0800)\\/"',
+      'text="/Date(253402300800000)/"',
+      'items=[{x:"9999-12-31T24:00:00Z"}]',
+    ]) {
+      const rejected = parseCommand(`[test(${body},layer=1)]`);
+      expect(rejected.argsInvalid, body).toBe(true);
+      expect(rejected.args).toEqual({});
+    }
+    const valid = parseCommand(
+      '[test($id="/Date(-62135596800000)/",x="/Date(253402300799999)/","/Date(253402300800000)/":1)]',
+    );
+    expect(valid.args).toEqual({
+      x: "/Date(253402300799999)/",
+      "/Date(253402300800000)/": 1,
+    });
+  });
+
+  it("copies nested constructors and requires a single Int64 timestamp for Date", () => {
+    const meta =
+      "[new Date(0,),{x:new Date ( -1 )},new Pair(2,new Date(0x1e))]";
+    expect(parseCommand(`[test(meta=${meta},layer=2)]`).args).toEqual({
+      meta,
+      layer: 2,
+    });
+    for (const value of [
+      "new Date(0)",
+      "[new Date()]",
+      "[new Date(0,1)]",
+      "[new Date(0,,)]",
+      "[new Date(0.0)]",
+      "[new Date(1e2)]",
+      '[new Date("0")]',
+      "[new Date(253402300800000)]",
+      "[new Date(9223372036854775808)]",
+      "[new Date(0]",
+      "[new Invalid_Name(0)]",
+      "[new Pair(0,new Date(0.1))]",
+    ]) {
+      const rejected = parseCommand(`[test(layer=2,meta=${value})]`);
+      expect(rejected.argsInvalid, value).toBe(true);
+      expect(rejected.args).toEqual({});
+    }
+  });
+
+  it("wraps the Int64 tick calculation before checking DateTime limits", () => {
+    // MaxValue milliseconds wraps to one millisecond before the Unix epoch.
+    const max = "9223372036854775807";
+    const line = parseCommand(
+      `[test($id="/Date(${max})/",meta=[new Date(${max})])]`,
+    );
+    expect(line.args).toEqual({ meta: `[new Date(${max})]` });
   });
 
   it("rejects excessive nesting without leaking partially parsed arguments", () => {
@@ -403,6 +463,8 @@ describe("parser", () => {
     const rejected = parseCommand(script(65));
     expect(rejected.argsInvalid).toBe(true);
     expect(rejected.args).toEqual({});
+    const nested = `${"new A(".repeat(64)}1${")".repeat(64)}`;
+    expect(parseCommand(`[test(meta=[${nested}])]`).argsInvalid).toBe(true);
   });
 
   it("applies the native double-quote scan before reading either quote style", () => {

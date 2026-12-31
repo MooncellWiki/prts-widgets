@@ -50,7 +50,9 @@ flowchart TD
 
 按 2801 的 `ReadMetadataProperties`，参数字典和直接作为参数值的对象只在开头识别 `$id`、`$type`、`$ref`、`$values`。普通键或注释结束识别，之后的同名键照常保留。`$ref=null` 可以继续读取属性。引用只接受字符串或 `null`，`JsonTextReader` 识别为日期的值（如 `"2026-01-01T00:00:00Z"`）会使整组参数无效。顶层字符串引用无法解析出参数字典，顶层 `$values` 也与字典类型不兼容，Web 将这两种命令标为无效。
 
-Web 参数值为字符串、数字、布尔值或 `null`。十进制整数按原始数字检查 Int64 范围，八进制和十六进制整数按 64 位补码解释。超出安全整数范围的 Int64 使用 `bigint` 保留原值，确保标签等字符串参数能精确匹配。小数和科学计数法要求结果有限，显式 `NaN`、`Infinity` 和 `-Infinity` 单独解析。嵌套对象和数组最多接受 64 层，校验后将整个值保留为一段文本，内部字段不会覆盖命令参数。
+Web 参数值为字符串、数字、布尔值或 `null`。十进制整数按原始数字检查 Int64 范围，八进制和十六进制整数按 64 位补码解释。十进制位数达到 16 位的 Int64 用 `bigint` 保存。即使 JS 能精确表示这个整数，标签 `1000000000000000` 和 `1e15` 仍须分别匹配十进制全写和 `1E+15`。小数和科学计数法要求结果有限，显式 `NaN`、`Infinity` 和 `-Infinity` 单独解析。
+
+字符串值在消费元数据前按 `JsonTextReader.ParseString` 校验日期。普通文本和合法日期保留解码后的文本，构造 `DateTime` 时溢出会使整组参数无效。键名不做日期转换。对象和数组中的构造器只作为数据读取，`new Date(ms)` 按 `JsonWriter.WriteConstructorDate` 校验单个 Int64 毫秒数及对应的日期范围。对象、数组和构造器合计最多嵌套 64 层。校验后，整个嵌套值保留为一段文本，内部字段不会覆盖命令参数。
 
 PC 2801 的 `AVGParser.TryParse` 记录解析错误后返回失败，`_StartStoryInternalByString` 不启动播放。Web 逐行容错，无法解析出参数字典时丢弃整组参数并标记 `argsInvalid`，保留命令位置和原始行号。元数据、跳转与跳段索引、预载和日志都忽略这条命令。播放到该行时，运行时报告 `invalid_parameter` 并继续。合法的空参数仍可触发特效清场。 [解析器](parser.ts) · [运行时](runtime.ts) · [预载](preload.ts)
 
@@ -64,7 +66,7 @@ PC 2801 的 `AVGParser.TryParse` 记录解析错误后返回失败，`_StartStor
 | 转换已取出的数值   | `tryConvertToSingle(value)`、`toOptionalNumber(value)`、`toNumber(value, fallback)`          | `tryConvertToSingle()` 对应 `Convert.ToSingle`，得到单精度值，保留 `NaN` / `Infinity` 字面量的转换结果，转换失败返回 `null`。`toOptionalNumber()` 是较窄的 Web 读法，接受有限数字、布尔值和十进制数字字符串（含指数），显式 `null` 或带分组逗号的字符串返回 `undefined`。`toNumber()` 给这条读法加默认值，默认为 `0`。 |
 | 读取整数           | `tryConvertToInt32(value)`、`tryParseInt32(text)`                                            | 前者对应 `Convert.ToInt32`，数字恰在中点时舍入到偶数，布尔值转换为 `1` / `0`，显式 `null` 转换为 `0`。字符串走后者，按 `Int32.TryParse` 读取带可选正负号的十进制整数。非法或超出 `Int32` 范围返回 `null`。                                                                                                             |
 | 读取布尔值         | `getBool(args, key, variables?)`、`tryConvertToBoolean(value)`、`toBoolean(value, fallback)` | `getBool()` 对应 `GetBool` / `Command.TryGetParam<bool>`，可先展开变量，缺失或非法时取 `false`。底层 `tryConvertToBoolean()` 保留缺失或非法的 `undefined`，数值按是否非零判断，字符串按 `true` / `false` 忽略大小写转换。`toBoolean()` 接受布尔值或精确小写字符串，其余取调用方默认值。                                |
-| 字符串化           | `boxedParamString(value)`、`toString(value, fallback)`                                       | `boxedParamString()` 对应 `DotNetExtensionMethods.GetString` 中的 `Convert.ToString`，布尔值输出 `True` / `False`。`toString()` 对布尔值使用 JS 的 `true` / `false`，空值走默认值，默认为空字符串。                                                                                                                    |
+| 字符串化           | `boxedParamString(value)`、`toString(value, fallback)`                                       | `boxedParamString()` 对应 `DotNetExtensionMethods.GetString` 中的 `Convert.ToString`，布尔值输出 `True` / `False`，Double 按 15 位有效数字格式化。标签、特效名、对白署名和贴纸、字幕文本共用这套规则。`toString()` 对布尔值使用 JS 的 `true` / `false`，空值走默认值，默认为空字符串。                                 |
 | 读取枚举           | `tryParseEnum(raw, members, ignoreCase?)`                                                    | 对应 `GetEnum<T>` 使用的 `Enum.TryParse` 路径，接受枚举名和 `Int32` 数值，默认区分大小写。合法的数值可没有对应成员，转换失败返回 `null`。`HEADER` 在调用处启用忽略大小写并应用各字段的默认值。                                                                                                                         |
 | 比较浮点时长和阈值 | `hasTweenDuration(seconds)`、`isZeroFloat(value)`、`isNonNegativeFloat(value)`               | 分别对应 Native `MathUtil.LE(seconds, 0)` 的反向判断、`IsZero`、`GE(value, 0)`。用单精度和约 `1e-5` 的容差判断。时长是否乘 `animateRatio` 由执行器决定，例如 `image` 的淡变缩放，`imagetween` 的 `duration` 直接由秒转毫秒。                                                                                           |
 
@@ -116,7 +118,7 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 
 ## 帧时序与阻塞
 
-跳过无效对白可能使循环失去唯一的等待点。Web 每次进入 `processLoop()` 都重新记录向后跳转，若同一条 `warp` 在相同选项值下再次回跳，播放会停止并报告出错行号。调试或跳行时，注入的选项策略可能在下一轮改变选择，允许同一条路径回跳 16 次。等待输入、选项或帧后重新计数。 [运行时](runtime.ts)
+跳过无效对白可能使循环失去唯一的等待点。Web 在一次 `processLoop()` 内允许同一条 `warp` 在相同选项值下向后跳转 16 次，超过后停止播放并报告出错行号。重复跳转期间，贴纸可能先隐藏、再显示并等待点击，调试或跳行的选项策略也可能改变选择。等待输入、选项或帧后重新计数。 [运行时](runtime.ts)
 
 1. **Update。** `PixiStoryRenderer.onFrameUpdate()` 的 `update` 阶段驱动动画与打字机。`updatePhaseTweenRunner` 承接需要在运行时当帧看到完成状态的补间。 [渲染器](rendering/PixiStoryRenderer.ts) · [TweenRunner](rendering/core/TweenRunner.ts)
 2. **绘制前。** `StoryRuntime.pollAfterUpdate()` 检查动画与 `delay` 等待，处理可继续的命令和自动点击。面板返回 `"continue"` 可直接推进，`WaitForFrame` 和 `WaitForDelay` 由运行时轮询，`WaitForClick` 订阅点击，`WaitForDecision` 交由选项回调。浏览器资源准备可通过 `assetsReady` 在帧间触发一次轮询。普通背景仍有通过渲染器 `Promise` 完成的路径。 [运行时](runtime.ts) · [等待类型](commandRegistry.ts)

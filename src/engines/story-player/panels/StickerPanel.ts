@@ -1,5 +1,6 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
 import {
+  boxedParamString,
   describeParam,
   exactArg as arg,
   parseSubtitleAlignment,
@@ -243,7 +244,9 @@ export class StickerPanel extends ExecutorComponent {
 
         // 全文跳到非阻塞贴纸时也要等玩家推进。上报显示行后 runtime
         // 会结束跳转，所以在显示或追加文字前确定本条命令的等待方式。
-        const text = this.playback.translateText(toString(arg(args, "text")));
+        const text = this.playback.translateText(
+          boxedParamString(arg(args, "text")),
+        );
         const result =
           block || (text && this.playback.shouldHoldSeekTarget(line.lineNumber))
             ? this.clickWait

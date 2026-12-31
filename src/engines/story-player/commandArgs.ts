@@ -1,3 +1,5 @@
+import { DOUBLE_EXPONENT_THRESHOLD } from "./commandParams";
+
 import type { StoryCommandArgs, StoryCommandValue } from "./types";
 
 // AVGParser._ParseCommand (PC 2801 @ 0x184292DB9–0x184292DF6) runs this
@@ -37,6 +39,29 @@ function fitsInt64(token: string): boolean {
   );
 }
 
+// At 16 digits even an exactly representable integer can differ from a
+// boxed Double.ToString("G15"). Keep Int64 decimal at the typed read.
+function parseInt64(token: string): number | bigint | undefined {
+  // Hex and leading-zero integers use signed Int64 conversion.
+  if (/^0(?:x[\da-f]+|[0-7]+)$/i.test(token)) {
+    const literal = /^0x/i.test(token) ? token : `0o${token.slice(1)}`;
+    const number = Number(literal);
+    if (number < DOUBLE_EXPONENT_THRESHOLD) return number;
+    if (number > 2 ** 64 || typeof BigInt === "undefined") return undefined;
+    const exact = BigInt(literal);
+    if (exact !== BigInt.asUintN(64, exact)) return undefined;
+    const signed = BigInt.asIntN(64, exact);
+    return Math.abs(Number(signed)) < DOUBLE_EXPONENT_THRESHOLD
+      ? Number(signed)
+      : signed;
+  }
+  if (!/^-?\d+$/.test(token) || /^0\d/.test(token) || !fitsInt64(token))
+    return undefined;
+  const number = Number(token);
+  if (Math.abs(number) < DOUBLE_EXPONENT_THRESHOLD) return number;
+  return typeof BigInt === "undefined" ? undefined : BigInt(token);
+}
+
 // JsonTextReader.ParseValue / ParseNumber (2801 @ 0x1862B5670 / 0x1862B3600).
 // Undefined is boxed as null. JS undefined signals an invalid token here.
 function parseLiteral(token: string): StoryCommandValue | undefined {
@@ -45,18 +70,7 @@ function parseLiteral(token: string): StoryCommandValue | undefined {
   if (token === "null" || token === "undefined") return null;
   if (token === "NaN" || token === "Infinity" || token === "-Infinity")
     return Number(token);
-
-  // Hex and leading-zero integers use signed Int64 conversion.
-  if (/^0(?:x[\da-f]+|[0-7]+)$/i.test(token)) {
-    const literal = /^0x/i.test(token) ? token : `0o${token.slice(1)}`;
-    const number = Number(literal);
-    if (Number.isSafeInteger(number)) return number;
-    if (number > 2 ** 64 || typeof BigInt === "undefined") return undefined;
-    const exact = BigInt(literal);
-    if (exact !== BigInt.asUintN(64, exact)) return undefined;
-    const signed = BigInt.asIntN(64, exact);
-    return Number.isSafeInteger(Number(signed)) ? Number(signed) : signed;
-  }
+  if (/^0x/i.test(token) || !/[.eE]/.test(token)) return parseInt64(token);
   if (/^0\d/.test(token)) return undefined;
   if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token))
     return undefined;
@@ -64,49 +78,60 @@ function parseLiteral(token: string): StoryCommandValue | undefined {
   // NumberBufferToDouble (0x18621BED0) rejects infinite results. Explicit
   // Infinity and NaN tokens were handled separately above.
   const number = Number(token);
-  if (!Number.isFinite(number)) return undefined;
-  if (/[.eE]/.test(token)) return number;
-
-  // Command.TryGetParam<string> (0x18425E7E0) calls Int64.ToString on
-  // integer boxes. Preserve their exact value until the typed read.
-  if (!fitsInt64(token)) return undefined;
-  if (Number.isSafeInteger(number)) return number;
-  return typeof BigInt === "undefined" ? undefined : BigInt(token);
+  return Number.isFinite(number) ? number : undefined;
 }
 
-// JsonTextReader.ParseString (0x1862B4DB0) emits Date before $ref checks
-// for String or Null. Match DateTimeUtils.TryParseDateTime (0x1862C5C80)
-// on the decoded value, without changing ordinary Web string parameters.
-function isDateToken(value: string): boolean {
-  const microsoft = /^\/Date\((-?\d+)(?:[+-]\d{2}(?:\d{2})?)?\)\/$/.exec(value);
-  if (microsoft) return fitsInt64(microsoft[1]);
+// ConvertJavaScriptTicksToDateTime (0x1862C3E50) performs unchecked Int64
+// arithmetic before the DateTime constructor checks the ticks (0x1861F47D0).
+function validDateMilliseconds(ms: string | number | bigint): boolean {
+  const value = Number(ms);
+  if (value >= -62135596800000 && value <= 253402300799999) return true;
+  if (typeof BigInt === "undefined") return false;
+  const ticks = BigInt("621355968000000000") + BigInt(ms) * BigInt(10000);
+  return BigInt.asUintN(64, ticks) <= BigInt("3155378975999999999");
+}
+
+// JsonTextReader.ParseString (0x1862B4DB0) converts dates before reading
+// metadata. Unrecognized text stays a string, but DateTime overflow throws.
+function stringToken(value: string): "string" | "date" | "overflow" {
+  if (value.startsWith("/Date(")) {
+    const match = /^\/Date\((-?\d+)(?:[+-]\d{2}(?:\d{2})?)?\)\/$/.exec(value);
+    if (!match || !fitsInt64(match[1])) return "string";
+    return validDateMilliseconds(match[1]) ? "date" : "overflow";
+  }
+  if (value[10] !== "T") return "string";
 
   // DateTimeParser.ParseTime / ParseZone (0x1862C30B0 / 0x1862C34E0).
   const iso =
     /^(\d{4}-\d\d-\d\d)T([01]\d|2[0-4]):([0-5]\d):([0-5]\d)(?:\.(\d{1,7}))?(?:[Zz]|[+-]\d\d(?::?\d\d)?)?$/.exec(
       value,
     );
-  if (!iso) return false;
+  if (!iso) return "string";
   const [, date, hour, minute, second, fraction = ""] = iso;
   if (
     hour === "24" &&
     (minute !== "00" || second !== "00" || /[1-9]/.test(fraction))
   )
-    return false;
+    return "string";
   // ParseDate requires a real calendar day in years 1–9999. Reject JS
   // normalizations such as February 30 rolling over to March.
   const day = new Date(`${date}T00:00:00Z`);
-  return (
-    !date.startsWith("0000") &&
-    Number.isFinite(day.getTime()) &&
-    day.toISOString().startsWith(date)
-  );
+  if (
+    date.startsWith("0000") ||
+    !Number.isFinite(day.getTime()) ||
+    !day.toISOString().startsWith(date)
+  )
+    return "string";
+  // CreateDateTime (0x1862C3F80) normalizes 24:00 by adding a day.
+  return hour === "24" && date === "9999-12-31" ? "overflow" : "date";
 }
 
 const whitespace = /[\p{White_Space}\0]/u;
 const identifierChar = /[\p{L}\p{Nd}_$]/u;
-const literalEnd = /[\p{White_Space}\0,/\]}]/u;
+const constructorNameChar = /[\p{L}\p{Nd}]/u;
+const literalEnd = /[\p{White_Space}\0,/)\]}]/u;
 const metadataKeys = new Set(["$id", "$type", "$ref", "$values"]);
+const MAX_DEPTH = 64;
 
 /**
  * AVGParser deserializes the whole body as Dictionary<string, object>.
@@ -170,43 +195,90 @@ class ArgumentReader {
     return undefined;
   }
 
-  // ParseProperty / ValidIdentifierChar (0x1862B4AF0 / 0x1862BAA70).
-  private readKey(): string | undefined {
-    const first = this.text[this.index];
-    if (first === '"' || first === "'") return this.readString();
+  private readIdentifier(allowed: RegExp): string | undefined {
     const start = this.index;
-    while (
-      this.index < this.text.length &&
-      identifierChar.test(this.text[this.index])
-    )
+    while (this.index < this.text.length && allowed.test(this.text[this.index]))
       this.index++;
     return this.index === start
       ? undefined
       : this.text.slice(start, this.index);
   }
 
-  private readValue(depth: number): StoryCommandValue | undefined {
+  // ParseProperty / ValidIdentifierChar (0x1862B4AF0 / 0x1862BAA70).
+  private readKey(): string | undefined {
+    const first = this.text[this.index];
+    if (first === '"' || first === "'") return this.readString();
+    return this.readIdentifier(identifierChar);
+  }
+
+  private readLiteral(): string {
+    const start = this.index;
+    while (
+      this.index < this.text.length &&
+      !literalEnd.test(this.text[this.index])
+    )
+      this.index++;
+    return this.text.slice(start, this.index);
+  }
+
+  // ParseConstructor (0x1862B2B20) and JTokenWriter.WriteStartConstructor
+  // (0x186306BF0) copy nested constructors as data. No name is evaluated.
+  private readConstructor(depth: number): boolean {
+    this.index += 3; // new
+    if (!whitespace.test(this.text[this.index])) return false;
+    this.skipWhitespace();
+    const name = this.readIdentifier(constructorNameChar);
+    if (!name) return false;
+    this.skipWhitespace();
+    if (this.text[this.index++] !== "(") return false;
+    if (name !== "Date") return this.readEntries(")", depth);
+
+    // WriteConstructorDate (0x1862CBE60) requires Integer, EndConstructor.
+    // ParsePostValue followed by ParseValue also accepts a trailing comma.
+    this.skipWhitespace();
+    const ms = parseInt64(this.readLiteral());
+    if (ms === undefined || !validDateMilliseconds(ms)) return false;
+    this.skipWhitespace();
+    if (this.text[this.index] === ",") {
+      this.index++;
+      this.skipWhitespace();
+    }
+    return this.text[this.index++] === ")";
+  }
+
+  private readValue(
+    depth: number,
+    metadataKey?: string,
+  ): StoryCommandValue | undefined {
     const start = this.index;
     const first = this.text[start];
-    if (first === '"' || first === "'") return this.readString();
+    if (first === '"' || first === "'") {
+      const value = this.readString();
+      if (value === undefined) return undefined;
+      const token = stringToken(value);
+      if (token === "overflow" || (metadataKey === "$ref" && token === "date"))
+        return undefined;
+      return value;
+    }
     // A comma in value position yields Undefined without consuming the comma.
     if (first === ",") return null;
     if (first === "{" || first === "[") {
       // CreateObject / CreateList (0x1862EF690 / 0x1862ED0F0) keep nested
       // tokens together. Web commands use scalars, so retain their source
       // as a single opaque value and bound recursion on user-supplied scripts.
-      if (depth >= 64) return undefined;
+      if (depth >= MAX_DEPTH) return undefined;
       this.index++;
       if (!this.readEntries(first === "{" ? "}" : "]", depth + 1))
         return undefined;
       return this.text.slice(start, this.index);
     }
-    while (
-      this.index < this.text.length &&
-      !literalEnd.test(this.text[this.index])
-    )
-      this.index++;
-    return parseLiteral(this.text.slice(start, this.index));
+    if (this.text.startsWith("new", start)) {
+      // Only descendants of JToken arguments go through WriteToken.
+      if (depth === 0 || depth >= MAX_DEPTH || metadataKey) return undefined;
+      if (!this.readConstructor(depth + 1)) return undefined;
+      return this.text.slice(start, this.index);
+    }
+    return parseLiteral(this.readLiteral());
   }
 
   // JsonSerializerInternalReader.ReadMetadataProperties (2801 @ 0x1862F56A0)
@@ -215,7 +287,7 @@ class ArgumentReader {
     this.skipWhitespace();
     const start = this.index;
     const first = this.text[start];
-    const value = this.readValue(depth);
+    const value = this.readValue(depth, key);
     if (value === undefined) return false;
     if (key === "$ref" || key === "$values") {
       // $ref checks JsonToken.Null before undefined is boxed as null.
@@ -224,13 +296,7 @@ class ArgumentReader {
       // result nor a list supplies a usable Web argument dictionary.
       if (depth === 0) return false;
       if (key === "$values" && first !== "[") return false;
-      if (
-        key === "$ref" &&
-        ((first !== '"' && first !== "'") ||
-          typeof value !== "string" ||
-          isDateToken(value))
-      )
-        return false;
+      if (key === "$ref" && first !== '"' && first !== "'") return false;
       // A nested reference or array wrapper must end the object.
       this.skipWhitespace();
       if (this.text[this.index] === ",") {
@@ -244,20 +310,21 @@ class ArgumentReader {
     return first !== "[" && first !== "{" && (key === "$id" || value !== null);
   }
 
-  // The outer object has implicit braces. A nested object or array must
+  // The outer object has implicit braces. A nested container must
   // consume its own closing delimiter, including after a trailing comma.
   private readEntries(
-    end: "}" | "]" | undefined,
+    end: "}" | "]" | ")" | undefined,
     depth: number,
     args?: StoryCommandArgs,
   ): boolean {
     // CreateObject handles the dictionary and its object-valued arguments.
     // Deeper descendants are copied as tokens by CreateJObject / CreateJToken.
-    let metadata = end !== "]" && depth <= 1;
+    const object = end === undefined || end === "}";
+    let metadata = object && depth <= 1;
     if (this.skipTrivia()) metadata = false;
     while (this.text[this.index] !== end) {
       let key: string | undefined;
-      if (end !== "]") {
+      if (object) {
         key = this.readKey();
         if (key === undefined) return false;
         this.skipWhitespace();

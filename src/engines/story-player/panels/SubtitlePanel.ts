@@ -1,5 +1,5 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
-import { exactArg, toNumber, toString } from "../commandParams";
+import { boxedParamString, exactArg, toNumber } from "../commandParams";
 import { AVGEvent, type EventPool } from "../eventPool";
 import {
   STORY_HEIGHT,
@@ -78,7 +78,9 @@ export class SubtitlePanel extends ExecutorComponent {
   private executeSubtitle(line: ParsedCommandLine): "continue" | WaitForClick {
     // _ExecuteSubtitle (2791 @ 0x1841E5320) ignores the script's delay.
     const { args } = line;
-    const text = this.playback.translateText(toString(exactArg(args, "text")));
+    const text = this.playback.translateText(
+      boxedParamString(exactArg(args, "text")),
+    );
     if (!text) {
       this.stopTypingSilently();
       void this.renderer.clearSubtitle(150);

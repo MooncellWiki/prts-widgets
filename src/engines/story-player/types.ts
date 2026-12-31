@@ -4,7 +4,7 @@ import type { RichChar } from "./richtext";
 export const STORY_WIDTH = 1280;
 export const STORY_HEIGHT = 720;
 
-// Only boxed Int64 values outside Number's safe integer range need bigint.
+// Int64 values with 16+ digits use bigint to distinguish them from Double.
 export type StoryCommandValue = boolean | number | bigint | string | null;
 export type StoryCommandArgs = Record<string, StoryCommandValue>;
 

@@ -1,9 +1,9 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
 import {
+  boxedParamString,
   exactArg,
   toBoolean,
   toOptionalNumber,
-  toString,
   TYPE_WRITER_ORIGIN_DELAY_MS,
 } from "../commandParams";
 import { AVGEvent, type EventPool } from "../eventPool";
@@ -59,7 +59,7 @@ export class DialogPanel extends ExecutorComponent {
     return {
       dialog: (line) =>
         this.executeDialog(
-          toString(exactArg(line.args, "name")),
+          boxedParamString(exactArg(line.args, "name")),
           line.content,
           line.lineNumber,
         ),
@@ -159,7 +159,7 @@ export class DialogPanel extends ExecutorComponent {
     const delaySeconds =
       scriptedDelay ?? this.playback.typeWriterDelayMs() / 1000;
     this.multilineShownChars = this.beginText(
-      toString(exactArg(line.args, "name")),
+      boxedParamString(exactArg(line.args, "name")),
       this.multilineText,
       "multiline",
       {

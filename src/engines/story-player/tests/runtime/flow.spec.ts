@@ -911,22 +911,25 @@ describe("StoryRuntime", () => {
     ]);
   });
 
-  it("shows and preloads the outer effect even when a nested name is empty", async () => {
-    const context = createContext([
-      '[BgEffect(name="rain",meta={"x":1,"name":"","y":2})]',
-      '[name="A"]after',
-    ]);
-    const renderer = new FakeRenderer();
-    const show = vi.spyOn(renderer, "showBattleEffect");
-    const clear = vi.spyOn(renderer, "resetBattleEffects");
-    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
-    await runtime.start();
-    const url = expect.stringContaining("/background/rain.avgfx.tar");
-    expect(collectContextAssetUrls(context)).toContainEqual(url);
-    expect(show).toHaveBeenCalledWith(expect.objectContaining({ url }));
-    expect(clear).not.toHaveBeenCalled();
-    runtime.destroy();
-  });
+  it.each(['{"x":1,"name":"","y":2}', "[new Date(0)]"])(
+    "shows and preloads the outer effect with meta=%s",
+    async (meta) => {
+      const context = createContext([
+        `[BgEffect(name="rain",meta=${meta})]`,
+        '[name="A"]after',
+      ]);
+      const renderer = new FakeRenderer();
+      const show = vi.spyOn(renderer, "showBattleEffect");
+      const clear = vi.spyOn(renderer, "resetBattleEffects");
+      const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+      await runtime.start();
+      const url = expect.stringContaining("/background/rain.avgfx.tar");
+      expect(collectContextAssetUrls(context)).toContainEqual(url);
+      expect(show).toHaveBeenCalledWith(expect.objectContaining({ url }));
+      expect(clear).not.toHaveBeenCalled();
+      runtime.destroy();
+    },
+  );
 
   it.each([
     ['[BgEffect(layer="bad")]', "layer"],
@@ -1059,6 +1062,8 @@ describe("StoryRuntime", () => {
       "[Effect(name=-2e-6)]",
       '[BgEffect(name="0.00001")]',
       "[Effect(name=true)]",
+      "[Effect(name=1.25e15)]",
+      "[Effect(name=1250000000000000)]",
       "[BgEffect(name=9007199254740993,fade=9007199254740993,fadetime=1)]",
       '[name="A"]after',
     ]);
@@ -1073,6 +1078,8 @@ describe("StoryRuntime", () => {
       "-2e-06.avgfx.tar",
       "0.avgfx.tar",
       "true.avgfx.tar",
+      "1.avgfx.tar", // nativeBundleKey strips the suffix of 1.25E+15.
+      "1250000000000000.avgfx.tar",
       "9007199254740993.avgfx.tar",
     ]);
     expect(show.mock.calls.at(-1)?.[0].fadeMs).toBe(1000);
@@ -1139,7 +1146,11 @@ describe("StoryRuntime", () => {
 
   // _ExcuteBgEffect (0x184245440) checks the resolved name for
   // emptiness before the asset loader strips the extension.
-  it.each(['[BgEffect(name=".prefab",layer=1)]', '[BgEffect(name=".prefab")]'])(
+  it.each([
+    '[BgEffect(name=".prefab",layer=1)]',
+    '[BgEffect(name=".prefab")]',
+    "[BgEffect(name=1e15)]", // "+" in 1E+15 is outside the Web asset alphabet.
+  ])(
     "does not clear existing effects for a missing asset in %s",
     async (line) => {
       const renderer = new FakeRenderer();
@@ -1157,6 +1168,7 @@ describe("StoryRuntime", () => {
         expect.anything(),
       );
       expect(show).not.toHaveBeenCalled();
+      expect(collectContextAssetUrls(context)).toEqual([]);
       expect(warnings).toContainEqual(
         expect.objectContaining({ type: "unsupported_visual" }),
       );
@@ -1889,6 +1901,30 @@ describe("StoryRuntime", () => {
     runtime.destroy();
   });
 
+  it("lets a warp hide and reopen a sticker before waiting for the next click", async () => {
+    const renderer = new FakeRenderer();
+    const onWarning = vi.fn();
+    const runtime = new StoryRuntime(
+      createContext([
+        '[Label(name="again")]',
+        '[Sticker(id="s",text="x",delay=0)]',
+        '[Warp(name="again")]',
+      ]),
+      renderer,
+      new FakeAudio(),
+      { onWarning },
+    );
+    await runtime.start();
+    expect(runtime.getState()).toBe("waiting_input");
+    // Twenty warps exceed the synchronous limit, with a click every two.
+    for (let i = 0; i < 10; i++) await runtime.advance();
+    expect(renderer.stickerClearCalls).toHaveLength(10);
+    expect(renderer.stickerCalls).toHaveLength(11);
+    expect(runtime.getState()).toBe("waiting_input");
+    expect(onWarning).not.toHaveBeenCalled();
+    runtime.destroy();
+  });
+
   it.each([
     { mode: "manual", policy: null },
     { mode: "automated", policy: () => 0 },
@@ -1994,6 +2030,35 @@ describe("StoryRuntime", () => {
       );
       await runtime.start();
       expect(renderer.lastDialogue.text).toBe("right");
+      runtime.destroy();
+    },
+  );
+
+  it.each([
+    ['"1000000000000000"', "integer"],
+    ['"1E+15"', "double"],
+    ["1000000000000000.0", "double"],
+    ["1e-5", "tiny"],
+  ])(
+    "matches boxed warp %s without merging Int64 and Double labels",
+    async (warp, expected) => {
+      const renderer = new FakeRenderer();
+      const runtime = new StoryRuntime(
+        createContext([
+          `[Warp(name=${warp})]`,
+          "no jump",
+          "[Label(name=1000000000000000)]",
+          "integer",
+          '[Label("name":1e15)]',
+          "double",
+          '[Label(name="1E-05")]',
+          "tiny",
+        ]),
+        renderer,
+        new FakeAudio(),
+      );
+      await runtime.start();
+      expect(renderer.lastDialogue.text).toBe(expected);
       runtime.destroy();
     },
   );

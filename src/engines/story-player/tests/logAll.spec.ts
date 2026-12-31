@@ -54,6 +54,25 @@ const conditionalLabels = (document: LogDocument): string[] =>
   );
 
 describe("buildLogAll（线性内容）", () => {
+  it("keeps boxed text and speaker names at their source lines", () => {
+    const document = run([
+      '[Sticker("id":"s","text":9007199254740993,delay=0)]',
+      '[Subtitle("text":0)]',
+      '[Multiline("name":12,end=true)]first',
+      '[Dialog("name":1e15)]second',
+    ]);
+    expect(collectAllEntries(document)).toMatchObject([
+      {
+        lineIndex: 1,
+        source: "sticker",
+        spans: [{ text: "9007199254740993" }],
+      },
+      { lineIndex: 2, source: "subtitle", spans: [{ text: "0" }] },
+      { lineIndex: 3, speaker: "12", spans: [{ text: "first" }] },
+      { lineIndex: 4, speaker: "1E+15", spans: [{ text: "second" }] },
+    ]);
+  });
+
   it("ignores malformed decisions and text without shifting source line numbers", () => {
     const document = run([
       '[decision("options":"one;two",broken)]',
@@ -860,6 +879,17 @@ describe("ConditionStore", () => {
 
 describe("oracle 一致性（单元剧本）", () => {
   it.each([
+    {
+      name: "boxed display values and a rejected date",
+      pathCount: 1,
+      script: [
+        '[Sticker("id":"s","text":9007199254740993)]',
+        '[Subtitle("text":false)]',
+        '[Dialog(name="/Date(253402300800000)/")]ignored',
+        "[Multiline(name=1e-5,end=true)]first",
+        "[Dialog(name=1e15)]second",
+      ],
+    },
     {
       name: "a two-way branch between shared text",
       pathCount: 2,

@@ -317,10 +317,28 @@ export function describeParam(value: StoryCommandValue): string {
   return typeof value === "bigint" ? String(value) : JSON.stringify(value);
 }
 
-/** DotNetExtensionMethods.GetString (2791 @ 0x1869417D0) calls Convert.ToString. */
+// Double.ToString on PC 2801 uses 15 significant digits (0x186218E40)
+// and switches to signed exponents outside [-4, 14] (0x1862197B0).
+// The parser keeps Int64 values of this magnitude as bigint.
+const DOUBLE_PRECISION = 15;
+export const DOUBLE_EXPONENT_THRESHOLD = 10 ** DOUBLE_PRECISION;
+
+/** GetString / Command.TryGetParam<string> (2801 @ 0x18425E7E0). */
 export function boxedParamString(value: unknown): string {
   if (typeof value === "boolean") return value ? "True" : "False";
-  return toString(value);
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    (Number.isInteger(value) && Math.abs(value) < DOUBLE_EXPONENT_THRESHOLD)
+  )
+    return toString(value);
+  const rounded = value.toExponential(DOUBLE_PRECISION - 1);
+  const [mantissa, power] = rounded.split("e");
+  const exponent = Number(power);
+  if (exponent >= -4 && exponent < DOUBLE_PRECISION)
+    return String(Number(rounded));
+  const sign = exponent < 0 ? "-" : "+";
+  return `${Number(mantissa)}E${sign}${String(Math.abs(exponent)).padStart(2, "0")}`;
 }
 
 export function parseVector2(

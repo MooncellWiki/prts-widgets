@@ -9,12 +9,7 @@ import {
   tryConvertToSingle,
 } from "./commandParams";
 
-import type {
-  BattleEffectInput,
-  EffectKind,
-  ParsedCommandLine,
-  StoryCommandValue,
-} from "./types";
+import type { BattleEffectInput, EffectKind, ParsedCommandLine } from "./types";
 
 type BattleEffectCommand =
   | { type: "show"; input: BattleEffectInput }
@@ -23,21 +18,6 @@ type BattleEffectCommand =
 
 function invalid(key: string): BattleEffectCommand {
   return { type: "invalid_parameter", detail: `invalid ${key}` };
-}
-
-// TryGetParam<string> calls ToString before the resource path drops an
-// extension. A boxed Double uses 15 significant digits (0x186218EC7) and
-// switches to exponent notation outside [-4, 14] (0x186219813).
-function effectName(value: StoryCommandValue | undefined): string {
-  // Int64 and integral Number values keep their decimal bundle keys.
-  if (typeof value !== "number" || Number.isInteger(value))
-    return boxedParamString(value);
-  const [mantissa, power] = value.toExponential(14).split("e");
-  const exponent = Number(power);
-  if (exponent >= -4 && exponent < 15)
-    return String(Number(value.toPrecision(15)));
-  const sign = exponent < 0 ? "-" : "+";
-  return `${Number(mantissa)}E${sign}${String(Math.abs(exponent)).padStart(2, "0")}`;
 }
 
 /** PC 2801 AVGBattleEffectPanel._ExecuteEffect / _ExcuteBgEffect.
@@ -81,7 +61,7 @@ export function parseBattleEffect(
       : { type: "unsupported_visual", detail: "invalid name" };
   if (typeof rawName === "number" && !Number.isFinite(rawName))
     return invalid("name");
-  const name = effectName(rawName);
+  const name = boxedParamString(rawName);
   const layer = int("layer", background ? -1 : 0);
   if (layer === null) return invalid("layer");
 

@@ -58,12 +58,26 @@ interface MultilineBuffer {
   lastLineIndex: number;
 }
 
-const toStringValue = (value: unknown, fallback = ""): string => {
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean")
-    return String(value);
-  return fallback;
-};
+const toStringValue = (value: unknown): string => String(value ?? "");
+
+// Independent Convert.ToString for display fields. Round before deciding
+// whether the invariant Double format uses a mantissa and exponent.
+function displayText(value: unknown): string {
+  if (typeof value === "boolean") return value ? "True" : "False";
+  if (typeof value !== "number" || !Number.isFinite(value))
+    return toStringValue(value);
+  const rounded = Number(value.toPrecision(15));
+  const magnitude = Math.abs(rounded);
+  if (magnitude === 0 || (magnitude >= 0.0001 && magnitude < 1e15))
+    return String(rounded);
+  return value
+    .toExponential(14)
+    .replace(/\.?0+e/, "e")
+    .replace(
+      /e([+-])(\d+)$/,
+      (_, sign, digits) => `E${sign}${digits.padStart(2, "0")}`,
+    );
+}
 
 const toIntList = (value: unknown): number[] =>
   toStringValue(value)
@@ -131,6 +145,7 @@ export function executeStoryPath(
   };
 
   for (const line of lines) {
+    if (line.kind === "command" && line.argsInvalid) continue;
     if (blocked(line)) continue;
 
     if (line.kind === "dialogue") {
@@ -179,7 +194,7 @@ export function executeStoryPath(
         switchAccumulation("multiline");
         pending = {
           lastLineIndex: line.lineNumber,
-          name: peek()?.name ?? toStringValue(line.args.name),
+          name: peek()?.name ?? displayText(line.args.name),
           source: "multiline",
           text: (peek()?.text ?? "") + text,
         };
@@ -201,7 +216,7 @@ export function executeStoryPath(
       case "sticker":
       case "subtitle": {
         if (line.args.hidelog === true) break;
-        const text = toStringValue(line.args.text);
+        const text = displayText(line.args.text);
         if (!text) break;
         if (line.args.multi === true) {
           switchAccumulation(line.command);
@@ -221,7 +236,7 @@ export function executeStoryPath(
         if (line.content)
           append(
             line.lineNumber,
-            toStringValue(line.args.name),
+            displayText(line.args.name),
             line.content,
             "dialogue",
           );
