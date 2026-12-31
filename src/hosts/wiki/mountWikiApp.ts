@@ -11,7 +11,7 @@ export interface WikiAppOptions {
    * 给每份 app 安装的插件。创建 app 时就装，预取的数据和皮肤样式并行加载。
    *
    * Pinia 由调用方传进来，这里不能引用 shared/store：宿主层打在每页都加载的 common 里，
-   * 一旦引用，所有微件都要连带下载 Pinia Colada（见 tests/bundle）。
+   * 一旦引用，所有微件都要连带下载 Pinia Colada。
    */
   plugins?: (root: HTMLElement) => Plugin[];
   /** 挂载前要等的皮肤样式；false 表示不等，给还没迁到 PRTS Design 的微件用 */

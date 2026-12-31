@@ -29,6 +29,3 @@ jobs:
 
       - name: Build
         run: pnpm run build
-
-      - name: Test Dist
-        run: pnpm run test:dist

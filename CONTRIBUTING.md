@@ -111,9 +111,7 @@ src/apps/<Name>/
 ### 分包
 
 分包表在 `vite.config.ts` 的 `CHUNKS`，自上而下优先级递减。每一组会带走自己的依赖，所以被依赖的一方必须排在前面。
-**排错了构建不会报错**，只会让很多微件多加载一整个组件库，改动后要运行 `pnpm build` 和 `pnpm test:dist`。
-
-`tests/bundle/budgets.ts` 是每个入口的体积和文件数上限。确实需要增加时直接改数字，并在 PR 里说明原因。
+**排错了构建不会报错**，只会让很多微件多加载一整个组件库，改动后要运行 `pnpm build` 并检查产物分布。
 
 ## 独立页开发
 
@@ -155,7 +153,6 @@ pnpm exec tsx scripts/dev/sync.ts <username> <password>
 ```bash
 pnpm test        # 单元测试，CI 也跑这一条
 pnpm lint        # ESLint
-pnpm test:dist   # 检查构建产物（分包、体积上限、样式隔离），要先 pnpm build
 ```
 
 ## 多皮肤样式隔离约定

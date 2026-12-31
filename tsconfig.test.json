@@ -18,7 +18,6 @@
     "src/**/tests/**/*.ts",
     "tests/**/*.ts",
     "vitest.config.ts",
-    "vitest.config.bundle.ts",
     "vitest.config.storylog.ts"
   ],
   // 不写会继承 tsconfig.app.json 的 exclude，把测试全排除掉

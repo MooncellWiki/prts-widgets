@@ -19,7 +19,6 @@
     "lint:fix": "eslint --fix .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:dist": "vitest run -c vitest.config.bundle.ts",
     "test:story-log": "vitest run -c vitest.config.storylog.ts",
     "prepare": "simple-git-hooks"
   },

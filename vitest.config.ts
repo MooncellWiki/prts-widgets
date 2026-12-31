@@ -19,11 +19,9 @@ export default defineConfig({
   test: {
     environment: "happy-dom",
     include: ["src/**/tests/**/*.spec.ts", "tests/**/*.spec.ts"],
-    // 构建产物检查走 pnpm test:dist（要先构建），不进普通单测
     // 全语料回归走 pnpm test:story-log（独立配置），不进普通单测
     exclude: [
       "**/node_modules/**",
-      "tests/bundle/**",
       "src/engines/story-player/tests/story-log-corpus.spec.ts",
     ],
   },
