@@ -1116,7 +1116,7 @@ describe("StoryRuntime", () => {
     );
     const first: Array<number | null> = [];
     const second: Array<number | null> = [];
-    // index.vue 的 Log All 高亮与调试页行跟随各自订阅，互不顶替
+    // App.vue 的 Log All 高亮与调试页行跟随各自订阅，互不顶替
     const disposeFirst = runtime.onDisplayedLineChange((lineIndex) =>
       first.push(lineIndex),
     );

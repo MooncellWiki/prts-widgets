@@ -22,7 +22,7 @@ import type { Item } from "../model/item";
 
 /**
  * 道具一览的全部状态：筛选 / 搜索 / 排序 / 显示方式 / 分页，以及和地址栏 # 参数的同步。
- * 筛选项写在 filters.ts；道具数据来自模板输出的 DOM，index.vue 挂载时 init() 灌进来，各块组件直接取用。
+ * 筛选项写在 filters.ts；道具数据来自模板输出的 DOM，App.vue 挂载时 init() 灌进来，各块组件直接取用。
  */
 export const useItemListStore = defineStore("itemList", () => {
   const items = shallowRef<Item[]>([]);

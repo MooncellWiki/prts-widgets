@@ -37,8 +37,83 @@
    pnpm run create <WidgetName> <username> <password>
    ```
 
-> [!IMPORTANT]  
-> 不要忘记更新 [README.md](README.md) 中的子应用列表
+   它会生成 `src/apps/<WidgetName>/`，并在 Wiki 上建好 `Widget:<WidgetName>` 及其 `/doc`、`/dev` 页面。
+
+4. 把 `manifest.ts` 里的 `title` 改成中文名，再运行 `pnpm readme` 更新 [README.md](README.md) 中的子应用列表
+
+## 目录结构
+
+```
+src/
+  apps/<Name>/     # 子应用：一个功能，可以同时放在 Wiki 页面和独立页里
+  site/            # 全站脚本，站内按固定文件名引用
+  hosts/           # 宿主环境的适配：wiki/ 是 Wiki 页面，page/ 是独立页
+  features/        # 多个子应用共用的交互，如列表的筛选和分页
+  domains/         # 游戏知识：干员、蚀刻章、商店、剧情
+  engines/         # 不依赖 Vue 和 Wiki 的运行时，如剧情引擎
+  shared/          # 与游戏、宿主都无关的基础代码
+build/             # 读清单，生成入口、模板和 HTML
+scripts/           # 脚手架与发布
+tests/             # 构建、产物和跨应用的测试，其余测试放在模块旁边的 tests/ 里
+```
+
+只能从上往下引用，子应用之间不能互相引用：
+
+| 层         | 可以引用                                            |
+| ---------- | --------------------------------------------------- |
+| `apps`     | `features`、`domains`、`engines`、`hosts`、`shared` |
+| `site`     | `hosts`、`shared`                                   |
+| `features` | `domains`、`engines`、`shared`                      |
+| `domains`  | `engines`、`shared`                                 |
+| `hosts`    | `shared`                                            |
+| `engines`  | `shared`                                            |
+
+### 子应用
+
+```
+src/apps/<Name>/
+  manifest.ts      # 必有：清单
+  App.vue          # 必有：根组件
+  wiki.ts          # Wiki 页面的入口：读页面参数并挂载
+  page.ts          # 独立页的入口
+  Page.vue         # 独立页的根组件：读 URL 参数，处理加载和错误状态
+  ui/              # 其余组件和样式
+  state.ts         # store、use*、短链接 hash
+  data.ts          # 请求接口或读取页面 DOM，并解析
+  engine.ts        # 画布、音频、WebGL，不能引用 Vue
+  model.ts         # 类型、常量、纯规则，不能引用 Vue、发请求或访问 DOM
+  assets/  tests/
+```
+
+- 目录名就是 Wiki 上的微件名，一个目录对应一个 `Widget:<Name>`。
+- `state`、`data`、`engine`、`model` 按需要建。内容多了改成同名目录（`data.ts` 换成 `data/`），两者不能并存。
+- 引用方向是 `ui → state → data / engine → model`，可以跳过中间层，不能反过来，`data` 和 `engine` 也不能互相引用。
+- 代码文件不超过 8 个时，组件可以直接放在根目录。
+- 文件名要写明内容，不用 `utils`、`common`、`helpers`。
+- 第二个子应用也要用的代码，移到 `features/`（交互）、`domains/`（游戏知识）或 `shared/`。
+
+这些规则由 `tests/build/architecture.spec.ts` 检查，跨层和跨应用的引用在编辑器里也会由 ESLint 报错。
+
+### 清单
+
+`manifest.ts` 是登记子应用的唯一地方，Wiki 模板、独立页 HTML、开发地址、骨架屏预渲染和 README 列表都由它生成，
+不需要手写模板。字段说明见 [src/hosts/manifest.ts](src/hosts/manifest.ts)。
+
+- 构建脚本用 Node 直接读它，所以只能写静态数据，`import` 只能用 `import type`。
+- 模板参数写在 `params` 里会自动转义。结构特殊、要用 `markup` 手写时，每个参数都要自己加 `|escape:'html'`。
+
+### 挂载
+
+- **Wiki 页面**用 `mountWikiApp()`，它会等皮肤样式加载好再挂载。需要 Pinia 时通过 `plugins` 传入 `createStores()`。
+- **独立页**用 `mountPageApp()`。
+- 组件里不要判断自己在 Wiki 还是独立页。站内链接用 `useHost().wikiUrl()`，其他差异由 `Page.vue` 通过 props 传入。
+
+### 分包
+
+分包表在 `vite.config.ts` 的 `CHUNKS`，自上而下优先级递减。每一组会带走自己的依赖，所以被依赖的一方必须排在前面。
+**排错了构建不会报错**，只会让很多微件多加载一整个组件库，改动后要运行 `pnpm build` 和 `pnpm test:dist`。
+
+`tests/bundle/budgets.ts` 是每个入口的体积和文件数上限。确实需要增加时直接改数字，并在 PR 里说明原因。
 
 ## 独立页开发
 

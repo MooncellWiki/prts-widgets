@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 「特勤经验计算」那一条按钮：点开计算器；读取中 / 失败时 index.vue 也用它占位 */
+/** 「特勤经验计算」那一条按钮：点开计算器；读取中 / 失败时 App.vue 也用它占位 */
 </script>
 
 <template>

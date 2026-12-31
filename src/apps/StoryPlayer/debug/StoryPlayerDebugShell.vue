@@ -130,7 +130,7 @@ const scriptText = ref<string | null>(null);
 const scriptLines = ref<string[]>([]);
 const analysis = shallowRef<ScriptAnalysis | null>(null);
 const loadedUrl = ref<string | null>(null);
-// index.vue 只在创建时读一次 props.script，换脚本必须用 key 强制重建
+// App.vue 只在创建时读一次 props.script，换脚本必须用 key 强制重建
 const scriptEpoch = ref(0);
 // 初始 URL 带 line 参数时，首次加载完成后自动触发一次跳转
 let autoSeekPending = initialQuery.line !== "";
@@ -138,7 +138,7 @@ let autoSeekPending = initialQuery.line !== "";
 const playerComponent = ref<InstanceType<typeof StoryPlayer> | null>(null);
 const scriptPanelRef = ref<HTMLElement | null>(null);
 // seek 含 Map、analysis 含 ConditionStore 类实例，且都是整体替换，
-// 用 shallowRef 避免深层解包（与 index.vue 的 logAllDocument 同一约定）
+// 用 shallowRef 避免深层解包（与 App.vue 的 logAllDocument 同一约定）
 const seek = shallowRef<SeekState | null>(null);
 /** 播放器正在显示的源行号，右侧面板高亮用 */
 const currentLine = ref<number | null>(null);

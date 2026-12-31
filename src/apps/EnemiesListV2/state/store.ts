@@ -47,7 +47,7 @@ function loadAdvanced() {
   }
 }
 
-/** 手机上（视口 < 640，同 index.vue 的窄排布）默认头像，其余默认表格；进页面时定下来，之后转屏 / 缩放窗口不跟着变 */
+/** 手机上（视口 < 640，同 App.vue 的窄排布）默认头像，其余默认表格；进页面时定下来，之后转屏 / 缩放窗口不跟着变 */
 const initialView = (): ViewMode =>
   isClient && window.innerWidth < 640 ? View.GRID : View.TABLE;
 

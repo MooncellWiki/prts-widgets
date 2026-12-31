@@ -148,7 +148,7 @@ const groupLabel = computed(
   }
 
   // 设施线稿取设施色（--rs-room 由 data-rc 选），选中后跟文字；职业线稿一直跟文字。
-  // 线稿与字的对齐见 index.vue 的 .rs-gl
+  // 线稿与字的对齐见 App.vue 的 .rs-gl
   .rs-glyph {
     margin-left: -2px;
   }

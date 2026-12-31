@@ -53,13 +53,13 @@ function loadAdvanced() {
   return adv;
 }
 
-/** 手机上（视口 < 640，同 index.vue 的窄排布）默认头像，其余默认表格；进页面时定下来，之后转屏 / 缩放窗口不跟着变 */
+/** 手机上（视口 < 640，同 App.vue 的窄排布）默认头像，其余默认表格；进页面时定下来，之后转屏 / 缩放窗口不跟着变 */
 const initialView = (): ViewMode =>
   window.innerWidth < 640 ? View.AVATAR : View.TABLE;
 
 /**
  * 干员一览的全部状态：筛选 / 搜索 / 排序 / 数值加算 / 显示方式 / 分页，以及和地址栏 # 参数的同步。
- * 筛选规则写在 filters.ts，职业与分支定义写在 professions.ts；干员数据来自模板输出的 DOM，index.vue 挂载时 init() 灌进来，各块组件直接取用。
+ * 筛选规则写在 filters.ts，职业与分支定义写在 professions.ts；干员数据来自模板输出的 DOM，App.vue 挂载时 init() 灌进来，各块组件直接取用。
  */
 export const useCharListStore = defineStore("charList", () => {
   const chars = shallowRef<Char[]>([]);

@@ -163,7 +163,7 @@ export function buildHash(
 
 /**
  * 剧情资源概览的全部状态：页签 / 搜索 / 排序 / 显示方式 / 分类 / 分页、详情，以及浏览接口的请求。
- * index.vue 先 init() 灌模板参数、读 # 参数，挂载后 start() 发第一次请求，卸载时 $dispose()
+ * App.vue 先 init() 灌模板参数、读 # 参数，挂载后 start() 发第一次请求，卸载时 $dispose()
  * （pinia 不会随 app 卸载停掉 store，不 dispose 的话排队中的搜索还会发出去）。
  *
  * 浏览接口（/story-resources/explore）在这里手写：后端会按 focus 改页码、失败时要留着上一页、

@@ -16,7 +16,7 @@ defineProps<{ room: Room }>();
 </template>
 
 <style scoped lang="scss">
-// 线稿与字的对齐见 index.vue 的 .rs-gl
+// 线稿与字的对齐见 App.vue 的 .rs-gl
 .rs-roomtag {
   --rs-gl: 13px;
   --rs-gl-gap: 4px;

@@ -1,6 +1,6 @@
 # 项目架构改进方案
 
-- **状态**：方向已确认（见[第 9 节](#9-已确认的决定)），尚未实施。
+- **状态**：第 0 到 7 步已实施，与原计划不同的地方见[第 12 节](#12-实施记录)。日常开发看 [CONTRIBUTING.md](CONTRIBUTING.md#目录结构)，本文留作设计依据。
 - **数据来源**：基于提交 `c4046b9`，由脚本扫描源码、实际构建和只读访问线上得出。
 - **范围**：调整代码组织、构建和发布，不改微件的功能与外观。不考虑与进行中 PR 的冲突。
 
@@ -32,7 +32,7 @@
 
 - **同一职责多种名字**：取数文件有 `data`、`source`、`utils`、`equipData`、`resolve`、`queries`、`store` 七种叫法。
 - **根目录平铺**：`StageMap` 根目录有 28 个代码文件，`CommunicationChannel` 有 21 个。
-- **挂载方式不统一**：29 个入口里，20 个用 RLQ 等待皮肤样式，8 个不等待，只有 `CVList` 处理了样式加载失败。
+- **挂载方式不统一**：29 个入口里，20 个用 RLQ 等待皮肤样式，8 个不等待。只有 `CVList` 处理了样式加载失败，但它往 RLQ 里放的是函数，startup 一结束就执行，这时 `mw.loader.using` 还不存在，等于没等：在 Vector 和 Minerva 皮肤上，配音一览一直缺少样式。
 - **重复代码**：`FilterRow.vue` 有 5 份，`STYLE_MODULES` 有 18 份。
 - **公共层依赖宿主**：`shared/legacy-naive/theme.ts` 依赖 Wiki 夜间模式判断。
 
@@ -153,10 +153,10 @@ src/apps/<Name>/
 
 ### 4.4 宿主层
 
-- **`waitWikiStyles()`**：等待皮肤样式，加载失败时记录错误并继续挂载，做法与 `CVList` 一致。
+- **`whenStylesReady()`**：等待皮肤样式，加载失败时记录错误并继续挂载。必须往 RLQ 里放数组 `[["mediawiki.base"], 回调]`，放函数会在 `mw.loader.using` 可用之前执行。这一点已对照线上 startup 源码，并有测试。
 - **`mountWikiApp()`、`mountPageApp()`**：处理单个或多个实例、`idPrefix` 和预取。
 - **不引用 Pinia**：需要的插件由调用方通过 `plugins` 传入。宿主层在 `common` 分包里，一旦引用 `shared/store`，`@pinia/colada` 就会进入 `common`，32 个 HTML 入口全部加载。这一点已构建验证。
-- **`HostContext`**：提供 `theme`、`isArknightsSkin`、`pageName`、`wikiUrl()`。**不提供“当前是哪个宿主”的字段**，避免功能代码重新按宿主分支。
+- **`useHost()`**：提供 `wikiUrl()`。**不提供“当前是哪个宿主”的字段**，避免功能代码重新按宿主分支。只有 Wiki 上才有意义的 `isArknightsSkin()`、`wikiPageName()` 是 `hosts/wiki/` 里的普通函数。
 - **`domains/` 需要站内链接时**，由调用方传入 `wikiUrl()`，不直接引用宿主层。
 - **特殊入口保留手写**：`ISEvent`、`VoiceTable`、`NpcPortrait`、`PenguinWidget`，以及 `StoryPlayer` 的原型补丁。
 
@@ -166,15 +166,16 @@ src/apps/<Name>/
 
 ```ts
 // src/apps/StageMap/manifest.ts
-import type { AppManifest } from "../types";
+import type { AppManifest } from "@/hosts/manifest";
 
 export default {
   title: "关卡地图",
   wiki: {
     root: { class: "stage-map-root" },
-    multiple: true,
-    params: [{ name: "levelId" }, { name: "stageId" }],
-    prerender: false,
+    params: [
+      { name: "levelId", default: "" },
+      { name: "stageId", default: "" },
+    ],
   },
   page: {
     loading: "正在加载关卡地图…",
@@ -184,11 +185,11 @@ export default {
 ```
 
 - 不用 `defineApp()` 函数，因为它需要运行时引用，而 Node 不认识 `@/` 别名。
-- `prerender` 除布尔值外，还支持指定容器和初始 props，供 `BaseSkillList`、`GachaSimulatorV2` 使用。
+- `prerender` 除布尔值外，还支持指定初始 props，供 `GachaSimulatorV2` 使用。
 - `StoryPlayer`、`SpineViewer`、`ItemDemand`、`XbMapViewer`、`VoiceTable` 的模板结构特殊，用 `markup` 或 `noinclude` 字段手写。
 - 无论生成还是手写，测试都要求每个模板参数已转义。
 
-### 4.6 存量违规
+### 4.6 迁移前的违规
 
 把规则套到现有 349 个文件上，732 条微件内部引用中有 10 条反向，全部是仅类型引用，移到 `model` 即可：
 
@@ -231,7 +232,9 @@ const CHUNKS: ReadonlyArray<readonly [name: string, ...patterns: string[]]> = [
   // 必须先于 naive-ui：legacy-naive 引用了夜间模式判断，反过来会让所有微件加载 naive-ui
   [
     "common",
-    "[\\\\/]src[\\\\/](?:shared[\\\\/](?!(?:legacy-naive|store|components[\\\\/]list)[\\\\/])|hosts[\\\\/]wiki[\\\\/](?!legacy-naive[\\\\/]))",
+    "[\\\\/]src[\\\\/](?:shared[\\\\/](?!store[\\\\/])|hosts[\\\\/]wiki[\\\\/](?!legacy-naive[\\\\/]))",
+    // domains 里的查询依赖 Pinia Colada，整层不能进来。这两个文件不带依赖、又小又被很多微件用到，单独成块反而多一次请求
+    "[\\\\/]src[\\\\/]domains[\\\\/]operator[\\\\/](?:images|professionNames)\\.ts",
   ],
   [
     "pinia-colada",
@@ -241,13 +244,10 @@ const CHUNKS: ReadonlyArray<readonly [name: string, ...patterns: string[]]> = [
   [
     "naive-ui",
     pkg("naive-ui"),
-    "[\\\\/]src[\\\\/](?:shared|hosts[\\\\/]wiki)[\\\\/]legacy-naive[\\\\/]",
+    "[\\\\/]src[\\\\/]hosts[\\\\/]wiki[\\\\/]legacy-naive[\\\\/]",
   ],
   // 不用列表的子应用不加载它
-  [
-    "list",
-    "[\\\\/]src[\\\\/](?:features[\\\\/]list|shared[\\\\/]components[\\\\/]list)[\\\\/]",
-  ],
+  ["list", "[\\\\/]src[\\\\/]features[\\\\/]list[\\\\/]"],
   ["howler", pkg("howler")],
   ["pixi", pkg("pixi.js", "@pixi")],
   ["pinyin-pro", pkg("pinyin-pro")],
@@ -265,8 +265,6 @@ const codeSplitting = {
 };
 ```
 
-表里同时写了迁移前后的路径，第 7 步完成后删掉旧路径。
-
 ### 5.2 实测
 
 | 写法               | 加载 naive-ui 的入口 | 加载 prts-design 的入口 | 各入口 JS 合计（gzip） | 文件请求合计 |
@@ -279,13 +277,13 @@ const codeSplitting = {
 - **代价**：7 个列表类入口各多约 1 KB 和 2 个文件，其余 17 个各少约 1 KB、多 1 个文件。
 - **直译不可用**：23 个入口各多加载约 180 KB，而且构建不报错。
 - **不用 `entriesAware`**：体积只省 0.5%，请求多 47%。
-- **口径**：共 36 个入口，不含每个 HTML 都会加载的 polyfills（约 40 KB），关闭了 sourcemap，未跑 sentry 单独构建和预渲染。
+- **口径**：在迁移前的目录上测得。共 36 个入口，不含每个 HTML 都会加载的 polyfills（约 40 KB），关闭了 sourcemap，未跑 sentry 单独构建和预渲染。
 
 ### 5.3 新目录的归属
 
-- `shared/` 和 `hosts/wiki/` 进 `common`。
+- `shared/` 和 `hosts/wiki/` 进 `common`，其中 `shared/store` 归 `pinia-colada`，`hosts/wiki/legacy-naive` 归 `naive-ui`。
 - **`hosts/page/` 不能进 `common`**：`page.css` 含 `body { margin: 0 }`。模拟并入后，29 个 Wiki 模板全部引用了它。
-- **`domains/` 不能进 `common`**：其中的查询依赖 `@pinia/colada`，会扩散到所有入口。交给打包器自动拆分。
+- **`domains/` 不能整层进 `common`**：其中的查询依赖 `@pinia/colada`，会扩散到所有入口。交给打包器自动拆分。例外是 `domains/operator` 的 `images.ts` 和 `professionNames.ts`，它们没有依赖，又被很多微件用到。
 
 ### 5.4 防回归
 
@@ -525,3 +523,35 @@ const codeSplitting = {
 
 - 先试点再分批迁移。改为全量迁移，靠脚本和产物测试保证安全。
 - 小应用只“鼓励”统一命名。改为强制。
+
+## 12. 实施记录
+
+### 12.1 与原计划不同的地方
+
+- **等待皮肤样式的写法**：原计划照搬 `CVList`，实施中发现它在非 Arknights 皮肤上不起作用，改用数组形式，见 4.4 节。
+- **职业表拆成两个文件**：`professions.ts` 较大，只要职业名的微件引用小的 `professionNames.ts`。合在一个文件里时，体积测试查出 3 个微件变大。
+- **ESLint 只管跨层和跨应用**：应用内部的 `ui`、`state` 等职责由架构测试检查。
+- **存量违规全部清零**：架构测试没有白名单。
+
+### 12.2 结果
+
+| 指标（36 个入口合计，gzip） | 迁移前  | 迁移后  |
+| --------------------------- | ------- | ------- |
+| 首屏 JS                     | 4599 KB | 4444 KB |
+| 文件请求                    | 258     | 293     |
+
+口径与 5.2 节略有不同：这里是完整构建，包含单独构建的 `sentry`。
+
+用迁移前后的两份产物替换线上页面里的资源，在 Chromium 里逐个打开 29 个微件和 3 个独立页，比较节点、文字位置和计算样式。覆盖 Arknights 皮肤的宽屏、390px 和夜间模式，Vector 2022 宽屏，以及 Minerva 390px。看得见的变化只有：
+
+- `CVList` 在 Vector 和 Minerva 上样式恢复正常。
+- `StageMap` 独立页的敌人链接指向 `https://prts.wiki/w/…`，不再 404。
+- `ItemList`、`BaseSkillList` 窄屏下筛选标签的间距从 10px 变为 12px，与其他列表一致。
+
+`CharList`、`HrCalculator`、`EnemiesListV2`、`ItemList` 在 Vector 和 Minerva 上加载的仍是改版前的旧文件，没有变化。
+
+### 12.3 需要手工完成
+
+- 删除线上 19 个 `/dev/ssr` 页面。
+- 在 `/dev` 页面用含引号和 `&` 的参数检查 `ItemDemand`、`SpineViewer`、`XbMapViewer`。
+- 首次发布会登记存量文件，30 天内 prune 不会删除它们。运行前先看 dry-run 的结果。

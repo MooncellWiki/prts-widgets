@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StoryPlayerDebugShell from "@/apps/StoryPlayer/debug/StoryPlayerDebugShell.vue";
 import type { LineSeekUpdate } from "@/engines/story-player/types";
 
-// index.vue 整链会拉 context/字体并挂 PIXI（happy-dom 跑不动），stub 成
+// App.vue 整链会拉 context/字体并挂 PIXI（happy-dom 跑不动），stub 成
 // 触发 ready / loadError 的轻外壳，验证调试页的订阅、武装与异常收尾。
 const stub = vi.hoisted(() => {
   const listeners = new Set<(lineIndex: number | null) => void>();

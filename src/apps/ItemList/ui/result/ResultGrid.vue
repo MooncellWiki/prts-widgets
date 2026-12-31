@@ -7,7 +7,7 @@ import ItemIcon from "./ItemIcon.vue";
 
 /**
  * 结果 · 图标：一格一件道具（图标 + 名字），整格链到道具页。
- * 用途 / 描述 / 获取途径在悬停、聚焦时的提示里（index.vue 的气泡，data-tip 是道具的次序号）；
+ * 用途 / 描述 / 获取途径在悬停、聚焦时的提示里（App.vue 的气泡，data-tip 是道具的次序号）；
  * 触屏上没有悬停，要看这些切到「列表」。
  */
 const { pageList } = storeToRefs(useItemListStore());
