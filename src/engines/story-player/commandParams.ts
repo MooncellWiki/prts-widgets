@@ -44,6 +44,7 @@ export function convertStoryParameter(
     replacement === null ||
     typeof replacement === "string" ||
     typeof replacement === "number" ||
+    typeof replacement === "bigint" ||
     typeof replacement === "boolean"
   )
     return replacement;
@@ -175,6 +176,7 @@ export function tryParseEnum(
  */
 export function toOptionalNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "bigint") return Number(value);
   if (typeof value === "boolean") return value ? 1 : 0;
   if (
     typeof value === "string" &&
@@ -288,6 +290,7 @@ export function tryConvertToBoolean(
   value: StoryCommandValue | undefined,
 ): boolean | undefined {
   if (typeof value === "number") return value !== 0;
+  if (typeof value === "bigint") return Boolean(value);
   if (typeof value === "string") {
     const match =
       /^[\p{White_Space}\0]*(true|false)[\p{White_Space}\0]*$/u.exec(
@@ -300,9 +303,18 @@ export function tryConvertToBoolean(
 
 export function toString(value: unknown, fallback = ""): string {
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean")
+  if (
+    typeof value === "number" ||
+    typeof value === "bigint" ||
+    typeof value === "boolean"
+  )
     return String(value);
   return fallback;
+}
+
+/** Quote strings in conversion errors. JSON.stringify cannot encode bigint. */
+export function describeParam(value: StoryCommandValue): string {
+  return typeof value === "bigint" ? String(value) : JSON.stringify(value);
 }
 
 /** DotNetExtensionMethods.GetString (2791 @ 0x1869417D0) calls Convert.ToString. */

@@ -974,6 +974,7 @@ describe("StoryRuntime", () => {
     ['[BgEffect("name":"snow",meta=9223372036854775808)]', "arguments"],
     ["[BgEffect(meta={n:-9223372036854775809})]", "arguments"],
     ['[BgEffect("$ref":1)]', "arguments"],
+    ['[BgEffect(meta={$ref:"2026-01-01T00:00:00Z"})]', "arguments"],
     ["[BgEffect($values=[])]", "arguments"],
   ])(
     "warns and skips an invalid effect parameter in %s",
@@ -1058,6 +1059,7 @@ describe("StoryRuntime", () => {
       "[Effect(name=-2e-6)]",
       '[BgEffect(name="0.00001")]',
       "[Effect(name=true)]",
+      "[BgEffect(name=9007199254740993,fade=9007199254740993,fadetime=1)]",
       '[name="A"]after',
     ]);
     context.storyVariables = { tiny: 0.00001 };
@@ -1071,7 +1073,9 @@ describe("StoryRuntime", () => {
       "-2e-06.avgfx.tar",
       "0.avgfx.tar",
       "true.avgfx.tar",
+      "9007199254740993.avgfx.tar",
     ]);
+    expect(show.mock.calls.at(-1)?.[0].fadeMs).toBe(1000);
     expect(
       collectContextAssetUrls(context).filter((url) =>
         url.endsWith(".avgfx.tar"),
@@ -1885,6 +1889,115 @@ describe("StoryRuntime", () => {
     runtime.destroy();
   });
 
+  it.each([
+    { mode: "manual", policy: null },
+    { mode: "automated", policy: () => 0 },
+  ])(
+    "stops a warp cycle when a rejected dialogue removes the only wait in $mode playback",
+    async ({ policy }) => {
+      const warnings: RuntimeWarning[] = [];
+      const runtime = new StoryRuntime(
+        createContext([
+          '[Label(name="start")]',
+          "[name=A]test",
+          '[Warp(name="start")]',
+        ]),
+        new FakeRenderer(),
+        new FakeAudio(),
+        {
+          onWarning(warning) {
+            warnings.push(warning);
+            // Bound the test even if the synchronous loop guard regresses.
+            if (warnings.length === 100) runtime.destroy();
+          },
+        },
+      );
+      runtime.setDecisionPolicy(policy);
+      await runtime.start();
+      expect(runtime.getState()).toBe("error");
+      expect(warnings[0]).toMatchObject({
+        type: "invalid_parameter",
+        lineNumber: 2,
+      });
+      expect(warnings.at(-1)).toMatchObject({
+        type: "error",
+        detail: expect.stringMatching(/warp.*line 3/i),
+      });
+      runtime.destroy();
+    },
+  );
+
+  it("lets an injected decision policy leave a loop after repeated choices", async () => {
+    const renderer = new FakeRenderer();
+    const runtime = new StoryRuntime(
+      createContext([
+        '[label(name="again")]',
+        '[decision(options="Repeat;Leave",values="1;2")]',
+        '[predicate(references="1")]',
+        '[warp(name="again")]',
+        '[predicate(references="2")]',
+        '[name="A"]done',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    let visits = 0;
+    runtime.setDecisionPolicy(() => (++visits < 4 ? 0 : 1));
+    await runtime.start();
+    expect(visits).toBe(4);
+    expect(renderer.lastDialogue.text).toBe("done");
+    runtime.destroy();
+  });
+
+  it("keeps a space before the opening parenthesis in the command name", async () => {
+    const renderer = new FakeRenderer();
+    const warnings: RuntimeWarning[] = [];
+    const runtime = new StoryRuntime(
+      createContext([
+        '[Warp ("name":"end")]',
+        '[name="A"]no jump',
+        '[label(name="end")]',
+        '[name="B"]wrong',
+      ]),
+      renderer,
+      new FakeAudio(),
+      { onWarning: (warning) => warnings.push(warning) },
+    );
+    await runtime.start();
+    expect(renderer.lastDialogue.text).toBe("no jump");
+    expect(warnings).toMatchObject([
+      { type: "unknown_command", detail: "warp " },
+    ]);
+    runtime.destroy();
+  });
+
+  it.each([
+    ["9007199254740993", '"9007199254740993"'],
+    ["0x20000000000001", '"9007199254740993"'],
+    ["0400000000000000001", '"9007199254740993"'],
+    ['"9007199254740993"', "9007199254740993"],
+  ])(
+    "matches Int64 warp %s to label %s without rounding",
+    async (warp, label) => {
+      const renderer = new FakeRenderer();
+      const runtime = new StoryRuntime(
+        createContext([
+          `[Warp("name":${warp})]`,
+          '[name="A"]no jump',
+          '[Label(name="9007199254740992")]',
+          '[name="B"]wrong',
+          `[Label(name=${label})]`,
+          '[name="C"]right',
+        ]),
+        renderer,
+        new FakeAudio(),
+      );
+      await runtime.start();
+      expect(renderer.lastDialogue.text).toBe("right");
+      runtime.destroy();
+    },
+  );
+
   it("normalizes equals in single-quoted warp targets before matching labels", async () => {
     const renderer = new FakeRenderer();
     const runtime = new StoryRuntime(
@@ -2033,7 +2146,14 @@ describe("StoryRuntime", () => {
     expect(renderer.lastDialogue).toEqual({ speaker: "A", text: "first" });
 
     await runtime.advance();
-    expect(renderer.dialogueTexts.filter(Boolean)).toEqual(["first", "first"]);
+    await runtime.advance();
+    expect(runtime.getState()).toBe("waiting_input");
+    expect(renderer.dialogueTexts.filter(Boolean)).toEqual([
+      "first",
+      "first",
+      "first",
+    ]);
+    runtime.destroy();
   });
 
   it("consumes the one-shot warp cursor so consecutive warps each jump", async () => {

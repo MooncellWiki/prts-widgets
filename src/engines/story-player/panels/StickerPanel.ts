@@ -1,5 +1,6 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
 import {
+  describeParam,
   exactArg as arg,
   parseSubtitleAlignment,
   parseVector2,
@@ -65,7 +66,7 @@ function readTimerParam(
     type === "Int32" ? tryConvertToInt32(value) : tryConvertToSingle(value);
   if (number === null)
     throw new RangeError(
-      `Invalid ${line.command} ${key}=${JSON.stringify(value)}. Expected ${type}.`,
+      `Invalid ${line.command} ${key}=${describeParam(value)}. Expected ${type}.`,
     );
   return number;
 }

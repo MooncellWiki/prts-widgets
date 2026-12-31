@@ -78,6 +78,9 @@ interface AutoSpeed {
   typeWriterDelayMs: number;
 }
 
+// A seek/debug policy can pick a different option on a later visit.
+const MAX_AUTOMATED_WARP_VISITS = 16;
+
 const BUTTON_AUTO_SPEEDS: readonly AutoSpeed[] = [
   {
     animateRatio: 1,
@@ -1205,6 +1208,10 @@ export class StoryRuntime {
       this.resolveProcessingCompletion = resolve;
     });
 
+    // PC 2801 AVGParser.TryParse (0x184292150) rejects the whole story on
+    // parse errors. Skipping a bad line on Web can remove a loop's only wait.
+    // Each input, decision or frame wait resumes in a fresh processLoop.
+    let backwardWarps: Map<string, number> | undefined;
     try {
       while (!this.destroyed) {
         if (this.skipCleanup)
@@ -1235,6 +1242,19 @@ export class StoryRuntime {
 
         const gotoIndex = this.gotoLabelController.consumeGotoIndex();
         if (gotoIndex !== undefined) {
+          if (gotoIndex < this.cursor) {
+            backwardWarps ??= new Map();
+            // The warp passed the current gate. Only the selected value
+            // affects the next predicate on this path.
+            const key = `${this.cursor}:${this.decisionPredicator.decisionValue}`;
+            const visits = (backwardWarps.get(key) ?? 0) + 1;
+            const limit = this.decisionPolicy ? MAX_AUTOMATED_WARP_VISITS : 1;
+            if (visits > limit)
+              throw new Error(
+                `Repeated warp without a wait at line ${this.lines[this.cursor - 1].lineNumber}`,
+              );
+            backwardWarps.set(key, visits);
+          }
           this.cursor = gotoIndex;
           // parseScript appends an endtip after the last label. Treat a
           // target past the command list as story completion defensively.

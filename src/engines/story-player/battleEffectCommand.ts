@@ -29,7 +29,7 @@ function invalid(key: string): BattleEffectCommand {
 // extension. A boxed Double uses 15 significant digits (0x186218EC7) and
 // switches to exponent notation outside [-4, 14] (0x186219813).
 function effectName(value: StoryCommandValue | undefined): string {
-  // The Web parser has a single numeric type. Preserve integral bundle keys.
+  // Int64 and integral Number values keep their decimal bundle keys.
   if (typeof value !== "number" || Number.isInteger(value))
     return boxedParamString(value);
   const [mantissa, power] = value.toExponential(14).split("e");

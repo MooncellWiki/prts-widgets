@@ -57,26 +57,21 @@ export function parseLine(raw: string, lineNumber = 1): ParsedLine {
       };
     }
 
-    // When neither the parenthesized nor the bare name group matches, _ParseCommand
-    // falls back to the sentinel "dialog" -- the same key DialogPanel registers
-    // _ExecuteDialog under. `[imagegroup=...]` and friends are dialog commands
-    // carrying params, not unregistered commands.
-    const command = (bareName || parenthesizedName || "dialog")
-      .trim()
-      .toLowerCase();
-    if (command) {
-      return {
-        args: args ?? {},
-        ...(args === null ? { argsInvalid: true as const } : {}),
-        command,
-        content,
-        kind: "command",
-        lineNumber,
-        paramPresent: parenthesizedArgs !== undefined || Boolean(bareFallback),
-        raw,
-        trailingText: content,
-      };
-    }
+    // _ParseCommand (PC 2801 @ 0x1842928C0) lowercases the capture as is,
+    // including spaces before "(". Unnamed tags such as [imagegroup=...]
+    // use the "dialog" executor.
+    const command = (bareName || parenthesizedName || "dialog").toLowerCase();
+    return {
+      args: args ?? {},
+      ...(args === null ? { argsInvalid: true as const } : {}),
+      command,
+      content,
+      kind: "command",
+      lineNumber,
+      paramPresent: parenthesizedArgs !== undefined || Boolean(bareFallback),
+      raw,
+      trailingText: content,
+    };
   }
 
   return {

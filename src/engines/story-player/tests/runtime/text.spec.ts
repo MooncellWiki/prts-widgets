@@ -488,6 +488,10 @@ describe("StoryRuntime", () => {
   it.each([
     ['[timersticker(size="44.5")]', "timersticker size"],
     ["[timersticker(time=2147483648)]", "timersticker time"],
+    [
+      "[timersticker(time=9007199254740993)]",
+      "timersticker time=9007199254740993",
+    ],
     ['[timersticker(ato="oops")]', "timersticker ato"],
     ['[timerclear(duration="oops")]', "timerclear duration"],
     ['[timerclear(duration="1e40")]', "timerclear duration"],

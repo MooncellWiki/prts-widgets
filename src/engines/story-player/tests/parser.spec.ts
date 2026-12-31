@@ -86,7 +86,9 @@ describe("parser", () => {
     expect(parseScript([route, "// done"]).map((line) => line.raw)).toEqual([
       route,
     ]);
-    for (const lines of [[route, "after"], ["[GotoPage(broken)]"]])
+    const spaced = '[GotoPage (dest="home")]';
+    expect(parseCommand(spaced).command).toBe("gotopage ");
+    for (const lines of [[route, "after"], ["[GotoPage(broken)]"], [spaced]])
       expect(parseScript(lines).at(-1)?.raw).toBe("[endtip(block=true)]");
   });
 
@@ -291,13 +293,13 @@ describe("parser", () => {
     expect(line.args).toMatchObject({ name: "rain", layer: 3 });
   });
 
-  it("checks decimal Int64 bounds before rounding and keeps finite doubles and special literals", () => {
+  it("keeps exact Int64 bounds, finite doubles and special literals", () => {
     const line = parseCommand(
       "[test(min=-9223372036854775808,max=9223372036854775807,f=9223372036854775808.0,g=1e308,n=NaN,p=Infinity,m=-Infinity)]",
     );
     expect(line.args).toEqual({
-      min: Number("-9223372036854775808"),
-      max: Number("9223372036854775807"),
+      min: BigInt("-9223372036854775808"),
+      max: BigInt("9223372036854775807"),
       f: Number("9223372036854775808.0"),
       g: 1e308,
       n: NaN,
@@ -307,6 +309,8 @@ describe("parser", () => {
     for (const token of [
       "9223372036854775808",
       "-9223372036854775809",
+      "0x10000000000000000",
+      "02000000000000000000000",
       "1e309",
       "-1e309",
     ]) {
@@ -314,6 +318,19 @@ describe("parser", () => {
       expect(rejected.argsInvalid, token).toBe(true);
       expect(rejected.args).toEqual({});
     }
+  });
+
+  it("preserves signed integers beyond Number precision without changing doubles or small values", () => {
+    const line = parseCommand(
+      "[test(a=9007199254740991,b=-9007199254740993,c=0x8000000000000001,d=01777777777777777777777,e=9007199254740993.0)]",
+    );
+    expect(line.args).toEqual({
+      a: Number.MAX_SAFE_INTEGER,
+      b: BigInt("-9007199254740993"),
+      c: BigInt("-9223372036854775807"),
+      d: -1,
+      e: Number("9007199254740993.0"),
+    });
   });
 
   it("consumes only the leading Json.NET metadata properties", () => {
@@ -350,6 +367,11 @@ describe("parser", () => {
       "$values=[]",
       "meta={$ref:1}",
       'meta={$ref:"1",other:1}',
+      'meta={$ref:"2026-01-01T00:00:00Z"}',
+      'meta={$ref:"2026-01-01T24:00:00.000"}',
+      'meta={$ref:"2024\\u002d02-29T23:59:59.1234567+08:00"}',
+      'meta={$ref:"\\/Date(0)\\/"}',
+      "meta={$ref:'/Date(-1+0800)/'}",
     ]) {
       const rejected = parseCommand(`[test(${body})]`);
       expect(rejected.argsInvalid, body).toBe(true);
@@ -358,6 +380,20 @@ describe("parser", () => {
     expect(
       parseCommand("[test(meta={$values:[1,2]})]").argsInvalid,
     ).toBeUndefined();
+  });
+
+  it("checks for Date tokens only in leading reference metadata", () => {
+    for (const body of [
+      'meta={$ref:"2026-02-29T00:00:00Z"}',
+      'meta={$ref:"2026-01-01T24:00:00.001Z"}',
+      'meta={$ref:"2026-01-01T00:00:00.12345678Z"}',
+      'meta={$ref:"2026-01-01"}',
+      'meta={$ref:"/Date(no)/"}',
+      'meta={x:0,$ref:"2026-01-01T00:00:00Z"}',
+      'meta={x:{$ref:"2026-01-01T00:00:00Z"}}',
+    ]) {
+      expect(parseCommand(`[test(${body})]`).argsInvalid, body).toBeUndefined();
+    }
   });
 
   it("rejects excessive nesting without leaking partially parsed arguments", () => {

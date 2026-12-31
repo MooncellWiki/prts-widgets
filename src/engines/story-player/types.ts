@@ -4,7 +4,8 @@ import type { RichChar } from "./richtext";
 export const STORY_WIDTH = 1280;
 export const STORY_HEIGHT = 720;
 
-export type StoryCommandValue = boolean | number | string | null;
+// Only boxed Int64 values outside Number's safe integer range need bigint.
+export type StoryCommandValue = boolean | number | bigint | string | null;
 export type StoryCommandArgs = Record<string, StoryCommandValue>;
 
 export interface StoryFaceRect {

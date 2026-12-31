@@ -25,6 +25,18 @@ const escapes: Readonly<Record<string, string>> = {
   t: "\t",
 };
 
+// ConvertUtils.Int64TryParse (0x1862C07B0) checks the original decimal
+// digits. Adjacent integers can have the same Number representation.
+function fitsInt64(token: string): boolean {
+  const negative = token.startsWith("-");
+  const digits = negative ? token.slice(1) : token;
+  const limit = negative ? "9223372036854775808" : "9223372036854775807";
+  return (
+    digits.length < limit.length ||
+    (digits.length === limit.length && digits <= limit)
+  );
+}
+
 // JsonTextReader.ParseValue / ParseNumber (2801 @ 0x1862B5670 / 0x1862B3600).
 // Undefined is boxed as null. JS undefined signals an invalid token here.
 function parseLiteral(token: string): StoryCommandValue | undefined {
@@ -38,33 +50,57 @@ function parseLiteral(token: string): StoryCommandValue | undefined {
   if (/^0(?:x[\da-f]+|[0-7]+)$/i.test(token)) {
     const literal = /^0x/i.test(token) ? token : `0o${token.slice(1)}`;
     const number = Number(literal);
-    if (Number.isSafeInteger(number) || typeof BigInt === "undefined")
-      return number;
+    if (Number.isSafeInteger(number)) return number;
+    if (number > 2 ** 64 || typeof BigInt === "undefined") return undefined;
     const exact = BigInt(literal);
-    if (exact === BigInt.asUintN(64, exact))
-      return Number(BigInt.asIntN(64, exact));
-    return undefined;
+    if (exact !== BigInt.asUintN(64, exact)) return undefined;
+    const signed = BigInt.asIntN(64, exact);
+    return Number.isSafeInteger(Number(signed)) ? Number(signed) : signed;
   }
   if (/^0\d/.test(token)) return undefined;
   if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token))
     return undefined;
 
-  // ConvertUtils.Int64TryParse (0x1862C07B0) rejects overflow before the
-  // Double fallback. Compare digits before JS rounds adjacent Int64 values.
-  if (token.length >= 19 && !/[.eE]/.test(token)) {
-    const negative = token.startsWith("-");
-    const digits = negative ? token.slice(1) : token;
-    const limit = negative ? "9223372036854775808" : "9223372036854775807";
-    if (
-      digits.length > limit.length ||
-      (digits.length === limit.length && digits > limit)
-    )
-      return undefined;
-  }
   // NumberBufferToDouble (0x18621BED0) rejects infinite results. Explicit
   // Infinity and NaN tokens were handled separately above.
   const number = Number(token);
-  return Number.isFinite(number) ? number : undefined;
+  if (!Number.isFinite(number)) return undefined;
+  if (/[.eE]/.test(token)) return number;
+
+  // Command.TryGetParam<string> (0x18425E7E0) calls Int64.ToString on
+  // integer boxes. Preserve their exact value until the typed read.
+  if (!fitsInt64(token)) return undefined;
+  if (Number.isSafeInteger(number)) return number;
+  return typeof BigInt === "undefined" ? undefined : BigInt(token);
+}
+
+// JsonTextReader.ParseString (0x1862B4DB0) emits Date before $ref checks
+// for String or Null. Match DateTimeUtils.TryParseDateTime (0x1862C5C80)
+// on the decoded value, without changing ordinary Web string parameters.
+function isDateToken(value: string): boolean {
+  const microsoft = /^\/Date\((-?\d+)(?:[+-]\d{2}(?:\d{2})?)?\)\/$/.exec(value);
+  if (microsoft) return fitsInt64(microsoft[1]);
+
+  // DateTimeParser.ParseTime / ParseZone (0x1862C30B0 / 0x1862C34E0).
+  const iso =
+    /^(\d{4}-\d\d-\d\d)T([01]\d|2[0-4]):([0-5]\d):([0-5]\d)(?:\.(\d{1,7}))?(?:[Zz]|[+-]\d\d(?::?\d\d)?)?$/.exec(
+      value,
+    );
+  if (!iso) return false;
+  const [, date, hour, minute, second, fraction = ""] = iso;
+  if (
+    hour === "24" &&
+    (minute !== "00" || second !== "00" || /[1-9]/.test(fraction))
+  )
+    return false;
+  // ParseDate requires a real calendar day in years 1–9999. Reject JS
+  // normalizations such as February 30 rolling over to March.
+  const day = new Date(`${date}T00:00:00Z`);
+  return (
+    !date.startsWith("0000") &&
+    Number.isFinite(day.getTime()) &&
+    day.toISOString().startsWith(date)
+  );
 }
 
 const whitespace = /[\p{White_Space}\0]/u;
@@ -188,7 +224,13 @@ class ArgumentReader {
       // result nor a list supplies a usable Web argument dictionary.
       if (depth === 0) return false;
       if (key === "$values" && first !== "[") return false;
-      if (key === "$ref" && first !== '"' && first !== "'") return false;
+      if (
+        key === "$ref" &&
+        ((first !== '"' && first !== "'") ||
+          typeof value !== "string" ||
+          isDateToken(value))
+      )
+        return false;
       // A nested reference or array wrapper must end the object.
       this.skipWhitespace();
       if (this.text[this.index] === ",") {

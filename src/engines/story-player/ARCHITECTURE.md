@@ -46,13 +46,13 @@ flowchart TD
 
 ## 命令参数解析
 
-`parseLine()` 调用 [parseCommandArgs()](commandArgs.ts) 读取整组参数。PC 2801 的 `AVGParser._ParseCommand` 先把双引号范围外的 `=` 改成 `:`，单引号内的 `=` 也会被替换。随后按 `JsonTextReader` 的规则读取裸键、单引号键或双引号键。参数键保留大小写，含 `__proto__` 在内的普通键都写成自有属性。
+`parseLine()` 按 PC 2801 的 `AVGParser._ParseCommand` 将捕获的命令名转成小写，保留左括号前的空格。因此 `[Warp (...)]` 的命令名是 `"warp "`，不会触发跳转。[parseCommandArgs()](commandArgs.ts) 先把双引号范围外的 `=` 改成 `:`，单引号内的 `=` 也会被替换。随后按 `JsonTextReader` 的规则读取裸键、单引号键或双引号键。参数键保留大小写，含 `__proto__` 在内的普通键都写成自有属性。
 
-按 2801 的 `ReadMetadataProperties`，参数字典和直接作为参数值的对象只在开头识别 `$id`、`$type`、`$ref`、`$values`。普通键或注释结束识别，之后的同名键照常保留。`$ref=null` 可以继续读取属性。顶层字符串引用无法解析出参数字典，顶层 `$values` 也与字典类型不兼容，Web 将这两种命令标为无效。
+按 2801 的 `ReadMetadataProperties`，参数字典和直接作为参数值的对象只在开头识别 `$id`、`$type`、`$ref`、`$values`。普通键或注释结束识别，之后的同名键照常保留。`$ref=null` 可以继续读取属性。引用只接受字符串或 `null`，`JsonTextReader` 识别为日期的值（如 `"2026-01-01T00:00:00Z"`）会使整组参数无效。顶层字符串引用无法解析出参数字典，顶层 `$values` 也与字典类型不兼容，Web 将这两种命令标为无效。
 
-Web 参数值为字符串、数字、布尔值或 `null`。十进制整数按原始数字检查 Int64 范围，再转为 JavaScript 数字。小数和科学计数法要求结果有限，显式 `NaN`、`Infinity` 和 `-Infinity` 单独解析。嵌套对象和数组最多接受 64 层，校验后将整个值保留为一段文本，内部字段不会覆盖命令参数。
+Web 参数值为字符串、数字、布尔值或 `null`。十进制整数按原始数字检查 Int64 范围，八进制和十六进制整数按 64 位补码解释。超出安全整数范围的 Int64 使用 `bigint` 保留原值，确保标签等字符串参数能精确匹配。小数和科学计数法要求结果有限，显式 `NaN`、`Infinity` 和 `-Infinity` 单独解析。嵌套对象和数组最多接受 64 层，校验后将整个值保留为一段文本，内部字段不会覆盖命令参数。
 
-无法解析出参数字典时，解析器丢弃整组参数并标记 `argsInvalid`，保留命令位置和原始行号。元数据、跳转与跳段索引、预载和日志都忽略这条命令。播放到该行时，运行时报告 `invalid_parameter` 并继续。合法的空参数仍可触发特效清场。 [解析器](parser.ts) · [运行时](runtime.ts) · [预载](preload.ts)
+PC 2801 的 `AVGParser.TryParse` 记录解析错误后返回失败，`_StartStoryInternalByString` 不启动播放。Web 逐行容错，无法解析出参数字典时丢弃整组参数并标记 `argsInvalid`，保留命令位置和原始行号。元数据、跳转与跳段索引、预载和日志都忽略这条命令。播放到该行时，运行时报告 `invalid_parameter` 并继续。合法的空参数仍可触发特效清场。 [解析器](parser.ts) · [运行时](runtime.ts) · [预载](preload.ts)
 
 命令执行器按 Native 的取值方式选用 helper，并在调用处应用各命令自己的默认值与单位。尤其要区分键缺失、显式 `null` 和非法值，例如 `getFiniteFloat(args, "width") ?? 1` 遇到缺失键取 `1`，遇到 `width=null` 得到 `0`。 [参数 helper](commandParams.ts) · [前景图用例](tests/runtime/background.spec.ts)
 
@@ -115,6 +115,8 @@ Web 命令列中的方法通常在 `getExecutors()` 里绑定。同名类可能�
 按 PC 2801 的 `AVGParser._AppendEndTip` 规则，最后一条命令是有效的 `gotopage` 或 `endtip` 时不追加结束框，空脚本仍会追加。 [解析器](parser.ts)
 
 ## 帧时序与阻塞
+
+跳过无效对白可能使循环失去唯一的等待点。Web 每次进入 `processLoop()` 都重新记录向后跳转，若同一条 `warp` 在相同选项值下再次回跳，播放会停止并报告出错行号。调试或跳行时，注入的选项策略可能在下一轮改变选择，允许同一条路径回跳 16 次。等待输入、选项或帧后重新计数。 [运行时](runtime.ts)
 
 1. **Update。** `PixiStoryRenderer.onFrameUpdate()` 的 `update` 阶段驱动动画与打字机。`updatePhaseTweenRunner` 承接需要在运行时当帧看到完成状态的补间。 [渲染器](rendering/PixiStoryRenderer.ts) · [TweenRunner](rendering/core/TweenRunner.ts)
 2. **绘制前。** `StoryRuntime.pollAfterUpdate()` 检查动画与 `delay` 等待，处理可继续的命令和自动点击。面板返回 `"continue"` 可直接推进，`WaitForFrame` 和 `WaitForDelay` 由运行时轮询，`WaitForClick` 订阅点击，`WaitForDecision` 交由选项回调。浏览器资源准备可通过 `assetsReady` 在帧间触发一次轮询。普通背景仍有通过渲染器 `Promise` 完成的路径。 [运行时](runtime.ts) · [等待类型](commandRegistry.ts)
