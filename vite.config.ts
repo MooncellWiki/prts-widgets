@@ -7,10 +7,9 @@ import { visualizer } from "rollup-plugin-visualizer";
 import UnoCSS from "unocss/vite";
 import { defineConfig, type Plugin } from "vite";
 
+import { discoverApps } from "./build/apps.ts";
 import {
   BROWSER_TARGET,
-  FIXED_ENTRIES,
-  FIXED_ENTRY_SOURCES,
   isolateFixedEntries,
   PRODUCTION_BASE,
 } from "./build/fixed-entries.ts";
@@ -18,31 +17,21 @@ import {
   gateTemplate,
   LEGACY_WIDGETS,
 } from "./build/legacy-skin-gate/index.ts";
-import { discoverPages } from "./build/pages.ts";
+import {
+  buildAppHtml,
+  resolveWidgetDevEntries,
+  serveAppHtml,
+} from "./build/plugins/app-html.ts";
 import { channelAssets } from "./build/plugins/channel-assets.ts";
 import { devWidgetLinks } from "./build/plugins/dev-widget-links.ts";
-import {
-  emitStandalonePages,
-  serveStandalonePages,
-} from "./build/plugins/standalone-pages.ts";
-import {
-  TIPPY_MODULE_RE,
-  tippyNamespace,
-} from "./build/plugins/tippy-namespace.ts";
-import {
-  emitWidgetTemplates,
-  resolveWidgetDevEntries,
-} from "./build/plugins/widget-templates.ts";
-import { discoverWidgets } from "./build/widgets.ts";
 
 const BASE_DIR = path.dirname(fileURLToPath(import.meta.url));
-const widgets = discoverWidgets(BASE_DIR);
-const pages = discoverPages(BASE_DIR);
+const { widgets, pages } = await discoverApps(BASE_DIR);
 
 /**
  * 旧皮肤上的干员一览 / 公招计算 / 敌人一览 / 道具一览照旧用改版前的构建产物（清单与原因见 build/legacy-skin-gate）。
  * 把这几个模板里 Vite 注入的 <script> / <link> 换成按皮肤分流的内联引导脚本。
- * enforce: "post" 的 generateBundle 排在 vite:build-html 与 emitWidgetTemplates 之后，
+ * enforce: "post" 的 generateBundle 排在 vite:build-html 与 buildAppHtml 之后，
  * 这时模板已经归一化到 templates/<Name>.html、标签（含 plugin-legacy 的 polyfills）已注入完。
  */
 function legacySkinGate(): Plugin {
@@ -62,27 +51,68 @@ function legacySkinGate(): Plugin {
   };
 }
 
-// sentry 也是固定文件名的入口，由 build/vite.sentry.ts 单独构建
-const siteInput: Record<string, string> = {
-  sw: FIXED_ENTRY_SOURCES.sw,
-  DisplayController: FIXED_ENTRY_SOURCES.DisplayController,
-  Tooltip: FIXED_ENTRY_SOURCES.Tooltip,
-};
-
-const devInput: Record<string, string> = {
-  ...siteInput,
-  sentry: FIXED_ENTRY_SOURCES.sentry,
-};
-const templatesInput: Record<string, string> = { ...siteInput };
-for (const widget of widgets) {
-  devInput[widget.name] = widget.entry;
-  templatesInput[widget.name] = widget.template;
+// src/site/ 的全站脚本不在这里，由 scripts/build-site.ts 逐个单独构建。
+// 构建时入口是清单生成的 HTML；开发时没有这些文件，用脚本入口让 Vite 扫描依赖
+const buildInput: Record<string, string> = {};
+const devInput: Record<string, string> = {};
+for (const { name, html, entry } of [
+  ...widgets,
+  ...pages.map((page) => ({ ...page, name: page.inputName })),
+]) {
+  buildInput[name] = html;
+  devInput[name] = entry;
 }
 
-const pagesInput: Record<string, string> = {};
-for (const page of pages) {
-  pagesInput[page.inputName] = page.html;
-}
+/** 匹配 node_modules 里的包（兼容 pnpm 的 .pnpm 目录与 Windows 分隔符） */
+const pkg = (...names: string[]) =>
+  `node_modules[\\\\/](?:${names.join("|").replaceAll(".", "\\.").replaceAll("/", "[\\\\/]")})[\\\\/]`;
+
+/**
+ * 分包表：自上而下优先级递减，底层先切。
+ * 每组会递归带走自己的依赖，所以被依赖的一方必须排在依赖方前面。
+ */
+const CHUNKS: ReadonlyArray<readonly [name: string, ...patterns: string[]]> = [
+  ["preload-helper", "vite[\\\\/]preload-helper"],
+  ["runtime-helpers", "@oxc-project[\\\\/+]runtime"],
+  ["vue", pkg("vue", "@vue", "@vueuse")],
+  ["prts-design-css", pkg("@mooncellwiki/prts-design-css")],
+  ["pinia", pkg("pinia")],
+  // 必须先于 common 和 list，否则会被它们吞并
+  ["prts-design", pkg("@mooncellwiki/prts-design-vue")],
+  // 必须先于 naive-ui：legacy-naive 引用了夜间模式判断，反过来会让所有微件加载 naive-ui
+  [
+    "common",
+    "[\\\\/]src[\\\\/](?:shared[\\\\/](?!store[\\\\/])|hosts[\\\\/]wiki[\\\\/](?!legacy-naive[\\\\/]))",
+    // domains 里的查询依赖 Pinia Colada，整层不能进来。这两个文件不带依赖、又小又被很多微件用到，单独成块反而多一次请求
+    "[\\\\/]src[\\\\/]domains[\\\\/]operator[\\\\/](?:images|professionNames)\\.ts",
+  ],
+  [
+    "pinia-colada",
+    pkg("@pinia/colada"),
+    "[\\\\/]src[\\\\/]shared[\\\\/]store[\\\\/]",
+  ],
+  [
+    "naive-ui",
+    pkg("naive-ui"),
+    "[\\\\/]src[\\\\/]hosts[\\\\/]wiki[\\\\/]legacy-naive[\\\\/]",
+  ],
+  // 不用列表的子应用不加载它
+  ["list", "[\\\\/]src[\\\\/]features[\\\\/]list[\\\\/]"],
+  ["howler", pkg("howler")],
+  ["pixi", pkg("pixi.js", "@pixi")],
+  ["pinyin-pro", pkg("pinyin-pro")],
+  ["three", pkg("three")],
+  // 白名单。要留着有 JS 的小依赖，否则变成纯 CSS 块，样式顺序会反
+  ["vendor", pkg("mitt", "@vicons"), "__uno"],
+];
+
+const codeSplitting = {
+  groups: CHUNKS.map(([name, ...patterns], index) => ({
+    name,
+    test: new RegExp(patterns.join("|")),
+    priority: CHUNKS.length - index,
+  })),
+};
 
 // https://vitejs.dev/config/
 export default defineConfig(({ command }) => {
@@ -95,7 +125,7 @@ export default defineConfig(({ command }) => {
     },
     plugins: [
       resolveWidgetDevEntries(widgets, BASE_DIR),
-      serveStandalonePages(pages),
+      serveAppHtml({ pages }),
       channelAssets(),
       devWidgetLinks(widgets.map((widget) => widget.name)),
       vue(),
@@ -105,9 +135,7 @@ export default defineConfig(({ command }) => {
         modernPolyfills: true,
         renderLegacyChunks: false,
       }),
-      tippyNamespace(),
-      emitWidgetTemplates(widgets),
-      emitStandalonePages(pages),
+      buildAppHtml({ widgets, pages }, BASE_DIR),
       legacySkinGate(),
       isolateFixedEntries(),
       visualizer({ sourcemap: true }),
@@ -140,110 +168,18 @@ export default defineConfig(({ command }) => {
       manifest: true,
       cssCodeSplit: true,
       rollupOptions: {
-        input: useHtmlMode
-          ? { ...templatesInput, ...pagesInput }
-          : { ...devInput, ...pagesInput },
+        input: useHtmlMode ? buildInput : devInput,
         output: {
           sourcemapBaseUrl: PRODUCTION_BASE,
-          // 生产构建的手工分包策略，直接对齐 `src/shared/` 的目录边界：
-          // - `src/shared/legacy-naive/` → `naive-ui`
-          // - `src/shared/store/` → `pinia-colada`
-          // - `src/shared/` 其余共享基础层 → `common`
-          codeSplitting: {
-            groups: [
-              {
-                // Vite 动态 import 的 preload helper 优先单独成块，避免被 pixi 的递归依赖收编进去
-                name: "preload-helper",
-                test: /vite\/preload-helper/,
-                priority: 10,
-              },
-              {
-                // 类字段降级等编译 helper，不单独拿出来会被某个大依赖的递归依赖收编，用到的小部件就得连它一起下载
-                name: "runtime-helpers",
-                test: /@oxc-project[\\/+]runtime/,
-                priority: 10,
-              },
-              {
-                // 先于下面的规则，免得 Vue 被 common / naive-ui 的递归依赖收编、跟着业务代码一起换 hash
-                name: "vue",
-                test: /node_modules[\\/](?:vue|@vue|@vueuse)[\\/]/,
-                priority: 9,
-              },
-              {
-                debugName: "manual-chunks",
-                name(id) {
-                  const normalized = id.replaceAll("\\", "/");
-
-                  // 独立页普通 import 的设计 CSS 单独成块，不能被下面的 vendor
-                  // 规则并入 Wiki 各入口都会加载的公共样式。
-                  if (normalized.includes("@mooncellwiki/prts-design-css"))
-                    return "prts-design-css";
-                  // Tooltip 入口是 <head> 里以固定文件名引用的，不能依赖带 hash 的共享
-                  // chunk，tippy 必须内联进去。
-                  if (
-                    TIPPY_MODULE_RE.test(id) ||
-                    normalized.includes("@popperjs")
-                  )
-                    return;
-
-                  if (
-                    normalized.includes("workbox") ||
-                    normalized.includes("hammer")
-                  )
-                    return;
-
-                  // 依赖 naive-ui 的旧兼容层按目录跟它放一起：分组会带上递归依赖，进了 common 就等于
-                  // 所有小部件都要下载 naive-ui 的主题和语言包
-                  if (
-                    normalized.includes("naive-ui") ||
-                    normalized.includes("src/shared/legacy-naive/")
-                  )
-                    return "naive-ui";
-                  if (normalized.includes("@mooncellwiki/prts-design-vue"))
-                    return "prts-design";
-                  if (normalized.includes("node_modules/pinia/"))
-                    return "pinia";
-                  // Colada 和装它的 src/shared/store/ 单独一块：只用 pinia 的（干员 / 道具一览）不用带上它，
-                  // 也别让 src/shared 的 common 引用它们（上面的 pinia 规则匹配不到 @pinia/colada）
-                  if (
-                    normalized.includes("node_modules/@pinia/colada/") ||
-                    normalized.includes("src/shared/store/")
-                  )
-                    return "pinia-colada";
-                  if (normalized.includes("howler")) return "howler";
-                  if (normalized.includes("pixi")) return "pixi";
-                  if (normalized.includes("node_modules/pinyin-pro/"))
-                    return "pinyin-pro";
-                  // 只有动态频道的背景会按需加载 three，别并进各页都加载的 vendor
-                  if (normalized.includes("node_modules/three/"))
-                    return "three";
-                  // 这些重依赖只在特定小部件或动态 import 时用到，别并进各页都加载的 vendor。
-                  // vendor 里要留着有 JS 的小依赖（mitt、@vicons）：只剩 UnoCSS 时它会变成纯 CSS 块，
-                  // Vite 会把它挪到小部件样式后面，原子类就反过来盖掉小部件自己的样式
-                  if (
-                    normalized.includes("@zumer/snapdom") ||
-                    normalized.includes("vue-draggable-plus") ||
-                    normalized.includes("node_modules/gifenc/") ||
-                    normalized.includes("node_modules/modern-tar/") ||
-                    normalized.includes("node_modules/@urlpack/")
-                  )
-                    return;
-
-                  if (
-                    normalized.includes("commonjsHelpers") ||
-                    normalized.includes("node_modules") ||
-                    normalized.includes("uno")
-                  )
-                    return "vendor";
-
-                  if (normalized.includes("src/shared/")) return "common";
-                },
-              },
-            ],
+          codeSplitting,
+          // Wiki 和独立页共用的根组件会自动成块，默认都叫 App，换成子应用名才认得出来
+          chunkFileNames: ({ name, moduleIds }) => {
+            const app = moduleIds
+              .map((id) => /\/src\/apps\/(\w+)\/App\.vue/.exec(id)?.[1])
+              .find(Boolean);
+            return `${name === "App" && app ? app : "[name]"}.[hash].js`;
           },
-          chunkFileNames: "[name].[hash].js",
-          entryFileNames: (chunk) =>
-            FIXED_ENTRIES.has(chunk.name) ? "[name].js" : "[name].[hash].js",
+          entryFileNames: "[name].[hash].js",
           assetFileNames: "[name].[hash].[ext]",
         },
       },

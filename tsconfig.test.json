@@ -5,14 +5,21 @@
     // 测试跑在 Node 上（读语料目录），Node 全局只在这个 project 里可见，
     // 不会漏进 src 的类型检查
     "types": ["vite/client", "node"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "@tests/*": ["./tests/*"]
+    },
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
   // src/*.d.ts 提供 window.mw 等全局声明，测试同样需要
   "include": [
     "src/**/*.d.ts",
+    "src/**/tests/**/*.ts",
     "tests/**/*.ts",
     "vitest.config.ts",
     "vitest.config.storylog.ts"
-  ]
+  ],
+  // 不写会继承 tsconfig.app.json 的 exclude，把测试全排除掉
+  "exclude": []
 }

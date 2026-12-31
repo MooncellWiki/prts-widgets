@@ -22,7 +22,13 @@ export const QUERY_DEFAULTS = {
  * 这个文件在 vite.config.ts 里和 Colada 打进同一个 chunk，别放进 src/shared 的 common——不然所有小部件都要连带加载它们。
  */
 export function createStores(
-  options: { pinia?: Pinia; queryOptions?: UseQueryOptionsGlobal } = {},
+  options: {
+    pinia?: Pinia;
+    queryOptions?: UseQueryOptionsGlobal;
+    /** 装上就开始取的查询，见 prefetch */
+
+    prefetch?: readonly UseQueryOptions<any, any>[];
+  } = {},
 ): Plugin {
   const pinia = options.pinia ?? createPinia();
   return {
@@ -30,6 +36,7 @@ export function createStores(
       app.use(pinia).use(PiniaColada, {
         queryOptions: { ...QUERY_DEFAULTS, ...options.queryOptions },
       });
+      for (const query of options.prefetch ?? []) prefetch(pinia, query);
     },
   };
 }
