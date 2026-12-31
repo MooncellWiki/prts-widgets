@@ -1,4 +1,4 @@
-import { Container, type Mesh } from "pixi.js";
+import { Assets, Container, type Mesh } from "pixi.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import {
@@ -42,6 +42,7 @@ import {
   vec,
   world,
 } from "@/engines/story-player/rendering/effects/transform";
+import { BattleEffectView } from "@/engines/story-player/rendering/panels/BattleEffectView";
 import type { BattleEffectInput } from "@/engines/story-player/types";
 
 function constant(scalar: number): Curve {
@@ -1427,6 +1428,8 @@ it.each([
     const simulation = createEffectSimulation(
       {
         url: "https://example.org/background/weather.avgfx.tar",
+        kind: "background",
+        fadeMs: 0,
         layer: 0,
         x: 0,
         y: 0,
@@ -1443,7 +1446,7 @@ it.each([
     const draw = drawBurst({
       ...createParticleRenderer(frame, renderer),
       frame,
-      advanceTime: simulation.advanceTime,
+      advanceTime: (seconds) => simulation.advanceTime(seconds),
     });
     onTestFinished(() => draw.root.destroy({ children: true }));
     draw.advance(0.016);
@@ -1720,8 +1723,27 @@ it("compacts simultaneous deaths across groups and tracks the moved particles", 
   expect(order()).toEqual([7, 1, 5, 3, 6]);
 });
 
+function billboardDraw(flip = vec()) {
+  return {
+    renderer: {
+      ...billboard,
+      m_Flip: flip,
+      m_Enabled: true,
+      m_SortingOrder: 0,
+      m_Materials: [],
+      m_CameraVelocityScale: 0,
+      m_VelocityScale: 0,
+      m_FreeformStretching: false,
+      m_UseCustomVertexStreams: false,
+    },
+    surface: { shader: "Additive", maps: {}, colors: {}, floats: {} },
+    part: 0,
+  };
+}
+
 function delayedEffect({
   flip = vec(),
+  unscaledAnimation = false,
   parentDelay = 0,
   bladeDelay = 0.125,
   startDelay = 0,
@@ -1740,6 +1762,8 @@ function delayedEffect({
   return [
     {
       url,
+      kind: "battle",
+      fadeMs: 0,
       x: 0,
       y: 0,
       rotationX: 0,
@@ -1751,6 +1775,8 @@ function delayedEffect({
     },
     {
       durationMs: 1000,
+      fadeType: undefined,
+      fadeSystems: new Set(),
       meshes: new Map(),
       textures: new Map(),
       masks: new Map(),
@@ -1764,6 +1790,7 @@ function delayedEffect({
           local,
           delay: 0,
           draws: [],
+          unscaledAnimation,
           clip: {
             m_Name: "activate",
             m_ClipBindingConstant: {
@@ -1811,23 +1838,7 @@ function delayedEffect({
           local,
           delay: bladeDelay,
           system,
-          draws: [
-            {
-              renderer: {
-                ...billboard,
-                m_Flip: flip,
-                m_Enabled: true,
-                m_SortingOrder: 0,
-                m_Materials: [],
-                m_CameraVelocityScale: 0,
-                m_VelocityScale: 0,
-                m_FreeformStretching: false,
-                m_UseCustomVertexStreams: false,
-              },
-              surface: { shader: "Additive", maps: {}, colors: {}, floats: {} },
-              part: 0,
-            },
-          ],
+          draws: [billboardDraw(flip)],
         },
       ],
     },
@@ -1843,8 +1854,8 @@ function delayedPlayback(options: Parameters<typeof delayedEffect>[0]) {
 
 function delayedEmitter(options: Parameters<typeof delayedEffect>[0] = {}) {
   const { root, playback } = delayedPlayback(options);
-  return (seconds: number) => {
-    playback.advanceTime(seconds);
+  return (seconds: number, unscaledSeconds = seconds) => {
+    playback.advanceTime(seconds, { unscaledSeconds });
     playback.draw();
     return root.children[0].visible;
   };
@@ -1939,6 +1950,26 @@ it("allows skipped and repeated draws without advancing particles or sampling fl
   playback.draw();
   playback.dispose();
 });
+
+// With no BattleController, _GenEffect leaves both prefab clocks intact.
+it.each([false, true])(
+  "respects unscaledAnimation=%s independently of a child particle delay",
+  (unscaledAnimation) => {
+    const advance = delayedEmitter({
+      unscaledAnimation,
+      bladeDelay: 0,
+      startDelay: 0.4,
+      activation: [
+        [0, 0],
+        [0.5, 1],
+      ],
+    });
+    expect(advance(1 / 3, 0.5)).toBe(false);
+    expect(advance(0.125)).toBe(unscaledAnimation);
+    advance(0.25);
+    expect(advance(0.2)).toBe(true);
+  },
+);
 
 // The 125 ms Invoke callback runs before ParticleSystem::BeginUpdate.
 // Only the system's own startDelay consumes part of that frame's delta.
@@ -2422,7 +2453,6 @@ function bindWeatherPrefab(system: ParticleSystem, m_SortMode = 0) {
     add("MonoBehaviour", {
       m_Enabled: 1,
       m_Script: add("MonoScript", { m_ClassName: "AVGEffectItem" }),
-      _effectDuration: 1,
       _particleSystemList: [particle],
     }),
     particle,
@@ -2447,7 +2477,10 @@ function bindWeatherPrefab(system: ParticleSystem, m_SortMode = 0) {
 }
 
 function bindWeather(system: ParticleSystem) {
-  return bindWeatherPrefab(system).nodes[0].system!;
+  const prefab = bindWeatherPrefab(system);
+  const bound = prefab.nodes[0].system!;
+  expect(prefab.fadeSystems.has(bound)).toBe(true);
+  return bound;
 }
 
 // 0xAC2410 -> 0xAE62E0 clamps serialized length before the first tick.
@@ -7976,3 +8009,250 @@ it.each([
     );
   },
 );
+
+function drawTimedEffect(
+  system: ParticleSystem,
+  {
+    kind,
+    delayMs = 0,
+    fadeMs = 0,
+    nodeDelay = 0,
+  }: {
+    kind: "background" | "battle";
+    delayMs?: number;
+    fadeMs?: number;
+    nodeDelay?: number;
+  },
+) {
+  const url = `https://test.invalid/${kind}/timed.avgfx.tar`;
+  const asset: EffectAsset = {
+    durationMs: 1000,
+    fadeType: 2,
+    fadeSystems: new Set([system]),
+    meshes: new Map(),
+    textures: new Map(),
+    masks: new Map(),
+    ranks: new Map([[0, 0]]),
+    destroy() {},
+    nodes: [
+      {
+        name: "root",
+        parent: -1,
+        active: true,
+        local: emitter().local,
+        delay: 0,
+        draws: [],
+      },
+      {
+        name: "emitter",
+        parent: 0,
+        active: true,
+        local: emitter().local,
+        delay: nodeDelay,
+        system,
+        draws: [billboardDraw()],
+      },
+    ],
+  };
+  Assets.cache.set(url, asset);
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  onTestFinished(() => {
+    view.clear();
+    layers.world.destroy({ children: true });
+    Assets.cache.remove(url);
+  });
+  view.show({
+    url,
+    kind,
+    fade: fadeMs > 0,
+    fadeMs,
+    x: 0,
+    y: 0,
+    rotationX: 0,
+    rotationY: 0,
+    rotationZ: 0,
+    layer: 1,
+    durationMs: 0,
+    delayMs,
+  });
+  return (ms: number, timeScale = 1) => {
+    view.advanceTime(ms, timeScale);
+    const mesh = layers.battleEffects.children[0]?.children[0] as
+      Mesh | undefined;
+    if (!mesh?.visible) return 0;
+    // These unit-scale billboards are centered at the origin. Unused
+    // quads are collapsed to zero after the last live particle.
+    const positions = mesh.geometry.getBuffer("aPosition").data;
+    let count = 0;
+    for (let i = 0; i < positions.length; i += 8) {
+      if (positions[i] !== 0) count++;
+    }
+    return count;
+  };
+}
+
+// Normal DOTween Update precedes BeginUpdateAll (UnityPlayer 0xAC76F0).
+// The outer command delay never shortens the particle frame.
+it.each([
+  { kind: "battle", delayMs: 250, internalDelay: 0 },
+  { kind: "background", delayMs: 242.1875, internalDelay: 1 / 64 },
+] as const)(
+  "advances particles for the full $kind activation frame after $delayMs ms",
+  ({ kind, delayMs, internalDelay }) => {
+    const s = localBurst();
+    s.startDelay = constant(internalDelay);
+    const advance = drawTimedEffect(s, { kind, delayMs });
+    for (let i = 0; i < 7; i++) expect(advance(31.25)).toBe(0);
+    expect(advance(31.25)).toBe(1);
+  },
+);
+
+// FxDelay.OnEnable registers Invoke using the activation frame's clock.
+it("starts FxDelay when the delayed Effect is instantiated", () => {
+  const advance = drawTimedEffect(localBurst(), {
+    kind: "battle",
+    delayMs: 250,
+    nodeDelay: 1 / 64,
+  });
+  for (let i = 0; i < 8; i++) expect(advance(31.25)).toBe(0);
+  expect(advance(31.25)).toBe(1);
+});
+
+// _ProcessTween (0x184302DB0) starts a new ScaledStopwatch at activation.
+// Model an initial read at the reset tick, then a 50 ms clock increment.
+it("starts the BgEffect TWEEN emission cap at the activation callback", () => {
+  const s = localBurst();
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.rateOverTime = constant(500);
+  s.EmissionModule.m_Bursts = [];
+  const advance = drawTimedEffect(s, { kind: "background", fadeMs: 1000 });
+  expect([advance(50), advance(50)]).toEqual([0, 7]);
+});
+
+function rainEmitter(rate: number) {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.rateOverTime = constant(rate);
+  s.EmissionModule.m_Bursts = [];
+  return s;
+}
+
+// The check at 0x184246C8A skips _ProcessTimescale outside battle.
+// Both avg_rain_02 emitters use scaled time. The resource kind alone
+// does not imply that the scene contains a BattleController.
+it.each([
+  { kind: "background", rate: 150, ms: 400, count: 49 },
+  { kind: "background", rate: 20, ms: 400, count: 6 },
+  { kind: "background", rate: 150, ms: 1000, count: 49 },
+  { kind: "background", rate: 20, ms: 1000, count: 6 },
+  { kind: "battle", rate: 150, ms: 500, count: 49 },
+] as const)(
+  "keeps the prefab clock for active $kind particles at $rate/s over $ms ms",
+  ({ kind, rate, ms, count }) => {
+    const advance = drawTimedEffect(rainEmitter(rate), { kind });
+    expect(advance(ms)).toBe(count);
+  },
+);
+
+it.each([false, true])(
+  "keeps the particle clock independent of paused tweens (useUnscaledTime=%s)",
+  (useUnscaledTime) => {
+    const system = rainEmitter(150);
+    system.useUnscaledTime = useUnscaledTime;
+    const advance = drawTimedEffect(system, { kind: "background" });
+    expect(advance(16)).toBe(2);
+    expect(advance(500, 0)).toBe(useUnscaledTime ? 77 : 2);
+  },
+);
+
+it("floors unscaled particle frames at 10 µs even when the scene is paused", () => {
+  const system = rainEmitter(250000);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, { kind: "background" });
+  expect(advance(0.01)).toBe(2);
+  expect(advance(0.0005, 0)).toBe(5);
+});
+
+it("keeps FxDelay on the scaled clock of a paused or accelerated scene", () => {
+  const system = rainEmitter(150);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, {
+    kind: "background",
+    nodeDelay: 0.125,
+  });
+  expect(advance(16)).toBe(0);
+  expect(advance(1000, 0)).toBe(0);
+  expect(advance(125, 0.5)).toBe(0);
+  expect(advance(31.25, 2)).toBe(4);
+});
+
+it("keeps the command delay scaled when the particle clock is unscaled", () => {
+  const system = rainEmitter(150);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, {
+    kind: "background",
+    delayMs: 500,
+  });
+  expect(advance(1000)).toBe(0);
+  expect(advance(500)).toBe(75);
+});
+
+it("keeps an explicitly unscaled system on its clock after the first frame", () => {
+  const system = rainEmitter(150);
+  system.useUnscaledTime = true;
+  const advance = drawTimedEffect(system, { kind: "background" });
+  expect(advance(16)).toBe(2);
+  expect(advance(500)).toBe(77);
+});
+
+it.each([
+  { useUnscaledTime: false, count: 49 },
+  { useUnscaledTime: true, count: 149 },
+])(
+  "preserves useUnscaledTime=$useUnscaledTime on a child waiting for FxDelay",
+  ({ useUnscaledTime, count }) => {
+    const system = rainEmitter(150);
+    system.useUnscaledTime = useUnscaledTime;
+    const advance = drawTimedEffect(system, {
+      kind: "background",
+      nodeDelay: 0.5,
+    });
+    expect(advance(16)).toBe(0);
+    expect(advance(1000)).toBe(0);
+    expect(advance(1000)).toBe(count);
+  },
+);
+
+// Invoke (UnityPlayer 0x355560, 0x3583D0) compares double scaled time to
+// the registration time plus the float delay. Created on frame one.
+it.each([
+  { delay: 0.2, ms: 50, firstVisibleFrame: 6 },
+  { delay: 1, ms: 1000 / 60, firstVisibleFrame: 61 },
+])(
+  "reveals FxDelay at the scaled-time deadline for $delay s",
+  ({ delay, ms, firstVisibleFrame }) => {
+    const advance = drawTimedEffect(localBurst(), {
+      kind: "background",
+      nodeDelay: delay,
+    });
+    for (let i = 1; i < firstVisibleFrame; i++) expect(advance(ms)).toBe(0);
+    expect(advance(ms)).toBe(1);
+  },
+);
+
+// $eb_sunlight_l uses a 3 s TWEEN and a 1000-particle limit. Use a
+// higher rate here to make the cap observable on the 900 ms tick.
+it("truncates the single-precision SmoothStep cap on the 900 ms tick", () => {
+  const s = localBurst();
+  s.looping = true;
+  s.InitialModule.maxNumParticles = 1000;
+  s.EmissionModule.rateOverTime = constant(500);
+  s.EmissionModule.m_Bursts = [];
+  const advance = drawTimedEffect(s, { kind: "background", fadeMs: 3000 });
+  expect(advance(16)).toBe(0);
+  for (let i = 0; i < 8; i++) advance(100);
+  expect(advance(100)).toBe(215);
+});

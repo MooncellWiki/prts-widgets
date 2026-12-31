@@ -1,14 +1,12 @@
 import { Assets } from "pixi.js";
 
 import {
-  battleEffectName,
   cutinPortraitResourceKey,
   nativeBundleKey,
   resolveAssetUrl,
   resolveStoryAssetByKey,
   resolveStoryAudioByKey,
   resolveStoryCharacterAssetByKey,
-  battleEffectUrl,
   type StoryAssetFamily,
 } from "./asset";
 import {
@@ -19,6 +17,7 @@ import {
   STAMP_ASSETS,
 } from "./assets";
 import { resolveAvgDisplayStyle } from "./avgDisplay";
+import { parseBattleEffect } from "./battleEffectCommand";
 import { describeCharacterPortrait } from "./characterPortrait";
 import { resolveCharacterRef, resolveNativeCharacterRef } from "./characterRef";
 import { boxedParamString, toString, tryConvertToInt32 } from "./commandParams";
@@ -304,14 +303,16 @@ function buildContextAssetManifest(
   const faceAssets = addCharacterUrls(urls, context, lines, preload);
 
   for (const line of lines) {
-    if (line.kind !== "command" || line.command !== "effect") continue;
-    const url = battleEffectUrl(
-      battleEffectName(
-        line.args,
-        context.storyVariables ?? context.audioVariables,
-      ),
+    if (
+      line.kind !== "command" ||
+      !["effect", "bgeffect"].includes(line.command)
+    )
+      continue;
+    const effect = parseBattleEffect(
+      line,
+      context.storyVariables ?? context.audioVariables,
     );
-    if (url) urls.add(url);
+    if (effect.type === "show") urls.add(effect.input.url);
   }
 
   addScriptAudioUrls(urls, context, lines);

@@ -206,7 +206,7 @@ export class PixiStoryRenderer implements StoryRenderer {
   ) {
     this.context = context;
     this.onWarning = onWarning;
-    this.battleEffects = new BattleEffectView(this.layers, onWarning);
+    this.battleEffects = new BattleEffectView(this.layers, onWarning, now);
     this.blockerView = new BlockerView(
       this.layers.blocker,
       this.updatePhaseTweenRunner,
@@ -362,7 +362,8 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.app = app;
     this.onFrameUpdate(({ deltaMs }) => {
       this.interludePanel.advanceTime(deltaMs);
-      this.battleEffects.advanceTime(deltaMs);
+      // elapsedMS is unscaled. Quick read only changes command parameters.
+      this.battleEffects.advanceTime(deltaMs, app.ticker.speed);
     });
     // Decision options claim their own press (see ClickClaim): only a click
     // pressed on no interactive canvas object reaches the host's advance.
@@ -923,8 +924,12 @@ export class PixiStoryRenderer implements StoryRenderer {
     this.battleEffects.show(input);
   }
 
-  resetBattleEffects(): void {
-    this.battleEffects.clear();
+  resetBattleEffects(
+    kind?: BattleEffectInput["kind"],
+    layer?: number,
+    fadeMs?: number,
+  ): void {
+    this.battleEffects.clear(kind, layer, fadeMs);
   }
 
   showCgItem(input: CgItemInput, onComplete?: () => void) {

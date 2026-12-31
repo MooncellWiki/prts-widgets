@@ -5,7 +5,7 @@ import {
   toString,
 } from "./commandParams";
 
-import type { StoryCommandArgs } from "./types";
+import type { EffectKind, StoryCommandArgs } from "./types";
 
 const TORAPPU_ORIGIN = "https://torappu.prts.wiki";
 
@@ -127,20 +127,12 @@ export function resolveStoryAudioByKey(
   return audioUrlFromValue(key);
 }
 
-/** AVGBattleEffectPanel.GatherResRefs and _ExecuteEffect (PC 2801). */
-export function battleEffectName(
-  args: StoryCommandArgs,
-  variables?: Readonly<Record<string, unknown>>,
-): string {
-  const value = convertStoryParameter(
-    exactArg(args, "name"),
-    variables,
-    "exact",
-  );
-  return nativeBundleKey(boxedParamString(value));
-}
-
-export function battleEffectUrl(name: string): string | null {
-  if (!/^[a-z0-9_-]+$/.test(name)) return null;
-  return `${TORAPPU_ORIGIN}/assets/avg/effects/battle/${name}.avgfx.tar`;
+export function battleEffectUrl(
+  rawName: string,
+  kind: EffectKind,
+): string | null {
+  const name = nativeBundleKey(rawName);
+  // 2801 $eb_transition resolves to avg_066_fool's_transition.
+  if (!/^[a-z0-9_'-]+$/.test(name)) return null;
+  return `${TORAPPU_ORIGIN}/assets/avg/effects/${kind}/${name}.avgfx.tar`;
 }

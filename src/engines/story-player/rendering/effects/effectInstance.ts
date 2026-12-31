@@ -1,5 +1,6 @@
 import { setSceneDepth } from "../core/LayerGraph";
 
+import { EffectLifetime } from "./effectLifetime";
 import { createEffectSimulation } from "./effectSimulation";
 import { geometryBatch, paint, white } from "./material";
 import { createParticleRenderer } from "./particleSystemRenderer";
@@ -13,9 +14,18 @@ export function instantiateEffect(
   input: BattleEffectInput,
   asset: EffectAsset,
   instanceRoot: Container,
+  warn?: (message: string) => void,
+  createdAt = 0,
+  now?: () => number,
 ) {
-  const simulation = createEffectSimulation(input, asset);
-  const draws: ((time: number) => void)[] = [];
+  const life = new EffectLifetime(input, asset, now);
+  const simulation = createEffectSimulation(
+    life.canMove ? input : { ...input, move: undefined },
+    asset,
+    warn,
+    createdAt,
+  );
+  const draws: (() => void)[] = [];
   const prepare: (() => void)[] = [];
   asset.nodes.forEach((n, i) => {
     const node = simulation.nodes[i];
@@ -32,11 +42,11 @@ export function instantiateEffect(
           data.indices[part],
         );
         const { positions: p, uv, colors: c } = data;
-        draws.push((time) => {
+        draws.push(() => {
           batch.mesh.visible = node.visible;
           if (!node.visible) return;
           setSceneDepth(batch.mesh, point(node.world, data.boundsCenter).z);
-          const style = paint(node, surface, time);
+          const style = paint(node, surface, simulation.time);
           for (let j = 0; j < data.count; j++) {
             const v = point(
               node.world,
@@ -61,11 +71,12 @@ export function instantiateEffect(
           batch.upload();
         });
       } else {
-        if (!node.particle)
+        const emitter = node.particle;
+        if (!emitter)
           throw new Error(
             `Missing particle simulation for ${input.url} (${n.name})`,
           );
-        const particles = createParticleRenderer(node.particle, renderer);
+        const particles = createParticleRenderer(emitter, renderer);
         const batch = geometryBatch(
           instanceRoot,
           asset,
@@ -75,24 +86,55 @@ export function instantiateEffect(
           particles.indices,
         );
         if (particles.prepare) prepare.push(particles.prepare);
-        draws.push((time) => {
-          if (node.visible) particles.draw(batch, paint(node, surface, time));
+        draws.push(() => {
+          if (node.visible)
+            particles.draw(batch, paint(node, surface, simulation.time));
           else batch.mesh.visible = false;
         });
       }
     }
   });
   return {
-    advanceTime(seconds: number) {
-      if (instanceRoot.destroyed) return;
-      simulation.advanceTime(seconds);
+    kind: input.kind,
+    phase: "running" as const,
+    get finished() {
+      return life.finished;
+    },
+    requestExit(fadeMs: number) {
+      if (!life.finished) life.requestExit(fadeMs);
+    },
+    advanceTime(
+      seconds: number,
+      {
+        unscaledSeconds = seconds,
+        deltaMs = unscaledSeconds * 1000,
+        timeScale,
+        scaledTime,
+      }: {
+        unscaledSeconds?: number;
+        deltaMs?: number;
+        timeScale?: number;
+        scaledTime?: number;
+      } = {},
+    ) {
+      if (life.finished) return;
+      life.advanceTime(seconds, deltaMs, timeScale);
+      if (life.finished) return;
+      // New emitters receive a full frame even when sinceSpawn is zero.
+      simulation.advanceTime(seconds, {
+        unscaledSeconds,
+        scaledTime,
+        capacity: life.capacity,
+        sinceSpawn: life.sinceSpawn,
+      });
       for (const update of prepare) update();
     },
     draw() {
-      if (instanceRoot.destroyed) return;
-      for (const draw of draws) draw(simulation.time);
+      if (life.finished) return;
+      for (const draw of draws) draw();
     },
     dispose() {
+      life.finished = true;
       if (!instanceRoot.destroyed) instanceRoot.destroy({ children: true });
     },
   };

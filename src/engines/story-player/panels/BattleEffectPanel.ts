@@ -1,58 +1,40 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
-import { battleEffectName, battleEffectUrl } from "../asset";
-import {
-  convertStoryParameter,
-  exactArg,
-  tryConvertToInt32,
-  tryConvertToSingle,
-} from "../commandParams";
+import { parseBattleEffect } from "../battleEffectCommand";
 
-import type { StoryRenderer } from "../types";
+import type { ParsedCommandLine, StoryRenderer } from "../types";
 
 /** AVGBattleEffectPanel._ExecuteEffect (PC 2801 @ 0x1842461F0). */
 export class BattleEffectPanel extends ExecutorComponent {
   constructor(
     private readonly renderer: StoryRenderer,
     private readonly variables: Readonly<Record<string, unknown>> | undefined,
-    private readonly warnUnsupported: (name: string) => void,
+    private readonly quick: () => boolean,
+    private readonly warn: (
+      type: "invalid_parameter" | "unsupported_visual",
+      detail: string,
+      line: ParsedCommandLine,
+    ) => void,
   ) {
     super();
   }
 
   protected getExecutors(): PanelExecutors {
-    return {
-      effect: ({ args }) => {
-        if (Object.keys(args).length === 0) {
-          this.renderer.resetBattleEffects();
-          return "continue";
-        }
-        const name = battleEffectName(args, this.variables);
-        const url = battleEffectUrl(name);
-        if (!url) {
-          this.warnUnsupported(name || "missing name");
-          return "continue";
-        }
-        const param = (key: string) =>
-          convertStoryParameter(exactArg(args, key), this.variables, "exact");
-        const number = (key: string) => {
-          const value = param(key);
-          const n = value === undefined ? null : tryConvertToSingle(value);
-          return n !== null && Number.isFinite(n) ? n : 0;
-        };
-        const flip = tryConvertToInt32(param("flip"));
-        this.renderer.showBattleEffect({
-          url,
-          x: number("x"),
-          y: number("y"),
-          rotationX: number("rox") + (flip === 2 ? 180 : 0),
-          rotationY: number("roy") + (flip === 1 ? 180 : 0),
-          rotationZ: number("roz"),
-          layer: tryConvertToInt32(param("layer")) ?? 0,
-          delayMs: Math.max(0, number("delay") * 1000),
-          durationMs: number("duration") * 1000,
-        });
-        return "continue";
-      },
+    const run: PanelExecutors[string] = (line) => {
+      const result = parseBattleEffect(line, this.variables);
+      if (result.type === "show") {
+        this.renderer.showBattleEffect(result.input);
+      } else if (result.type === "clear") {
+        // _ExcuteBgEffect (0x184245440) checks NeedSkipEffectFade only on exit.
+        this.renderer.resetBattleEffects(
+          result.kind,
+          result.layer,
+          result.fadeMs > 0 && this.quick() ? 0 : result.fadeMs,
+        );
+      } else {
+        this.warn(result.type, `${line.command}: ${result.detail}`, line);
+      }
+      return "continue";
     };
+    return { effect: run, bgeffect: run };
   }
 }
