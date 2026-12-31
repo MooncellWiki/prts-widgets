@@ -23,7 +23,7 @@
 
 ## 本地调试
 
-运行 `vp env exec pnpm dev`，按终端端口打开 [独立页入口](../../apps/StoryPlayer/page.html)。
+运行 `vp env exec pnpm dev`，按终端端口打开独立页 `/pages/StoryPlayer.html`（由 [应用清单](../../apps/StoryPlayer/manifest.ts) 生成）。
 
 ```text
 /pages/StoryPlayer.html?path=obt/main/level_main_00-01_beg.txt

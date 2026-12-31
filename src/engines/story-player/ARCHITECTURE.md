@@ -20,7 +20,7 @@ flowchart TD
     Shell --> Log[Log All 符号分析]
 ```
 
-- **入口。** Wiki 将文本作为 `data_txt` 传给 `Widget:StoryPlayer`，由微件转义并输出到隐藏的 `#datas_txt`。迁移前的调用仍从页面上已有的 `#datas_txt` 取文本。独立页由 `loadPageStory()` 读取 `url` 或 `path` 并获取文本，再传给同一个 Vue 组件。`App.vue` 负责大厅、文本全览、播放 HUD 和全屏。 [Wiki 微件模板](../../apps/StoryPlayer/template.html) · [Wiki 入口](../../apps/StoryPlayer/wiki.ts) · [独立页](../../apps/StoryPlayer/Page.vue) · [独立页取数](../../apps/StoryPlayer/data/story.ts) · [Vue 外壳](../../apps/StoryPlayer/App.vue)
+- **入口。** Wiki 将文本作为 `data_txt` 传给 `Widget:StoryPlayer`，由微件转义并输出到隐藏的 `#datas_txt`。迁移前的调用仍从页面上已有的 `#datas_txt` 取文本。独立页由 `loadPageStory()` 读取 `url` 或 `path` 并获取文本，再传给同一个 Vue 组件。`App.vue` 负责大厅、文本全览、播放 HUD 和全屏。 [应用清单](../../apps/StoryPlayer/manifest.ts) · [Wiki 入口](../../apps/StoryPlayer/wiki.ts) · [独立页](../../apps/StoryPlayer/Page.vue) · [独立页取数](../../apps/StoryPlayer/data/story.ts) · [Vue 外壳](../../apps/StoryPlayer/App.vue)
 - **准备。** `loadContextByScript()` 解析 `HEADER`，从 `avg/metadata.json` 读取剧情变量与逐图 PPU（每单位像素数），并行加载角色映射和探测缺失视频。前景和背景按 `纹理尺寸 × 100 / PPU` 计算原生尺寸。外壳并行预加载资源和准备播放器，对话字体在 Pixi `mount()` 前就绪。 [上下文](context.ts) · [预加载](preload.ts) · [字体](font.ts)
 - **运行。** `createStoryPlayer()` 组装运行时、渲染和音频，实现对外 `StoryPlayer` 接口。命令模块通过 `StoryRenderer` 和 `StoryAudio` 接口调用后端，视图持有容器、贴图、动画和槽位。 [播放器入口](createStoryPlayer.ts) · [公共接口](types.ts) · [渲染器](rendering/PixiStoryRenderer.ts) · [音频](audio.ts)
 
