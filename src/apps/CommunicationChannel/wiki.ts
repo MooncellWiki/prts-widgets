@@ -6,4 +6,5 @@ import App from "./App.vue";
 mountWikiApp(App, {
   root: ".communication-channel-root",
   plugins: () => [createStores({ pinia: pagePinia() })],
+  idPrefix: "cc",
 });

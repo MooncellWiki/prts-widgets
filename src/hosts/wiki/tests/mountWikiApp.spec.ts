@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useHost } from "@/hosts/host";
 import { mountPageApp } from "@/hosts/page/mountPageApp";
 import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
-import { SKIN_STYLES } from "@/hosts/wiki/styles";
+import {
+  SKIN_STYLES,
+  STYLE_READY_TIMEOUT_MS,
+  whenStylesReady,
+} from "@/hosts/wiki/styles";
 
 type Using = (
   modules: string[],
@@ -60,6 +64,9 @@ beforeEach(() => {
 afterEach(() => {
   delete wiki.RLQ;
   delete wiki.mw;
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.className = "";
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -125,6 +132,63 @@ describe("mountWikiApp", () => {
     expect(texts()).toEqual(["-"]);
     mountWikiApp(Probe, { root: "#missing", styles: false });
     expect(log.mock.calls).toEqual([["#missing not found"]]);
+  });
+
+  it("RLQ 或样式加载超时后仍会挂载，迟到的成功或失败回调不再重复挂载或误报", () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '<div id="root"></div>';
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    let lateReady: (() => void) | undefined;
+    let lateError: ((err: unknown) => void) | undefined;
+
+    mountWikiApp(Probe, { root: "#root" });
+    startupReady();
+    baseReady((_modules, ready, error) => {
+      lateReady = ready;
+      lateError = error;
+    });
+    expect(texts()).toEqual([]);
+
+    vi.advanceTimersByTime(STYLE_READY_TIMEOUT_MS);
+    expect(texts()).toEqual(["-"]);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith("等待皮肤样式超时，直接挂载");
+
+    lateReady?.();
+    lateError?.(new Error("late network error"));
+    expect(texts()).toEqual(["-"]);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("挂载回调自身同步抛错时不误报样式加载失败", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = new Error("setup failed");
+    const mount = vi.fn(() => {
+      throw boom;
+    });
+    whenStylesReady(mount);
+    startupReady();
+    baseReady((_modules, ready, error) => {
+      try {
+        ready();
+      } catch (err) {
+        error(err);
+      }
+    });
+    expect(mount).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith("微件挂载失败", boom);
+  });
+
+  it("mountPageApp 支持在 usePageTheme 前同步设定初始主题", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const app = mountPageApp(Probe, { theme: "dark" });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(
+      document.documentElement.classList.contains(
+        "skin-theme-clientpref-night",
+      ),
+    ).toBe(true);
+    app.unmount();
   });
 
   it("props 返回 null 时跳过这一份，不影响其他几份", () => {

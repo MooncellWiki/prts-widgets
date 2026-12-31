@@ -2,6 +2,7 @@ import { h, nextTick, render } from "vue";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { readSpineMeta } from "@/apps/SpineViewer/data";
 import {
   chainMembers,
   chainOf,
@@ -539,5 +540,37 @@ describe("parseZoomPercent", () => {
     ]) {
       expect(parseZoomPercent(bad)).toBeNull();
     }
+  });
+});
+
+describe("readSpineMeta", () => {
+  it("读取 HTML 转义后的 JSON 并重写 spine38 前缀，缺失或空 skin 返回 null", () => {
+    const el = document.createElement("span");
+    el.innerHTML =
+      "{&quot;prefix&quot;:&quot;https://static.prts.wiki/spine/a&amp;b/&quot;,&quot;name&quot;:&quot;test&quot;,&quot;skin&quot;:{&quot;默认&quot;:{&quot;正面&quot;:{&quot;file&quot;:&quot;char_002&quot;}}}}";
+    expect(readSpineMeta(el)).toEqual({
+      prefix: "https://static.prts.wiki/spine38/a&b/",
+      name: "test",
+      skin: { 默认: { 正面: { file: "char_002" } } },
+    });
+
+    const emptySkin = document.createElement("span");
+    emptySkin.textContent = JSON.stringify({
+      prefix: "https://static.prts.wiki/spine/x/",
+      name: "test",
+      skin: {},
+    });
+    expect(readSpineMeta(emptySkin)).toBeNull();
+
+    expect(readSpineMeta(null)).toBeNull();
+    const empty = document.createElement("span");
+    expect(readSpineMeta(empty)).toBeNull();
+
+    const broken = document.createElement("span");
+    broken.textContent = "{not-json";
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(readSpineMeta(broken)).toBeNull();
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
   });
 });

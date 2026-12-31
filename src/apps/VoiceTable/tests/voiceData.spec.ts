@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readVoiceData } from "@/apps/VoiceTable/data";
 
@@ -42,5 +42,31 @@ describe("readVoiceData", () => {
         },
       ],
     });
+  });
+});
+
+describe("VoiceTable wiki entry", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    delete window.charVoice;
+    vi.restoreAllMocks();
+  });
+
+  it("缺少展示容器或 tocTitle 时仍提供 window.charVoice 给 CharinfoV2 试听", async () => {
+    document.body.innerHTML = `
+      <div id="voice-data-root" data-voice-base="日语:voice/char">
+        <div class="voice-data-item" data-title="任命助理" data-voice-filename="CN_001.wav">
+          <div data-kind-name="中文">你好</div>
+        </div>
+      </div>`;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.resetModules();
+    await import("@/apps/VoiceTable/wiki");
+    expect(window.charVoice).toEqual([
+      expect.objectContaining({
+        title: "任命助理",
+        fileName: "cn_001.wav",
+      }),
+    ]);
   });
 });

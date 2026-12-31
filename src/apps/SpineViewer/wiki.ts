@@ -10,9 +10,10 @@ window.dispatchEvent(new Event("spine_api_ready"));
 
 mountWikiApp(App, {
   root: "#spine-root",
-  props: ({ dataset: { id } }) => ({
-    id,
+  props: ({ dataset: { id } }) => {
     // 有 data-id 时等点了「载入模型」再从 torappu 取
-    conf: id ? null : readSpineMeta(document.querySelector("#SPINEDATA")),
-  }),
+    if (id) return { id, conf: null };
+    const conf = readSpineMeta(document.querySelector("#SPINEDATA"));
+    return conf ? { id, conf } : null;
+  },
 });

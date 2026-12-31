@@ -11,10 +11,12 @@ const elements = [
 ];
 
 const events = elements.map(readScenes);
-for (const [index, sceneData] of events.entries())
+for (const [index, sceneData] of events.entries()) {
+  if (sceneData.length === 0) continue;
   createApp(App, { sceneData, isTheme: dataRoot?.dataset.theme }).mount(
     elements[index],
   );
+}
 
 const nav = document.querySelector("#IS-event-nav");
 if (nav) createApp(ISEventCategory, buildNavigation(events)).mount(nav);

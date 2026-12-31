@@ -9,12 +9,14 @@ const root = document.querySelector("#voice-table-root");
 const dataRoot = document.querySelector<HTMLElement>("#voice-data-root");
 const { tocTitle, voiceKey } = dataRoot?.dataset ?? {};
 
-if (root && dataRoot && tocTitle && voiceKey) {
-  const data = readVoiceData(dataRoot);
-  // 挂到 window 上给 CharinfoV2 试听用
+const data = dataRoot ? readVoiceData(dataRoot) : null;
+if (data) {
+  // 只要页面有 #voice-data-root 就挂到 window 上给 CharinfoV2 试听用，不依赖展示容器
   window.charVoice = data.voiceData;
   if (import.meta.env.DEV) console.log("[VoiceTable] init data:", data);
+}
 
+if (root && data && tocTitle && voiceKey) {
   // 等样式就位再读 char_info：它由 CharinfoV2 的内联脚本挂出，不保证比这里先执行
   whenStylesReady(() => {
     createApp(App, {

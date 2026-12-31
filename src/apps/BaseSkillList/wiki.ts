@@ -16,4 +16,5 @@ mountWikiApp(App, {
   plugins: () => [
     createStores({ pinia: pagePinia(), prefetch: [baseSkillSourceQuery] }),
   ],
+  idPrefix: "bsl",
 });

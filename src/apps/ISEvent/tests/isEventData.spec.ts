@@ -38,8 +38,9 @@ describe("readScenes", () => {
 });
 
 describe("buildNavigation", () => {
-  it("遇到带 etype 的事件开始新分类，层数去重排序", () => {
+  it("遇到带 etype 的事件开始新分类，层数去重排序，空事件不抛错", () => {
     const events = [
+      event(""),
       event('<i data-etype="不期而遇" data-efloor="2,1" data-name="甲"></i>'),
       event('<i data-efloor="2" data-ename="乙（改）" data-name="乙"></i>'),
       event('<i data-etype="安全的角落"></i>'),

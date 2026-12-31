@@ -45,6 +45,7 @@ export function buildNavigation(events: readonly Scenes[]) {
   const eventNameList: string[][] = [];
   const floors = new Set<string>();
   for (const [first] of events) {
+    if (!first) continue;
     if (first.etype) {
       tabList.push(first.etype);
       eventNameList.push([]);
