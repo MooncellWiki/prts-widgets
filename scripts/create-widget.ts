@@ -1,7 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+
+import { discoverApps } from "../build/apps.ts";
 
 import { create, login } from "./api.ts";
 import { assertWidgetName, devWidget } from "./dev/widget.ts";
@@ -21,8 +23,27 @@ async function main(): Promise<void> {
   const username = process.argv[3];
   const password = process.argv[4];
 
-  const widgetDir = path.resolve(__dirname, `../src/apps/${name}`);
-  mkdirSync(widgetDir, { recursive: true });
+  const rootDir = path.resolve(__dirname, "..");
+  const appsDir = path.join(rootDir, "src/apps");
+  const existing = readdirSync(appsDir, { withFileTypes: true }).find(
+    (entry) => entry.name.toLowerCase() === name.toLowerCase(),
+  );
+  const widgetDir = path.join(appsDir, name);
+  if (existing || existsSync(widgetDir)) {
+    throw new Error(
+      `子应用 ${existing?.name ?? name} 已存在，拒绝覆盖：${widgetDir}`,
+    );
+  }
+  const { pages } = await discoverApps(rootDir);
+  const collidingPage = pages.find(
+    ({ inputName }) => inputName.toLowerCase() === name.toLowerCase(),
+  );
+  if (collidingPage) {
+    throw new Error(
+      `子应用名 ${name} 与独立页入口名 ${collidingPage.inputName}（来自 ${collidingPage.name}）冲突`,
+    );
+  }
+  mkdirSync(widgetDir);
 
   const component = path.join(widgetDir, "App.vue");
   writeFileSync(
@@ -41,6 +62,7 @@ const scopeTheme = useHostTheme();
   </AkScope>
 </template>
 `,
+    { flag: "wx" },
   );
   console.log(`${component} created`);
 
@@ -53,6 +75,7 @@ import App from "./App.vue";
 
 mountWikiApp(App, { root: "#root" });
 `,
+    { flag: "wx" },
   );
   console.log(`${entry} created`);
 
@@ -66,6 +89,7 @@ export default {
   wiki: {},
 } satisfies AppManifest;
 `,
+    { flag: "wx" },
   );
   console.log(`${manifest} created，记得把 title 改成中文名`);
 

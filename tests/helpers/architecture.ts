@@ -16,6 +16,7 @@ const LAYERS: Record<string, readonly string[]> = {
   hosts: ["shared"],
   engines: ["shared"],
   shared: [],
+  prerender: ["shared"],
 };
 
 /** 应用内的职责，数字大的可以引用数字小的；data 和 engine 同级但互不引用 */
@@ -61,6 +62,8 @@ const isTest = (file: string) => file.split("/").includes("tests");
 
 function listFiles(dir: string, prefix = ""): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    // 跳过 .DS_Store 等隐藏文件，避免 macOS Finder 元数据误报布局违规
+    if (entry.name.startsWith(".")) return [];
     const file = path.posix.join(prefix, entry.name);
     return entry.isDirectory()
       ? listFiles(path.join(dir, entry.name), file)
@@ -106,8 +109,19 @@ function readSource(file: string): SourceFile {
       (node.expression.text === "document" || node.expression.text === "window")
     )
       globals.add(node.expression.text);
-    // 类型里的 import("…") 不产生运行时依赖
-    if (!ts.isImportTypeNode(node)) ts.forEachChild(node, visit);
+    if (ts.isImportTypeNode(node)) {
+      // 内联类型引用 `import("…").T`（含泛型参数里嵌套的）同样受分层与跨应用约束
+      if (
+        ts.isLiteralTypeNode(node.argument) &&
+        ts.isStringLiteral(node.argument.literal)
+      ) {
+        imports.push({
+          specifier: node.argument.literal.text,
+          typeOnly: true,
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
   };
   visit(ts.createSourceFile(file, code, ts.ScriptTarget.Latest, false));
   return { file, imports, globals };

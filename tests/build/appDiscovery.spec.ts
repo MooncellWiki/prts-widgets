@@ -82,6 +82,27 @@ describe("discoverApps", () => {
         fs.writeFileSync(path.join(dir, file), content);
       await expect(discoverApps(root)).rejects.toThrow(message);
     });
+
+    it("独立页 inputName 与同名微件冲突时报错", async () => {
+      const writeApp = (name: string, files: Record<string, string>) => {
+        const dir = path.join(root, "src/apps", name);
+        fs.mkdirSync(dir, { recursive: true });
+        for (const [file, content] of Object.entries(files))
+          fs.writeFileSync(path.join(dir, file), content);
+      };
+      writeApp("Foo", {
+        "manifest.ts": manifest('page: { loading: "", noscript: "" }'),
+        "page.ts": "",
+      });
+      writeApp("FooPage", {
+        "manifest.ts": manifest("wiki: {}"),
+        "wiki.ts": "",
+        "App.vue": "",
+      });
+      await expect(discoverApps(root)).rejects.toThrow(
+        "独立页入口名 FooPage（来自 Foo）与微件名冲突",
+      );
+    });
   });
 });
 

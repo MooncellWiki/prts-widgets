@@ -108,5 +108,13 @@ export async function discoverApps(rootDir: string): Promise<Apps> {
     }
   }
 
+  const widgetNames = new Set(widgets.map(({ name }) => name));
+  for (const page of pages) {
+    if (widgetNames.has(page.inputName))
+      throw new Error(
+        `[apps] 独立页入口名 ${page.inputName}（来自 ${page.name}）与微件名冲突`,
+      );
+  }
+
   return { manifests, widgets, pages };
 }

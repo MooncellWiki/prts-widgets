@@ -343,15 +343,28 @@ const imports = {
 // 分层规则的编辑器实时提示：上层可以引用下层，反过来不行，应用之间互不引用。
 // 应用内部的职责划分和完整检查在 tests/build/architecture.spec.ts。
 const LAYERS = {
-  apps: ["site"],
-  site: ["apps", "features", "domains", "engines"],
-  features: ["apps", "site", "hosts"],
-  domains: ["apps", "site", "features", "hosts"],
-  hosts: ["apps", "site", "features", "domains", "engines"],
-  engines: ["apps", "site", "features", "domains", "hosts"],
-  shared: ["apps", "site", "features", "domains", "engines", "hosts"],
+  apps: ["site", "prerender"],
+  site: ["apps", "features", "domains", "engines", "prerender"],
+  features: ["apps", "site", "hosts", "prerender"],
+  domains: ["apps", "site", "features", "hosts", "prerender"],
+  hosts: ["apps", "site", "features", "domains", "engines", "prerender"],
+  engines: ["apps", "site", "features", "domains", "hosts", "prerender"],
+  shared: [
+    "apps",
+    "site",
+    "features",
+    "domains",
+    "engines",
+    "hosts",
+    "prerender",
+  ],
+  prerender: ["apps", "site", "features", "domains", "engines", "hosts"],
 };
-const appNames = readdirSync(new URL("src/apps", import.meta.url));
+const appNames = readdirSync(new URL("src/apps", import.meta.url), {
+  withFileTypes: true,
+})
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name);
 const boundaries = {
   files: ["src/**/*.ts", "src/**/*.vue"],
   ignores: ["**/tests/**"],

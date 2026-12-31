@@ -4,7 +4,7 @@ import process from "node:process";
 import { discoverApps } from "../../build/apps.ts";
 import { edit, getContent, login } from "../api.ts";
 
-import { syncDevPage } from "./widget.ts";
+import { syncDevPage, unescapedSmartyParams } from "./widget.ts";
 
 const SUMMARY = "dev 页面改为按 URL 的 vitePort 连接本地 Vite";
 const ROOT_DIR = path.resolve(import.meta.dirname, "../..");
@@ -30,6 +30,13 @@ async function main(): Promise<void> {
     if (page === undefined) {
       console.log(`[跳过] ${title} 不存在`);
       continue;
+    }
+
+    const unescaped = unescapedSmartyParams(page);
+    if (unescaped.length > 0) {
+      console.warn(
+        `[警告] ${title} 存在未做 HTML 转义的 Smarty 参数：${unescaped.join("、")}`,
+      );
     }
 
     let synced: string;

@@ -11,6 +11,9 @@ const DEFAULT_NOINCLUDE = "{{Documentation}}[[分类:由机器人维护的小部
 /** Vite 把构建出的资源标签插进 <head>，发布时再去掉这层标签 */
 const ASSETS_MARK = "<head></head>";
 
+const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const UNSAFE_DEFAULT_RE = /['}\r\n]/;
+
 const kebabCase = (name: string) =>
   name.replaceAll(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
 
@@ -23,6 +26,12 @@ function renderRoot({
   if (root === null) return "";
   const selector = "id" in root ? `id="${root.id}"` : `class="${root.class}"`;
   const data = params.map((param) => {
+    if (!PARAM_NAME_RE.test(param.name))
+      throw new Error(`[html] 非法的模板参数名：${param.name}`);
+    if (param.default !== undefined && UNSAFE_DEFAULT_RE.test(param.default))
+      throw new Error(
+        `[html] 模板参数 ${param.name} 的默认值包含非法字符（单引号、花括号或换行）`,
+      );
     const fallbackValue =
       param.default === undefined ? "" : `|default:'${param.default}'`;
     // Widgets 扩展不会自动转义，漏掉就能从普通页面注入 HTML

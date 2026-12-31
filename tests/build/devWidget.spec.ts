@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { devWidget, syncDevPage, viteLoader } from "../../scripts/dev/widget";
+import {
+  devWidget,
+  syncDevPage,
+  unescapedSmartyParams,
+  viteLoader,
+} from "../../scripts/dev/widget";
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   ...args: string[]
@@ -125,5 +130,13 @@ import("http://localhost:8080/src/entries/CharList.ts");
     ["两个入口标签", `${charList}\n${charList}`],
   ])("%s时报错，交给调用方跳过", (_, page) => {
     expect(() => syncDevPage(page)).toThrow("应有一处加载 Vite 入口");
+  });
+
+  it("认出旧 /dev 页面里未做 HTML 转义的 Smarty 参数", () => {
+    expect(unescapedSmartyParams(spineViewer)).toEqual([
+      "<!--{$data}-->",
+      "<!--{$id}-->",
+      "<!--{$disablePatch}-->",
+    ]);
   });
 });

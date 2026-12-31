@@ -5,33 +5,32 @@ import { describe, expect, it } from "vitest";
 
 import { discoverApps } from "../../build/apps";
 import { renderPage, renderWikiTemplate } from "../../build/html";
+import { unescapedSmartyParams } from "../../scripts/dev/widget";
 
 const { widgets } = await discoverApps(
   path.resolve(import.meta.dirname, "../.."),
 );
-const SMARTY_OUTPUT_RE = /<!--\{\$[^}]*\}-->/g;
-
-/** 输出参数却没有 escape 的 Smarty 表达式；{if isset($x)} 这类判断不输出内容，不算 */
-function unescapedParams(html: string): string[] {
-  return (html.match(SMARTY_OUTPUT_RE) ?? []).filter(
-    (expression) => !/\|\s*escape\b/.test(expression),
-  );
-}
 
 describe("Widget 模板参数转义", () => {
-  it("能认出没有转义的参数", () => {
+  it("能认出没有做 HTML 转义的参数（含引号内伪装、转义后反解与非 html 转义）", () => {
     expect(
-      unescapedParams(
-        `<!--{if isset($a)}--><i data-a="<!--{$a}-->" data-b="<!--{$b|escape:'html'}-->"><!--{$c|default:''}--></i><!--{/if}-->`,
+      unescapedSmartyParams(
+        `<!--{if isset($a)}--><i data-a="<!--{$a}-->" data-b="<!--{$b|escape:'html'}-->" data-c="<!--{ $c|escape:'quotes' }-->" data-d="<!--{$d|escape:html}-->" data-e="<!--{$e|default:'|escape|'}-->" data-f="<!--{$f|escape:'html'|unescape}-->"><!--{$g|default:''}--></i><!--{/if}-->`,
       ),
-    ).toEqual(["<!--{$a}-->", "<!--{$c|default:''}-->"]);
+    ).toEqual([
+      "<!--{$a}-->",
+      "<!--{ $c|escape:'quotes' }-->",
+      "<!--{$e|default:'|escape|'}-->",
+      "<!--{$f|escape:'html'|unescape}-->",
+      "<!--{$g|default:''}-->",
+    ]);
   });
 
   // Widgets 扩展不会自动转义：漏一处，能编辑普通页面的人就能往站内注入 HTML
   it.each(widgets.map(({ name, source }) => [name, source]))(
     "%s 的参数全部转义",
     (_name, source) => {
-      expect(unescapedParams(source)).toEqual([]);
+      expect(unescapedSmartyParams(source)).toEqual([]);
     },
   );
 });
@@ -80,6 +79,18 @@ describe("renderWikiTemplate", () => {
     expect(renderWikiTemplate({ root: null }, "/wiki.ts")).toContain(
       `<includeonly><head></head>${script}</includeonly>`,
     );
+  });
+
+  it("拒绝非法参数名或含单引号的默认值", () => {
+    expect(() =>
+      renderWikiTemplate({ params: [{ name: "bad-name" }] }, "/wiki.ts"),
+    ).toThrow("非法的模板参数名");
+    expect(() =>
+      renderWikiTemplate(
+        { params: [{ name: "x", default: "a'b" }] },
+        "/wiki.ts",
+      ),
+    ).toThrow("默认值包含非法字符");
   });
 });
 
