@@ -4,6 +4,7 @@ import {
   convertStoryParameter,
   exactArg,
 } from "./commandParams";
+import { isValidCommand } from "./parser";
 
 import type { ParsedLine, StoryCommandArgs } from "./types";
 
@@ -25,7 +26,7 @@ export class GotoLabelController extends ExecutorComponent {
     // GotoLabelController.PreprocessCommands (2791 @ 0x1841B4DA0):
     // index the label itself, with later definitions winning.
     for (const [index, line] of lines.entries()) {
-      if (line.kind !== "command" || line.command !== "label") continue;
+      if (!isValidCommand(line, "label")) continue;
       const name = this.readName(line.args);
       if (name !== undefined) this.labels.set(name, index);
     }

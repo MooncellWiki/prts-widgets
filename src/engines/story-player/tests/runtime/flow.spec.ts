@@ -290,15 +290,28 @@ describe("StoryRuntime", () => {
     runtime.destroy();
   });
 
-  it.each([
-    "",
-    '""',
-    '"0"',
-    '"$missing"',
-    '"NaN"',
-    '"Infinity"',
-    '"undefined"',
-  ])(
+  it("skips a syntactically missing theater mode before boolean conversion", async () => {
+    const renderer = new FakeRenderer();
+    const onWarning = vi.fn();
+    const runtime = new StoryRuntime(
+      createContext(["[theater(mode=)]", '[name="A"]after']),
+      renderer,
+      new FakeAudio(),
+      { onWarning },
+    );
+    await runtime.start();
+    expect(runtime.isTheaterMode()).toBe(false);
+    expect(renderer.lastDialogue.text).toBe("after");
+    expect(onWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "invalid_parameter",
+        command: "theater",
+      }),
+    );
+    runtime.destroy();
+  });
+
+  it.each(['""', '"0"', '"$missing"', '"NaN"', '"Infinity"', '"undefined"'])(
     "fails playback before enabling theater for invalid mode %s",
     async (mode) => {
       const renderer = new FakeRenderer();
@@ -876,6 +889,23 @@ describe("StoryRuntime", () => {
     ]);
   });
 
+  it("shows and preloads the outer effect even when a nested name is empty", async () => {
+    const context = createContext([
+      '[BgEffect(name="rain",meta={"x":1,"name":"","y":2})]',
+      '[name="A"]after',
+    ]);
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const clear = vi.spyOn(renderer, "resetBattleEffects");
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio());
+    await runtime.start();
+    const url = expect.stringContaining("/background/rain.avgfx.tar");
+    expect(collectContextAssetUrls(context)).toContainEqual(url);
+    expect(show).toHaveBeenCalledWith(expect.objectContaining({ url }));
+    expect(clear).not.toHaveBeenCalled();
+    runtime.destroy();
+  });
+
   it.each([
     ['[BgEffect(layer="bad")]', "layer"],
     ["[BgEffect(layer=2147483648)]", "layer"],
@@ -913,6 +943,11 @@ describe("StoryRuntime", () => {
     ["[BgEffect(,)]", "arguments"],
     ["[BgEffect(name=)]", "arguments"],
     ['[BgEffect(name="rain" "layer"=1)]', "arguments"],
+    ['[BgEffect(x:1 "name":"rain")]', "arguments"],
+    ['[Effect("name":spark)]', "arguments"],
+    ['[BgEffect("name":"rain","fade":True)]', "arguments"],
+    ['[BgEffect("lay\\qer"=1)]', "arguments"],
+    ['[BgEffect(name="rain",meta={"name":"","x":bad})]', "arguments"],
   ])(
     "warns and skips an invalid effect parameter in %s",
     async (command, key) => {
@@ -1791,6 +1826,54 @@ describe("StoryRuntime", () => {
     expect(renderer.lastDialogue.text).toBe("a");
     renderer.frames.step(5);
     expect(renderer.lastDialogue.text).toBe("ab");
+    runtime.destroy();
+  });
+
+  it("skips malformed commands during dispatch, preloading and label preprocessing", async () => {
+    const context = createContext([
+      '[Background("image":"bg_bad",broken)]',
+      '[warp("name":"end",bad)]',
+      '[warp(name="missing")]',
+      '[name="A"]first',
+      '[label(name="missing",bad)]',
+      "[skiptothis(bad)]",
+      "[skipnode(bad)]",
+      '[label(name="end")]',
+      '[name="B"]second',
+    ]);
+    const renderer = new FakeRenderer();
+    const warnings: RuntimeWarning[] = [];
+    const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
+      onWarning: (warning) => warnings.push(warning),
+    });
+    await runtime.start();
+    expect(renderer.lastDialogue.text).toBe("first");
+    expect(runtime.canSkipNode()).toBe(false);
+    expect(renderer.backgroundCalls).toEqual([]);
+    expect(collectContextAssetUrls(context)).toEqual([]);
+    expect(warnings).toMatchObject([
+      { type: "invalid_parameter", command: "background", lineNumber: 1 },
+      { type: "invalid_parameter", command: "warp", lineNumber: 2 },
+    ]);
+    runtime.destroy();
+  });
+
+  it("normalizes equals in single-quoted warp targets before matching labels", async () => {
+    const renderer = new FakeRenderer();
+    const runtime = new StoryRuntime(
+      createContext([
+        "[warp('name'='x=y')]",
+        '[name="A"]no jump',
+        '[label(name="x=y")]',
+        '[name="A"]wrong label',
+        '[label(name="x:y")]',
+        '[name="A"]right label',
+      ]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(renderer.lastDialogue.text).toBe("right label");
     runtime.destroy();
   });
 

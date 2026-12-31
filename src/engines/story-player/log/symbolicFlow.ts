@@ -221,6 +221,7 @@ export function analyzeStoryFlow(
   };
 
   for (const line of lines) {
+    if (line.kind === "command" && line.argsInvalid) continue;
     const lineIndex = line.lineNumber;
     const pending = new Map<string, PendingText>();
     const nextStates: SymbolicState[] = [];

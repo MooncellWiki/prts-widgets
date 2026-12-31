@@ -3,7 +3,7 @@ import {
   resolveAssetUrl,
   resolveStoryVideoByKey,
 } from "./asset";
-import { parseStory } from "./parser";
+import { isValidCommand, parseStory } from "./parser";
 
 import type {
   ParsedLine,
@@ -324,7 +324,7 @@ export async function findMissingVideoUrls(
 ): Promise<Set<string>> {
   const urls = new Set<string>();
   for (const line of lines) {
-    if (line.kind !== "command" || line.command !== "video") continue;
+    if (!isValidCommand(line, "video")) continue;
     const source = getStoryVideoSource(line.args);
     if (source?.kind !== "res") continue;
     const resolved = resolveStoryVideoByKey(source.key);

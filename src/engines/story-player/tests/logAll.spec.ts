@@ -54,6 +54,18 @@ const conditionalLabels = (document: LogDocument): string[] =>
   );
 
 describe("buildLogAll（线性内容）", () => {
+  it("ignores malformed decisions and text without shifting source line numbers", () => {
+    const document = run([
+      '[decision("options":"one;two",broken)]',
+      '[multiline(name="A",broken)]ignored',
+      '[name="B"]visible',
+    ]);
+    expect(document.decisions.size).toBe(0);
+    expect(collectAllEntries(document)).toMatchObject([
+      { lineIndex: 3, speaker: "B", spans: [{ text: "visible" }] },
+    ]);
+  });
+
   it("collects linear dialogue and narration as flat line entries", () => {
     const document = run(['[name="卢西恩"]你好。', "旁白文本一行。"]);
     expect(document.blocks).toEqual([

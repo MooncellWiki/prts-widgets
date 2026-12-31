@@ -190,7 +190,7 @@ describe("preloadContextAssets", () => {
 
   it("preheats the bundled blocker wipe texture for the two slider styles", async () => {
     for (const style of ["slider", "verticalslider", "Slider", "default"]) {
-      const context = createContext([`[blocker(style=${style})]`]);
+      const context = createContext([`[blocker(style="${style}")]`]);
       await preloadContextAssets(context);
       const urls = loadMock.mock.lastCall![0];
       expect(urls.includes(SLIDE_MASK_TEXTURE_URL)).toBe(
@@ -223,6 +223,14 @@ describe("preloadContextAssets", () => {
         ...storyUrls,
         ...Object.values(INTERLUDE_ASSETS),
       ]),
+    );
+  });
+
+  it("replaces orphaned surrogate escapes before encoding cut-in URLs", async () => {
+    const context = createContext(['[CharacterCutin("background":"\\uD800")]']);
+    await preloadContextAssets(context);
+    expect(loadMock.mock.calls[0]?.[0]).toContain(
+      "https://torappu.prts.wiki/assets/avg/background/%EF%BF%BD.png",
     );
   });
 

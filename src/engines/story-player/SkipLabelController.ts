@@ -1,5 +1,6 @@
 import { ExecutorComponent, type PanelExecutors } from "./ExecutorComponent";
 import { convertStoryParameter, exactArg } from "./commandParams";
+import { isValidCommand } from "./parser";
 
 import type { ParsedLine } from "./types";
 
@@ -27,7 +28,7 @@ export class SkipLabelController extends ExecutorComponent {
   ) {
     super();
     for (const [index, line] of lines.entries()) {
-      if (line.kind !== "command" || line.command !== "skipnode") continue;
+      if (!isValidCommand(line, "skipnode")) continue;
       // CalSkipMode (2791 @ 0x1841B69D0) matches the ordinal "nofirstskip".
       const mode = convertStoryParameter(
         exactArg(line.args, "mode"),

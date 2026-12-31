@@ -50,7 +50,7 @@ import { StickerPanel } from "./panels/StickerPanel";
 import { SubtitlePanel } from "./panels/SubtitlePanel";
 import { TheaterLabel } from "./panels/TheaterLabel";
 import { VideoPanel } from "./panels/VideoPanel";
-import { parseScript } from "./parser";
+import { isValidCommand, parseScript } from "./parser";
 import { expandStoryText } from "./textVariables";
 
 import type { Context } from "./context";
@@ -253,8 +253,8 @@ export class StoryRuntime {
     this.renderer = renderer;
     // AVGController._PreprocessCommands (2791 @ 0x184171550) records the
     // first SkipToThis anchor before delegating label preprocessing.
-    this.skipToIndex = this.lines.findIndex(
-      (line) => line.kind === "command" && line.command === "skiptothis",
+    this.skipToIndex = this.lines.findIndex((line) =>
+      isValidCommand(line, "skiptothis"),
     );
     const storyVariables = context.storyVariables ?? context.audioVariables;
     this.gotoLabelController = new GotoLabelController(
@@ -1389,6 +1389,17 @@ export class StoryRuntime {
     line: ParsedCommandLine,
     isCurrent: () => boolean,
   ): CommandResult | CommandWait[] | Promise<CommandResult | CommandWait[]> {
+    // _ParseCommand (PC 2801 @ 0x1842928C0) deserializes the whole dictionary
+    // before dispatch. On Web, keep the source location and skip just this line.
+    if (line.argsInvalid) {
+      this.warn(
+        "invalid_parameter",
+        `${line.command}: invalid arguments`,
+        line.lineNumber,
+        line.command,
+      );
+      return "continue";
+    }
     // HEADER and SkipToThis remain in Story.commands without executors.
     if (line.command === "header" || line.command === "skiptothis")
       return "continue";

@@ -275,6 +275,74 @@ describe("parser", () => {
     expect(exactArg(overwritten.args, "__proto__")).toBe(2);
   });
 
+  it("keeps object and array entries inside their own argument", () => {
+    const line = parseCommand(
+      '[BgEffect(name="rain",meta={"x":1,"name":"","y":[2,{"layer":0}]},tags=[1,2],layer=3)]',
+    );
+    expect(line.argsInvalid).toBeUndefined();
+    expect(Object.keys(line.args)).toEqual(["name", "meta", "tags", "layer"]);
+    expect(line.args).toMatchObject({ name: "rain", layer: 3 });
+  });
+
+  it("rejects excessive nesting without leaking partially parsed arguments", () => {
+    const script = (depth: number) =>
+      `[BgEffect(name="rain",meta=${"[".repeat(depth)}1${"]".repeat(depth)})]`;
+    expect(parseCommand(script(64)).argsInvalid).toBeUndefined();
+    const rejected = parseCommand(script(65));
+    expect(rejected.argsInvalid).toBe(true);
+    expect(rejected.args).toEqual({});
+  });
+
+  it("applies the native double-quote scan before reading either quote style", () => {
+    const line = parseCommand(
+      '[test(\'a=b\'=\'x=y\',"a=b"="x=y",note="a\\"=b")]',
+    );
+    expect(line.args).toEqual({ "a:b": "x:y", "a=b": "x=y", note: 'a"=b' });
+    // _ReplaceEqualSignWithColon only checks the character just before a quote.
+    expect(parseCommand('[test(note="abc\\\\", layer=1)]').argsInvalid).toBe(
+      true,
+    );
+  });
+
+  it("decodes surrogate pairs and replaces lone surrogates in keys, values and speakers", () => {
+    const line = parseCommand(
+      '[test("\\uD800"="\\uDC00\\uD83D\\uDE00\\uD800")]',
+    );
+    expect(line.args).toEqual({ "\uFFFD": "\uFFFD😀\uFFFD" });
+    expect(parseLine('[name="A\\uD800"]hello')).toMatchObject({
+      kind: "dialogue",
+      speaker: "A\uFFFD",
+    });
+    expect(parseCommand('[name="A\\q"]hello').argsInvalid).toBe(true);
+  });
+
+  it("preserves JsonTextReader literals and comments between complete tokens", () => {
+    const line = parseCommand(
+      "[test(/*head*/a:/*value*/.5/*after*/,b:0.,c:-2e+1,d:010,e:0x10,f:undefined,g:,h:null,)]",
+    );
+    expect(line.argsInvalid).toBeUndefined();
+    expect(line.args).toEqual({
+      a: 0.5,
+      b: 0,
+      c: -20,
+      d: 8,
+      e: 16,
+      f: null,
+      g: null,
+      h: null,
+    });
+  });
+
+  it("keeps malformed headers and endtips out of story metadata and termination", () => {
+    const { metadata, lines } = parseStory([
+      '[HEADER("key":"bad",broken)] Bad',
+      "[endtip(block=true,broken)]",
+    ]);
+    expect(metadata.id).toBe("");
+    expect(metadata.title).toBe("");
+    expect(lines.at(-1)?.raw).toBe("[endtip(block=true)]");
+  });
+
   it("marks malformed non-empty parameter bodies as argsInvalid while keeping valid forms", () => {
     for (const raw of [
       "[BgEffect(bogus)]",
@@ -286,6 +354,15 @@ describe("parser", () => {
       "[BgEffect(name=)]",
       '[BgEffect(name="rain" "layer"=1)]',
       "[BgEffect(/* unclosed)]",
+      '[BgEffect("layer"/*comment*/=1)]',
+      '[BgEffect(name="rain",meta={"name":1,"layer":bad})]',
+      "[BgEffect(meta=[1,2})]",
+      "[BgEffect(meta={a:1)]",
+      "[BgEffect(meta=[1 2])]",
+      "[BgEffect(layer=08)]",
+      '[BgEffect("lay\\u06Gr":1)]',
+      '[BgEffect(name="\\u123")]',
+      '[BgEffect(name="a\\q")]',
     ]) {
       expect(parseCommand(raw).argsInvalid, raw).toBe(true);
     }

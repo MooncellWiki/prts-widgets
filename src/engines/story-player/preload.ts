@@ -286,7 +286,9 @@ function addCharacterUrls(
 }
 
 function parseContextScript(context: Context): ParsedLine[] {
-  return parseScript(context.scriptText ?? context.script);
+  return parseScript(context.scriptText ?? context.script).filter(
+    (line) => line.kind !== "command" || !line.argsInvalid,
+  );
 }
 
 function buildContextAssetManifest(

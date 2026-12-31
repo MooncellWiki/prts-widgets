@@ -261,6 +261,7 @@ describe("findMissingVideoUrls", () => {
       '[video(res="video/old.mp4")]',
       '[video(res="video/forbidden.mp4")]',
       '[video(res="video/offline.mp4")]',
+      '[video("res":"video/broken.mp4",bad)]',
       // `url` takes priority and native never checks it.
       '[video(url="video/url.mp4", res="video/shadowed.mp4")]',
       '[video(url="", res="video/also-shadowed.mp4")]',

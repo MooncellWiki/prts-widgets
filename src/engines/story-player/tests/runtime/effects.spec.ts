@@ -207,7 +207,7 @@ describe("StoryRuntime", () => {
     const renderer = new FakeRenderer();
     const runtime = new StoryRuntime(
       createContext([
-        '[blocker(a=1,r=255,g=128,b=0,afrom=0,rfrom=0,gfrom=0,bfrom=0,style=slider,inverse=true,fadetime=0,block=true,image="mask")]',
+        '[blocker(a=1,r=255,g=128,b=0,afrom=0,rfrom=0,gfrom=0,bfrom=0,style="slider",inverse=true,fadetime=0,block=true,image="mask")]',
         '[name="A"]ok',
       ]),
       renderer,
@@ -299,10 +299,10 @@ describe("StoryRuntime", () => {
     const warnings: RuntimeWarning[] = [];
     const runtime = new StoryRuntime(
       createContext([
-        "[cameraeffect(effect=Grayscale,initamount=0.2,amount=0.8,fadetime=0.5,block=true,keep=true)]",
-        "[cameraeffect(effect=Colorinverse,keep=true,block=true)]",
-        "[cameraeffect(effect=Chaos,keep=true)]",
-        "[cameraeffect(effect=grayscale,amount=1)]",
+        '[cameraeffect(effect="Grayscale",initamount=0.2,amount=0.8,fadetime=0.5,block=true,keep=true)]',
+        '[cameraeffect(effect="Colorinverse",keep=true,block=true)]',
+        '[cameraeffect(effect="Chaos",keep=true)]',
+        '[cameraeffect(effect="grayscale",amount=1)]',
         '[name="A"]ok',
       ]),
       renderer,
@@ -344,7 +344,7 @@ describe("StoryRuntime", () => {
     const scaledRenderer = new FakeRenderer();
     const scaled = new StoryRuntime(
       createContext([
-        "[cameraeffect(effect=Grayscale,amount=1,fadetime=2,block=true)]",
+        '[cameraeffect(effect="Grayscale",amount=1,fadetime=2,block=true)]',
         '[name="A"]ok',
       ]),
       scaledRenderer,
@@ -359,7 +359,7 @@ describe("StoryRuntime", () => {
     const quickRenderer = new FakeRenderer();
     const quick = new StoryRuntime(
       createContext([
-        "[cameraeffect(effect=Grayscale,amount=1,fadetime=2,block=true)]",
+        '[cameraeffect(effect="Grayscale",amount=1,fadetime=2,block=true)]',
         '[name="A"]ok',
       ]),
       quickRenderer,

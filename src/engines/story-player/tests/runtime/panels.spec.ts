@@ -927,7 +927,7 @@ describe("StoryRuntime", () => {
     const runtime = new StoryRuntime(
       createContext([
         '[hidecgitem(image="cgitem_test",fadetime=0.5,duration=2)]',
-        '[hidecgitem(image="cgitem_test",fadetime=0.7,duration=abc)]',
+        '[hidecgitem(image="cgitem_test",fadetime=0.7,duration="abc")]',
         '[hidecgitem(image="cgitem_test",fadetime=0.7,duration=null)]',
         '[hidecgitem(image="cgitem_test",fadetime=null)]',
         "[hidecgitem(duration=2,block=false)]",
