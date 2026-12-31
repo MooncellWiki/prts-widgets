@@ -26,6 +26,6 @@
     "vite.config.ts",
     "build/**/*.ts",
     "scripts/**/*.ts",
-    "src/prerender/types.ts"
+    "src/hosts/manifest.ts"
   ]
 }

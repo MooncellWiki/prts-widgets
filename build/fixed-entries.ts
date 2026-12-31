@@ -2,10 +2,10 @@ import path from "node:path";
 
 import type { Plugin, Rolldown } from "vite";
 
-/** 产物的浏览器基线，主构建和 Sentry 的单独构建共用 */
+/** 产物的浏览器基线，主构建和全站脚本的单独构建共用 */
 export const BROWSER_TARGET = ["since 2020"];
 
-/** 生产产物的发布目录（始终带末尾斜杠），主构建、Sentry 单独构建和依赖检查共用 */
+/** 生产产物的发布目录（始终带末尾斜杠），主构建、全站脚本单独构建和依赖检查共用 */
 export const PRODUCTION_BASE = "https://static.prts.wiki/widgets/production/";
 
 /** 站内按固定文件名引用、产物不带 hash 的入口及其源文件（见 README「全站脚本」） */
@@ -235,7 +235,7 @@ export function fixedEntryViolations(
     (item): item is [string, Chunk] => item[1].type === "chunk",
   );
   // 固定入口集合直接由 FIXED_ENTRIES 生成，不依赖本次 bundle 是否包含该入口
-  // （例如 sentry.js 由 vite.config.sentry.ts 单独构建，不在主构建的 bundle 里）。
+  // （例如 sentry.js 由 build/vite.site.ts 单独构建，不在主构建的 bundle 里）。
   const fixedFiles = new Set<string>(FIXED_ENTRY_FILES);
   for (const [file, chunk] of chunks) {
     if (chunk.isEntry && FIXED_ENTRIES.has(chunk.name)) fixedFiles.add(file);

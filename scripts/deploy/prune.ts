@@ -1,99 +1,74 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-import OSS from "ali-oss";
-import { config as loadEnv } from "dotenv";
-
+import { discoverApps } from "../../build/apps.ts";
 import { legacyFiles } from "../../build/legacy-skin-gate/index.ts";
+import { getWidgetPages } from "../api.ts";
 
-import {
-  collectOwnedSubdirs,
-  collectPublishFiles,
-  listPruneRemoteFiles,
-  obsoleteFiles,
-  remotePrefix,
-} from "./files.ts";
+import { deleteObjects, listPruneRemoteFiles, PRUNE_SUBDIRS } from "./files.ts";
+import { openBucket, ROOT_DIR } from "./oss.ts";
+import { planPrune } from "./prune-plan.ts";
 
-const BUILD_DIR = "dist";
-const ROOT_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
+/** 默认安全：除非显式传 --apply 或 DRY_RUN=false/0，否则一律只列出不删除 */
+const apply =
+  process.argv.includes("--apply") ||
+  process.env.DRY_RUN === "false" ||
+  process.env.DRY_RUN === "0";
+const dryRun = process.argv.includes("--dry-run") || !apply;
 
-loadEnv({
-  path: [path.join(ROOT_DIR, ".env.dev"), path.join(ROOT_DIR, ".env")],
-  quiet: true,
-});
+const { store, prefix } = openBucket();
 
-const distSet = new Set(collectPublishFiles(path.join(ROOT_DIR, BUILD_DIR)));
-console.log("[INFO] Dist set:", distSet);
+const remote = await listPruneRemoteFiles(store, prefix, PRUNE_SUBDIRS);
+console.log(`[INFO] Remote files: ${remote.length}`);
 
-// 旧皮肤上的干员一览 / 公招计算 / 敌人一览 / 道具一览直接引改版前的构建产物（见 build/legacy-skin-gate），不在本次 dist 里也得留着
-const legacySet = legacyFiles();
+const pages = await getWidgetPages();
+const { widgets, pages: appPages } = await discoverApps(ROOT_DIR);
+const managed = new Set(widgets.map(({ name }) => name));
 
-const {
-  REGION,
-  ENDPOINT,
-  ACCESS_KEY_ID,
-  ACCESS_KEY_SECRET,
-  BUCKET,
-  REMOTE_PATH,
-} = process.env;
+const remoteSet = new Set(remote.map(({ name }) => name));
+const standaloneOutputs = new Set([
+  ...appPages.map(({ output }) => output),
+  ...remote
+    .map(({ name }) => name)
+    .filter((name) => name.startsWith("pages/") && name.endsWith(".html")),
+]);
 
-if (
-  !REGION ||
-  !ACCESS_KEY_ID ||
-  !ACCESS_KEY_SECRET ||
-  !BUCKET ||
-  !REMOTE_PATH
-) {
-  throw new Error(
-    "Missing required environment variables: REGION, ACCESS_KEY_ID, ACCESS_KEY_SECRET, BUCKET, REMOTE_PATH",
+const readText = async (file: string): Promise<string> => {
+  const { content } = await store.get(prefix + file);
+  return String(content);
+};
+
+const standalonePages = new Map<string, string | undefined>();
+for (const output of [...standaloneOutputs].sort()) {
+  standalonePages.set(
+    output,
+    remoteSet.has(output) ? await readText(output) : undefined,
   );
 }
 
-const store = new OSS({
-  region: REGION,
-  // CI 跑在海外 runner 上，设 ENDPOINT 走传输加速域名；不设则按 REGION 走普通外网域名
-  endpoint: ENDPOINT,
-  secure: true,
-  accessKeyId: ACCESS_KEY_ID,
-  accessKeySecret: ACCESS_KEY_SECRET,
-  bucket: BUCKET,
+// 拿不准就抛错退出，走不到下面的删除
+const plan = await planPrune({
+  remote,
+  legacy: legacyFiles(),
+  managedPages: new Map([...managed].map((name) => [name, pages.get(name)])),
+  otherPages: new Map([...pages].filter(([name]) => !managed.has(name))),
+  standalonePages,
+  readFile: readText,
+  prefix,
+  now: new Date(),
 });
 
-const dryRun =
-  process.argv.includes("--dry-run") ||
-  process.env.DRY_RUN === "true" ||
-  process.env.DRY_RUN === "1";
+for (const warning of plan.warnings) console.warn(`[WARN] ${warning}`);
+console.log(`[INFO] Removing files (${plan.files.length}):`);
+for (const file of plan.files) console.log(`  - ${file}`);
 
-const prefix = remotePrefix(REMOTE_PATH);
-const ownedSubdirs = collectOwnedSubdirs(distSet);
-console.log("[INFO] Owned subdirs:", [...ownedSubdirs]);
-const remoteFiles = await listPruneRemoteFiles(store, prefix, ownedSubdirs);
-console.log("[INFO] List result:", remoteFiles);
-const removingFiles = obsoleteFiles(
-  remoteFiles,
-  prefix,
-  distSet,
-  legacySet,
-  ownedSubdirs,
-);
-
-console.log("[INFO] Removing files:", removingFiles);
-
-if (removingFiles.length === 0) {
-  console.log("[INFO] No files to remove.");
+if (plan.files.length === 0) {
+  console.log("[INFO] Nothing to remove.");
 } else if (dryRun) {
   console.log(
-    `[INFO] Dry run enabled — skipped deleting ${removingFiles.length} file(s).`,
+    `[INFO] Dry run enabled — skipped deleting ${plan.files.length} object(s).`,
   );
 } else {
-  // OSS DeleteMultipleObjects 单次最多 1000 个对象。
-  for (let offset = 0; offset < removingFiles.length; offset += 1000) {
-    const deleteResult = await store.deleteMulti(
-      removingFiles.slice(offset, offset + 1000),
-    );
-    console.log("[INFO] Delete result:", deleteResult.deleted);
-  }
+  const deleted = await deleteObjects(
+    store,
+    plan.files.map((file) => prefix + file),
+  );
+  console.log(`[INFO] Deleted ${deleted.length} object(s).`);
 }

@@ -31,5 +31,7 @@
     "noUncheckedIndexedAccess": false,
     "exactOptionalPropertyTypes": false
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue"],
+  // 测试放在各模块旁边，由 tsconfig.test.json 单独检查，Node 类型不会混进应用代码
+  "exclude": ["src/**/tests/**"]
 }

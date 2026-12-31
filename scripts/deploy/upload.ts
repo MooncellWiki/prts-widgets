@@ -1,16 +1,7 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-import OSS from "ali-oss";
-import { config as loadEnv } from "dotenv";
-
-import { cacheControlFor, collectPublishFiles, remotePrefix } from "./files.ts";
-
-const BUILD_DIR = "dist";
-const ROOT_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
+import { cacheControlFor, collectPublishFiles, isImmutable } from "./files.ts";
+import { BUILD_DIR, openBucket } from "./oss.ts";
 
 // 文件名里带构建 hash（base64url，8 位）的产物内容不可变，可以让 CDN 和浏览器
 // 永久缓存。build/fixed-entries.ts 里 FIXED_ENTRIES 指定的固定文件名入口（sentry.js、
@@ -19,56 +10,14 @@ const ROOT_DIR = path.resolve(
 // 源站缓存策略」，两类文件的 CDN 缓存时长都以这里写进 OSS 的 Cache-Control 为准；
 // 不写的话 CDN 按该目录规则缓存 1 年，部署后只能手动刷新。
 
-loadEnv({
-  path: [path.join(ROOT_DIR, ".env.dev"), path.join(ROOT_DIR, ".env")],
-  quiet: true,
-});
+const files = collectPublishFiles(BUILD_DIR);
+const { store, prefix } = openBucket();
 
-const buildDir = path.join(ROOT_DIR, BUILD_DIR);
-const distSet = new Set(collectPublishFiles(buildDir));
-console.log("[INFO] Dist set:", distSet);
-
-const {
-  REGION,
-  ENDPOINT,
-  ACCESS_KEY_ID,
-  ACCESS_KEY_SECRET,
-  BUCKET,
-  REMOTE_PATH,
-} = process.env;
-
-if (
-  !REGION ||
-  !ACCESS_KEY_ID ||
-  !ACCESS_KEY_SECRET ||
-  !BUCKET ||
-  !REMOTE_PATH
-) {
-  throw new Error(
-    "Missing required environment variables: REGION, ACCESS_KEY_ID, ACCESS_KEY_SECRET, BUCKET, REMOTE_PATH",
-  );
-}
-
-const store = new OSS({
-  region: REGION,
-  // CI 跑在海外 runner 上，设 ENDPOINT 走传输加速域名；不设则按 REGION 走普通外网域名
-  endpoint: ENDPOINT,
-  secure: true,
-  accessKeyId: ACCESS_KEY_ID,
-  accessKeySecret: ACCESS_KEY_SECRET,
-  bucket: BUCKET,
-});
-
-const prefix = remotePrefix(REMOTE_PATH);
-// 先上传带 hash 的依赖，最后发布可变页面壳，避免新页面短暂引用未上传的资源。
-const files = [...distSet].sort(
-  (a, b) => Number(a.endsWith(".html")) - Number(b.endsWith(".html")),
-);
-for (const file of files) {
+async function upload(file: string): Promise<void> {
   const cacheControl = cacheControlFor(file);
   const result = await store.put(
     path.posix.join(prefix, file),
-    path.join(buildDir, file),
+    path.join(BUILD_DIR, file),
     { headers: { "Cache-Control": cacheControl } },
   );
   console.log(
@@ -78,3 +27,9 @@ for (const file of files) {
     `(${cacheControl})`,
   );
 }
+
+// 先传带 hash 的依赖，最后才覆盖固定文件名的入口和独立页：
+// 避免新页面短暂引用尚未上传的资源，也顺带刷新在用资源的 OSS 修改时间。
+for (const file of files.filter(isImmutable)) await upload(file);
+for (const file of files.filter((name) => !isImmutable(name)))
+  await upload(file);

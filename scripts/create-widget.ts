@@ -1,7 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+
+import { discoverApps } from "../build/apps.ts";
 
 import { create, login } from "./api.ts";
 import { assertWidgetName, devWidget } from "./dev/widget.ts";
@@ -21,16 +23,35 @@ async function main(): Promise<void> {
   const username = process.argv[3];
   const password = process.argv[4];
 
-  const widgetDir = path.resolve(__dirname, `../src/widgets/${name}`);
-  mkdirSync(widgetDir, { recursive: true });
+  const rootDir = path.resolve(__dirname, "..");
+  const appsDir = path.join(rootDir, "src/apps");
+  const existing = readdirSync(appsDir, { withFileTypes: true }).find(
+    (entry) => entry.name.toLowerCase() === name.toLowerCase(),
+  );
+  const widgetDir = path.join(appsDir, name);
+  if (existing || existsSync(widgetDir)) {
+    throw new Error(
+      `子应用 ${existing?.name ?? name} 已存在，拒绝覆盖：${widgetDir}`,
+    );
+  }
+  const { pages } = await discoverApps(rootDir);
+  const collidingPage = pages.find(
+    ({ inputName }) => inputName.toLowerCase() === name.toLowerCase(),
+  );
+  if (collidingPage) {
+    throw new Error(
+      `子应用名 ${name} 与独立页入口名 ${collidingPage.inputName}（来自 ${collidingPage.name}）冲突`,
+    );
+  }
+  mkdirSync(widgetDir);
 
-  const component = path.join(widgetDir, "index.vue");
+  const component = path.join(widgetDir, "App.vue");
   writeFileSync(
     component,
     `<script setup lang="ts">
 import { AkScope } from "@mooncellwiki/prts-design-vue";
 
-import { useHostTheme } from "@/shared/composables/useHostTheme";
+import { useHostTheme } from "@/hosts/wiki/useHostTheme";
 
 const scopeTheme = useHostTheme();
 </script>
@@ -41,38 +62,36 @@ const scopeTheme = useHostTheme();
   </AkScope>
 </template>
 `,
+    { flag: "wx" },
   );
   console.log(`${component} created`);
 
-  const entry = path.join(widgetDir, "entry.ts");
+  const entry = path.join(widgetDir, "wiki.ts");
   writeFileSync(
     entry,
-    `import { createApp } from "vue";
+    `import { mountWikiApp } from "@/hosts/wiki/mountWikiApp";
 
-import ${name} from "./index.vue";
+import App from "./App.vue";
 
-const STYLE_MODULES = ["skins.arknights.components", "skins.arknights.fonts"];
-const ele = document.getElementById("root");
-if (ele) {
-  (window.RLQ = window.RLQ || []).push([
-    STYLE_MODULES,
-    () => {
-      createApp(${name}).mount(ele);
-    },
-  ]);
-} else {
-  console.error("#root not found");
-}
+mountWikiApp(App, { root: "#root" });
 `,
+    { flag: "wx" },
   );
   console.log(`${entry} created`);
 
-  const tmplEntry = path.join(widgetDir, "template.html");
+  const manifest = path.join(widgetDir, "manifest.ts");
   writeFileSync(
-    tmplEntry,
-    `<includeonly><div id="root"></div><head></head><script type="module" src="./entry.ts"></script></includeonly><noinclude>{{Documentation}}[[分类:由机器人维护的小部件]]</noinclude>\n`,
+    manifest,
+    `import type { AppManifest } from "@/hosts/manifest";
+
+export default {
+  title: "${name}",
+  wiki: {},
+} satisfies AppManifest;
+`,
+    { flag: "wx" },
   );
-  console.log(`${tmplEntry} created`);
+  console.log(`${manifest} created，记得把 title 改成中文名`);
 
   await login(username, password);
   console.log(`login as ${username}`);
@@ -96,7 +115,7 @@ if (ele) {
 
   await create(`Widget:${name}/dev`, devWidget(name));
   console.log(`https://prts.wiki/w/Widget:${name}/dev created`);
-  console.log("success!");
+  console.log("success! 运行 pnpm readme 更新 README 里的子应用列表");
 }
 
 await main();

@@ -1,10 +1,16 @@
+import type { Component } from "vue";
+
+export interface ShellEntry {
+  component: Component;
+  props: Record<string, unknown>;
+}
+
 export interface RenderedShell {
   html: string;
   styles: string;
-  container: string;
 }
 
 export interface PrerenderBundle {
   shells: Readonly<Record<string, unknown>>;
-  renderShell: (name: string) => Promise<RenderedShell | null>;
+  renderShell: (name: string) => Promise<RenderedShell>;
 }

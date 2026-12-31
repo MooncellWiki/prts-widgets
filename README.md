@@ -8,35 +8,39 @@
 
 会逐步迁移一些没人会去搜，而且需要复杂 lua/smw 查询的模板过来
 
+<!-- apps:start 由 pnpm readme 按各子应用的 manifest.ts 生成，不要手改 -->
+
 - 签名生成 [Widget:ArkSign/dev](https://prts.wiki/w/Widget:ArkSign/dev)
+- AudioPlayerV2 [Widget:AudioPlayerV2/dev](https://prts.wiki/w/Widget:AudioPlayerV2/dev)
+- 后勤技能一览 [Widget:BaseSkillList/dev](https://prts.wiki/w/Widget:BaseSkillList/dev)
 - 干员一览 [Widget:CharList/dev](https://prts.wiki/w/Widget:CharList/dev)
+- 罗德岛动态频道 [Widget:CommunicationChannel/dev](https://prts.wiki/w/Widget:CommunicationChannel/dev)、独立页 `/pages/CommunicationChannel.html`
 - 配音一览 [Widget:CVList/dev](https://prts.wiki/w/Widget:CVList/dev)
 - 敌人一览 [Widget:EnemiesListV2/dev](https://prts.wiki/w/Widget:EnemiesListV2/dev)
 - 模组一览 [Widget:EquipList/dev](https://prts.wiki/w/Widget:EquipList/dev)
 - 抽卡模拟器 [Widget:GachaSimulatorV2/dev](https://prts.wiki/w/Widget:GachaSimulatorV2/dev)
+- 高级凭证区 [Widget:HighShop/dev](https://prts.wiki/w/Widget:HighShop/dev)
 - 公招计算 [Widget:HrCalculator/dev](https://prts.wiki/w/Widget:HrCalculator/dev)
 - 不期而遇事件 [Widget:ISEvent/dev](https://prts.wiki/w/Widget:ISEvent/dev)
 - 材料需求 [Widget:ItemDemand/dev](https://prts.wiki/w/Widget:ItemDemand/dev)
-- 蚀刻章（光荣之路）[Widget:MedalList/dev](https://prts.wiki/w/Widget:MedalList/dev)
+- 道具一览 [Widget:ItemList/dev](https://prts.wiki/w/Widget:ItemList/dev)
+- 蚀刻章（光荣之路） [Widget:MedalList/dev](https://prts.wiki/w/Widget:MedalList/dev)
 - 蚀刻章展示 [Widget:MedalShowcase/dev](https://prts.wiki/w/Widget:MedalShowcase/dev)
 - 干员密录一览 [Widget:MemoryList/dev](https://prts.wiki/w/Widget:MemoryList/dev)
+- 泰拉人名录剧情立绘 [Widget:NpcPortrait/dev](https://prts.wiki/w/Widget:NpcPortrait/dev)
 - 企鹅数据小组件 [Widget:PenguinWidget/dev](https://prts.wiki/w/Widget:PenguinWidget/dev)
+- 时装回廊 [Widget:SkinGalleryV2/dev](https://prts.wiki/w/Widget:SkinGalleryV2/dev)
+- 时装商店 [Widget:SkinShop/dev](https://prts.wiki/w/Widget:SkinShop/dev)
+- 特勤经验表 [Widget:SOExpCalc/dev](https://prts.wiki/w/Widget:SOExpCalc/dev)
 - Spine [Widget:SpineViewer/dev](https://prts.wiki/w/Widget:SpineViewer/dev)
+- 关卡地图 [Widget:StageMap/dev](https://prts.wiki/w/Widget:StageMap/dev)、独立页 `/pages/StageMap.html`
+- 剧情资源概览 [Widget:StoryAssetExplorer/dev](https://prts.wiki/w/Widget:StoryAssetExplorer/dev)
+- 剧情导航 [Widget:StoryNavigation/dev](https://prts.wiki/w/Widget:StoryNavigation/dev)（默认定位当前页面，可用 `page=TW-ST-1 老栎树下/NBT` 指定剧情页）
+- 剧情播放器 [Widget:StoryPlayer/dev](https://prts.wiki/w/Widget:StoryPlayer/dev)、独立页 `/pages/StoryPlayer.html`
 - 语音表格 [Widget:VoiceTable/dev](https://prts.wiki/w/Widget:VoiceTable/dev)
 - 生息演算地图 [Widget:XbMapViewer/dev](https://prts.wiki/w/Widget:XbMapViewer/dev)
-- 特勤经验表 [Widget:SOExpCalc/dev](https://prts.wiki/w/Widget:SOExpCalc/dev)
-- AudioPlayerV2 [Widget:AudioPlayerV2/dev](https://prts.wiki/w/Widget:AudioPlayerV2/dev)
-- 道具一览 [Widget:ItemList/dev](https://prts.wiki/w/Widget:ItemList/dev)
-- 剧情播放器 [Widget:StoryPlayer/dev](https://prts.wiki/w/Widget:StoryPlayer/dev)
-- 剧情导航 [Widget:StoryNavigation/dev](https://prts.wiki/w/Widget:StoryNavigation/dev)（默认定位当前页面，可用 `page=TW-ST-1 老栎树下/NBT` 指定剧情页）
-- 剧情资源概览 [Widget:StoryAssetExplorer/dev](https://prts.wiki/w/Widget:StoryAssetExplorer/dev)
-- 时装商店 [Widget:SkinShop/dev](https://prts.wiki/w/Widget:SkinShop/dev)
-- 时装回廊 [Widget:SkinGalleryV2/dev](https://prts.wiki/w/Widget:SkinGalleryV2/dev)
-- 高级凭证区 [Widget:HighShop/dev](https://prts.wiki/w/Widget:HighShop/dev)
-- 泰拉人名录剧情立绘 [Widget:NpcPortrait/dev](https://prts.wiki/w/Widget:NpcPortrait/dev)
-- 后勤技能一览 [Widget:BaseSkillList/dev](https://prts.wiki/w/Widget:BaseSkillList/dev)
-- 关卡地图 [Widget:StageMap/dev](https://prts.wiki/w/Widget:StageMap/dev)
-- 罗德岛动态频道 [Widget:CommunicationChannel/dev](https://prts.wiki/w/Widget:CommunicationChannel/dev)
+
+<!-- apps:end -->
 
 ## 罗德岛动态频道
 
@@ -44,7 +48,7 @@ Wiki 使用 `{{#widget:CommunicationChannel}}`。读取 WeedySecret 归档的 `h
 
 运行 `pnpm dev` 后打开独立页 `/pages/CommunicationChannel.html`，追加 `?still` 切换至静态背景。使用 `WEEDY_BACKUP_DIR=/path/to/WeedySecret/backup pnpm dev` 可预览本地导出的归档。
 
-频道图标、背景模型、字体和 BGM 位于 `src/widgets/CommunicationChannel/assets`，由 Vite 随页面打包。独立页面尝试播放背景音乐，浏览器限制自动播放时会在第一次点击页面后重试。Wiki 内默认静音。将鼠标移到右上角或用 Tab 键聚焦可以开关背景音乐。媒体文件的权利归原权利人所有，字体许可文件见资源目录。
+频道图标、背景模型、字体和 BGM 位于 `src/apps/CommunicationChannel/assets`，由 Vite 随页面打包。独立页面尝试播放背景音乐，浏览器限制自动播放时会在第一次点击页面后重试。Wiki 内默认静音。将鼠标移到右上角或用 Tab 键聚焦可以开关背景音乐。媒体文件的权利归原权利人所有，字体许可文件见资源目录。
 
 ## 独立页面
 
@@ -70,16 +74,16 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 
 打开预览地址下的同一路径。生产字体有跨源限制，本地预览可能退回系统字体；字体效果使用 `pnpm dev` 的代理检查。
 
-### 接入独立页模式
+### 给子应用加一个独立页
 
 以 StoryPlayer 为例：
 
-1. 在 `src/pages/<Name>/index.html` 创建 HTML 壳，包含 viewport、挂载节点及 `./main.ts` 入口。
-2. 在 `src/pages/<Name>/main.ts` 创建入口，导入 `@mooncellwiki/prts-design-css/standalone.css` 和 `../shared/page.css`，页面 `body` 加 `ak-scope`。
-3. 在 `src/pages/<Name>/App.vue` 编写 Vue 页面壳，调用 `usePageTheme()`，负责取数、加载与错误状态，通过 props 挂载 `src/widgets/` 中的共享组件。跨源数据接口须支持 CORS。
-4. Wiki 微件的 `template.html` 与 `entry.ts` 内聚在 `src/widgets/<Name>/`（多微件目录使用 `<Name>.template.html` 与 `<Name>.entry.ts`），构建时自动产出到 `dist/templates/<Name>.html`。独立页的 `index.html`、`main.ts` 与 `App.vue` 内聚在 `src/pages/<Name>/`，Vite 自动收集并在 `pnpm dev` 映射到 `/pages/<Name>.html`、在 `pnpm build` 后产出到 `dist/pages/<Name>.html`。
+1. 在 [manifest.ts](src/apps/StoryPlayer/manifest.ts) 里加上 `page`，写好加载提示和没开 JavaScript 时的提示。HTML 由它生成，标题取自 `title`。
+2. 在 [page.ts](src/apps/StoryPlayer/page.ts) 里用 `mountPageApp()` 挂载，需要 Pinia 时通过 `plugins` 传入。设计系统全套样式、整页样式和主题由它负责。
+3. 在 [Page.vue](src/apps/StoryPlayer/Page.vue) 里从 URL 读参数，处理加载与错误状态，把数据通过 props 传给同目录的 `App.vue`。跨源数据接口须支持 CORS。
+4. 站内链接用 `useHost().wikiUrl()`，独立页上会补全成 `https://prts.wiki/w/…`。
 
-参考 [StoryPlayer 入口](src/pages/StoryPlayer/main.ts) 和 [页面壳](src/pages/StoryPlayer/App.vue)。
+`pnpm dev` 的地址是 `/pages/<Name>.html`，`pnpm build` 产出到 `dist/pages/<Name>.html`。
 
 ## 贡献代码
 
@@ -90,35 +94,45 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 `src/site/` 下是几个不对应 `Widget:` 页面的全站脚本，由站内按固定文件名引用，所以
 产物不带 hash（见 `build/fixed-entries.ts` 的 `FIXED_ENTRIES`）：
 
-| 入口                             | 产物                   | 引用位置               | 作用                                            |
-| -------------------------------- | ---------------------- | ---------------------- | ----------------------------------------------- |
-| `sentry.ts`                      | `sentry.js`            | `<head>`               | 前端错误上报                                    |
-| `DisplayController/index.ts`     | `DisplayController.js` | `<head>`               | 森空岛内嵌浏览器的显示调整                      |
-| `Tooltip/index.ts`               | `Tooltip.js`           | `<head>`               | 全站 tippy（`tippy6`）+ `.mc-tooltips` 自动挂载 |
-| `sw.ts`                          | `sw.js`                | wiki 根目录的 `/sw.js` | Service Worker                                  |
+| 入口                         | 产物                   | 引用位置               | 作用                                            |
+| ---------------------------- | ---------------------- | ---------------------- | ----------------------------------------------- |
+| `sentry.ts`                  | `sentry.js`            | `<head>`               | 前端错误上报                                    |
+| `DisplayController/index.ts` | `DisplayController.js` | `<head>`               | 森空岛内嵌浏览器的显示调整                      |
+| `Tooltip/index.ts`           | `Tooltip.js`           | `<head>`               | 全站 tippy（`tippy6`）+ `.mc-tooltips` 自动挂载 |
+| `sw.ts`                      | `sw.js`                | wiki 根目录的 `/sw.js` | Service Worker                                  |
 
 这些产物必须自包含（不 import 任何带 hash 的 chunk）：站内引用的是固定 URL，CDN 和浏览器
-会缓存旧版，而 `pnpm run prune` 会把 OSS 上不在本次 `dist/` 里的文件删掉，一旦它们依赖了
+会缓存旧版，而退役的文件会被 `prune` 清理掉，一旦它们依赖了
 带 hash 的 chunk，缓存里的旧产物就会指向已经被删掉的文件。反过来，带 hash 的 chunk 也不能 import 它们，否则
 固定入口更新后导出对不上，旧页面会白屏。两个方向都由 `isolateFixedEntries` 插件在构建时检查
 （覆盖构建器记录的同次构建 chunk 依赖、指向发布目录的显式 URL 引用及误被并入的固定入口源码；通过变量或常量间接传入
 `import()` 的 URL、运行时拼接的动态 URL 及 `@vite-ignore` 可能未被构建器记录而漏检），违反时构建失败。
 
-`sentry.js` 和小部件会用到同样的编译 helper，所以由 `build/vite.sentry.ts` 单独构建，
-`pnpm build` 会在主构建之后自动执行。
+它们不参加主构建，由 `scripts/build-site.ts` 逐个单独构建（配置见 `build/vite.site.ts`），`pnpm build` 会在
+主构建之后自动执行。用到的代码直接打进自己的文件，所以可以放心引用 `src/shared`、`src/hosts` 里的代码。
+
+`sw.js` 例外：Service Worker 只能放在站点根目录，`https://prts.wiki/sw.js` 由维护者手工部署，需要更新时把 OSS 上的
+`sw.js` 复制到站点根目录即可。
 
 ## 发布
 
 > [!WARNING]
-> 部署更新包需要上传到站内 OSS 后才会生效，发布小部件应仅在 Pull Request 被合并后由 GitHub Actions 机器人自动操作。
->
-> 在未获确认的情况下请勿执行，hash 变动会导致其他线上组件出错。
+> 发布和清理只由 GitHub Actions 执行，不要在本地运行 `upload` / `update` / `prune`：文件名里的 hash 一变，
+> 其他线上页面就可能引用到不存在的文件。
 
-```bash
-pnpm run build
-# ... 上传 dist/ 至 OSS
-pnpm run update username password
-```
+PR 合并进 `main` 后，`upload.yml` 依次：
+
+1. 确认自己还是 `main` 的最新提交，不是就跳过（上传与部署前也会再次核对，防止部分重跑把旧版本盖回线上）。
+2. 构建并先上传带 hash 的文件，再上传固定文件名的入口和独立页。
+3. 逐个核对并更新全部 `Widget:` 页面。
+
+旧文件由 `prune.yml` 清理，手动触发，默认只列出不删除。**只清理带 hash 的自动更新产物**（固定入口与独立页绝不删除），
+且按 OSS 上的最后修改时间超过 **30 天**才删。下面这些不管多旧都保留：
+
+- 线上所有 `Widget:` 页面和 OSS 上 `pages/*.html` 正在引用的文件，以及顺着 JS / CSS 追溯到的全部动态依赖与资源；
+- 旧皮肤兼容用的文件（`build/legacy-skin-gate`）。
+
+读不到 `Widget:` 页面、独立页、依赖文件或旧皮肤文件缺失时直接中止，一个都不删。规则见 `scripts/deploy/prune-plan.ts`。
 
 ## License
 

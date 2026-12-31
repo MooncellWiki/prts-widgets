@@ -20,8 +20,10 @@ declare global {
     tippy6?: typeof import("tippy.js").default;
     // Widget:CharinfoV2 内联的干员信息；VoiceTable 从 cv 里取各语种的配音演员
     char_info?: { cv?: Record<string, { name?: string } | undefined> };
-    // src/widgets/VoiceTable/entry.ts 挂出的语音数据，给 CharinfoV2 试听用
+    // src/apps/VoiceTable/wiki.ts 挂出的语音数据，给 CharinfoV2 试听用
     charVoice?: unknown[];
+    // src/apps/SpineViewer/wiki.ts 挂出的模型播放接口，给站内其他脚本用
+    SpineApi?: unknown;
     mw: any;
   }
 }

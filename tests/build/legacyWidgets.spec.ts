@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { BRANCHES } from "@/widgets/CharList/professions";
+import { BRANCHES } from "@/domains/operator/professions";
 
 import {
   gateTemplate,

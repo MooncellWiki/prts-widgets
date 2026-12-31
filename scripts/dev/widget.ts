@@ -56,3 +56,40 @@ export function syncDevPage(page: string): string {
     .replace(VITE_CLIENT_TAG, "")
     .replace(VITE_ENTRY_TAG, () => loader);
 }
+
+const SMARTY_OUTPUT_RE = /<!--\{\s*\$[\s\S]*?\}-->/g;
+const HTML_ESCAPE_MODIFIER_RE = /^escape(?::(?:'html'|"html"|html))?$/;
+
+/** 按引号外的顶层 | 拆分 Smarty 表达式的修饰符 */
+function splitSmartyModifiers(inner: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      if (ch === "\\" && i + 1 < inner.length) {
+        i++;
+      } else if (ch === quote) {
+        quote = null;
+      }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === "|") {
+      parts.push(inner.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(inner.slice(start).trim());
+  return parts;
+}
+
+/** 找出输出参数但最终输出未做 HTML 转义的 Smarty 表达式（{if isset($x)} 这类判断不输出内容，不算） */
+export function unescapedSmartyParams(html: string): string[] {
+  return (html.match(SMARTY_OUTPUT_RE) ?? []).filter((expression) => {
+    const inner = expression.slice("<!--{".length, -"}-->".length).trim();
+    const modifiers = splitSmartyModifiers(inner).slice(1);
+    const last = modifiers.at(-1);
+    return !last || !HTML_ESCAPE_MODIFIER_RE.test(last);
+  });
+}
