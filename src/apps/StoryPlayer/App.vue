@@ -1041,6 +1041,7 @@ defineExpose({
   width: 100%;
   height: 100%;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .story-stage-host:focus-visible {
