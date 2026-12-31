@@ -415,6 +415,8 @@ it("preserves visible weather and pending effects on invalid commands", async ()
     '[BgEffect(layer=1,fadetime="bad")]',
     '[BgEffect(name="rain",layer=2,fade="0")]',
     '[BgEffect(name="rain",layer=1,delay="bad")]',
+    "[BgEffect(x=9223372036854775808)]",
+    '[BgEffect("$ref":1)]',
     '[name="A"]after',
   ]);
   context.storyVariables = { invalid: null };
@@ -451,6 +453,8 @@ it("preserves visible weather and pending effects on invalid commands", async ()
         "fadetime",
         "fade",
         "delay",
+        "arguments",
+        "arguments",
       ].map((key, i) =>
         expect.objectContaining({
           type: "invalid_parameter",

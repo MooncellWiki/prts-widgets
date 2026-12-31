@@ -127,6 +127,7 @@ const QUICK_AUTO_SPEEDS: readonly AutoSpeed[] = [
 ];
 
 const builtinCommandNames = [
+  "gotopage",
   "gotostage",
   "background",
   "backgroundtween",
@@ -1427,15 +1428,11 @@ export class StoryRuntime {
     // The native command loop runs synchronous executors through the next
     // blocker in the same update. Keep these results synchronous.
     switch (line.command) {
+      case "gotopage":
       case "gotostage": {
-        // Native port: Torappu.AVG.AVGGotoStagePanel._ExecuteGotoStage. Its
-        // only side effect is a client UI route
-        // (UIRouteUtil.RouteToStage -> the target stage's selection/preview
-        // page); it never ends the story, blocks the queue, or touches the
-        // command index, and an empty/unresolvable target is a silent no-op.
-        // A web story widget has no game shell to route, so the navigation is
-        // intentionally omitted and the `target` param goes unread: the
-        // command just keeps playback moving.
+        // CommonExecutors._ExecuteGotoPageCommand (2801 @ 0x184288060)
+        // and AVGGotoStagePanel._ExecuteGotoStage route within the game UI.
+        // Web has no game shell or route-completion signal to wait for.
         return "continue";
       }
 

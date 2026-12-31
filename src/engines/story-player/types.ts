@@ -68,7 +68,7 @@ export interface StoryLinkNode {
 
 export interface ParsedCommandLine {
   args: StoryCommandArgs;
-  /** Set when a non-empty parameter list contains malformed syntax. */
+  /** Set when the parameter list cannot be read as a command dictionary. */
   argsInvalid?: true;
   command: string;
   content: string;

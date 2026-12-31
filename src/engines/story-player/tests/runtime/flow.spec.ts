@@ -788,6 +788,28 @@ describe("StoryRuntime", () => {
     expect(runtime.getState()).toBe("waiting_input");
   });
 
+  it("finishes auto play without an empty endtip after GotoPage", async () => {
+    const renderer = new FakeRenderer();
+    renderer.frames.manual = true;
+    const onWarning = vi.fn();
+    const runtime = new StoryRuntime(
+      createContext([
+        '[GotoPage(dest="mission",waitForSignal="mission_routed")]',
+      ]),
+      renderer,
+      new FakeAudio(),
+      { onWarning },
+    );
+    runtime.setAutoPlayMode("button_auto");
+    const started = runtime.start();
+    await renderer.frames.advance(16, 200);
+    await started;
+    expect(runtime.getState()).toBe("finished");
+    expect(renderer.dialogueLayouts).toEqual([]);
+    expect(onWarning).not.toHaveBeenCalled();
+    runtime.destroy();
+  });
+
   it("skips endtip entirely in manual mode", async () => {
     const renderer = new FakeRenderer();
     const runtime = new StoryRuntime(
@@ -948,6 +970,11 @@ describe("StoryRuntime", () => {
     ['[BgEffect("name":"rain","fade":True)]', "arguments"],
     ['[BgEffect("lay\\qer"=1)]', "arguments"],
     ['[BgEffect(name="rain",meta={"name":"","x":bad})]', "arguments"],
+    ['[BgEffect(name="rain","name":"","x":1e309)]', "arguments"],
+    ['[BgEffect("name":"snow",meta=9223372036854775808)]', "arguments"],
+    ["[BgEffect(meta={n:-9223372036854775809})]", "arguments"],
+    ['[BgEffect("$ref":1)]', "arguments"],
+    ["[BgEffect($values=[])]", "arguments"],
   ])(
     "warns and skips an invalid effect parameter in %s",
     async (command, key) => {
@@ -2032,7 +2059,7 @@ describe("StoryRuntime", () => {
   });
 
   it("lands a warp onto the trailing implicit endtip and finishes", async () => {
-    // The parser always ends a script with the implicit endtip (native
+    // The parser appends an implicit endtip after a final label (native
     // AVGParser._AppendEndTip), so the furthest a warp can land is that
     // endtip line: gotoIndex = labelIndex + 1 === the endtip's index. Manual
     // mode skips the endtip as a no-op, so the story finishes with no
@@ -2147,20 +2174,23 @@ describe("StoryRuntime", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("keeps gotostage a silent no-op that keeps the story moving", async () => {
-    const renderer = new FakeRenderer();
-    const warnings: RuntimeWarning[] = [];
-    const runtime = new StoryRuntime(
-      createContext(['[Gotostage(target="main_15-02")]', '[name="A"]after']),
-      renderer,
-      new FakeAudio(),
-      { onWarning: (warning) => warnings.push(warning) },
-    );
+  it.each(['[Gotostage(target="main_15-02")]', '[GotoPage(dest="home")]'])(
+    "continues silently after the game UI route %s",
+    async (command) => {
+      const renderer = new FakeRenderer();
+      const warnings: RuntimeWarning[] = [];
+      const runtime = new StoryRuntime(
+        createContext([command, '[name="A"]after']),
+        renderer,
+        new FakeAudio(),
+        { onWarning: (warning) => warnings.push(warning) },
+      );
 
-    await runtime.start();
+      await runtime.start();
 
-    expect(runtime.getState()).toBe("waiting_input");
-    expect(renderer.lastDialogue).toEqual({ speaker: "A", text: "after" });
-    expect(warnings).toEqual([]);
-  });
+      expect(runtime.getState()).toBe("waiting_input");
+      expect(renderer.lastDialogue).toEqual({ speaker: "A", text: "after" });
+      expect(warnings).toEqual([]);
+    },
+  );
 });

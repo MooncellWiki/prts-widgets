@@ -71,23 +71,27 @@ describe("StoryRuntime", () => {
     },
   );
 
-  it("clears pending battle effects on a parameterless Effect", async () => {
-    const renderer = new FakeRenderer();
-    const reset = vi.spyOn(renderer, "resetBattleEffects");
-    const runtime = new StoryRuntime(
-      createContext([
-        '[Effect(name="spark",delay=0.2)]',
-        "[Effect]",
-        '[name="A"]next',
-      ]),
-      renderer,
-      new FakeAudio(),
-    );
+  it.each(["[Effect]", '[Effect("$id":"1")]', '[Effect($type="ignored")]'])(
+    "clears pending battle effects for an empty dictionary in %s",
+    async (command) => {
+      const renderer = new FakeRenderer();
+      const reset = vi.spyOn(renderer, "resetBattleEffects");
+      const runtime = new StoryRuntime(
+        createContext([
+          '[Effect(name="spark",delay=0.2)]',
+          command,
+          '[name="A"]next',
+        ]),
+        renderer,
+        new FakeAudio(),
+      );
 
-    await runtime.start();
+      await runtime.start();
 
-    expect(reset).toHaveBeenCalledTimes(1);
-  });
+      expect(reset.mock.calls).toEqual([["battle", 0, 0]]);
+      runtime.destroy();
+    },
+  );
 
   it("maps camerashake to native defaults and parameters", async () => {
     const renderer = new FakeRenderer();

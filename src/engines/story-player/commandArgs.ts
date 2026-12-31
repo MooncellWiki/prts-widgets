@@ -46,14 +46,31 @@ function parseLiteral(token: string): StoryCommandValue | undefined {
     return undefined;
   }
   if (/^0\d/.test(token)) return undefined;
-  if (/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token))
-    return Number(token);
-  return undefined;
+  if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token))
+    return undefined;
+
+  // ConvertUtils.Int64TryParse (0x1862C07B0) rejects overflow before the
+  // Double fallback. Compare digits before JS rounds adjacent Int64 values.
+  if (token.length >= 19 && !/[.eE]/.test(token)) {
+    const negative = token.startsWith("-");
+    const digits = negative ? token.slice(1) : token;
+    const limit = negative ? "9223372036854775808" : "9223372036854775807";
+    if (
+      digits.length > limit.length ||
+      (digits.length === limit.length && digits > limit)
+    )
+      return undefined;
+  }
+  // NumberBufferToDouble (0x18621BED0) rejects infinite results. Explicit
+  // Infinity and NaN tokens were handled separately above.
+  const number = Number(token);
+  return Number.isFinite(number) ? number : undefined;
 }
 
 const whitespace = /[\p{White_Space}\0]/u;
 const identifierChar = /[\p{L}\p{Nd}_$]/u;
 const literalEnd = /[\p{White_Space}\0,/\]}]/u;
+const metadataKeys = new Set(["$id", "$type", "$ref", "$values"]);
 
 /**
  * AVGParser deserializes the whole body as Dictionary<string, object>.
@@ -78,14 +95,17 @@ class ArgumentReader {
       this.index++;
   }
 
-  private skipTrivia(): void {
+  // Report comments because a Comment token ends ReadMetadataProperties.
+  private skipTrivia(): boolean {
     this.skipWhitespace();
+    const start = this.index;
     while (this.text.startsWith("/*", this.index)) {
       const end = this.text.indexOf("*/", this.index + 2);
-      if (end === -1) return; // Leave the unexpected slash for the caller.
+      if (end === -1) break; // Leave the unexpected slash for the caller.
       this.index = end + 2;
       this.skipWhitespace();
     }
+    return this.index !== start;
   }
 
   // JsonTextReader.ReadStringIntoBuffer (0x1862B8D90) rejects unknown
@@ -153,6 +173,35 @@ class ArgumentReader {
     return parseLiteral(this.text.slice(start, this.index));
   }
 
+  // JsonSerializerInternalReader.ReadMetadataProperties (2801 @ 0x1862F56A0)
+  // reads a single token after the colon, before PopulateDictionary runs.
+  private readMetadata(key: string, depth: number): boolean {
+    this.skipWhitespace();
+    const start = this.index;
+    const first = this.text[start];
+    const value = this.readValue(depth);
+    if (value === undefined) return false;
+    if (key === "$ref" || key === "$values") {
+      // $ref checks JsonToken.Null before undefined is boxed as null.
+      if (key === "$ref" && this.text.startsWith("null", start)) return true;
+      // A root reference has no prior object to resolve. Neither a null
+      // result nor a list supplies a usable Web argument dictionary.
+      if (depth === 0) return false;
+      if (key === "$values" && first !== "[") return false;
+      if (key === "$ref" && first !== '"' && first !== "'") return false;
+      // A nested reference or array wrapper must end the object.
+      this.skipWhitespace();
+      if (this.text[this.index] === ",") {
+        this.index++;
+        this.skipWhitespace();
+      }
+      return this.text[this.index] === "}";
+    }
+    // $id accepts a null identifier. $type calls ToString on a non-null
+    // scalar with TypeNameHandling.None, so no type is instantiated.
+    return first !== "[" && first !== "{" && (key === "$id" || value !== null);
+  }
+
   // The outer object has implicit braces. A nested object or array must
   // consume its own closing delimiter, including after a trailing comma.
   private readEntries(
@@ -160,7 +209,10 @@ class ArgumentReader {
     depth: number,
     args?: StoryCommandArgs,
   ): boolean {
-    this.skipTrivia();
+    // CreateObject handles the dictionary and its object-valued arguments.
+    // Deeper descendants are copied as tokens by CreateJObject / CreateJToken.
+    let metadata = end !== "]" && depth <= 1;
+    if (this.skipTrivia()) metadata = false;
     while (this.text[this.index] !== end) {
       let key: string | undefined;
       if (end !== "]") {
@@ -169,25 +221,30 @@ class ArgumentReader {
         this.skipWhitespace();
         if (this.text[this.index] !== ":") return false;
         this.index++;
-        this.skipTrivia();
+        metadata = metadata && metadataKeys.has(key);
+        if (!metadata) this.skipTrivia();
       }
-      const value = this.readValue(depth);
-      if (value === undefined) return false;
-      if (args && key !== undefined) {
-        // Keep __proto__ enumerable without invoking the inherited setter.
-        Object.defineProperty(args, key, {
-          configurable: true,
-          enumerable: true,
-          value,
-          writable: true,
-        });
+      if (metadata && key !== undefined) {
+        if (!this.readMetadata(key, depth)) return false;
+      } else {
+        const value = this.readValue(depth);
+        if (value === undefined) return false;
+        if (args && key !== undefined) {
+          // Keep __proto__ enumerable without invoking the inherited setter.
+          Object.defineProperty(args, key, {
+            configurable: true,
+            enumerable: true,
+            value,
+            writable: true,
+          });
+        }
       }
 
-      this.skipTrivia();
+      if (this.skipTrivia()) metadata = false;
       if (this.text[this.index] === end) break;
       if (this.text[this.index] !== ",") return false;
       this.index++;
-      this.skipTrivia();
+      if (this.skipTrivia()) metadata = false;
     }
     if (end !== undefined) this.index++;
     return true;

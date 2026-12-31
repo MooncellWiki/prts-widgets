@@ -62,10 +62,8 @@ describe("parser", () => {
   });
 
   it("appends the implicit endtip even to an empty command list", () => {
-    // Native TryParse (2.7.61: 0x183E7E450) checks
-    // `commands.Count <= 0 || Last(commands).command != "endtip"`: empty,
-    // whitespace-only, and comment-only scripts also receive the terminal
-    // endtip, so auto play still lands on the blocking end-tip box.
+    // Empty, whitespace-only and comment-only scripts still reach the
+    // blocking end-tip box in auto play.
     for (const source of ["", "  \n\n\t\n", "// only a comment\n\n"]) {
       const output = parseScript(source);
       expect(output).toHaveLength(1);
@@ -81,6 +79,15 @@ describe("parser", () => {
     const output = parseScript(["[endtip]"]);
     expect(output).toHaveLength(1);
     expect(output[0]).toMatchObject({ command: "endtip", kind: "command" });
+  });
+
+  it("suppresses the implicit endtip only for a valid final GotoPage", () => {
+    const route = '[GotoPage(dest="home")]';
+    expect(parseScript([route, "// done"]).map((line) => line.raw)).toEqual([
+      route,
+    ]);
+    for (const lines of [[route, "after"], ["[GotoPage(broken)]"]])
+      expect(parseScript(lines).at(-1)?.raw).toBe("[endtip(block=true)]");
   });
 
   it("joins continuations before filtering comments and blank lines", () => {
@@ -282,6 +289,75 @@ describe("parser", () => {
     expect(line.argsInvalid).toBeUndefined();
     expect(Object.keys(line.args)).toEqual(["name", "meta", "tags", "layer"]);
     expect(line.args).toMatchObject({ name: "rain", layer: 3 });
+  });
+
+  it("checks decimal Int64 bounds before rounding and keeps finite doubles and special literals", () => {
+    const line = parseCommand(
+      "[test(min=-9223372036854775808,max=9223372036854775807,f=9223372036854775808.0,g=1e308,n=NaN,p=Infinity,m=-Infinity)]",
+    );
+    expect(line.args).toEqual({
+      min: Number("-9223372036854775808"),
+      max: Number("9223372036854775807"),
+      f: Number("9223372036854775808.0"),
+      g: 1e308,
+      n: NaN,
+      p: Infinity,
+      m: -Infinity,
+    });
+    for (const token of [
+      "9223372036854775808",
+      "-9223372036854775809",
+      "1e309",
+      "-1e309",
+    ]) {
+      const rejected = parseCommand(`[test(a=1,b=[{x:${token}}])]`);
+      expect(rejected.argsInvalid, token).toBe(true);
+      expect(rejected.args).toEqual({});
+    }
+  });
+
+  it("consumes only the leading Json.NET metadata properties", () => {
+    const line = parseCommand(
+      '[test("\\u0024id":"1",$type="ignored",$ref=null,layer=1,$id="data",$type=null,$ref=2,$values=[])]',
+    );
+    expect(line.args).toEqual({
+      layer: 1,
+      $id: "data",
+      $type: null,
+      $ref: 2,
+      $values: "[]",
+    });
+    expect(parseCommand('[test($id=1,$type="T",name="snow")]').args).toEqual({
+      name: "snow",
+    });
+    expect(parseCommand("[test($other=1,$id=2)]").args).toEqual({
+      $other: 1,
+      $id: 2,
+    });
+    expect(parseCommand("[test(/*comment*/$id=1)]").args).toEqual({ $id: 1 });
+    expect(parseCommand("[test($id=1,/*comment*/$type=null)]").args).toEqual({
+      $type: null,
+    });
+  });
+
+  it("rejects incompatible Json.NET metadata before dispatch", () => {
+    for (const body of [
+      "$ref=1",
+      "$ref=undefined",
+      '$ref="missing"',
+      '$ref="missing",layer=1',
+      "$type=null",
+      "$values=[]",
+      "meta={$ref:1}",
+      'meta={$ref:"1",other:1}',
+    ]) {
+      const rejected = parseCommand(`[test(${body})]`);
+      expect(rejected.argsInvalid, body).toBe(true);
+      expect(rejected.args).toEqual({});
+    }
+    expect(
+      parseCommand("[test(meta={$values:[1,2]})]").argsInvalid,
+    ).toBeUndefined();
   });
 
   it("rejects excessive nesting without leaking partially parsed arguments", () => {

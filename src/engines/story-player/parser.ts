@@ -125,21 +125,12 @@ export function parseScript(source: string | readonly string[]): ParsedLine[] {
   const sourceLines = logicalLines(source);
   const lines = sourceLines.map((line) => parseLine(line.raw, line.lineNumber));
   const last = lines.at(-1);
-  if (!isValidCommand(last, "endtip")) {
+  // AVGParser._AppendEndTip (PC 2801 @ 0x184292730) exempts both terminal
+  // commands. Empty scripts still receive the blocking endtip.
+  if (!isValidCommand(last, "endtip") && !isValidCommand(last, "gotopage")) {
     const lineNumber = sourceLines.at(-1)?.lineNumber ?? 1;
-    // Native provenance: `Torappu.AVG.AVGParser.TryParse(string, List<Command>)`
-    // (2.7.61: 0x183E7E450, plus the extracted `_AppendEndTip` 0x183E7EA10;
-    // 2.7.81: TryParse 0x183FFB410, _AppendEndTip 0x183FFB9D0) and
-    // `Torappu.AVG.AVGUtils.GenerateEndtipCommand` (2.7.61: 0x183E40F70;
-    // 2.7.81: 0x183FA2B40). Native appends when the commands list is non-null
-    // and `Count <= 0 || Last(commands).command != "endtip"`, so an EMPTY
-    // command list (empty / whitespace-only / comment-only script) also
-    // receives the implicit terminal endtip. The generated command leaves
-    // `content` null (the executor shows an empty-text dialog) and
-    // `lineNumber` at the ctor default 0 — native `Command` does carry a
-    // `lineNumber` field (2.7.81 offset 0x28) with 1-based values for parsed
-    // commands, so the appended line's `lineNumber` here is a web diagnostic
-    // only.
+    // AVGUtils.GenerateEndtipCommand (0x18425A390) leaves content null and
+    // lineNumber at 0. Web diagnostics use the last source line.
     lines.push({
       args: { block: true },
       command: "endtip",
