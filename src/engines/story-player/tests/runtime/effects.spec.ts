@@ -10,8 +10,40 @@ import {
 } from "../helpers/runtimeFakes";
 
 describe("StoryRuntime", () => {
-  it.each(["[Effect(layer=2)]", '[Effect(name="")]', "[Effect(name=null)]"])(
-    "warns and preserves pending battle effects for %s",
+  it.each([
+    "[Effect(layer=2)]",
+    '[Effect(name="")]',
+    "[Effect(name=null)]",
+    "[Effect(__proto__=1)]",
+    '[Effect("__proto__"=null)]',
+  ])("warns and preserves pending battle effects for %s", async (command) => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const reset = vi.spyOn(renderer, "resetBattleEffects");
+    const onWarning = vi.fn();
+    const runtime = new StoryRuntime(
+      createContext([
+        '[Effect(name="spark",delay=0.2)]',
+        command,
+        '[name="A"]next',
+      ]),
+      renderer,
+      new FakeAudio(),
+      { onWarning },
+    );
+
+    await runtime.start();
+
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(reset).not.toHaveBeenCalled();
+    expect(onWarning).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "unsupported_visual" }),
+    );
+    expect(runtime.getState()).toBe("waiting_input");
+  });
+
+  it.each(["[Effect(bogus)]", '[Effect("unterminated=1)]'])(
+    "warns invalid_parameter and preserves pending battle effects for %s",
     async (command) => {
       const renderer = new FakeRenderer();
       const show = vi.spyOn(renderer, "showBattleEffect");
@@ -33,7 +65,7 @@ describe("StoryRuntime", () => {
       expect(show).toHaveBeenCalledTimes(1);
       expect(reset).not.toHaveBeenCalled();
       expect(onWarning).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "unsupported_visual" }),
+        expect.objectContaining({ type: "invalid_parameter" }),
       );
       expect(runtime.getState()).toBe("waiting_input");
     },

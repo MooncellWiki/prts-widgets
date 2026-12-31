@@ -1,4 +1,4 @@
-import { boxedParamString, tryParseEnum } from "./commandParams";
+import { boxedParamString, exactArg, tryParseEnum } from "./commandParams";
 
 import type {
   ParsedDialogueLine,
@@ -22,12 +22,42 @@ const commandRegex = /^\[\s*(?:(.*?)\((.*)\)|(?:([.|\w]*)|(.*)))\s*\]\s*(.*)/;
 // than treating X as one.
 const dialogueInnerRegex = /^name\s*=\s*"((?:\\.|[^"])*)"$/;
 
-function splitArgs(raw: string) {
-  const output: { commaTerminated: boolean; part: string }[] = [];
+const paramWhitespace = /[\s\u0085\0]/;
+const paramEdgeWhitespace = /^[\s\u0085\0]+|[\s\u0085\0]+$/g;
+// JsonTextReader.ValidIdentifierChar (2801 @ 0x1862BAA70):
+// Char.IsLetterOrDigit || '_' || '$'.
+const identifierChar = /[\p{L}\p{Nd}_$]/u;
+
+function trimParamWhitespace(value: string): string {
+  return value.replace(paramEdgeWhitespace, "");
+}
+
+function findClosingQuote(text: string, start: number): number {
+  const quote = text[start];
+  let escaped = false;
+  for (let index = start + 1; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (escaped) {
+      escaped = false;
+    } else if (char === "\\") {
+      escaped = true;
+    } else if (char === quote) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function splitArgs(raw: string): {
+  invalid: boolean;
+  parts: { commaTerminated: boolean; part: string }[];
+} {
+  const parts: { commaTerminated: boolean; part: string }[] = [];
   let current = "";
   let depth = 0;
   let quote: '"' | "'" | null = null;
   let escaped = false;
+  let invalid = false;
 
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
@@ -55,6 +85,7 @@ function splitArgs(raw: string) {
         index = end + 1;
         continue;
       }
+      invalid = true;
     }
     if (char === '"' || char === "'") {
       quote = char;
@@ -66,17 +97,19 @@ function splitArgs(raw: string) {
     } else if (char === ")") {
       depth = Math.max(0, depth - 1);
     } else if (char === "," && depth === 0) {
-      const part = current.trim();
-      if (part) output.push({ commaTerminated: true, part });
+      const part = trimParamWhitespace(current);
+      if (part) parts.push({ commaTerminated: true, part });
+      else invalid = true;
       current = "";
       continue;
     }
     current += char;
   }
 
-  const part = current.trim();
-  if (part) output.push({ commaTerminated: false, part });
-  return output;
+  if (quote !== null || escaped) invalid = true;
+  const part = trimParamWhitespace(current);
+  if (part) parts.push({ commaTerminated: false, part });
+  return { invalid, parts };
 }
 
 const quotedEscapeCharacters: Readonly<Record<string, string>> = {
@@ -138,23 +171,91 @@ function parseValue(value: string): StoryCommandValue {
   return value;
 }
 
-function parseArgs(raw: string): StoryCommandArgs {
+/**
+ * Native provenance: `AVGParser._ParseCommand` (2801 @ 0x184292DA1) converts
+ * unquoted `=` to `:`, then `JsonTextReader.ParseProperty` (0x1862B4AF0)
+ * accepts double- or single-quoted keys (0x1862B8D90) or unquoted identifier
+ * keys (0x1862B5400 / 0x1862BAA70) followed by whitespace and `:`.
+ */
+function parseKeyAndSeparator(
+  part: string,
+): { key: string; separator: number } | null {
+  let index = 0;
+  while (index < part.length && paramWhitespace.test(part[index]!)) index += 1;
+  if (index >= part.length) return null;
+
+  let key: string;
+  const first = part[index]!;
+  if (first === '"' || first === "'") {
+    const close = findClosingQuote(part, index);
+    if (close === -1) return null;
+    key = unescapeQuoted(part.slice(index, close + 1));
+    index = close + 1;
+  } else {
+    const start = index;
+    while (index < part.length && identifierChar.test(part[index]!)) index += 1;
+    if (index === start) return null;
+    key = part.slice(start, index);
+  }
+
+  while (index < part.length && paramWhitespace.test(part[index]!)) index += 1;
+  const separatorChar = part[index];
+  if (separatorChar !== "=" && separatorChar !== ":") return null;
+  return { key, separator: index };
+}
+
+function setArg(
+  args: StoryCommandArgs,
+  key: string,
+  value: StoryCommandValue,
+): void {
+  // Define own enumerable properties so `__proto__` is kept as a regular entry
+  // without invoking Object.prototype.__proto__.
+  Object.defineProperty(args, key, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  });
+}
+
+function parseArgs(raw: string): { args: StoryCommandArgs; invalid: boolean } {
   const args: StoryCommandArgs = {};
-  for (const { commaTerminated, part } of splitArgs(raw)) {
-    const separator = part.indexOf("=");
-    if (separator === -1) continue;
-    const key = part.slice(0, separator).trim();
+  const split = splitArgs(raw);
+  let invalid = split.invalid;
+
+  for (const { commaTerminated, part } of split.parts) {
+    const parsedKey = parseKeyAndSeparator(part);
+    if (!parsedKey) {
+      invalid = true;
+      continue;
+    }
     // ParseValue (2791 @ 0x1861B9FC0) and ParsePostValue (0x1861B9170)
     // skip NUL and Char.IsWhiteSpace, including NEL outside quoted values.
-    const value = part
-      .slice(separator + 1)
-      .replace(/^[\s\u0085\0]+|[\s\u0085\0]+$/g, "");
-    // JsonTextReader.ParseValue (2791 @ 0x1861B9FC0) emits Undefined for a
-    // comma in value position, just as it does for the undefined literal.
-    if (key)
-      args[key] = commaTerminated && value === "" ? null : parseValue(value);
+    const value = trimParamWhitespace(part.slice(parsedKey.separator + 1));
+    if (value === "") {
+      // JsonTextReader.ParseValue (2791 @ 0x1861B9FC0) emits Undefined for a
+      // comma in value position, just as it does for the undefined literal.
+      if (commaTerminated) {
+        setArg(args, parsedKey.key, null);
+      } else {
+        invalid = true;
+        setArg(args, parsedKey.key, "");
+      }
+      continue;
+    }
+    if (value.startsWith('"') || value.startsWith("'")) {
+      if (findClosingQuote(value, 0) === value.length - 1) {
+        setArg(args, parsedKey.key, unescapeQuoted(value));
+      } else {
+        invalid = true;
+        setArg(args, parsedKey.key, value);
+      }
+      continue;
+    }
+    setArg(args, parsedKey.key, parseValue(value));
   }
-  return args;
+  return { args, invalid };
 }
 
 function parseDialogueSpeaker(inner: string): string | null {
@@ -193,8 +294,10 @@ export function parseLine(raw: string, lineNumber = 1): ParsedLine {
       .trim()
       .toLowerCase();
     if (command) {
+      const parsed = parseArgs(parenthesizedArgs ?? bareFallback ?? "");
       return {
-        args: parseArgs(parenthesizedArgs ?? bareFallback ?? ""),
+        args: parsed.args,
+        ...(parsed.invalid ? { argsInvalid: true as const } : {}),
         command,
         content,
         kind: "command",
@@ -285,7 +388,7 @@ function metadataValue(
   args: StoryCommandArgs,
   key: string,
 ): StoryCommandValue | undefined {
-  return args[key];
+  return exactArg(args, key);
 }
 
 // Native provenance: `Torappu.AVG.AVGController.FitMode` and
@@ -345,12 +448,14 @@ export function parseStory(source: string | readonly string[]): {
   // StoryParam, Story&)` -- numeric literals resolve by enum value and
   // unparseable values fall back to the default.
   const fitMode = tryParseEnum(
-    boxedParamString(header?.args.fit_mode),
+    boxedParamString(header ? exactArg(header.args, "fit_mode") : undefined),
     FitMode,
     true,
   );
   const sortType = tryParseEnum(
-    boxedParamString(header?.args.char_sort_type),
+    boxedParamString(
+      header ? exactArg(header.args, "char_sort_type") : undefined,
+    ),
     CharacterSortType,
     true,
   );

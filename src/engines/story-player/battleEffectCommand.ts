@@ -44,11 +44,12 @@ function effectName(value: StoryCommandValue | undefined): string {
  * Preload and execution must agree on whether a command can enqueue a show.
  */
 export function parseBattleEffect(
-  { args, command }: ParsedCommandLine,
+  { args, argsInvalid, command }: ParsedCommandLine,
   variables?: Readonly<Record<string, unknown>>,
 ): BattleEffectCommand {
   const background = command === "bgeffect";
   const kind = background ? "background" : "battle";
+  if (argsInvalid) return invalid("arguments");
   // _ExecuteEffect (0x184246ACA) clears only an empty dictionary.
   if (!background && Object.keys(args).length === 0)
     return { type: "clear", kind, layer: 0, fadeMs: 0 };

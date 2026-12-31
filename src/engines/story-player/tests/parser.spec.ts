@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 
+import { exactArg } from "@/engines/story-player/commandParams";
 import {
   parseLine,
   parseScript,
   parseStory,
 } from "@/engines/story-player/parser";
+import type { ParsedCommandLine } from "@/engines/story-player/types";
+
+function parseCommand(raw: string): ParsedCommandLine {
+  const line = parseLine(raw);
+  if (line.kind !== "command") throw new Error(`Expected command: ${raw}`);
+  return line;
+}
 
 describe("parser", () => {
   it("parses command line with args and trailing text", () => {
@@ -205,5 +213,94 @@ describe("parser", () => {
     // In-range integer with no member: native keeps the raw value, which has
     // no name to report here.
     expect(sortType("99")).toBe("BY_GAIN_TIME_DOWN");
+  });
+
+  it("decodes quoted, escaped, and colon-separated parameter keys", () => {
+    // Native AVGParser._ParseCommand (2801 @ 0x184292DA1) converts unquoted `=`
+    // to `:`, and JsonTextReader.ParseProperty (0x1862B4AF0) accepts double-
+    // and single-quoted keys as well as existing `:` separators.
+    expect(
+      parseLine(
+        '[BgEffect("name":"avg_snowstorm_01","layer":1,\'fade\'=true)]',
+      ),
+    ).toMatchObject({
+      args: { fade: true, layer: 1, name: "avg_snowstorm_01" },
+      command: "bgeffect",
+      kind: "command",
+    });
+
+    expect(
+      parseLine(
+        '[CharacterCutin(widgetID="sword1", fadestyle: "horiz_expand_center", note:"a=b")]',
+      ),
+    ).toMatchObject({
+      args: {
+        fadestyle: "horiz_expand_center",
+        note: "a=b",
+        widgetID: "sword1",
+      },
+      command: "charactercutin",
+    });
+
+    expect(
+      parseLine(
+        '[BgEffect("lay\\u0065r"=1, "a=b"=2, "a,c":3, "q\\"k"=4, ""=5)]',
+      ),
+    ).toMatchObject({
+      args: { "": 5, "a,c": 3, "a=b": 2, layer: 1, 'q"k': 4 },
+      command: "bgeffect",
+    });
+
+    // Preserves key casing and lets later assignments overwrite earlier ones.
+    const dup = parseCommand('[BgEffect(layer=1, "layer"=2, "Layer"=3)]');
+    expect(dup.args).toEqual({ Layer: 3, layer: 2 });
+    expect(dup.argsInvalid).toBeUndefined();
+  });
+
+  it("stores __proto__ as an own enumerable parameter without mutating prototype", () => {
+    const bare = parseCommand("[Effect(__proto__=1)]");
+    expect(Object.getPrototypeOf(bare.args)).toBe(Object.prototype);
+    expect(Object.hasOwn(bare.args, "__proto__")).toBe(true);
+    expect(Object.keys(bare.args)).toEqual(["__proto__"]);
+    expect(exactArg(bare.args, "__proto__")).toBe(1);
+    expect(bare.argsInvalid).toBeUndefined();
+
+    const quotedNull = parseCommand('[Effect("__proto__"=null)]');
+    expect(Object.getPrototypeOf(quotedNull.args)).toBe(Object.prototype);
+    expect(Object.hasOwn(quotedNull.args, "__proto__")).toBe(true);
+    expect(Object.keys(quotedNull.args)).toEqual(["__proto__"]);
+    expect(exactArg(quotedNull.args, "__proto__")).toBeNull();
+
+    const overwritten = parseCommand('[Effect(__proto__=1, "__proto__"=2)]');
+    expect(exactArg(overwritten.args, "__proto__")).toBe(2);
+  });
+
+  it("marks malformed non-empty parameter bodies as argsInvalid while keeping valid forms", () => {
+    for (const raw of [
+      "[BgEffect(bogus)]",
+      '[BgEffect("layer=1)]',
+      '[BgEffect("layer" extra=1)]',
+      "[BgEffect(foo bar=1)]",
+      "[BgEffect(,)]",
+      "[BgEffect(layer=1,,fade=true)]",
+      "[BgEffect(name=)]",
+      '[BgEffect(name="rain" "layer"=1)]',
+      "[BgEffect(/* unclosed)]",
+    ]) {
+      expect(parseCommand(raw).argsInvalid, raw).toBe(true);
+    }
+
+    // Empty, whitespace/comment-only, trailing comma, and comma-terminated empty
+    // values remain valid.
+    for (const raw of [
+      "[BgEffect]",
+      "[BgEffect()]",
+      "[BgEffect(   )]",
+      "[BgEffect(/* comment */)]",
+      '[Character(name="a",)]',
+      "[BgEffect(y=,layer=1)]",
+    ]) {
+      expect(parseCommand(raw).argsInvalid, raw).toBeUndefined();
+    }
   });
 });

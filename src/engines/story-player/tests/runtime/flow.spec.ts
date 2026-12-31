@@ -906,6 +906,13 @@ describe("StoryRuntime", () => {
     ['[Effect(name="spark",xto=1,yto=2,movedelay=NaN)]', "movedelay"],
     ['[Effect(name="spark",movetime="bad")]', "movetime"],
     ['[Effect(xto="bad")]', "xto"],
+    ['[BgEffect("layer"="bad")]', "layer"],
+    ['[BgEffect(name="rain","movetime"="bad",layer=1)]', "movetime"],
+    ["[BgEffect(bogus)]", "arguments"],
+    ['[BgEffect("layer=1)]', "arguments"],
+    ["[BgEffect(,)]", "arguments"],
+    ["[BgEffect(name=)]", "arguments"],
+    ['[BgEffect(name="rain" "layer"=1)]', "arguments"],
   ])(
     "warns and skips an invalid effect parameter in %s",
     async (command, key) => {
