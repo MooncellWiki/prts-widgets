@@ -57,8 +57,6 @@ jobs:
         with:
           name: dist
           path: dist
-          # 发布记录要读 dist/.vite/manifest.json
-          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
@@ -68,6 +66,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # 防止在旧 run 上点击 Re-run failed jobs 时绕过 check、把旧产物盖回线上
+      - name: Verify commit is still head of main
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::读不到 main 的最新提交"
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main 已经是 $head，拒绝用过期的 $GITHUB_SHA 覆盖 OSS"
+            exit 1
+          fi
 
       - name: Setup pnpm and Node.js
         uses: pnpm/setup@v3
@@ -97,6 +108,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # 同样防止部分重跑 deploy 时把旧模板盖回 Wiki
+      - name: Verify commit is still head of main
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::读不到 main 的最新提交"
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main 已经是 $head，拒绝用过期的 $GITHUB_SHA 覆盖 Wiki 页面"
+            exit 1
+          fi
+
       - name: Setup pnpm and Node.js
         uses: pnpm/setup@v3
         with:
@@ -109,19 +133,7 @@ jobs:
           path: dist
 
       - name: Update PRTS Website
-        run: pnpm run update ${{ secrets.PRTS_USERNAME }} ${{ secrets.PRTS_PASSWORD }}
-
-      # 有页面更新失败时上一步会报错，发布记录停在 pending，旧版本的文件不会开始计退役时间
-      - name: Mark release as committed
-        run: pnpm exec tsx scripts/deploy/commit-release.ts
+        run: pnpm run update
         env:
-          REGION: ${{ secrets.OSS_REGION }}
-          ENDPOINT: oss-accelerate.aliyuncs.com
-          ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
-          ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
-          BUCKET: ${{ secrets.OSS_BUCKET }}
-          REMOTE_PATH: ${{ secrets.OSS_REMOTE_PATH }}
-
-      # /sw.js 由维护者手工部署，这里只提醒
-      - name: Compare deployed service worker
-        run: pnpm exec tsx scripts/deploy/check-sw.ts
+          PRTS_USERNAME: ${{ secrets.PRTS_USERNAME }}
+          PRTS_PASSWORD: ${{ secrets.PRTS_PASSWORD }}

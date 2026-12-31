@@ -111,8 +111,8 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 它们不参加主构建，由 `scripts/build-site.ts` 逐个单独构建（配置见 `build/vite.site.ts`），`pnpm build` 会在
 主构建之后自动执行。用到的代码直接打进自己的文件，所以可以放心引用 `src/shared`、`src/hosts` 里的代码。
 
-`sw.js` 例外：Service Worker 只能放在站点根目录，`https://prts.wiki/sw.js` 由维护者手工部署。每次发布后 CI 会拿它和
-本次构建比较，不同时给出警告（不影响发布），这时把 OSS 上的 `sw.js` 复制到站点根目录即可。
+`sw.js` 例外：Service Worker 只能放在站点根目录，`https://prts.wiki/sw.js` 由维护者手工部署，需要更新时把 OSS 上的
+`sw.js` 复制到站点根目录即可。
 
 ## 发布
 
@@ -122,18 +122,17 @@ pnpm exec vite preview --base=/ --outDir dist-preview
 
 PR 合并进 `main` 后，`upload.yml` 依次：
 
-1. 确认自己还是 `main` 的最新提交，不是就跳过（GitHub 不保证排队的任务按顺序执行）。
-2. 构建并上传带 hash 的文件，在 OSS 的 `releases/` 里写下一份 `pending` 的发布记录，再上传固定文件名的入口和独立页。
-3. 逐个更新 `Widget:` 页面，全部成功后把记录改成 `committed`。
+1. 确认自己还是 `main` 的最新提交，不是就跳过（上传与部署前也会再次核对，防止部分重跑把旧版本盖回线上）。
+2. 构建并先上传带 hash 的文件，再上传固定文件名的入口和独立页。
+3. 逐个核对并更新全部 `Widget:` 页面。
 
-旧文件由 `prune.yml` 清理，手动触发，默认只列出不删除。一个文件**退役满 30 天**才会删：从包含它的最后一个版本被替换那天算起，
-和文件本身的日期无关。下面这些不管多旧都保留：
+旧文件由 `prune.yml` 清理，手动触发，默认只列出不删除。**只清理带 hash 的自动更新产物**（固定入口与独立页绝不删除），
+且按 OSS 上的最后修改时间超过 **30 天**才删。下面这些不管多旧都保留：
 
-- 当前版本的文件；
-- 旧皮肤兼容用的文件（`build/legacy-skin-gate`）；
-- `Widget:` 页面正在引用的文件，以及它们会动态加载的文件。
+- 线上所有 `Widget:` 页面和 OSS 上 `pages/*.html` 正在引用的文件，以及顺着 JS / CSS 追溯到的全部动态依赖与资源；
+- 旧皮肤兼容用的文件（`build/legacy-skin-gate`）。
 
-读不到发布记录、读不到 `Widget:` 页面或旧皮肤文件缺失时直接中止，一个都不删。规则见 `scripts/deploy/prune-plan.ts`。
+读不到 `Widget:` 页面、独立页、依赖文件或旧皮肤文件缺失时直接中止，一个都不删。规则见 `scripts/deploy/prune-plan.ts`。
 
 ## License
 

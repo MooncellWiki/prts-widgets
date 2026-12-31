@@ -6,11 +6,6 @@ import {
   referencedFiles,
   type PruneInput,
 } from "../../scripts/deploy/prune-plan";
-import {
-  entryClosures,
-  releaseFile,
-  type ReleaseRecord,
-} from "../../scripts/deploy/release";
 
 const PREFIX = "widgets/production/";
 const NOW = new Date("2026-12-31T00:00:00.000Z");
@@ -25,182 +20,195 @@ const page = (...files: string[]) =>
     )
     .join("\n");
 
-/** 第 days 天前发布的一个版本，entries 省略时每个文件各自是一个入口 */
-function release(
-  days: number,
-  files: string[],
-  overrides: Partial<ReleaseRecord> = {},
-): [string, ReleaseRecord] {
-  const record: ReleaseRecord = {
-    commit: `${String(days).padStart(7, "0")}aaaa`,
-    status: "committed",
-    publishedAt: daysAgo(days),
-    committedAt: daysAgo(days),
-    files,
-    entries: Object.fromEntries(files.map((file) => [file, [file]])),
-    ...overrides,
-  };
-  return [PREFIX + releaseFile(record), record];
-}
+const LEGACY = "Legacy.D2fCD57O.js";
 
-const LEGACY = "Legacy.old00000.js";
-
-/** 线上文件默认就是各版本和基线文件的并集，再加旧皮肤文件；上传时间都很旧，确保结论不靠它 */
 function plan(
-  releases: [string, ReleaseRecord][],
+  remoteEntries: Array<readonly [name: string, days: number]>,
   overrides: Partial<PruneInput> = {},
+  contents: Record<string, string> = {},
 ) {
-  const baseline = overrides.baseline ?? {
-    recordedAt: daysAgo(400),
-    files: [],
-  };
-  const names = new Set([
-    LEGACY,
-    ...baseline.files,
-    ...releases.flatMap(([, { files }]) => files),
-  ]);
+  const remote = [
+    { name: LEGACY, lastModified: daysAgo(500) },
+    ...remoteEntries.map(([name, days]) => ({
+      name,
+      lastModified: daysAgo(days),
+    })),
+  ];
   return planPrune({
-    remote: [...names].map((name) => ({ name, lastModified: daysAgo(500) })),
-    releases: new Map(releases),
+    remote,
     legacy: new Set([LEGACY]),
-    managedPages: new Map([["A", page(releases.at(-1)![1].files[0])]]),
+    managedPages: new Map([["A", page("A.Ab12Cd34.js")]]),
     otherPages: new Map(),
+    standalonePages: new Map(),
+    readFile: async (file) => contents[file] ?? "",
     prefix: PREFIX,
     now: NOW,
     ...overrides,
-    baseline,
   });
 }
 
 describe("planPrune 删除条件", () => {
-  it("被替换满 30 天才删，仍在当前版本里的共用文件不删", () => {
-    const result = plan([
-      release(60, ["A.v1.js", "vue.js"]),
-      release(40, ["A.v2.js", "vue.js"]),
-      release(10, ["A.v3.js", "vue.js"]),
+  it("只删严格超过 30 天且未被引用的构建产物；固定文件、HTML 与手工文件永不删", async () => {
+    const result = await plan([
+      ["A.Ab12Cd34.js", 500],
+      ["A.DeAd1234.js", 31],
+      ["A.DeAd1234.js.map", 31],
+      ["A.Eq30Ab12.js", 30],
+      ["A.Nw29Cd34.js", 29],
+      ["A.Nw29Cd34.js.map", 29],
+      ["sentry.js", 500],
+      ["sentry.js.map", 500],
+      ["Tooltip.js", 500],
+      ["pages/StoryPlayer.html", 500],
+      ["pages/archive.20261001.html", 500],
+      ["manual.original.js", 500],
+      ["logo.Original.png", 500],
+      ["logo.backup01.png", 500],
+      ["logo.v1_0_234.png", 500],
+      ["guide.20260901.pdf", 500],
+      ["manual-note.txt", 500],
     ]);
-    // v1 在 40 天前被替换；v2 在 10 天前才被替换
-    expect(result.files).toEqual(["A.v1.js"]);
-    expect(result.records).toEqual([release(60, [])[0]]);
+    expect(result.files).toEqual(["A.DeAd1234.js", "A.DeAd1234.js.map"]);
   });
 
-  it("隔很久才发版时，刚下线的版本虽然很旧也不删", () => {
-    expect(
-      plan([release(90, ["A.v1.js"]), release(1, ["A.v2.js"])]).files,
-    ).toEqual([]);
-  });
-
-  it("旧皮肤文件和它的 .map 不受日期影响", () => {
-    const map = `${LEGACY}.map`;
-    const result = plan([release(60, ["A.v1.js"]), release(40, ["A.v2.js"])], {
-      remote: [LEGACY, map, "A.v1.js", "A.v2.js"].map((name) => ({
-        name,
-        lastModified: daysAgo(500),
-      })),
-    });
-    expect(result.files).toEqual(["A.v1.js"]);
-  });
-
-  it("失败的发布在下一个完成的版本之后开始计退役", () => {
-    const failed = release(50, ["A.failed.js"], {
-      status: "pending",
-      committedAt: undefined,
-    });
-    expect(
-      plan([release(60, ["A.v1.js"]), failed, release(35, ["A.v2.js"])]).files,
-    ).toEqual(["A.v1.js", "A.failed.js"]);
-    // 后面没有完成的版本时，它可能正在发布，不能动
-    expect(
-      plan([release(60, ["A.v1.js"]), failed], {
-        managedPages: new Map([["A", page("A.v1.js")]]),
-      }).files,
-    ).toEqual([]);
-  });
-
-  it("启用前的存量文件从登记基线那天起算", () => {
-    const current = release(45, ["A.v1.js"]);
-    const baseline = (days: number) => ({
-      recordedAt: daysAgo(days),
-      files: ["Old.js"],
-    });
-    expect(plan([current], { baseline: baseline(29) }).files).toEqual([]);
-    expect(plan([current], { baseline: baseline(31) }).files).toEqual([
-      "Old.js",
-    ]);
-  });
-
-  it("来历不明的文件按上传时间算，并给出警告", () => {
-    const result = plan([release(45, ["A.v1.js"])], {
-      remote: [
-        { name: LEGACY, lastModified: daysAgo(500) },
-        { name: "A.v1.js", lastModified: daysAgo(45) },
-        { name: "Stray.new.js", lastModified: daysAgo(5) },
-        { name: "Stray.old.js", lastModified: daysAgo(50) },
+  it("旧皮肤文件及其 .map 与传递依赖不受日期影响", async () => {
+    const result = await plan(
+      [
+        ["A.Ab12Cd34.js", 10],
+        [`${LEGACY}.map`, 500],
+        ["legacy-dep.Bc34Ef56.js", 500],
+        ["legacy-bg.Gh78Ij90.png", 500],
+        ["Stale.Kl12Mn34.js", 40],
       ],
-    });
-    expect(result.files).toEqual(["Stray.old.js"]);
-    expect(result.warnings).toEqual([
-      "Stray.new.js 没有发布记录，按上传时间计算",
-      "Stray.old.js 没有发布记录，按上传时间计算",
-    ]);
-  });
-});
-
-describe("planPrune 线上引用", () => {
-  it("页面停在旧版本时，连同动态加载的文件一起保留", () => {
-    const old = release(
-      90,
-      ["A.v1.js", "common.v1.js", "three.v1.js", "bgm.v1.mp3", "B.v1.js"],
+      {},
       {
-        entries: {
-          "A.v1.js": ["A.v1.js", "common.v1.js", "three.v1.js", "bgm.v1.mp3"],
-          "B.v1.js": ["B.v1.js", "common.v1.js"],
-        },
+        [LEGACY]: 'import("./legacy-dep.Bc34Ef56.js");',
+        "legacy-dep.Bc34Ef56.js": 'const bg="./legacy-bg.Gh78Ij90.png";',
       },
     );
-    const result = plan([old, release(60, ["A.v2.js", "B.v2.js"])], {
-      // 页面源码里看不到 three 和音频
-      managedPages: new Map([
-        ["A", page("A.v1.js", "common.v1.js")],
-        ["B", page("B.v2.js")],
-      ]),
-    });
-    expect(result.files).toEqual(["B.v1.js"]);
-    expect(result.records).toEqual([]);
+    expect(result.files).toEqual(["Stale.Kl12Mn34.js"]);
   });
 
-  it("其他 Widget 页面引用的文件保留并警告，早已失效的引用不影响清理", () => {
-    const result = plan([release(60, ["A.v1.js"]), release(40, ["A.v2.js"])], {
-      otherPages: new Map([
-        ["DisplayController", page("A.v1.js", "gone.js")],
-        ["Unrelated", "<div></div>"],
-      ]),
-    });
-    expect(result.files).toEqual([]);
+  it("即使很久未发版，当前线上页面及其动态依赖与资源一律保留（含引号错配、空格、括号与大写后缀）", async () => {
+    const result = await plan(
+      [
+        ["A.Ab12Cd34.js", 120],
+        ["A.Ab12Cd34.js.map", 120],
+        ["A.Ab12Cd34.css", 120],
+        ["three.Dy22Nm33.js", 120],
+        ["three.Dy22Nm33.js.map", 120],
+        ["My File.5pyhBoXc.js", 120],
+        ["Esc File.5pyhBoXc.js", 120],
+        ["Css File.5pyhBoXc.png", 120],
+        ["LOADER.JS", 120],
+        ["deep.Dp12Qr34.js", 120],
+        ["icon(1).5pyhBoXc.png", 120],
+        ["hi.CD2fABc3.png", 120],
+        ["scene.Gl33Bx44.glb", 120],
+        ["font.Fn44Tx55.woff2", 120],
+        ["unused.Ol55Du66.js", 120],
+      ],
+      {
+        managedPages: new Map([
+          [
+            "A",
+            `${page("A.Ab12Cd34.js", "A.Ab12Cd34.css")}<img srcset="https://static.prts.wiki/${PREFIX}icon(1).5pyhBoXc.png, https://static.prts.wiki/${PREFIX}hi.CD2fABc3.png 2x"><img srcset="https://static.prts.wiki/${PREFIX}icon(1).5pyhBoXc.png 2x, hi.CD2fABc3.png">`,
+          ],
+        ]),
+      },
+      {
+        "A.Ab12Cd34.js":
+          'const s="don\'t";const a=\'"\';import("./My File.5pyhBoXc.js");import("./Esc\\u0020File.5pyhBoXc.js");import(`./three.Dy22Nm33.js`)',
+        "My File.5pyhBoXc.js": 'import("./LOADER.JS");',
+        "LOADER.JS": 'import("./deep.Dp12Qr34.js");',
+        "three.Dy22Nm33.js":
+          'import("./A.Ab12Cd34.js");const u="./scene.Gl33Bx44.glb";',
+        "A.Ab12Cd34.css":
+          'src:url("./font.Fn44Tx55.woff2");background:url(./Css\\ File.5pyhBoXc.png)',
+      },
+    );
+    expect(result.files).toEqual(["unused.Ol55Du66.js"]);
+  });
+
+  it("独立页支持相对路径、无 hash 中间脚本与 URL 编码的中文/空格资源名", async () => {
+    const result = await plan(
+      [
+        ["A.Ab12Cd34.js", 10],
+        ["pages/StoryPlayer.html", 90],
+        ["StoryPage.Sp11Xy22.js", 90],
+        ["loader.js", 90],
+        ["deep.Dp12Qr34.js", 90],
+        ["立绘.CLwNcIqc.png", 90],
+        ["My File.5pyhBoXc.png", 90],
+        ["OldPage.Op11Zx22.js", 90],
+      ],
+      {
+        standalonePages: new Map([
+          [
+            "pages/StoryPlayer.html",
+            `<script type="module" src="../StoryPage.Sp11Xy22.js"></script>`,
+          ],
+        ]),
+      },
+      {
+        "StoryPage.Sp11Xy22.js":
+          'import("./loader.js");console.log(`https://static.prts.wiki/widgets/production/%E7%AB%8B%E7%BB%98.CLwNcIqc.png`,`https://static.prts.wiki/widgets/production/My%20File.5pyhBoXc.png`);',
+        "loader.js": 'import("./deep.Dp12Qr34.js");',
+      },
+    );
+    expect(result.files).toEqual(["OldPage.Op11Zx22.js"]);
+  });
+
+  it("其他 Widget 页面引用的文件连同其动态依赖一起保留并警告，失效引用不影响清理", async () => {
+    const result = await plan(
+      [
+        ["A.Ab12Cd34.js", 10],
+        ["Other.Ot11Ab22.js", 60],
+        ["three.Th22Cd33.js", 60],
+        ["bgm.Bg33Ef44.mp3", 60],
+        ["Stale.St44Gh55.js", 60],
+      ],
+      {
+        otherPages: new Map([
+          ["CustomWidget", page("Other.Ot11Ab22.js", "gone.DeAd0000.js")],
+          ["Unrelated", "<div></div>"],
+        ]),
+      },
+      {
+        "Other.Ot11Ab22.js":
+          'import("./three.Th22Cd33.js");const a="./bgm.Bg33Ef44.mp3";',
+      },
+    );
+    expect(result.files).toEqual(["Stale.St44Gh55.js"]);
     expect(result.warnings).toEqual([
-      "Widget:DisplayController 不归本仓库管理，但引用了 A.v1.js，保留",
+      "Widget:CustomWidget 不归本仓库管理，但引用了 Other.Ot11Ab22.js，保留（含其依赖）",
     ]);
   });
 
-  it("从普通标签和旧皮肤引导脚本里都能认出引用", () => {
+  it("从普通标签、含空格/括号路径和旧皮肤引导脚本里都能认出引用，且不会把 .json 误认成 .js", () => {
     expect(
       referencedFiles(
-        `${page("A.aaaaaaaa.js")}<script>f({"css":["https://static.prts.wiki/${PREFIX}style.bbbbbbbb.css"]})</script><img src="https://static.prts.wiki/other/x.js">`,
+        `${page("A.Ab12Cd34.js")}<img src="https://static.prts.wiki/${PREFIX}icon(1).5pyhBoXc.png"><img src="https://static.prts.wiki/${PREFIX}My File.5pyhBoXc.png"><script>f({"css":["https://static.prts.wiki/${PREFIX}style.Ef56Gh78.css"]})</script><a href="https://static.prts.wiki/${PREFIX}meta.json"></a><img src="https://static.prts.wiki/other/x.js">`,
         PREFIX,
       ),
-    ).toEqual(["A.aaaaaaaa.js", "style.bbbbbbbb.css"]);
+    ).toEqual([
+      "A.Ab12Cd34.js",
+      "icon(1).5pyhBoXc.png",
+      "style.Ef56Gh78.css",
+      "My File.5pyhBoXc.png",
+    ]);
   });
 });
 
 describe("planPrune 拿不准就中止", () => {
-  const releases = [release(60, ["A.v1.js"]), release(40, ["A.v2.js"])];
+  const baseRemote: Array<readonly [string, number]> = [["A.Ab12Cd34.js", 10]];
 
   it.each<[string, Partial<PruneInput>, string]>([
     ["旧皮肤清单为空", { legacy: new Set() }, "旧皮肤清单是空的"],
     [
       "线上缺旧皮肤文件",
-      { legacy: new Set([LEGACY, "Legacy.missing.js"]) },
-      "线上缺少旧皮肤文件：Legacy.missing.js",
+      { legacy: new Set([LEGACY, "Legacy.Ms11Ab22.js"]) },
+      "线上缺少旧皮肤文件：Legacy.Ms11Ab22.js",
     ],
     [
       "读不到自己管理的页面",
@@ -208,61 +216,58 @@ describe("planPrune 拿不准就中止", () => {
       "读不到 Widget:A",
     ],
     [
-      "页面引用的文件没有记录",
-      { managedPages: new Map([["A", page("A.unknown.js")]]) },
-      "Widget:A 引用的 A.unknown.js 没有发布记录",
+      "受管页面没有任何发布引用",
+      { managedPages: new Map([["A", "<div>empty</div>"]]) },
+      "Widget:A 没有引用任何当前发布文件",
     ],
     [
-      "没有已完成的发布",
-      { releases: new Map([release(5, ["A.v1.js"], { status: "pending" })]) },
-      "没有已完成的发布记录",
+      "受管页面引用的文件在 OSS 上不存在",
+      { managedPages: new Map([["A", page("Missing.Ms11Ab22.js")]]) },
+      "Widget:A 引用的 Missing.Ms11Ab22.js 在 OSS 上不存在",
     ],
-  ])("%s", (_name, overrides, message) => {
-    expect(() => plan(releases, overrides)).toThrow(message);
+    [
+      "读不到独立页 HTML",
+      { standalonePages: new Map([["pages/StageMap.html", undefined]]) },
+      "读不到独立页 pages/StageMap.html",
+    ],
+    [
+      "独立页引用的文件在 OSS 上不存在",
+      {
+        standalonePages: new Map([
+          ["pages/StageMap.html", page("Missing.Ms22Cd33.js")],
+        ]),
+      },
+      "独立页 pages/StageMap.html 引用的 Missing.Ms22Cd33.js 在 OSS 上不存在",
+    ],
+    [
+      "读取依赖文件失败",
+      {
+        readFile: async () => {
+          throw new Error("OSS 503");
+        },
+      },
+      "OSS 503",
+    ],
+  ])("%s", async (_name, overrides, message) => {
+    await expect(plan(baseRemote, overrides)).rejects.toThrow(message);
   });
 
-  it("没有存量基线", () => {
-    expect(() =>
+  it("OSS 修改时间非法时中止", async () => {
+    await expect(
       planPrune({
-        remote: [],
-        releases: new Map(releases),
-        baseline: null,
+        remote: [
+          { name: LEGACY, lastModified: daysAgo(500) },
+          { name: "A.Ab12Cd34.js", lastModified: daysAgo(10) },
+          { name: "Bad.Bd11Ef22.js", lastModified: "not-a-date" },
+        ],
         legacy: new Set([LEGACY]),
-        managedPages: new Map(),
+        managedPages: new Map([["A", page("A.Ab12Cd34.js")]]),
         otherPages: new Map(),
+        standalonePages: new Map(),
+        readFile: async () => "",
         prefix: PREFIX,
         now: NOW,
       }),
-    ).toThrow("没有存量基线");
-  });
-});
-
-describe("entryClosures", () => {
-  it("收齐静态、动态依赖和资源，带上存在的 .map，循环引用不会卡住", () => {
-    const manifest = {
-      "a.html": {
-        file: "A.js",
-        isEntry: true,
-        imports: ["_common"],
-        dynamicImports: ["_three"],
-        css: ["A.css"],
-      },
-      _common: { file: "common.js", imports: ["_three"] },
-      _three: {
-        file: "three.js",
-        imports: ["_common"],
-        assets: ["scene.glb"],
-      },
-    };
-    expect(entryClosures(manifest, new Set(["A.js.map"]))).toEqual({
-      "A.js": [
-        "A.css",
-        "A.js",
-        "A.js.map",
-        "common.js",
-        "scene.glb",
-        "three.js",
-      ],
-    });
+    ).rejects.toThrow("OSS 对象 Bad.Bd11Ef22.js 缺少有效的修改时间");
   });
 });
