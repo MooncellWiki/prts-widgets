@@ -1,5 +1,6 @@
 import {
   ExecutorComponent,
+  withRequiredArgs,
   type ExecutorResult,
   type PanelExecutors,
 } from "../ExecutorComponent";
@@ -23,7 +24,11 @@ import type {
 interface CgItemPlayback {
   animateRatio: () => number;
   resolveImageKey: (key: string) => string | null;
-  warn: (type: RuntimeWarning["type"], detail: string) => void;
+  warn: (
+    type: RuntimeWarning["type"],
+    detail: string,
+    line?: ParsedCommandLine,
+  ) => void;
 }
 
 /** GetFloat and Command.TryGetParam convert an explicit null to zero. */
@@ -76,11 +81,14 @@ export class CgItemPanel extends ExecutorComponent {
   }
 
   protected getExecutors(): PanelExecutors {
-    return {
-      cgitem: (line) => this.executeShowCgItem(line),
-      cgitemshake: (line) => this.executeShakeCgItem(line),
-      hidecgitem: (line) => this.executeHideCgItem(line),
-    };
+    return withRequiredArgs(
+      {
+        cgitem: (line) => this.executeShowCgItem(line),
+        cgitemshake: (line) => this.executeShakeCgItem(line),
+        hidecgitem: (line) => this.executeHideCgItem(line),
+      },
+      (detail, line) => this.playback.warn("invalid_parameter", detail, line),
+    );
   }
 
   protected override forceCommandEnd(): void {

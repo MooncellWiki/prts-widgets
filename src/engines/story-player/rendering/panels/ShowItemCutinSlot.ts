@@ -1,6 +1,11 @@
 import { Graphics, Sprite, type Texture } from "pixi.js";
 
-import { exactArg, toString, tryConvertToInt32 } from "../../commandParams";
+import {
+  describeParam,
+  exactArg,
+  toString,
+  tryConvertToInt32,
+} from "../../commandParams";
 import { parseShowItemFadeStyle, ShowItemFadeStyle } from "../../showitem";
 import { STORY_HEIGHT, type StoryCommandArgs } from "../../types";
 
@@ -13,7 +18,7 @@ function readWidth(args: StoryCommandArgs): number | undefined {
   const width = tryConvertToInt32(value);
   if (width === null)
     throw new RangeError(
-      `Invalid showitem width ${JSON.stringify(value)}. Expected an Int32.`,
+      `Invalid showitem width ${describeParam(value)}. Expected an Int32.`,
     );
   return width;
 }

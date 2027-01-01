@@ -1,4 +1,5 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
+import { readStringParam } from "../commandParams";
 import { parseDecision, parsePredicateReferences } from "../log/semantics";
 
 import type { DecisionCommandPredicator } from "../DecisionCommandPredicator";
@@ -6,6 +7,7 @@ import type { WaitForDecision } from "../commandRegistry";
 import type { Context } from "../context";
 import type {
   DecisionPolicy,
+  DecisionSelection,
   ParsedCommandLine,
   StoryRenderer,
 } from "../types";
@@ -46,7 +48,10 @@ export class DecisionPanel extends ExecutorComponent {
       decision: (line) => this.executeDecision(line),
       // _ExecutePredicate (2791 @ 0x1841C7730) only replaces the references.
       predicate: (line) => {
-        this.predicator.setReferences(parsePredicateReferences(line));
+        const references = parsePredicateReferences(line);
+        if (references && "error" in references)
+          this.playback.warnInvalidParameter(references.error, line);
+        else this.predicator.setReferences(references);
         return "continue";
       },
     };
@@ -63,18 +68,24 @@ export class DecisionPanel extends ExecutorComponent {
     // options. The web player warns and continues for a missing options key.
     this.predicator.beginDecision();
     const parsed = parseDecision(line, this.context.audioVariables);
-    if (!parsed) {
+    if (!parsed || "error" in parsed) {
       this.playback.resetAutoPlayMode();
       this.playback.warnInvalidParameter(
-        "decision options parameter is missing",
+        parsed?.error ?? "decision options parameter is missing",
         line,
       );
       return "continue";
     }
 
     const options = parsed.options.map((option) => option.label);
-    const values = parsed.options.map((option) => option.value);
+    const values = parsed.options.flatMap((option) => option.value ?? []);
     const disabled = parsed.options.map((option) => option.disabled);
+    const applySelection = (selection: DecisionSelection) => {
+      // _SetOptionButtonSelect (2801 @ 0x18428B760) requires a readable
+      // values list only on commit. The Web view supplies both index and value.
+      readStringParam(line, "values");
+      this.predicator.applySelection(line.lineNumber, selection);
+    };
     if (options.length > OBSERVED_MAX_DECISION_OPTIONS)
       this.playback.warnInvalidParameter(
         `too many decision options: ${options.length} > observed maximum ${OBSERVED_MAX_DECISION_OPTIONS}`,
@@ -95,16 +106,12 @@ export class DecisionPanel extends ExecutorComponent {
       optionIndex >= 0 &&
       optionIndex < options.length
     ) {
-      this.predicator.applySelection(line.lineNumber, {
-        optionIndex,
-        value: values[optionIndex] ?? 0,
-      });
+      applySelection({ optionIndex, value: values[optionIndex] ?? 0 });
       return "continue";
     }
 
     return {
-      applySelection: (selection) =>
-        this.predicator.applySelection(line.lineNumber, selection),
+      applySelection,
       closeDecision: () => this.renderer.settleDecision(),
       showDecision: (onSelect) =>
         this.renderer.showDecision(options, values, disabled, onSelect),

@@ -7,7 +7,6 @@ import type { ParsedCommandLine, StoryRenderer } from "../types";
 export class BattleEffectPanel extends ExecutorComponent {
   constructor(
     private readonly renderer: StoryRenderer,
-    private readonly variables: Readonly<Record<string, unknown>> | undefined,
     private readonly quick: () => boolean,
     private readonly warn: (
       type: "invalid_parameter" | "unsupported_visual",
@@ -20,7 +19,7 @@ export class BattleEffectPanel extends ExecutorComponent {
 
   protected getExecutors(): PanelExecutors {
     const run: PanelExecutors[string] = (line) => {
-      const result = parseBattleEffect(line, this.variables);
+      const result = parseBattleEffect(line);
       if (result.type === "show") {
         this.renderer.showBattleEffect(result.input);
       } else if (result.type === "clear") {

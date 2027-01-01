@@ -3,6 +3,13 @@ import { tryParseInt32 } from "./commandParams";
 
 import type { StoryCharacterEntry, StoryLinkNode } from "./types";
 
+export function lookupCharacter(
+  linkMap: Record<string, StoryLinkNode>,
+  key: string,
+): StoryLinkNode | undefined {
+  return Object.hasOwn(linkMap, key) ? linkMap[key] : undefined;
+}
+
 /**
  * Native provenance: `Torappu.AVG.AVGCharacterSlot._LoadImage` and the three
  * private helpers it inlines -- `_TryParseBody` (`$`), `_TryParseAlias` (`@`)
@@ -184,7 +191,7 @@ export function resolveCharacterRef(
   if (!rawRef) return MISSING;
   const normalized = rawRef.toLowerCase();
 
-  const directLink = linkMap[normalized];
+  const directLink = lookupCharacter(linkMap, normalized);
   if (directLink?.array[0]?.name) {
     if (directLink.bodies && nativeSlotThrows(directLink.bodies, null, 0))
       return NATIVE_THROWS;
@@ -226,7 +233,7 @@ function resolveParsedCharacterRef(
   parsed: NativeCharacterRef,
   native: boolean,
 ): CharacterRefResolution {
-  const link = linkMap[parsed.base];
+  const link = lookupCharacter(linkMap, parsed.base);
   if (!link) return MISSING;
   const hasSlotIndices =
     link.array.length > 0 && link.array.every(hasNativeSlot);

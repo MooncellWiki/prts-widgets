@@ -1,3 +1,5 @@
+import { skipNullArgs } from "./commandParams";
+
 import type {
   CommandExecutor,
   CommandRegistry,
@@ -7,6 +9,7 @@ import type {
   WaitForFrame,
 } from "./commandRegistry";
 import type { ExecutionHandle } from "./execution";
+import type { ParsedCommandLine } from "./types";
 
 export type ExecutorResult =
   | "continue"
@@ -21,6 +24,18 @@ export type ExecutorResult =
 export type PanelExecutors = Readonly<
   Record<string, CommandExecutor<ExecutorResult>>
 >;
+
+export function withRequiredArgs(
+  executors: PanelExecutors,
+  warn: (detail: string, line: ParsedCommandLine) => void,
+): PanelExecutors {
+  const result: Record<string, CommandExecutor<ExecutorResult>> = {};
+  for (const [name, execute] of Object.entries(executors)) {
+    result[name] = (line, isCurrent) =>
+      skipNullArgs(line, warn) ? "continue" : execute(line, isCurrent);
+  }
+  return result;
+}
 
 interface Execution {
   isCurrent: () => boolean;

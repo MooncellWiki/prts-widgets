@@ -1,9 +1,7 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
 import {
-  exactArg,
-  toBoolean,
-  toOptionalNumber,
-  toString,
+  readMultilineParams,
+  readStringParam,
   TYPE_WRITER_ORIGIN_DELAY_MS,
 } from "../commandParams";
 import { AVGEvent, type EventPool } from "../eventPool";
@@ -59,7 +57,7 @@ export class DialogPanel extends ExecutorComponent {
     return {
       dialog: (line) =>
         this.executeDialog(
-          toString(exactArg(line.args, "name")),
+          line.content ? readStringParam(line, "name") : "",
           line.content,
           line.lineNumber,
         ),
@@ -149,17 +147,16 @@ export class DialogPanel extends ExecutorComponent {
       this.renderer.hideDialogue();
       return "continue";
     }
+    const { speaker, delay, end } = readMultilineParams(line);
     this.multilineText += text;
-    this.multilineEnd = toBoolean(exactArg(line.args, "end"), false);
+    this.multilineEnd = end;
     this.playback.setDisplayedLine(line.lineNumber);
     // _ExecuteMultiline defaults `delay` to the current global delay in
     // seconds before dividing by originDelay (40ms). A missing delay at
     // button-auto level 1 therefore types at 0.25x the usual interval.
-    const scriptedDelay = toOptionalNumber(exactArg(line.args, "delay"));
-    const delaySeconds =
-      scriptedDelay ?? this.playback.typeWriterDelayMs() / 1000;
+    const delaySeconds = delay ?? this.playback.typeWriterDelayMs() / 1000;
     this.multilineShownChars = this.beginText(
-      toString(exactArg(line.args, "name")),
+      speaker,
       this.multilineText,
       "multiline",
       {

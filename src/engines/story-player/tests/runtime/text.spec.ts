@@ -488,6 +488,10 @@ describe("StoryRuntime", () => {
   it.each([
     ['[timersticker(size="44.5")]', "timersticker size"],
     ["[timersticker(time=2147483648)]", "timersticker time"],
+    [
+      "[timersticker(time=9007199254740993)]",
+      "timersticker time=9007199254740993",
+    ],
     ['[timersticker(ato="oops")]', "timersticker ato"],
     ['[timerclear(duration="oops")]', "timerclear duration"],
     ['[timerclear(duration="1e40")]', "timerclear duration"],
@@ -826,6 +830,22 @@ describe("StoryRuntime", () => {
     expect(renderer.stickerCalls[1]?.delayMs).toBe(40);
   });
 
+  it.each([
+    ["9007199254740993", "9007199254740993"],
+    ["1e15", "1E+15"],
+    ["false", "False"],
+  ])("reads boxed sticker text %s as %s", async (value, expected) => {
+    const renderer = new FakeRenderer();
+    const runtime = new StoryRuntime(
+      createContext([`[Sticker("id":"s","text":${value},delay=0)]`]),
+      renderer,
+      new FakeAudio(),
+    );
+    await runtime.start();
+    expect(renderer.stickerCalls[0]?.text).toBe(expected);
+    runtime.destroy();
+  });
+
   it("uses native sticker id state for show, append, and hide", async () => {
     const renderer = new FakeRenderer();
     const runtime = new StoryRuntime(
@@ -1161,9 +1181,8 @@ describe("StoryRuntime", () => {
         '[sticker(id="st1",text="hi",block=false)]',
         '[stickertween(id="st1",pto="300,500",pduration=2,ato=0,aduration=1,join=true,isend=true,block=true)]',
         '[stickertween(id="st1",rto=90,rduration=1,isend=true,block=true)]',
-        // ParseRotateParam reads `rto` as a bare float, so a Vector3-looking
-        // value leaves the group Empty: no tween is pushed at all, yet the
-        // block && isend check still fires.
+        // Convert.ToSingle uses AllowThousands, so commas in a scalar
+        // rotation are group separators (in contrast to the pto pair).
         '[stickertween(id="st1",rto="0,0,45",rduration=1,isend=true,block=true)]',
         '[name="A"]after',
       ]),
@@ -1205,8 +1224,12 @@ describe("StoryRuntime", () => {
     expect(runtime.getState()).toBe("waiting_input");
     await runtime.advance();
 
-    // The Vector3-shaped rto pushed nothing but still blocked.
-    expect(renderer.stickerTweenCalls).toHaveLength(2);
+    expect(renderer.stickerTweenCalls).toHaveLength(3);
+    expect(renderer.stickerTweenCalls[2]?.rotation).toEqual({
+      durationMs: 1000,
+      from: 0,
+      to: 45,
+    });
     expect(runtime.getState()).toBe("waiting_input");
     await runtime.advance();
     expect(renderer.lastDialogue).toEqual({ speaker: "A", text: "after" });
@@ -1219,7 +1242,7 @@ describe("StoryRuntime", () => {
         '[sticker(id="st1",text="hi",block=false)]',
         // `sto` alone makes the group: ParseScaleParam leaves sfrom at 0.
         '[stickertween(id="st1",sto=1.5,sduration=2,isend=true)]',
-        // A non-float `sto` leaves the group Empty, whatever sfrom says.
+        // ParseScaleParam also reads a scalar with group separators.
         '[stickertween(id="st1",sto="1,1",sfrom=1,isend=true)]',
         '[name="A"]after',
       ]),
@@ -1235,6 +1258,13 @@ describe("StoryRuntime", () => {
         isend: true,
         join: false,
         scale: { durationMs: 2000, from: 0, to: 1.5 },
+        timeScale: 1,
+      },
+      {
+        id: "st1",
+        isend: true,
+        join: false,
+        scale: { durationMs: 0, from: 1, to: 11 },
         timeScale: 1,
       },
     ]);

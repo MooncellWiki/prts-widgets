@@ -1,9 +1,11 @@
 import {
   ExecutorComponent,
+  withRequiredArgs,
   type ExecutorResult,
   type PanelExecutors,
 } from "../ExecutorComponent";
 import {
+  blockerStyle,
   boxedParamString,
   exactArg,
   getBool,
@@ -20,12 +22,19 @@ export class BlockerPanel extends ExecutorComponent {
       "cancelBlockerPreparation" | "resetBlocker" | "setBlocker"
     >,
     private readonly calculateFadeMs: (seconds: number) => number,
+    private readonly warnInvalidParameter: (
+      detail: string,
+      line: ParsedCommandLine,
+    ) => void,
   ) {
     super();
   }
 
   protected getExecutors(): PanelExecutors {
-    return { blocker: (line) => this.show(line) };
+    return withRequiredArgs(
+      { blocker: (line) => this.show(line) },
+      this.warnInvalidParameter,
+    );
   }
 
   reset(): void {
@@ -40,11 +49,7 @@ export class BlockerPanel extends ExecutorComponent {
 
   /** _ExecuteBlocker (2791 @ 0x184184890) tests IsZero on the scaled fade. */
   private show({ args }: ParsedCommandLine): ExecutorResult {
-    const styleArg = boxedParamString(exactArg(args, "style"));
-    const style =
-      styleArg === "slider" || styleArg === "verticalslider"
-        ? styleArg
-        : "default";
+    const style = blockerStyle(args);
     // GetFloat and GetBool use Convert.ToSingle and Convert.ToBoolean in 2791.
     const fadeMs = this.calculateFadeMs(
       getFiniteFloat(args, "fadetime") ?? 0.4,

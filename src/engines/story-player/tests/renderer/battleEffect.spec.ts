@@ -415,6 +415,8 @@ it("preserves visible weather and pending effects on invalid commands", async ()
     '[BgEffect(layer=1,fadetime="bad")]',
     '[BgEffect(name="rain",layer=2,fade="0")]',
     '[BgEffect(name="rain",layer=1,delay="bad")]',
+    "[BgEffect(x=9223372036854775808)]",
+    '[BgEffect("$ref":1)]',
     '[name="A"]after',
   ]);
   context.storyVariables = { invalid: null };
@@ -451,6 +453,8 @@ it("preserves visible weather and pending effects on invalid commands", async ()
         "fadetime",
         "fade",
         "delay",
+        "arguments",
+        "arguments",
       ].map((key, i) =>
         expect.objectContaining({
           type: "invalid_parameter",
@@ -459,6 +463,78 @@ it("preserves visible weather and pending effects on invalid commands", async ()
         }),
       ),
     );
+    expect(runtime.getState()).toBe("waiting_input");
+  } finally {
+    runtime.destroy();
+    view.clear();
+    layers.world.destroy({ children: true });
+  }
+});
+
+it("handles quoted keys, colon separators, and __proto__ without mis-clearing weather", async () => {
+  await loadEffect();
+  const layers = new LayerGraph();
+  layers.attach(new Container());
+  const view = new BattleEffectView(layers);
+  const renderer: StoryRenderer = new FakeRenderer();
+  renderer.showBattleEffect = (request) => view.show({ ...request, url });
+  renderer.resetBattleEffects = view.clear.bind(view);
+  const context = createContext([
+    '[BgEffect("layer"=1)]',
+    '[BgEffect("layer"="bad")]',
+    "[BgEffect(bogus)]",
+    '[BgEffect("name":"snow","layer":1)]',
+    "[Effect(__proto__=1)]",
+    '[name="A"]after',
+  ]);
+  const warnings: RuntimeWarning[] = [];
+  const runtime = new StoryRuntime(context, renderer, new FakeAudio(), {
+    onWarning: (warning) => warnings.push(warning),
+  });
+  try {
+    for (const layer of [1, 2])
+      view.show({ ...input, kind: "background", layer });
+    view.advanceTime(16);
+    const [layer1, layer2] = [...layers.battleEffects.children];
+    view.show({ ...input, delayMs: 125 });
+
+    const preloaded = collectContextAssetUrls(context).filter((item) =>
+      item.endsWith(".avgfx.tar"),
+    );
+    expect(preloaded).toEqual([
+      expect.stringContaining("/avg/effects/background/snow.avgfx.tar"),
+    ]);
+
+    await runtime.start();
+    // Line 1 cleared only layer 1; layer 2 stayed alive through lines 2-3;
+    // line 4 queued snow for layer 1; line 5 did not cancel the pending battle effect.
+    expect(layer1!.destroyed).toBe(true);
+    expect(layer2!.destroyed).toBe(false);
+    expect(layers.battleEffects.children).toHaveLength(1);
+
+    view.advanceTime(16);
+    expect(layers.battleEffects.children).toHaveLength(2);
+    expect(layer2!.destroyed).toBe(false);
+
+    view.advanceTime(109);
+    expect(layers.battleEffects.children).toHaveLength(3);
+
+    expect(warnings).toEqual([
+      expect.objectContaining({
+        detail: expect.stringContaining("layer"),
+        lineNumber: 2,
+        type: "invalid_parameter",
+      }),
+      expect.objectContaining({
+        detail: expect.stringContaining("arguments"),
+        lineNumber: 3,
+        type: "invalid_parameter",
+      }),
+      expect.objectContaining({
+        lineNumber: 5,
+        type: "unsupported_visual",
+      }),
+    ]);
     expect(runtime.getState()).toBe("waiting_input");
   } finally {
     runtime.destroy();

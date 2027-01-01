@@ -1,4 +1,12 @@
 import { joinAnimText } from "../animText";
+import {
+  boxedParamString,
+  exactArg,
+  readMultilineParams,
+  trimDotNetWhitespace,
+  tryConvertToBoolean,
+} from "../commandParams";
+import { resolveStoryLine } from "../parser";
 import { expandStoryText } from "../textVariables";
 
 import { ConditionStore } from "./condition";
@@ -34,7 +42,7 @@ import type {
  * - gate：predicate 恒过；value=0 恒过；references 空恒过；
  * - decision 先重置 value/references 再校验 options（无效 decision 也重置）；
  * - 被闸门挡住的 decision 完全不执行，旧 value/references 原样保留；
- * - 对白显示重置 multiline 累积（空对白也重置），空旁白不重置；
+ * - 非空对白和旁白重置 multiline 累积，空文本不重置；
  * - 闸门挡住的行不重置 multiline。
  *
  * multiline 累积是路径状态的一部分（受闸门控制的 multiline 只在部分
@@ -220,7 +228,13 @@ export function analyzeStoryFlow(
     return flushed;
   };
 
-  for (const line of lines) {
+  for (const raw of lines) {
+    if (raw.kind === "command" && raw.argsInvalid) continue;
+    const line = resolveStoryLine(raw, variables);
+    const decision =
+      line.kind === "command" && line.command === "decision"
+        ? parseDecision(line, variables)
+        : null;
     const lineIndex = line.lineNumber;
     const pending = new Map<string, PendingText>();
     const nextStates: SymbolicState[] = [];
@@ -261,8 +275,7 @@ export function analyzeStoryFlow(
         case "decision": {
           // pending multiline 属于选择前的观众，必须以选择前条件 flush
           const flushed = withFlushedMultiline(state, pending);
-          const parsed = parseDecision(line, variables);
-          if (!parsed) {
+          if (!decision || "error" in decision) {
             // 无效 decision：runtime 已重置 value/references，但不产生选择
             nextStates.push({
               ...flushed,
@@ -276,22 +289,22 @@ export function analyzeStoryFlow(
             decisions.set(lineIndex, {
               decisionId: lineIndex,
               lineIndex,
-              options: parsed.options,
+              options: decision.options,
             });
             domains.set(
               lineIndex,
-              parsed.options.map((option) => option.optionIndex),
+              decision.options.map((option) => option.optionIndex),
             );
             decisionCount += 1;
           }
-          for (const option of parsed.options) {
+          for (const option of decision.options) {
             nextStates.push({
               condition: conditions.and(
                 flushed.condition,
                 conditions.choice(lineIndex, option.optionIndex),
               ),
               references: null,
-              selectedValue: option.value,
+              selectedValue: option.value ?? 0,
               multiline: flushed.multiline,
             });
           }
@@ -300,10 +313,12 @@ export function analyzeStoryFlow(
 
         case "predicate": {
           // predicate 恒过闸门；pending multiline 的观众条件不受影响
-          nextStates.push({
-            ...state,
-            references: parsePredicateReferences(line),
-          });
+          const references = parsePredicateReferences(line);
+          nextStates.push(
+            references && "error" in references
+              ? state
+              : { ...state, references },
+          );
           break;
         }
 
@@ -314,11 +329,20 @@ export function analyzeStoryFlow(
             nextStates.push(state);
             break;
           }
+          let fragment: ReturnType<typeof readMultilineParams>;
+          try {
+            fragment = readMultilineParams(line);
+          } catch (error) {
+            if (!(error instanceof TypeError || error instanceof RangeError))
+              throw error;
+            nextStates.push(state);
+            break;
+          }
           const current = withAccumulationSource(state, "multiline", pending);
           // name 取该段首片段的（原生 UpdateCell 传 null 不改单元格名）
           const base = current.multiline ?? {
             lastLineIndex: lineIndex,
-            name: typeof line.args.name === "string" ? line.args.name : "",
+            name: fragment.speaker,
             source: "multiline" as const,
             text: "",
           };
@@ -330,8 +354,7 @@ export function analyzeStoryFlow(
               text: base.text + text,
             },
           };
-          if (line.args.end === true)
-            next = withFlushedMultiline(next, pending);
+          if (fragment.end) next = withFlushedMultiline(next, pending);
           nextStates.push(next);
           break;
         }
@@ -359,17 +382,22 @@ export function analyzeStoryFlow(
 
         case "sticker":
         case "subtitle": {
-          // hidelog 是 web 日志侧的过滤（播放面板与阅读模式都跳过）
-          if (line.args.hidelog === true) {
+          // 阅读模式只对贴纸文本去掉首尾空白。hidelog 读取失败时跳过本行。
+          const hide = exactArg(line.args, "hidelog");
+          const rawText = boxedParamString(exactArg(line.args, "text"));
+          const sticker = line.command === "sticker";
+          const text = sticker ? trimDotNetWhitespace(rawText) : rawText;
+          const rawMulti = exactArg(line.args, "multi");
+          const multi = tryConvertToBoolean(rawMulti);
+          if (
+            !text ||
+            (hide !== undefined && tryConvertToBoolean(hide) !== false) ||
+            (sticker && rawMulti !== undefined && multi === undefined)
+          ) {
             nextStates.push(state);
             break;
           }
-          const text = typeof line.args.text === "string" ? line.args.text : "";
-          if (!text) {
-            nextStates.push(state);
-            break;
-          }
-          if (line.args.multi === true) {
+          if (multi) {
             // multi=true 追加到同一个贴纸，日志上也合成一条（web 约定）；
             // 但与对白 multiline 分属不同 source，不会互相污染
             const current = withAccumulationSource(
@@ -402,12 +430,13 @@ export function analyzeStoryFlow(
         case "dialog": {
           // `[Dialog(text)]` / `[imagegroup=..]文本` 等落到 dialog 哨兵命令；
           // 只有带 content 的才像对白一样显示并重置 multiline
+          const name = exactArg(line.args, "name");
           nextStates.push(
-            line.content
+            line.content && name !== null
               ? appendLine(
                   state,
                   lineIndex,
-                  typeof line.args.name === "string" ? line.args.name : "",
+                  boxedParamString(name),
                   line.content,
                   "dialogue",
                   pending,
@@ -454,16 +483,15 @@ export function analyzeStoryFlow(
 
     // decision 行产生一个 choice emission（audience = 执行该 decision 的
     // 全部状态条件之和）；被闸门挡住的路径看不到这个选择框。
-    if (line.kind === "command" && line.command === "decision") {
-      const parsed = parseDecision(line, variables);
+    if (decision && "options" in decision) {
       const executing = states.filter((state) => passesGate(state, line));
-      if (parsed && executing.length > 0) {
+      if (executing.length > 0) {
         const choiceEmission: ChoiceEmission = {
           audience: conditions.or(executing.map((state) => state.condition)),
           decisionId: lineIndex,
           kind: "choice",
           lineIndex,
-          options: parsed.options,
+          options: decision.options,
         };
         emissions.push(choiceEmission);
       }

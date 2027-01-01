@@ -5,6 +5,7 @@ import {
 } from "../ExecutorComponent";
 import { normalizeImageKey } from "../asset";
 import {
+  skipNullArgs,
   exactArg,
   getBool,
   getFiniteFloat,
@@ -89,6 +90,12 @@ export class ImagePanel extends ExecutorComponent {
 
   /** _ExecuteImageTween (2791 @ 0x1841AD170) uses literal seconds. */
   private move(line: ParsedCommandLine): ExecutorResult {
+    if (
+      skipNullArgs(line, (detail, source) =>
+        this.warn("invalid_parameter", detail, source),
+      )
+    )
+      return "continue";
     const { args } = line;
     const seconds = getFiniteFloat(args, "duration") ?? 0;
     const timed = hasTweenDuration(seconds);

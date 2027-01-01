@@ -9,7 +9,10 @@ import {
   SLIDE_MASK_TEXTURE_URL,
   STAMP_ASSETS,
 } from "@/engines/story-player/assets";
-import type { Context } from "@/engines/story-player/context";
+import {
+  type Context,
+  normalizeCharacterMap,
+} from "@/engines/story-player/context";
 import {
   collectContextAssetManifest,
   collectContextAssetUrls,
@@ -190,7 +193,7 @@ describe("preloadContextAssets", () => {
 
   it("preheats the bundled blocker wipe texture for the two slider styles", async () => {
     for (const style of ["slider", "verticalslider", "Slider", "default"]) {
-      const context = createContext([`[blocker(style=${style})]`]);
+      const context = createContext([`[blocker(style="${style}")]`]);
       await preloadContextAssets(context);
       const urls = loadMock.mock.lastCall![0];
       expect(urls.includes(SLIDE_MASK_TEXTURE_URL)).toBe(
@@ -201,6 +204,31 @@ describe("preloadContextAssets", () => {
       );
     }
   });
+
+  it.each(["slider", "verticalslider"])(
+    "unboxes %s, interlude aliases and the CG blocker before preload",
+    async (style) => {
+      const context = createContext([
+        `[Blocker(style={$values:"${style}"})]`,
+        '[Interlude(type={$values:"uichar"},name="cutin_char_21#1")]',
+        '[Interlude(type={$values:"bg"},name="bg_test")]',
+        '[Interlude(type={$values:"char"},name="avg_npc_180#3")]',
+        '[CGItem(style={$values:"blocker"},image="unneeded")]',
+      ]);
+      expect(collectContextAssetUrls(context)).toEqual([]);
+      await preloadContextAssets(context);
+      const urls = loadMock.mock.lastCall![0];
+      expect(urls).toEqual(
+        expect.arrayContaining([
+          SLIDE_MASK_TEXTURE_URL,
+          "https://torappu.prts.wiki/assets/avg/cutin/cutin_char_21.png",
+          "https://torappu.prts.wiki/assets/avg/background/bg_test.png",
+          "https://torappu.prts.wiki/assets/avg/characters/avg_npc_180/avg_npc_180_3.png",
+        ]),
+      );
+      expect(urls.join(" ")).not.toContain("unneeded");
+    },
+  );
 
   it("preloads cut-in art and keeps bundled interlude textures out of the asset list", async () => {
     const context = createContext([
@@ -223,6 +251,14 @@ describe("preloadContextAssets", () => {
         ...storyUrls,
         ...Object.values(INTERLUDE_ASSETS),
       ]),
+    );
+  });
+
+  it("replaces orphaned surrogate escapes before encoding cut-in URLs", async () => {
+    const context = createContext(['[CharacterCutin("background":"\\uD800")]']);
+    await preloadContextAssets(context);
+    expect(loadMock.mock.calls[0]?.[0]).toContain(
+      "https://torappu.prts.wiki/assets/avg/background/%EF%BF%BD.png",
     );
   });
 
@@ -264,6 +300,27 @@ describe("preloadContextAssets", () => {
     expect(batch).not.toContain(
       "https://torappu.prts.wiki/assets/avg/background/wrong_case_or_spaces.png",
     );
+  });
+
+  it("does not inherit spell sticker actions from the host when warming fonts", async () => {
+    const previous = Object.getOwnPropertyDescriptor(
+      Object.prototype,
+      "action",
+    );
+    try {
+      Object.defineProperty(Object.prototype, "action", {
+        configurable: true,
+        writable: true,
+        value: "hide",
+      });
+      await preloadContextAssets(createContext(['[SpellSticker(id="s")]hi']));
+      expect(loadFontMock.mock.calls.map(([font]) => font.family)).toContain(
+        "RoHMinSinkStd-UB",
+      );
+    } finally {
+      if (previous) Object.defineProperty(Object.prototype, "action", previous);
+      else Reflect.deleteProperty(Object.prototype, "action");
+    }
   });
 
   it("loads the dialog font always and the template fonts only when used", async () => {
@@ -604,4 +661,25 @@ describe("preloadContextAssets", () => {
       DIALOG_FRAME_URL,
     ]);
   });
+});
+
+describe("own character resources", () => {
+  it.each(["__proto__", "constructor"])(
+    "preloads only an own %s entry",
+    async (key) => {
+      const context = createContext([`[Character(name="${key}")]`]);
+      const node = context.linkMap.avg_1012_skadisp_1!;
+      context.linkMap = {};
+      await preloadContextAssets(context);
+      const missing = collectContextAssetUrls(context);
+      context.linkMap = Object.create({ [key]: node });
+      expect(collectContextAssetUrls(context)).toEqual(missing);
+      context.linkMap = normalizeCharacterMap({ [key]: node });
+      expect(Object.getPrototypeOf(context.linkMap)).toBeNull();
+      expect(collectContextAssetUrls(context).join(" ")).toContain(
+        "avg_1012_skadisp_1",
+      );
+      await preloadContextAssets(context);
+    },
+  );
 });

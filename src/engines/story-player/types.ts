@@ -4,7 +4,12 @@ import type { RichChar } from "./richtext";
 export const STORY_WIDTH = 1280;
 export const STORY_HEIGHT = 720;
 
-export type StoryCommandValue = boolean | number | string | null;
+// Int64 values with 16+ digits use bigint to distinguish them from Double.
+export type StoryCommandScalar = boolean | number | bigint | string | null;
+
+// Keep an explicit $values wrapper distinct from a top-level $variable.
+export type StoryCommandValue =
+  StoryCommandScalar | { readonly $values: StoryCommandScalar };
 export type StoryCommandArgs = Record<string, StoryCommandValue>;
 
 export interface StoryFaceRect {
@@ -67,7 +72,13 @@ export interface StoryLinkNode {
 }
 
 export interface ParsedCommandLine {
+  variablesResolved?: true;
   args: StoryCommandArgs;
+  /** Set when the parameter list cannot be read as a command dictionary. */
+  argsInvalid?: true;
+  argsError?: string;
+  /** A successfully resolved null root. args remains the safe lookup view. */
+  argsNull?: true;
   command: string;
   content: string;
   kind: "command";
@@ -78,6 +89,7 @@ export interface ParsedCommandLine {
 }
 
 export interface ParsedDialogueLine {
+  variablesResolved?: true;
   kind: "dialogue";
   lineNumber: number;
   raw: string;
@@ -981,8 +993,8 @@ export interface PlaySoundInput {
 
 export interface StoryAudio {
   destroy: () => void;
-  playMusic: (input: PlayMusicInput) => Promise<void>;
-  playSound: (input: PlaySoundInput) => Promise<void>;
+  playMusic: (input: PlayMusicInput, source?: "command") => Promise<void>;
+  playSound: (input: PlaySoundInput, source?: "command") => Promise<void>;
   /**
    * Native port: `CommonExecutors._ResetAudio`(2791 VA 0x1841C6200)—— story
    * 结束(OnReset)时遍历 `m_allSoundChannels` 对每个残留 SOUND channel 调

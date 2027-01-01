@@ -1,9 +1,5 @@
-import {
-  boxedParamString,
-  convertStoryParameter,
-  exactArg,
-  toString,
-} from "./commandParams";
+import { convertStoryParameter } from "./commandArgs";
+import { boxedParamString, exactArg, toString } from "./commandParams";
 
 import type { EffectKind, StoryCommandArgs } from "./types";
 
@@ -114,7 +110,7 @@ export function resolveStoryAudioByKey(
   let key = rawKey.trim();
   if (key.startsWith("$")) {
     // AVGVariableConfig.Convert precedes GetString (2791 @ 0x1869417D0).
-    const value = convertStoryParameter(key, variables ?? undefined);
+    const value = convertStoryParameter(key, variables ?? undefined, "folded");
     if (value === key) return null;
     key = boxedParamString(value).trim();
   }

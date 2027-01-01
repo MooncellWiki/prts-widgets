@@ -1,10 +1,16 @@
-import { boxedParamString, tryParseEnum } from "./commandParams";
+import { parseCommandArgs, convertStoryParameter } from "./commandArgs";
+import {
+  boxedParamString,
+  exactArg,
+  readBooleanParam,
+  readStringParam,
+  tryParseEnum,
+} from "./commandParams";
 
 import type {
-  ParsedDialogueLine,
+  ParsedCommandLine,
   ParsedLine,
   StoryCommandArgs,
-  StoryCommandValue,
   StoryMetadata,
 } from "./types";
 
@@ -16,150 +22,22 @@ import type {
  * deliberately retain source case, matching the native parameter dictionary.
  *
  */
-const commandRegex = /^\[\s*(?:(.*?)\((.*)\)|(?:([.|\w]*)|(.*)))\s*\]\s*(.*)/;
+// RegexOptions.ECMAScript (0x184293390) limits \s on the shell only.
+const commandRegex =
+  /^\[[\t-\r ]*(?:([^\n]*?)\(([^\n]*)\)|(?:([.|\w]*)|([^\n]*)))[\t-\r ]*\][\t-\r ]*([^\n]*)/;
 // Param keys are case-sensitive in the native dictionary, so `[Name="X"]` is a
 // dialog line whose `name` lookup misses -- it renders without a speaker rather
 // than treating X as one.
-const dialogueInnerRegex = /^name\s*=\s*"((?:\\.|[^"])*)"$/;
+const dialogueInnerRegex = /^name\s*=\s*"(?:\\[^\n]|[^"\\])*"$/;
 
-function splitArgs(raw: string) {
-  const output: { commaTerminated: boolean; part: string }[] = [];
-  let current = "";
-  let depth = 0;
-  let quote: '"' | "'" | null = null;
-  let escaped = false;
-
-  for (let index = 0; index < raw.length; index += 1) {
-    const char = raw[index]!;
-    if (escaped) {
-      current += char;
-      escaped = false;
-      continue;
-    }
-    if (char === "\\" && quote) {
-      current += char;
-      escaped = true;
-      continue;
-    }
-    if (quote) {
-      current += char;
-      if (char === quote) quote = null;
-      continue;
-    }
-    // JsonTextReader.ParseComment (2791 @ 0x1861B70B0) consumes block
-    // comments between parameter tokens. Keep adjacent tokens separated.
-    if (char === "/" && raw[index + 1] === "*") {
-      const end = raw.indexOf("*/", index + 2);
-      if (end !== -1) {
-        current += " ";
-        index = end + 1;
-        continue;
-      }
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      current += char;
-      continue;
-    }
-    if (char === "(") {
-      depth += 1;
-    } else if (char === ")") {
-      depth = Math.max(0, depth - 1);
-    } else if (char === "," && depth === 0) {
-      const part = current.trim();
-      if (part) output.push({ commaTerminated: true, part });
-      current = "";
-      continue;
-    }
-    current += char;
-  }
-
-  const part = current.trim();
-  if (part) output.push({ commaTerminated: false, part });
-  return output;
-}
-
-const quotedEscapeCharacters: Readonly<Record<string, string>> = {
-  '"': '"',
-  "'": "'",
-  "/": "/",
-  "\\": "\\",
-  b: "\b",
-  f: "\f",
-  n: "\n",
-  r: "\r",
-  t: "\t",
-};
-
-/** JsonTextReader.ReadStringIntoBuffer (2791 @ 0x1861BD6E0). */
-function unescapeQuoted(value: string): string {
-  return value
-    .slice(1, -1)
-    .replace(/\\(u[\da-fA-F]{4}|.)/g, (_match, escaped: string) => {
-      if (escaped.length === 5)
-        return String.fromCharCode(Number.parseInt(escaped.slice(1), 16));
-      return quotedEscapeCharacters[escaped] ?? `\\${escaped}`;
-    });
-}
-
-function parseValue(value: string): StoryCommandValue {
-  if (
-    value.length >= 2 &&
-    ((value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'")))
-  ) {
-    return unescapeQuoted(value);
-  }
-  if (value === "true") return true;
-  if (value === "false") return false;
-  // JsonTextReader.ParseValue (2791 @ 0x1861B9FC0) accepts these bare
-  // literals. CreateValueInternal boxes the floats and reads undefined as null.
-  if (value === "null" || value === "undefined") return null;
-  if (value === "NaN" || value === "Infinity" || value === "-Infinity")
-    return Number(value);
-  // 2791 JsonTextReader.ParseNumber @ 0x1861B7F50 reads hex and
-  // leading-zero integers as base 16 and 8, with signed Int64 results.
-  const integerLiteral = /^0x[0-9a-f]+$/i.test(value)
-    ? value
-    : /^0[0-7]+$/.test(value)
-      ? `0o${value.slice(1)}`
-      : null;
-  if (integerLiteral) {
-    const integer = Number(integerLiteral);
-    if (Number.isSafeInteger(integer) || typeof BigInt === "undefined")
-      return integer;
-    const exact = BigInt(integerLiteral);
-    if (exact === BigInt.asUintN(64, exact))
-      return Number(BigInt.asIntN(64, exact));
-  }
-  // Preserve the boxed value type produced by Newtonsoft for GetInt/GetEnum.
-  if (/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value))
-    return Number(value);
-  return value;
-}
-
-function parseArgs(raw: string): StoryCommandArgs {
-  const args: StoryCommandArgs = {};
-  for (const { commaTerminated, part } of splitArgs(raw)) {
-    const separator = part.indexOf("=");
-    if (separator === -1) continue;
-    const key = part.slice(0, separator).trim();
-    // ParseValue (2791 @ 0x1861B9FC0) and ParsePostValue (0x1861B9170)
-    // skip NUL and Char.IsWhiteSpace, including NEL outside quoted values.
-    const value = part
-      .slice(separator + 1)
-      .replace(/^[\s\u0085\0]+|[\s\u0085\0]+$/g, "");
-    // JsonTextReader.ParseValue (2791 @ 0x1861B9FC0) emits Undefined for a
-    // comma in value position, just as it does for the undefined literal.
-    if (key)
-      args[key] = commaTerminated && value === "" ? null : parseValue(value);
-  }
-  return args;
-}
-
-function parseDialogueSpeaker(inner: string): string | null {
-  const match = inner.match(dialogueInnerRegex);
-  return match ? unescapeQuoted(`"${match[1]}"`) : null;
+/** Preprocessing must ignore rejected commands while preserving line indices. */
+export function isValidCommand<Name extends string>(
+  line: ParsedLine | undefined,
+  command: Name,
+): line is ParsedCommandLine & { command: Name; argsInvalid?: never } {
+  return (
+    line?.kind === "command" && !line.argsInvalid && line.command === command
+  );
 }
 
 export function parseLine(raw: string, lineNumber = 1): ParsedLine {
@@ -170,40 +48,39 @@ export function parseLine(raw: string, lineNumber = 1): ParsedLine {
     const bareName = match[3];
     const bareFallback = match[4];
     const content = match[5] ?? "";
-    const speaker = bareFallback
-      ? parseDialogueSpeaker(bareFallback.trim())
-      : null;
+    const args = parseCommandArgs(parenthesizedArgs ?? bareFallback ?? "");
 
-    if (speaker !== null) {
-      const dialogue: ParsedDialogueLine = {
+    if (
+      bareFallback &&
+      args &&
+      Object.hasOwn(args, "name") &&
+      dialogueInnerRegex.test(bareFallback.trim())
+    ) {
+      return {
         kind: "dialogue",
         lineNumber,
         raw,
-        speaker,
+        speaker: boxedParamString(exactArg(args, "name")),
         text: content,
       };
-      return dialogue;
     }
 
-    // When neither the parenthesized nor the bare name group matches, _ParseCommand
-    // falls back to the sentinel "dialog" -- the same key DialogPanel registers
-    // _ExecuteDialog under. `[imagegroup=...]` and friends are dialog commands
-    // carrying params, not unregistered commands.
-    const command = (bareName || parenthesizedName || "dialog")
-      .trim()
-      .toLowerCase();
-    if (command) {
-      return {
-        args: parseArgs(parenthesizedArgs ?? bareFallback ?? ""),
-        command,
-        content,
-        kind: "command",
-        lineNumber,
-        paramPresent: parenthesizedArgs !== undefined || Boolean(bareFallback),
-        raw,
-        trailingText: content,
-      };
-    }
+    // _ParseCommand (PC 2801 @ 0x1842928C0) lowercases the capture as is,
+    // including spaces before "(". Unnamed tags such as [imagegroup=...]
+    // use the "dialog" executor.
+    const command = (bareName || parenthesizedName || "dialog").toLowerCase();
+    return {
+      args: args ?? {},
+      ...(args === undefined ? { argsInvalid: true as const } : {}),
+      ...(args === null ? { argsNull: true as const } : {}),
+      command,
+      content,
+      kind: "command",
+      lineNumber,
+      paramPresent: parenthesizedArgs !== undefined || Boolean(bareFallback),
+      raw,
+      trailingText: content,
+    };
   }
 
   return {
@@ -248,25 +125,88 @@ function logicalLines(source: string | readonly string[]): LogicalLine[] {
   return output;
 }
 
-export function parseScript(source: string | readonly string[]): ParsedLine[] {
+type StoryVariables = Readonly<Record<string, unknown>>;
+
+// Only clip names get the wiki's case-insensitive alias fallback. Channel,
+// volume, and other arguments use the native dictionary exactly once.
+function isAudioResource(command: string, key: string): boolean {
+  return (
+    (key === "key" &&
+      (command === "playsound" ||
+        command === "stopsound" ||
+        command === "playmusic")) ||
+    (key === "intro" && command === "playmusic")
+  );
+}
+
+/** AVGParser._ParseCommand / AVGVariableConfig.Convert (2801 @ 0x18425CCF0).
+ * Substitute only top-level strings. Logs may receive either raw lines or an
+ * already resolved script, so never reinterpret the result as another key.
+ */
+export function resolveStoryLine(
+  line: ParsedLine,
+  variables?: StoryVariables,
+  audioAliases?: StoryVariables,
+): ParsedLine {
+  if (!variables || line.kind === "narration" || line.variablesResolved)
+    return line;
+  if (line.kind === "dialogue") {
+    if (!line.speaker.startsWith("$")) return line;
+    const speaker = convertStoryParameter(line.speaker, variables, "exact");
+    // Preserve the present null for the typed getter in DialogPanel.
+    if (speaker === null)
+      return {
+        args: { name: null },
+        command: "dialog",
+        content: line.text,
+        kind: "command",
+        lineNumber: line.lineNumber,
+        paramPresent: true,
+        raw: line.raw,
+        trailingText: line.text,
+        variablesResolved: true,
+      };
+    return {
+      ...line,
+      variablesResolved: true,
+      speaker: boxedParamString(speaker),
+    };
+  }
+  let args: StoryCommandArgs | undefined;
+  for (const [key, value] of Object.entries(line.args)) {
+    if (typeof value !== "string" || !value.startsWith("$")) continue;
+    args ??= { ...line.args };
+    const alias =
+      isAudioResource(line.command, key) &&
+      !Object.hasOwn(variables, value.slice(1));
+    args[key] =
+      (alias
+        ? convertStoryParameter(value, audioAliases, "folded")
+        : convertStoryParameter(value, variables)) ?? null;
+  }
+  return args ? { ...line, args, variablesResolved: true } : line;
+}
+
+export function parseScript(
+  source: string | readonly string[],
+  variables?: StoryVariables,
+  audioAliases?: StoryVariables,
+): ParsedLine[] {
   const sourceLines = logicalLines(source);
-  const lines = sourceLines.map((line) => parseLine(line.raw, line.lineNumber));
+  const lines = sourceLines.map((line) =>
+    resolveStoryLine(
+      parseLine(line.raw, line.lineNumber),
+      variables,
+      audioAliases,
+    ),
+  );
   const last = lines.at(-1);
-  if (!(last?.kind === "command" && last.command === "endtip")) {
+  // AVGParser._AppendEndTip (PC 2801 @ 0x184292730) exempts both terminal
+  // commands. Empty scripts still receive the blocking endtip.
+  if (!isValidCommand(last, "endtip") && !isValidCommand(last, "gotopage")) {
     const lineNumber = sourceLines.at(-1)?.lineNumber ?? 1;
-    // Native provenance: `Torappu.AVG.AVGParser.TryParse(string, List<Command>)`
-    // (2.7.61: 0x183E7E450, plus the extracted `_AppendEndTip` 0x183E7EA10;
-    // 2.7.81: TryParse 0x183FFB410, _AppendEndTip 0x183FFB9D0) and
-    // `Torappu.AVG.AVGUtils.GenerateEndtipCommand` (2.7.61: 0x183E40F70;
-    // 2.7.81: 0x183FA2B40). Native appends when the commands list is non-null
-    // and `Count <= 0 || Last(commands).command != "endtip"`, so an EMPTY
-    // command list (empty / whitespace-only / comment-only script) also
-    // receives the implicit terminal endtip. The generated command leaves
-    // `content` null (the executor shows an empty-text dialog) and
-    // `lineNumber` at the ctor default 0 — native `Command` does carry a
-    // `lineNumber` field (2.7.81 offset 0x28) with 1-based values for parsed
-    // commands, so the appended line's `lineNumber` here is a web diagnostic
-    // only.
+    // AVGUtils.GenerateEndtipCommand (0x18425A390) leaves content null and
+    // lineNumber at 0. Web diagnostics use the last source line.
     lines.push({
       args: { block: true },
       command: "endtip",
@@ -279,13 +219,6 @@ export function parseScript(source: string | readonly string[]): ParsedLine[] {
     });
   }
   return lines;
-}
-
-function metadataValue(
-  args: StoryCommandArgs,
-  key: string,
-): StoryCommandValue | undefined {
-  return args[key];
 }
 
 // Native provenance: `Torappu.AVG.AVGController.FitMode` and
@@ -331,60 +264,69 @@ enum CharacterSortType {
   BY_HANDBOOKSTAGE_DOWN = 27,
 }
 
-export function parseStory(source: string | readonly string[]): {
+export function parseStory(
+  source: string | readonly string[],
+  variables?: StoryVariables,
+  audioAliases?: StoryVariables,
+): {
   lines: ParsedLine[];
   metadata: StoryMetadata;
 } {
-  const lines = parseScript(source);
+  const lines = parseScript(source, variables, audioAliases);
   const first = lines[0];
-  const header =
-    first?.kind === "command" && first.command === "header" ? first : undefined;
+  const header = isValidCommand(first, "header") ? first : undefined;
+  try {
+    return { lines, metadata: readMetadata(header) };
+  } catch (error) {
+    if (!header || !(error instanceof TypeError)) throw error;
+    lines[0] = { ...header, argsInvalid: true, argsError: error.message };
+    return { lines, metadata: readMetadata() };
+  }
+}
+
+function readMetadata(header?: ParsedCommandLine): StoryMetadata {
+  const args = header?.args ?? {};
+  const flag = (key: string) =>
+    header ? readBooleanParam(header, key) : undefined;
+  // AVGParser.TryParse (2801 @ 0x184291B00) reads the story key and flags
+  // in this order. The first failed conversion invalidates the whole header.
+  const id = header ? readStringParam(header, "key") : "";
+  const isTutorial = flag("is_tutorial") ?? false;
+  const isSkippable = flag("is_skippable") ?? !isTutorial;
+  const isVideoOnly = flag("is_video_only") ?? false;
+  const isAutoable = flag("is_autoable") ?? (!isTutorial && !isVideoOnly);
+  const denyAutoSwitchScene = flag("deny_auto_switch_scene") ?? false;
+  const dontClearGameObjectPoolOnStart =
+    flag("dont_clear_gameobjectpool_onstart") ?? false;
   // Native provenance: `GetEnum<FitMode>(header.param, "fit_mode", DEFAULT,
   // ignoreCase: true)` and `GetEnum<CharacterSortType>(header.param,
   // "char_sort_type", BY_GAIN_TIME_DOWN, true)` in `AVGParser.TryParse(String,
   // StoryParam, Story&)` -- numeric literals resolve by enum value and
   // unparseable values fall back to the default.
   const fitMode = tryParseEnum(
-    boxedParamString(header?.args.fit_mode),
+    boxedParamString(exactArg(args, "fit_mode")),
     FitMode,
     true,
   );
   const sortType = tryParseEnum(
-    boxedParamString(header?.args.char_sort_type),
+    boxedParamString(exactArg(args, "char_sort_type")),
     CharacterSortType,
     true,
   );
-  const isTutorial = metadataValue(header?.args ?? {}, "is_tutorial") === true;
-  const isVideoOnly =
-    metadataValue(header?.args ?? {}, "is_video_only") === true;
-  const autoable = metadataValue(header?.args ?? {}, "is_autoable");
-  const skippable = metadataValue(header?.args ?? {}, "is_skippable");
   return {
-    lines,
-    metadata: {
-      args: header?.args ?? {},
-      // The metadata view exposes a name, so unnamed sort ordinals use its default.
-      characterSortType:
-        CharacterSortType[sortType ?? CharacterSortType.BY_GAIN_TIME_DOWN] ??
-        "BY_GAIN_TIME_DOWN",
-      denyAutoSwitchScene:
-        metadataValue(header?.args ?? {}, "deny_auto_switch_scene") === true,
-      dontClearGameObjectPoolOnStart:
-        metadataValue(
-          header?.args ?? {},
-          "dont_clear_gameobjectpool_onstart",
-        ) === true,
-      fitMode: fitMode === FitMode.BLACK_MASK ? "BLACK_MASK" : "DEFAULT",
-      // Native provenance: `Torappu.AVG.AVGParser.TryParse(string, StoryParam,
-      // out Story)`. Ports the HEADER-to-Story metadata mapping: the story id
-      // comes from `key`, rather than the unrelated `id` parameter name.
-      id: String(metadataValue(header?.args ?? {}, "key") ?? ""),
-      isAutoable:
-        typeof autoable === "boolean" ? autoable : !isTutorial && !isVideoOnly,
-      isSkippable: typeof skippable === "boolean" ? skippable : !isTutorial,
-      isTutorial,
-      isVideoOnly,
-      title: header?.content ?? "",
-    },
+    args,
+    // The metadata view exposes a name, so unnamed sort ordinals use its default.
+    characterSortType:
+      CharacterSortType[sortType ?? CharacterSortType.BY_GAIN_TIME_DOWN] ??
+      "BY_GAIN_TIME_DOWN",
+    denyAutoSwitchScene,
+    dontClearGameObjectPoolOnStart,
+    fitMode: fitMode === FitMode.BLACK_MASK ? "BLACK_MASK" : "DEFAULT",
+    id,
+    isAutoable,
+    isSkippable,
+    isTutorial,
+    isVideoOnly,
+    title: header?.content ?? "",
   };
 }

@@ -1,5 +1,6 @@
 import {
   ExecutorComponent,
+  withRequiredArgs,
   type ExecutorResult,
   type PanelExecutors,
 } from "../ExecutorComponent";
@@ -16,6 +17,7 @@ import type { ParsedCommandLine, StoryRenderer } from "../types";
 interface CameraEffectPlayback {
   animateRatio: () => number;
   calculateFadeMs: (seconds: unknown, fallback: number) => number;
+  warnInvalidParameter: (detail: string, line: ParsedCommandLine) => void;
   warnUnsupportedVisual: (detail: string) => void;
 }
 
@@ -37,12 +39,15 @@ export class CameraEffectExecutor extends ExecutorComponent {
   }
 
   protected getExecutors(): PanelExecutors {
-    return {
-      cameraeffect: (line) => this.executeCameraEffect(line),
-      camerashake: (line) => this.executeCameraShake(line),
-      focusout: (line) => this.executeFocusOut(line),
-      focusparam: (line) => this.executeFocusParam(line),
-    };
+    return withRequiredArgs(
+      {
+        cameraeffect: (line) => this.executeCameraEffect(line),
+        camerashake: (line) => this.executeCameraShake(line),
+        focusout: (line) => this.executeFocusOut(line),
+        focusparam: (line) => this.executeFocusParam(line),
+      },
+      this.playback.warnInvalidParameter,
+    );
   }
 
   /** OnReset (2791 @ 0x184186390) stops scene shakes and clears used effects. */

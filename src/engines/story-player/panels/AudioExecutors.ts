@@ -1,18 +1,32 @@
 import { resolveStoryAudioByKey } from "../asset";
 import {
+  skipNullArgs,
   boxedParamString,
-  convertStoryParameter,
   exactArg,
-  getBool,
-  getFiniteFloat,
+  readBooleanParam,
+  readTimingParam,
 } from "../commandParams";
 
 import type { CommandRegistry, CommandResult } from "../commandRegistry";
-import type { Context } from "../context";
-import type { StoryAudio, StoryCommandArgs } from "../types";
+import type { ParsedCommandLine, StoryAudio, StoryCommandArgs } from "../types";
 
 function stringArg(args: StoryCommandArgs, key: string): string {
   return boxedParamString(exactArg(args, key));
+}
+
+function soundChannel(args: StoryCommandArgs, key = ""): string {
+  // _GenAVGSoundChannelName (2791 @ 0x1841C5C60) receives the substituted
+  // channel or key. Only a missing channel takes the default.
+  const channel = exactArg(args, "channel");
+  return channel === undefined ? key : boxedParamString(channel);
+}
+
+function durationMs(
+  line: ParsedCommandLine,
+  key: string,
+  fallback = 0,
+): number {
+  return (readTimingParam(line, key) ?? fallback) * 1000;
 }
 
 /**
@@ -23,47 +37,102 @@ function stringArg(args: StoryCommandArgs, key: string): string {
 export class AudioExecutors {
   constructor(
     private readonly audio: Omit<StoryAudio, "destroy">,
-    private readonly context: Pick<Context, "audioVariables">,
     private readonly warn: (
-      type: "parse" | "missing_asset",
+      type: "parse" | "missing_asset" | "invalid_parameter",
       detail: string,
+      line?: ParsedCommandLine,
     ) => void,
   ) {}
 
   register(registry: CommandRegistry<CommandResult>): void {
-    const executors: Record<string, (args: StoryCommandArgs) => void> = {
-      playmusic: (args) => this.playMusic(args),
-      // CommonExecutors._ExecuteStopMusicCommand (2791 @ 0x1841C56C0).
-      stopmusic: (args) => {
-        void this.audio.stopMusic(this.durationMs(args, "fadetime"));
+    // 2801 CommonExecutors reads every argument before calling AudioManager.
+    // Prepare first so only conversion errors are recoverable on the Web.
+    const prepare: Record<string, (line: ParsedCommandLine) => () => void> = {
+      // _ExecutePlayMusicCommand (0x184288540)
+      playmusic: (line) => {
+        const key = stringArg(line.args, "key");
+        const volume = readTimingParam(line, "volume") ?? 1;
+        const delayMs = durationMs(line, "delay");
+        const intro = stringArg(line.args, "intro") || undefined;
+        const crossfadeMs = durationMs(line, "crossfade", 0.4);
+        return () => {
+          this.checkKey(key, "music");
+          if (intro && !resolveStoryAudioByKey(intro))
+            this.warn("missing_asset", `music intro: ${intro}`);
+          // Submit unresolved keys too so the backend can retire the old track.
+          void this.audio.playMusic(
+            { crossfadeMs, delayMs, intro, key, volume },
+            "command",
+          );
+        };
       },
-      // CommonExecutors._ExecuteMusicVolumeCommand (2791 @ 0x1841C48D0).
-      musicvolume: (args) => {
-        void this.audio.setMusicVolume(
-          this.volume(args),
-          this.durationMs(args, "fadetime"),
-        );
+      // _ExecuteStopMusicCommand (0x1842891D0)
+      stopmusic: (line) => {
+        const fade = durationMs(line, "fadetime");
+        return () => {
+          void this.audio.stopMusic(fade);
+        };
       },
-      playsound: (args) => this.playSound(args),
-      // CommonExecutors._ExecuteStopSoundCommand (2791 @ 0x1841C57D0).
-      stopsound: (args) => {
-        void this.audio.stopSound(
-          this.soundChannel(args, stringArg(args, "key")),
-          this.durationMs(args, "fadetime"),
-        );
+      // _ExecuteMusicVolumeCommand (0x1842883E0)
+      musicvolume: (line) => {
+        const fade = durationMs(line, "fadetime");
+        const volume = readTimingParam(line, "volume") ?? 1;
+        return () => {
+          void this.audio.setMusicVolume(volume, fade);
+        };
       },
-      // CommonExecutors._ExecuteSoundVolumeCommand (2791 @ 0x1841C5170).
-      soundvolume: (args) => {
-        void this.audio.setSoundVolume(
-          this.soundChannel(args),
-          this.volume(args),
-          this.durationMs(args, "fadetime"),
-        );
+      // _ExecutePlaySoundCommand (0x1842888A0)
+      playsound: (line) => {
+        const key = stringArg(line.args, "key");
+        const channel = soundChannel(line.args, key);
+        const volume = readTimingParam(line, "volume") ?? 1;
+        const delayMs = durationMs(line, "delay");
+        const loop = readBooleanParam(line, "loop") ?? false;
+        return () => {
+          this.checkKey(key, "sound");
+          void this.audio.playSound(
+            { channel, delayMs, key, loop, volume },
+            "command",
+          );
+        };
+      },
+      // _ExecuteStopSoundCommand (0x1842892E0)
+      stopsound: (line) => {
+        const channel = soundChannel(line.args, stringArg(line.args, "key"));
+        const fade = durationMs(line, "fadetime");
+        return () => {
+          void this.audio.stopSound(channel, fade);
+        };
+      },
+      // _ExecuteSoundVolumeCommand (0x184288C80)
+      soundvolume: (line) => {
+        const channel = soundChannel(line.args);
+        const fade = durationMs(line, "fadetime");
+        const volume = readTimingParam(line, "volume") ?? 1;
+        return () => {
+          void this.audio.setSoundVolume(channel, volume, fade);
+        };
       },
     };
-    for (const [name, execute] of Object.entries(executors)) {
-      registry.register(name, ({ args }) => {
-        execute(args);
+    for (const [name, parse] of Object.entries(prepare)) {
+      registry.register(name, (line) => {
+        // DotNetExtensionMethods.GetFloat/GetBool/GetString require a dictionary.
+        if (
+          skipNullArgs(line, (detail, source) =>
+            this.warn("invalid_parameter", detail, source),
+          )
+        )
+          return "continue";
+        let execute: () => void;
+        try {
+          execute = parse(line);
+        } catch (error) {
+          if (!(error instanceof TypeError || error instanceof RangeError))
+            throw error;
+          this.warn("invalid_parameter", error.message, line);
+          return "continue";
+        }
+        execute();
         return "continue";
       });
     }
@@ -77,76 +146,9 @@ export class AudioExecutors {
     this.audio.resetAudio();
   }
 
-  private hasAudioKey(key: string): boolean {
-    return Boolean(resolveStoryAudioByKey(key, this.context.audioVariables));
-  }
-
-  private durationMs(
-    args: StoryCommandArgs,
-    key: string,
-    fallback = 0,
-  ): number {
-    return (
-      (getFiniteFloat(args, key, this.context.audioVariables) ?? fallback) *
-      1000
-    );
-  }
-
-  private volume(args: StoryCommandArgs): number {
-    return getFiniteFloat(args, "volume", this.context.audioVariables) ?? 1;
-  }
-
-  private soundChannel(args: StoryCommandArgs, key = ""): string {
-    // _GenAVGSoundChannelName (2791 @ 0x1841C5C60) receives the substituted
-    // explicit channel or key. Keep the original key for Web URL resolution.
-    // GetString (0x1869417D0) uses the key default only when channel is absent.
-    const channel = exactArg(args, "channel");
-    return boxedParamString(
-      convertStoryParameter(
-        channel === undefined ? key : channel,
-        this.context.audioVariables,
-      ),
-    );
-  }
-
-  private playMusic(args: StoryCommandArgs): void {
-    // CommonExecutors._ExecutePlayMusicCommand (2791 @ 0x1841C4A30).
-    // Submit even an unresolved key so the backend can retire the old track.
-    const key = stringArg(args, "key");
-    if (!key) this.warn("parse", "playmusic key is empty");
-    else if (!this.hasAudioKey(key))
-      this.warn("missing_asset", `music: ${key}`);
-
-    const intro = stringArg(args, "intro");
-    const introKey = boxedParamString(
-      convertStoryParameter(intro, this.context.audioVariables),
-    );
-    if (introKey && !this.hasAudioKey(intro))
-      this.warn("missing_asset", `music intro: ${intro}`);
-
-    void this.audio.playMusic({
-      crossfadeMs: this.durationMs(args, "crossfade", 0.4),
-      delayMs: this.durationMs(args, "delay"),
-      intro: introKey ? intro : undefined,
-      key,
-      volume: this.volume(args),
-    });
-  }
-
-  private playSound(args: StoryCommandArgs): void {
-    // CommonExecutors._ExecutePlaySoundCommand (2791 @ 0x1841C4D90).
-    // The Web player uses Normal mode, where both one-shots and loops play.
-    const key = stringArg(args, "key");
-    if (!key) this.warn("parse", "playsound key is empty");
-    else if (!this.hasAudioKey(key))
-      this.warn("missing_asset", `sound: ${key}`);
-
-    void this.audio.playSound({
-      channel: this.soundChannel(args, key),
-      delayMs: this.durationMs(args, "delay"),
-      key,
-      loop: getBool(args, "loop", this.context.audioVariables),
-      volume: this.volume(args),
-    });
+  private checkKey(key: string, kind: "music" | "sound"): void {
+    if (!key) this.warn("parse", `play${kind} key is empty`);
+    else if (!resolveStoryAudioByKey(key))
+      this.warn("missing_asset", `${kind}: ${key}`);
   }
 }

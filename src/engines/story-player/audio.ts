@@ -134,13 +134,15 @@ export class HtmlStoryAudio implements StoryAudio {
     }
   }
 
-  async playMusic(input: PlayMusicInput): Promise<void> {
+  async playMusic(input: PlayMusicInput, source?: "command"): Promise<void> {
     if (this.destroyed) return;
 
     // AssetMusicInfo.IsSameAudio (2791 @ 0x1869FC010) compares substituted
     // intro and loop paths. Resolve the Web URLs before comparing them.
-    const mainUrl = this.resolveAudioUrl(input.key);
-    const introUrl = input.intro ? this.resolveAudioUrl(input.intro) : null;
+    const mainUrl = this.resolveAudioUrl(input.key, source);
+    const introUrl = input.intro
+      ? this.resolveAudioUrl(input.intro, source)
+      : null;
     const hasUrls = mainUrl !== null && (!input.intro || introUrl !== null);
     const previous = this.musicAudio;
     if (
@@ -215,10 +217,10 @@ export class HtmlStoryAudio implements StoryAudio {
     this.stopPlayback(music);
   }
 
-  async playSound(input: PlaySoundInput): Promise<void> {
+  async playSound(input: PlaySoundInput, source?: "command"): Promise<void> {
     if (this.destroyed) return;
 
-    const url = this.resolveAudioUrl(input.key);
+    const url = this.resolveAudioUrl(input.key, source);
 
     // _PlayAudio<SoundParam> (2791 VA 0x1846765C0) stops the old sound and
     // then loads the requested clip, including keys with no Web URL.
@@ -629,8 +631,13 @@ export class HtmlStoryAudio implements StoryAudio {
     }
   }
 
-  private resolveAudioUrl(key: string): string | null {
-    const raw = resolveStoryAudioByKey(key, this.context.audioVariables);
+  private resolveAudioUrl(key: string, source?: "command"): string | null {
+    // Direct Web calls can pass aliases. Parser output (including a literal
+    // "$name" obtained from a $values wrapper) must never go through a second lookup.
+    const raw = resolveStoryAudioByKey(
+      key,
+      source === "command" ? undefined : this.context.audioVariables,
+    );
     return raw ?? null;
   }
 }

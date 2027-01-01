@@ -1,5 +1,6 @@
 import {
   ExecutorComponent,
+  withRequiredArgs,
   type ExecutorResult,
   type PanelExecutors,
 } from "../ExecutorComponent";
@@ -10,14 +11,13 @@ import {
   tryConvertToInt32,
   tryConvertToSingle,
   tryParseEnum,
-  tryParseInt32,
+  parseInterludeType,
 } from "../commandParams";
 import { parseShowItemFadeStyle, ShowItemFadeStyle } from "../showitem";
 
 import type { CharacterRefResolution } from "../characterRef";
 import type {
   CharacterCutinInput,
-  InterludeElementType,
   InterludeInput,
   ParsedCommandLine,
   RuntimeWarning,
@@ -28,16 +28,11 @@ import type {
 interface CharacterCutinPlayback {
   animateRatio: () => number;
   resolveCharacterName: (ref: string) => CharacterRefResolution;
-  warn: (type: RuntimeWarning["type"], detail: string) => void;
-}
-
-function parseInterludeType(value: unknown): InterludeElementType {
-  const raw = toString(value);
-  if (raw === "uichar") return 1;
-  if (raw === "bg") return 2;
-  if (raw === "char") return 3;
-  // _GenCutinType (2791 @ 0x1841A01A0) uses Int32.TryParse.
-  return tryParseInt32(raw) ?? 0;
+  warn: (
+    type: RuntimeWarning["type"],
+    detail: string,
+    line?: ParsedCommandLine,
+  ) => void;
 }
 
 /**
@@ -84,11 +79,14 @@ export class CharacterCutinPanel extends ExecutorComponent {
   }
 
   protected getExecutors(): PanelExecutors {
-    return {
-      charactercutin: (line, isCurrent) =>
-        this.executeCharacterCutin(line, isCurrent),
-      interlude: (line, isCurrent) => this.executeInterlude(line, isCurrent),
-    };
+    return withRequiredArgs(
+      {
+        charactercutin: (line, isCurrent) =>
+          this.executeCharacterCutin(line, isCurrent),
+        interlude: (line, isCurrent) => this.executeInterlude(line, isCurrent),
+      },
+      (detail, line) => this.playback.warn("invalid_parameter", detail, line),
+    );
   }
 
   /**

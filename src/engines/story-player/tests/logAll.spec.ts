@@ -54,6 +54,65 @@ const conditionalLabels = (document: LogDocument): string[] =>
   );
 
 describe("buildLogAll（线性内容）", () => {
+  it("checks null options and references against an independent concrete trace", () => {
+    const lines = parseScript([
+      '[Decision(options="A;B",values="1;2")]',
+      "[Predicate(references=1)]",
+      "[Predicate(references=null)]",
+      "kept",
+      "[Predicate]",
+      "[Decision(options=null)]",
+      "[Predicate(references=9)]",
+      "reset",
+    ]);
+    const document = buildLogAll(lines);
+    const traces = enumerateOracleTraces(lines);
+    expect(traces).toHaveLength(2);
+    for (const [index, trace] of traces.entries()) {
+      expect(trace.choices).toEqual([
+        { lineIndex: 1, optionIndex: index, value: index + 1 },
+      ]);
+      const expected = index === 0 ? [4, 8] : [8];
+      expect(trace.entries.map((entry) => entry.lineIndex)).toEqual(expected);
+      expect(
+        projectVisibleEntries(document, new Map([[1, index]])).map(
+          (entry) => entry.lineIndex,
+        ),
+      ).toEqual(expected);
+    }
+  });
+
+  it("keeps boxed text and speaker names at their source lines", () => {
+    const document = run([
+      '[Sticker("id":"s","text":9007199254740993,delay=0)]',
+      '[Subtitle("text":0)]',
+      '[Multiline("name":12,end=true)]first',
+      '[Dialog("name":1e15)]second',
+    ]);
+    expect(collectAllEntries(document)).toMatchObject([
+      {
+        lineIndex: 1,
+        source: "sticker",
+        spans: [{ text: "9007199254740993" }],
+      },
+      { lineIndex: 2, source: "subtitle", spans: [{ text: "0" }] },
+      { lineIndex: 3, speaker: "12", spans: [{ text: "first" }] },
+      { lineIndex: 4, speaker: "1E+15", spans: [{ text: "second" }] },
+    ]);
+  });
+
+  it("ignores malformed decisions and text without shifting source line numbers", () => {
+    const document = run([
+      '[decision("options":"one;two",broken)]',
+      '[multiline(name="A",broken)]ignored',
+      '[name="B"]visible',
+    ]);
+    expect(document.decisions.size).toBe(0);
+    expect(collectAllEntries(document)).toMatchObject([
+      { lineIndex: 3, speaker: "B", spans: [{ text: "visible" }] },
+    ]);
+  });
+
   it("collects linear dialogue and narration as flat line entries", () => {
     const document = run(['[name="卢西恩"]你好。', "旁白文本一行。"]);
     expect(document.blocks).toEqual([
@@ -265,6 +324,26 @@ describe("buildLogAll（decision / predicate 语义）", () => {
     expect(branchB?.blocks).toMatchObject([
       { entries: [{ lineIndex: 6, speaker: "B" }], kind: "lines" },
     ]);
+  });
+
+  it("uses resolved choice parameters without expanding replacement strings twice", () => {
+    const variables = {
+      Options: "A;B",
+      Values: "1;2",
+      Ref: "2",
+      Who: "$Alias",
+      Alias: "wrong",
+    };
+    const source = [
+      '[Decision(options="$Options",values="$Values")]',
+      '[Predicate(references="$Ref")]',
+      '[name="$Who"]hello',
+    ];
+    const raw = buildLogAll(parseScript(source), variables);
+    const resolved = buildLogAll(parseScript(source, variables), variables);
+    expect(conditionalLabels(raw)).toEqual(["选择「B」"]);
+    expect(conditionalLabels(resolved)).toEqual(conditionalLabels(raw));
+    expect(collectAllEntries(resolved)[0].speaker).toBe("$Alias");
   });
 
   it("expands variable placeholders in decision labels with the playback variables", () => {
@@ -848,6 +927,16 @@ describe("ConditionStore", () => {
 
 describe("oracle 一致性（单元剧本）", () => {
   it.each([
+    {
+      name: "boxed display values",
+      pathCount: 1,
+      script: [
+        '[Sticker("id":"s","text":9007199254740993)]',
+        '[Subtitle("text":false)]',
+        "[Multiline(name=1e-5,end=true)]first",
+        "[Dialog(name=1e15)]second",
+      ],
+    },
     {
       name: "a two-way branch between shared text",
       pathCount: 2,

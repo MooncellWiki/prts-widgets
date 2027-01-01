@@ -1,5 +1,6 @@
 import {
   ExecutorComponent,
+  withRequiredArgs,
   type ExecutorResult,
   type PanelExecutors,
 } from "../ExecutorComponent";
@@ -22,20 +23,26 @@ export class CurtainPanel extends ExecutorComponent {
       "clearCurtains" | "recycleCurtains" | "resetCurtains" | "setCurtain"
     >,
     private readonly calculateFadeMs: (seconds: number) => number,
-    private readonly warnInvalidParameter: (detail: string) => void,
+    private readonly warnInvalidParameter: (
+      detail: string,
+      line?: ParsedCommandLine,
+    ) => void,
   ) {
     super();
   }
 
   protected getExecutors(): PanelExecutors {
-    return {
-      curtain: (line): ExecutorResult => {
-        const animation = this.show(line);
-        if (animation) return { animation, block: true };
-        this.renderer.recycleCurtains();
-        return "continue";
+    return withRequiredArgs(
+      {
+        curtain: (line): ExecutorResult => {
+          const animation = this.show(line);
+          if (animation) return { animation, block: true };
+          this.renderer.recycleCurtains();
+          return "continue";
+        },
       },
-    };
+      this.warnInvalidParameter,
+    );
   }
 
   /** OnReset (2791 @ 0x1841AA4A0). ShouldResetOnSkip (0x1841AA510) is false. */

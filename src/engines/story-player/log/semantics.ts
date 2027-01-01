@@ -1,4 +1,4 @@
-import { toString, tryParseInt32 } from "../commandParams";
+import { boxedParamString, exactArg, tryParseInt32 } from "../commandParams";
 import { expandStoryText } from "../textVariables";
 
 import type { ParsedCommandLine } from "../types";
@@ -27,8 +27,16 @@ export function initialRuntimeDecisionState(): RuntimeDecisionState {
   return { selectedValue: 0, references: null };
 }
 
+interface InvalidParameter {
+  error: string;
+}
+
+function nullString(line: ParsedCommandLine, key: string): InvalidParameter {
+  return { error: `Invalid ${line.command} ${key}=null. Expected String.` };
+}
+
 function toIntList(value: unknown): number[] {
-  return toString(value)
+  return boxedParamString(value)
     .split(";")
     .map((segment) => tryParseInt32(segment) ?? 0);
 }
@@ -69,12 +77,16 @@ export function passesGate(
 export function parseDecision(
   line: ParsedCommandLine,
   variables: Record<string, unknown> = {},
-): { options: ChoiceOption[] } | null {
-  const optionsValue = line.args.options;
+): { options: ChoiceOption[] } | InvalidParameter | null {
+  const optionsValue = exactArg(line.args, "options");
   if (optionsValue === undefined) return null;
 
-  const labels = toString(optionsValue).split(";");
-  const values = toIntList(line.args.values);
+  if (optionsValue === null) return nullString(line, "options");
+  const labels = boxedParamString(optionsValue).split(";");
+  // _ExecuteDecision (2801 @ 0x18428AF10) only requires options. Web
+  // previews values for the policy and log, preserving an unreadable list.
+  const rawValues = exactArg(line.args, "values");
+  const values = rawValues === null ? null : toIntList(rawValues);
   return {
     options: labels.map((label, optionIndex) => {
       const disabled = label.startsWith("&");
@@ -82,7 +94,7 @@ export function parseDecision(
         disabled,
         label: expandStoryText(disabled ? label.slice(1) : label, variables),
         optionIndex,
-        value: values[optionIndex] ?? 0,
+        value: values === null ? null : (values[optionIndex] ?? 0),
       };
     }),
   };
@@ -94,7 +106,8 @@ export function parseDecision(
  */
 export function parsePredicateReferences(
   line: ParsedCommandLine,
-): number[] | null {
-  if (line.args.references === undefined) return null;
-  return toIntList(line.args.references);
+): number[] | InvalidParameter | null {
+  const references = exactArg(line.args, "references");
+  if (references === null) return nullString(line, "references");
+  return references === undefined ? null : toIntList(references);
 }

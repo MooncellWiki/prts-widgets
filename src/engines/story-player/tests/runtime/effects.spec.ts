@@ -10,8 +10,40 @@ import {
 } from "../helpers/runtimeFakes";
 
 describe("StoryRuntime", () => {
-  it.each(["[Effect(layer=2)]", '[Effect(name="")]', "[Effect(name=null)]"])(
-    "warns and preserves pending battle effects for %s",
+  it.each([
+    "[Effect(layer=2)]",
+    '[Effect(name="")]',
+    "[Effect(name=null)]",
+    "[Effect(__proto__=1)]",
+    '[Effect("__proto__"=null)]',
+  ])("warns and preserves pending battle effects for %s", async (command) => {
+    const renderer = new FakeRenderer();
+    const show = vi.spyOn(renderer, "showBattleEffect");
+    const reset = vi.spyOn(renderer, "resetBattleEffects");
+    const onWarning = vi.fn();
+    const runtime = new StoryRuntime(
+      createContext([
+        '[Effect(name="spark",delay=0.2)]',
+        command,
+        '[name="A"]next',
+      ]),
+      renderer,
+      new FakeAudio(),
+      { onWarning },
+    );
+
+    await runtime.start();
+
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(reset).not.toHaveBeenCalled();
+    expect(onWarning).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "unsupported_visual" }),
+    );
+    expect(runtime.getState()).toBe("waiting_input");
+  });
+
+  it.each(["[Effect(bogus)]", '[Effect("unterminated=1)]'])(
+    "warns invalid_parameter and preserves pending battle effects for %s",
     async (command) => {
       const renderer = new FakeRenderer();
       const show = vi.spyOn(renderer, "showBattleEffect");
@@ -33,29 +65,34 @@ describe("StoryRuntime", () => {
       expect(show).toHaveBeenCalledTimes(1);
       expect(reset).not.toHaveBeenCalled();
       expect(onWarning).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "unsupported_visual" }),
+        expect.objectContaining({ type: "invalid_parameter", lineNumber: 2 }),
       );
       expect(runtime.getState()).toBe("waiting_input");
+      runtime.destroy();
     },
   );
 
-  it("clears pending battle effects on a parameterless Effect", async () => {
-    const renderer = new FakeRenderer();
-    const reset = vi.spyOn(renderer, "resetBattleEffects");
-    const runtime = new StoryRuntime(
-      createContext([
-        '[Effect(name="spark",delay=0.2)]',
-        "[Effect]",
-        '[name="A"]next',
-      ]),
-      renderer,
-      new FakeAudio(),
-    );
+  it.each(["[Effect]", '[Effect("$id":"1")]', '[Effect($type="ignored")]'])(
+    "clears pending battle effects for an empty dictionary in %s",
+    async (command) => {
+      const renderer = new FakeRenderer();
+      const reset = vi.spyOn(renderer, "resetBattleEffects");
+      const runtime = new StoryRuntime(
+        createContext([
+          '[Effect(name="spark",delay=0.2)]',
+          command,
+          '[name="A"]next',
+        ]),
+        renderer,
+        new FakeAudio(),
+      );
 
-    await runtime.start();
+      await runtime.start();
 
-    expect(reset).toHaveBeenCalledTimes(1);
-  });
+      expect(reset.mock.calls).toEqual([["battle", 0, 0]]);
+      runtime.destroy();
+    },
+  );
 
   it("maps camerashake to native defaults and parameters", async () => {
     const renderer = new FakeRenderer();
@@ -175,7 +212,7 @@ describe("StoryRuntime", () => {
     const renderer = new FakeRenderer();
     const runtime = new StoryRuntime(
       createContext([
-        '[blocker(a=1,r=255,g=128,b=0,afrom=0,rfrom=0,gfrom=0,bfrom=0,style=slider,inverse=true,fadetime=0,block=true,image="mask")]',
+        '[blocker(a=1,r=255,g=128,b=0,afrom=0,rfrom=0,gfrom=0,bfrom=0,style="slider",inverse=true,fadetime=0,block=true,image="mask")]',
         '[name="A"]ok',
       ]),
       renderer,
@@ -267,10 +304,10 @@ describe("StoryRuntime", () => {
     const warnings: RuntimeWarning[] = [];
     const runtime = new StoryRuntime(
       createContext([
-        "[cameraeffect(effect=Grayscale,initamount=0.2,amount=0.8,fadetime=0.5,block=true,keep=true)]",
-        "[cameraeffect(effect=Colorinverse,keep=true,block=true)]",
-        "[cameraeffect(effect=Chaos,keep=true)]",
-        "[cameraeffect(effect=grayscale,amount=1)]",
+        '[cameraeffect(effect="Grayscale",initamount=0.2,amount=0.8,fadetime=0.5,block=true,keep=true)]',
+        '[cameraeffect(effect="Colorinverse",keep=true,block=true)]',
+        '[cameraeffect(effect="Chaos",keep=true)]',
+        '[cameraeffect(effect="grayscale",amount=1)]',
         '[name="A"]ok',
       ]),
       renderer,
@@ -312,7 +349,7 @@ describe("StoryRuntime", () => {
     const scaledRenderer = new FakeRenderer();
     const scaled = new StoryRuntime(
       createContext([
-        "[cameraeffect(effect=Grayscale,amount=1,fadetime=2,block=true)]",
+        '[cameraeffect(effect="Grayscale",amount=1,fadetime=2,block=true)]',
         '[name="A"]ok',
       ]),
       scaledRenderer,
@@ -327,7 +364,7 @@ describe("StoryRuntime", () => {
     const quickRenderer = new FakeRenderer();
     const quick = new StoryRuntime(
       createContext([
-        "[cameraeffect(effect=Grayscale,amount=1,fadetime=2,block=true)]",
+        '[cameraeffect(effect="Grayscale",amount=1,fadetime=2,block=true)]',
         '[name="A"]ok',
       ]),
       quickRenderer,

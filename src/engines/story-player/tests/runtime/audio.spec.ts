@@ -177,7 +177,7 @@ describe("StoryRuntime", () => {
         // A loop ambience with no matching stopsound: only the story-end
         // OnReset -> _ResetAudio sweep (2791 VA 0x1841C6200) may stop it.
         '[playsound(key="$burningloop1", loop=true, channel="bgs")]',
-        "[name=A]done",
+        '[name="A"]done',
       ]),
       renderer,
       audio,

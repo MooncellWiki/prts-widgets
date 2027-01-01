@@ -1,7 +1,8 @@
 import { ExecutorComponent, type PanelExecutors } from "./ExecutorComponent";
-import { convertStoryParameter, exactArg } from "./commandParams";
+import { readStringParam } from "./commandParams";
+import { isValidCommand } from "./parser";
 
-import type { ParsedLine } from "./types";
+import type { ParsedCommandLine, ParsedLine } from "./types";
 
 type SkipMode = "skip" | "nofirstskip";
 
@@ -17,23 +18,31 @@ interface SkipNodeLabel {
  */
 export class SkipLabelController extends ExecutorComponent {
   private readonly nodes: SkipNodeLabel[] = [];
+  private readonly invalidModes = new Map<ParsedCommandLine, string>();
   private nextNodeIndex = 0;
   private currentMode: SkipMode = "skip";
 
   constructor(
     lines: readonly ParsedLine[],
     private readonly firstRead: boolean,
-    variables?: Readonly<Record<string, unknown>>,
+    private readonly warnInvalidParameter: (
+      detail: string,
+      line: ParsedCommandLine,
+    ) => void,
   ) {
     super();
     for (const [index, line] of lines.entries()) {
-      if (line.kind !== "command" || line.command !== "skipnode") continue;
-      // CalSkipMode (2791 @ 0x1841B69D0) matches the ordinal "nofirstskip".
-      const mode = convertStoryParameter(
-        exactArg(line.args, "mode"),
-        variables,
-        "exact",
-      );
+      if (!isValidCommand(line, "skipnode")) continue;
+      // 2801 AddSkipNode / CalSkipMode (0x18427A220 / 0x18427A4E0)
+      // unbox the already substituted string and match it ordinally.
+      let mode: string;
+      try {
+        mode = readStringParam(line, "mode");
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        this.invalidModes.set(line, error.message);
+        continue;
+      }
       this.nodes.push({
         lineIndex: index,
         mode: mode === "nofirstskip" ? "nofirstskip" : "skip",
@@ -45,7 +54,13 @@ export class SkipLabelController extends ExecutorComponent {
     return {
       // AVGSkipLabel._ExecuteSkipNode (2791 @ 0x1841B25E0) takes the next
       // queued node on dispatch. SkipStory uses the same queue.
-      skipnode: () => {
+      skipnode: (line) => {
+        // A rejected label must not consume the next valid queue entry.
+        const error = this.invalidModes.get(line);
+        if (error) {
+          this.warnInvalidParameter(error, line);
+          return "continue";
+        }
         this.consumeNextNode();
         return "continue";
       },
