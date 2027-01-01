@@ -196,6 +196,30 @@ describe("loadContextByScript", () => {
     expect(context.audioVariables).toEqual({ music: "track" });
   });
 
+  it("keeps partial metadata and parses variables before JSON loses Int64 precision", async () => {
+    const raw =
+      '{"storyVariables":{"Big":9223372036854775807,"__proto__":"own"},"imagePpuMap":{"Sprite":80}}';
+    const fetchMock = vi.fn(
+      async (url: string) =>
+        new Response(
+          url.endsWith("/avg/metadata.json")
+            ? raw
+            : url.endsWith("/avg/background.json")
+              ? '{"BG":40}'
+              : "{}",
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const ctx = await loadContextByScript("text");
+    expect(ctx.storyVariables?.Big).toBe(BigInt("9223372036854775807"));
+    expect(ctx.storyVariables?.__proto__).toBe("own");
+    expect(ctx.backgroundPpuMap).toEqual({ bg: 40 });
+    expect(ctx.imagePpuMap).toEqual({ sprite: 80 });
+    expect(fetchMock.mock.calls.flat().join(" ")).not.toContain(
+      "story_variables.json",
+    );
+  });
+
   it("loads the older variables and background table when metadata is unavailable", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith("/avg/metadata.json"))
@@ -220,6 +244,28 @@ describe("loadContextByScript", () => {
     expect(context.backgroundPpuMap).toEqual({ ac6_3: 80 });
     expect(context.storyVariables).toEqual({ LegacyMusic: "track" });
     expect(context.audioVariables).toEqual({ legacymusic: "track" });
+  });
+
+  it("resolves exact variables before HEADER and missing-video checks", async () => {
+    const url = "https://torappu.prts.wiki/assets/video/entry.mp4";
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input === url) return new Response(null, { status: 404 });
+      return Response.json(
+        input.endsWith("/avg/metadata.json")
+          ? {
+              storyVariables: { Movie: "video/entry.mp4", Flag: 0 },
+              imagePpuMap: {},
+              backgroundPpuMap: {},
+            }
+          : {},
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const context = await loadContextByScript(
+      '[HEADER(is_skippable="$Flag")]\n[Video(res="$Movie")]',
+    );
+    expect(context.storyMetadata?.isSkippable).toBe(false);
+    expect(context.missingVideoUrls).toEqual(new Set([url]));
   });
 
   it("checks for missing entry movies in video-only stories", async () => {

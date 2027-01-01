@@ -1,17 +1,15 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
-import { boxedParamString, exactArg, toNumber } from "../commandParams";
-import { AVGEvent, type EventPool } from "../eventPool";
 import {
-  STORY_HEIGHT,
-  STORY_WIDTH,
-  type OverlayTextLayout,
-  type ParsedCommandLine,
-  type StoryRenderer,
-} from "../types";
+  isOverlayVisible,
+  readStringParam,
+  readOverlayLayout,
+} from "../commandParams";
+import { AVGEvent, type EventPool } from "../eventPool";
 
 import { AVGTypeWriterText } from "./AVGTypeWriterText";
 
 import type { WaitForClick } from "../commandRegistry";
+import type { ParsedCommandLine, StoryRenderer } from "../types";
 
 interface SubtitlePlayback {
   beginTyping: (messageLength: number) => () => void;
@@ -77,34 +75,17 @@ export class SubtitlePanel extends ExecutorComponent {
 
   private executeSubtitle(line: ParsedCommandLine): "continue" | WaitForClick {
     // _ExecuteSubtitle (2791 @ 0x1841E5320) ignores the script's delay.
-    const { args } = line;
-    const text = this.playback.translateText(
-      boxedParamString(exactArg(args, "text")),
-    );
+    const text = this.playback.translateText(readStringParam(line, "text"));
     if (!text) {
       this.stopTypingSilently();
       void this.renderer.clearSubtitle(150);
       return "continue";
     }
 
-    const x = toNumber(exactArg(args, "x"), 0);
-    const y = toNumber(exactArg(args, "y"), 0);
-    if (x < 0 || x > STORY_WIDTH || y < 0 || y > STORY_HEIGHT)
-      return "continue";
+    const layout = readOverlayLayout(line);
+    if (!isOverlayVisible(layout)) return "continue";
     if (!this.playback.setDisplayedLine(line.lineNumber)) return "continue";
 
-    const alignment = exactArg(args, "alignment");
-    const layout: OverlayTextLayout = {
-      alignment:
-        alignment === "center" || alignment === "right" ? alignment : "left",
-      sizePx: toNumber(exactArg(args, "size"), 24),
-      widthPx: Math.min(
-        toNumber(exactArg(args, "width"), STORY_WIDTH),
-        STORY_WIDTH - x,
-      ),
-      x,
-      y,
-    };
     this.typeWriter.beginText(text, {
       delayMs: this.playback.typeWriterDelayMs(),
       // _OnTypeWriterEnd (2791 @ 0x1841E5A20) bills the raw length.

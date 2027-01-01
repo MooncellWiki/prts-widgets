@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
-import { exactArg } from "@/engines/story-player/commandParams";
+import {
+  boxedParamString,
+  exactArg,
+} from "@/engines/story-player/commandParams";
 import {
   parseLine,
   parseScript,
   parseStory,
+  resolveStoryLine,
 } from "@/engines/story-player/parser";
 import type { ParsedCommandLine } from "@/engines/story-player/types";
 
@@ -150,6 +154,65 @@ describe("parser", () => {
       command: "header",
       kind: "command",
     });
+  });
+
+  it("converts each HEADER flag before applying tutorial and video defaults", () => {
+    const { metadata } = parseStory(
+      '[HEADER(key=1e15,is_tutorial=1,is_skippable=" tRuE ",is_video_only="TrUe",is_autoable=-1,deny_auto_switch_scene=1,dont_clear_gameobjectpool_onstart="TRUE")]',
+    );
+    expect(metadata).toMatchObject({
+      id: "1E+15",
+      isTutorial: true,
+      isVideoOnly: true,
+      isAutoable: true,
+      isSkippable: true,
+      denyAutoSwitchScene: true,
+      dontClearGameObjectPoolOnStart: true,
+    });
+    expect(parseStory("[HEADER(is_tutorial=1)]").metadata).toMatchObject({
+      isAutoable: false,
+      isSkippable: false,
+    });
+    expect(
+      parseStory('[HEADER(key=true,is_autoable=null,is_skippable="FALSE")]')
+        .metadata,
+    ).toMatchObject({
+      id: "True",
+      isAutoable: false,
+      isSkippable: false,
+    });
+  });
+
+  it("limits ECMAScript whitespace to the command shell", () => {
+    const lines = parseScript([
+      "　// note",
+      "　",
+      '[\v\f\t Warp(　name　:　"x"　)]　tail',
+    ]);
+    expect(lines[0]).toMatchObject({
+      command: "warp",
+      args: { name: "x" },
+      content: "　tail",
+      lineNumber: 3,
+    });
+    expect(parseCommand('[　Warp(name="x")]').command).toBe("　warp");
+  });
+
+  it("expands top-level parameters once, including escaped dollar signs and own __proto__", () => {
+    const variables = { X: "$Y", Y: "second" };
+    const raw = parseCommand(
+      '[test(a="\\u0024X",b="$x",c={x:"$X"},d={$values:"$X"},__proto__="$X")]',
+    );
+    const resolved = resolveStoryLine(raw, variables);
+    assert(resolved.kind === "command");
+    expect(resolved.args.a).toBe("$Y");
+    expect(resolved.args.b).toBe("$x");
+    expect(resolved.args.c).toBe('{x:"$X"}');
+    expect(boxedParamString(resolved.args.d)).toBe("$X");
+    expect(exactArg(resolved.args, "__proto__")).toBe("$Y");
+    expect(Object.getPrototypeOf(resolved.args)).toBe(Object.prototype);
+    expect(resolveStoryLine(resolved, variables)).toBe(resolved);
+    expect(raw.args.a).toBe("$X");
   });
 
   it("ignores a HEADER id param", () => {
@@ -340,13 +403,9 @@ describe("parser", () => {
     const line = parseCommand(
       '[test("\\u0024id":"1",$type="ignored",$ref=null,layer=1,$id="data",$type=null,$ref=2,$values=[])]',
     );
-    expect(line.args).toEqual({
-      layer: 1,
-      $id: "data",
-      $type: null,
-      $ref: 2,
-      $values: "[]",
-    });
+    const { $values, ...args } = line.args;
+    expect(args).toEqual({ layer: 1, $id: "data", $type: null, $ref: 2 });
+    expect(boxedParamString($values)).toBe("[]");
     expect(parseCommand('[test($id=1,$type="T",name="snow")]').args).toEqual({
       name: "snow",
     });
@@ -360,21 +419,55 @@ describe("parser", () => {
     });
   });
 
+  it("keeps null roots, null members and malformed arguments distinct", () => {
+    const root = parseCommand('[Effect("$ref":"missing")]');
+    expect(root.argsNull).toBe(true);
+    expect(root.argsInvalid).toBeUndefined();
+    expect(parseCommand("[Effect]").argsNull).toBeUndefined();
+    expect(parseCommand("[Effect(bad)]").argsNull).toBeUndefined();
+    expect(parseStory('[HEADER($ref="missing")]Title').metadata.title).toBe(
+      "Title",
+    );
+    const { args } = parseCommand(
+      '[test($id="1",a={$ref:"missing"},b={$ref:"1"},c={$ref:null,x:2})]',
+    );
+    expect(args.a).toBeNull();
+    expect(boxedParamString(args.b)).toBe(
+      "System.Collections.Generic.Dictionary`2[System.String,System.Object]",
+    );
+    expect(args.c).toContain("x:2");
+    expect(parseCommand('[test(a={$ref:"1"})]').args.a).toBeNull();
+  });
+
+  it("unwraps $values only for direct Object values and requires the wrapper to end", () => {
+    const { args } = parseCommand(
+      "[test(a={$values:1},b={$values:true},c={$values:[1,2]},d={$values:null},e={x:{$values:0}})]",
+    );
+    expect(boxedParamString(args.a)).toBe("1");
+    expect(boxedParamString(args.b)).toBe("True");
+    expect(boxedParamString(args.c)).toBe("[1,2]");
+    expect(args.d).toBeNull();
+    expect(args.e).toBe("{x:{$values:0}}");
+    for (const raw of [
+      "$values=1",
+      "$values=[]",
+      "a={$values:1,x:2}",
+      "a={$values:[],x:2}",
+    ])
+      expect(parseCommand(`[test(${raw})]`).argsInvalid, raw).toBe(true);
+  });
+
   it("rejects incompatible Json.NET metadata before dispatch", () => {
     for (const body of [
       "$ref=1",
       "$ref=undefined",
-      '$ref="missing"',
       '$ref="missing",layer=1',
       "$type=null",
       "$values=[]",
       "meta={$ref:1}",
+      "meta={$ref:{}}",
+      "meta={$ref:[]}",
       'meta={$ref:"1",other:1}',
-      'meta={$ref:"2026-01-01T00:00:00Z"}',
-      'meta={$ref:"2026-01-01T24:00:00.000"}',
-      'meta={$ref:"2024\\u002d02-29T23:59:59.1234567+08:00"}',
-      'meta={$ref:"\\/Date(0)\\/"}',
-      "meta={$ref:'/Date(-1+0800)/'}",
     ]) {
       const rejected = parseCommand(`[test(${body})]`);
       expect(rejected.argsInvalid, body).toBe(true);
@@ -385,77 +478,6 @@ describe("parser", () => {
     ).toBeUndefined();
   });
 
-  it("leaves non-dates as strings and only restricts leading reference metadata", () => {
-    for (const body of [
-      'meta={$ref:"2026-02-29T00:00:00Z"}',
-      'meta={$ref:"2026-01-01T24:00:00.001Z"}',
-      'meta={$ref:"2026-01-01T00:00:00.12345678Z"}',
-      'meta={$ref:"2026-01-01"}',
-      'meta={$ref:"/Date(no)/"}',
-      'meta={$ref:"/Date(9223372036854775808)/"}',
-      'meta={x:0,$ref:"2026-01-01T00:00:00Z"}',
-      'meta={x:{$ref:"2026-01-01T00:00:00Z"}}',
-    ]) {
-      expect(parseCommand(`[test(${body})]`).argsInvalid, body).toBeUndefined();
-    }
-  });
-
-  it("checks DateTime overflow before stripping metadata or retaining nested text", () => {
-    for (const body of [
-      '$id="/Date(253402300800000)/"',
-      '$type="\\/Date(-62135596800001+0800)\\/"',
-      'text="/Date(253402300800000)/"',
-      'items=[{x:"9999-12-31T24:00:00Z"}]',
-    ]) {
-      const rejected = parseCommand(`[test(${body},layer=1)]`);
-      expect(rejected.argsInvalid, body).toBe(true);
-      expect(rejected.args).toEqual({});
-    }
-    const valid = parseCommand(
-      '[test($id="/Date(-62135596800000)/",x="/Date(253402300799999)/","/Date(253402300800000)/":1)]',
-    );
-    expect(valid.args).toEqual({
-      x: "/Date(253402300799999)/",
-      "/Date(253402300800000)/": 1,
-    });
-  });
-
-  it("copies nested constructors and requires a single Int64 timestamp for Date", () => {
-    const meta =
-      "[new Date(0,),{x:new Date ( -1 )},new Pair(2,new Date(0x1e))]";
-    expect(parseCommand(`[test(meta=${meta},layer=2)]`).args).toEqual({
-      meta,
-      layer: 2,
-    });
-    for (const value of [
-      "new Date(0)",
-      "[new Date()]",
-      "[new Date(0,1)]",
-      "[new Date(0,,)]",
-      "[new Date(0.0)]",
-      "[new Date(1e2)]",
-      '[new Date("0")]',
-      "[new Date(253402300800000)]",
-      "[new Date(9223372036854775808)]",
-      "[new Date(0]",
-      "[new Invalid_Name(0)]",
-      "[new Pair(0,new Date(0.1))]",
-    ]) {
-      const rejected = parseCommand(`[test(layer=2,meta=${value})]`);
-      expect(rejected.argsInvalid, value).toBe(true);
-      expect(rejected.args).toEqual({});
-    }
-  });
-
-  it("wraps the Int64 tick calculation before checking DateTime limits", () => {
-    // MaxValue milliseconds wraps to one millisecond before the Unix epoch.
-    const max = "9223372036854775807";
-    const line = parseCommand(
-      `[test($id="/Date(${max})/",meta=[new Date(${max})])]`,
-    );
-    expect(line.args).toEqual({ meta: `[new Date(${max})]` });
-  });
-
   it("rejects excessive nesting without leaking partially parsed arguments", () => {
     const script = (depth: number) =>
       `[BgEffect(name="rain",meta=${"[".repeat(depth)}1${"]".repeat(depth)})]`;
@@ -463,8 +485,6 @@ describe("parser", () => {
     const rejected = parseCommand(script(65));
     expect(rejected.argsInvalid).toBe(true);
     expect(rejected.args).toEqual({});
-    const nested = `${"new A(".repeat(64)}1${")".repeat(64)}`;
-    expect(parseCommand(`[test(meta=[${nested}])]`).argsInvalid).toBe(true);
   });
 
   it("applies the native double-quote scan before reading either quote style", () => {

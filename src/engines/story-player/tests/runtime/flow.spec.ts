@@ -911,7 +911,7 @@ describe("StoryRuntime", () => {
     ]);
   });
 
-  it.each(['{"x":1,"name":"","y":2}', "[new Date(0)]"])(
+  it.each(['{"x":1,"name":"","y":2}', '[1,{"layer":0}]'])(
     "shows and preloads the outer effect with meta=%s",
     async (meta) => {
       const context = createContext([
@@ -940,7 +940,7 @@ describe("StoryRuntime", () => {
     ["[BgEffect(name=null)]", "name"],
     ['[BgEffect(name="$invalid",layer=1)]', "name"],
     ["[Effect(name=Infinity)]", "name"],
-    ["[BgEffect(fade=NaN)]", "fade"],
+    ['[BgEffect(fade="NaN")]', "fade"],
     ['[BgEffect(fade="$badScale")]', "fade"],
     ['[BgEffect(fade="1",fadetime="bad")]', "fade"],
     ['[BgEffect(layer=1,fadetime="1e40")]', "fadetime"],
@@ -977,7 +977,6 @@ describe("StoryRuntime", () => {
     ['[BgEffect("name":"snow",meta=9223372036854775808)]', "arguments"],
     ["[BgEffect(meta={n:-9223372036854775809})]", "arguments"],
     ['[BgEffect("$ref":1)]', "arguments"],
-    ['[BgEffect(meta={$ref:"2026-01-01T00:00:00Z"})]', "arguments"],
     ["[BgEffect($values=[])]", "arguments"],
   ])(
     "warns and skips an invalid effect parameter in %s",
@@ -986,7 +985,7 @@ describe("StoryRuntime", () => {
       context.storyVariables = {
         invalid: null,
         invalidLayer: "bad",
-        badScale: -Infinity,
+        badScale: "-Infinity",
       };
       const renderer = new FakeRenderer();
       const clear = vi.spyOn(renderer, "resetBattleEffects");
@@ -1932,25 +1931,30 @@ describe("StoryRuntime", () => {
     "stops a warp cycle when a rejected dialogue removes the only wait in $mode playback",
     async ({ policy }) => {
       const warnings: RuntimeWarning[] = [];
+      const renderer = new FakeRenderer();
+      renderer.frames.manual = true;
       const runtime = new StoryRuntime(
         createContext([
           '[Label(name="start")]',
           "[name=A]test",
           '[Warp(name="start")]',
         ]),
-        new FakeRenderer(),
+        renderer,
         new FakeAudio(),
         {
           onWarning(warning) {
             warnings.push(warning);
             // Bound the test even if the synchronous loop guard regresses.
-            if (warnings.length === 100) runtime.destroy();
+            if (warnings.length === 2000) runtime.destroy();
           },
         },
       );
       runtime.setDecisionPolicy(policy);
-      await runtime.start();
+      const started = runtime.start();
+      for (let i = 0; i < 100 && runtime.getState() === "waiting_timer"; ++i)
+        renderer.frames.step();
       expect(runtime.getState()).toBe("error");
+      await started;
       expect(warnings[0]).toMatchObject({
         type: "invalid_parameter",
         lineNumber: 2,
@@ -1965,6 +1969,7 @@ describe("StoryRuntime", () => {
 
   it("lets an injected decision policy leave a loop after repeated choices", async () => {
     const renderer = new FakeRenderer();
+    renderer.frames.manual = true;
     const runtime = new StoryRuntime(
       createContext([
         '[label(name="again")]',
@@ -1978,9 +1983,14 @@ describe("StoryRuntime", () => {
       new FakeAudio(),
     );
     let visits = 0;
-    runtime.setDecisionPolicy(() => (++visits < 4 ? 0 : 1));
-    await runtime.start();
-    expect(visits).toBe(4);
+    runtime.setDecisionPolicy(() => (++visits < 18 ? 0 : 1));
+    const started = runtime.start();
+    expect(runtime.getState()).toBe("waiting_timer");
+    renderer.frames.step();
+    await started;
+    expect(visits).toBe(18);
+    expect(runtime.getState()).toBe("waiting_input");
+    renderer.frames.step();
     expect(renderer.lastDialogue.text).toBe("done");
     runtime.destroy();
   });
@@ -2153,8 +2163,8 @@ describe("StoryRuntime", () => {
   it("matches label variables by their original keys from the story config", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => ({
-        json: () =>
+      vi.fn(async (url: string) =>
+        Response.json(
           url.endsWith("/avg/metadata.json")
             ? {
                 backgroundPpuMap: {},
@@ -2162,8 +2172,8 @@ describe("StoryRuntime", () => {
                 storyVariables: { Target: true },
               }
             : {},
-        ok: true,
-      })),
+        ),
+      ),
     );
     try {
       for (const [key, expected] of [

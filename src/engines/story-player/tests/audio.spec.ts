@@ -714,6 +714,28 @@ describe("playmusic scheduling", () => {
     audio.destroy();
   });
 
+  it("does not expand a command key again in the audio backend", async () => {
+    const story = createContext([
+      '[PlayMusic(key={$values:"$A"})]',
+      '[PlaySound(key="$X")]',
+      '[PlaySound(key={$values:"$A"})]',
+      '[name="A"]done',
+    ]);
+    story.storyVariables = { A: "sound/upper", X: "$A" };
+    story.audioVariables = { a: "sound/lower", x: "$A" };
+    const clip = preloadSound("sound/lower");
+    const runtime = new StoryRuntime(
+      story,
+      new FakeRenderer(),
+      new HtmlStoryAudio(story),
+    );
+    await runtime.start();
+    await flush();
+    expect(clip.playCalls).toBe(0);
+    expect(loads).toHaveLength(0);
+    runtime.destroy();
+  });
+
   it("plays a numeric variable key without an intro when the intro variable is empty", async () => {
     const context = createContext([
       '[playmusic(key="$track",intro="$no_intro")]',

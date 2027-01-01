@@ -1,9 +1,5 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
-import {
-  convertStoryParameter,
-  exactArg,
-  tryConvertToBoolean,
-} from "../commandParams";
+import { readTheaterMode } from "../commandParams";
 
 import type { AutoPlayState } from "../types";
 
@@ -22,10 +18,7 @@ export class TheaterLabel extends ExecutorComponent {
   private active = false;
   private savedAutoPlay: AutoPlayState | null = null;
 
-  constructor(
-    private readonly playback: TheaterPlayback,
-    private readonly variables?: Readonly<Record<string, unknown>>,
-  ) {
+  constructor(private readonly playback: TheaterPlayback) {
     super();
   }
 
@@ -35,17 +28,8 @@ export class TheaterLabel extends ExecutorComponent {
 
   protected getExecutors(): PanelExecutors {
     return {
-      theater: ({ args }) => {
-        const mode = convertStoryParameter(
-          exactArg(args, "mode"),
-          this.variables,
-          "exact",
-        );
-        const active = mode === undefined ? true : tryConvertToBoolean(mode);
-        // Command.GetOrDefault<bool> defaults on a missing key. The typed
-        // getter surfaces Boolean.Parse's FormatException for invalid strings.
-        if (active === undefined) throw new TypeError("theater: invalid mode");
-        this.setTheaterMode(active);
+      theater: (line) => {
+        this.setTheaterMode(readTheaterMode(line));
         return "continue";
       },
     };

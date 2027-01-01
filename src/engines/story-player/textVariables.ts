@@ -23,7 +23,11 @@ export function expandStoryText(
     const name = rawName.toLowerCase();
     if (name === "nickname") return getStoryNickname();
 
-    const value = variables[name] ?? BUILTIN_TEXT_VARIABLES[name];
+    const value =
+      (Object.hasOwn(variables, name) ? variables[name] : undefined) ??
+      (Object.hasOwn(BUILTIN_TEXT_VARIABLES, name)
+        ? BUILTIN_TEXT_VARIABLES[name]
+        : undefined);
     return value == null ? "" : String(value);
   });
 }

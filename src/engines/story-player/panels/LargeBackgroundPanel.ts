@@ -4,6 +4,7 @@ import {
   type PanelExecutors,
 } from "../ExecutorComponent";
 import {
+  skipNullArgs,
   exactArg,
   getBool,
   getFiniteFloat,
@@ -143,7 +144,14 @@ export class LargeBackgroundPanel extends ExecutorComponent {
     return { animation, block: animation?.blocking ?? false };
   }
 
-  private move({ args }: ParsedCommandLine): ExecutorResult {
+  private move(line: ParsedCommandLine): ExecutorResult {
+    if (
+      skipNullArgs(line, (detail, source) =>
+        this.warn("invalid_parameter", detail, source),
+      )
+    )
+      return "continue";
+    const { args } = line;
     const input = parsePuzzleTween(args);
     // Keep the native diagnostic and the Web policy of advancing on loops.
     if (input.block && input.loop)

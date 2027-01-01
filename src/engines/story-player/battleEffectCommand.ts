@@ -1,7 +1,6 @@
 import { battleEffectUrl } from "./asset";
 import {
   boxedParamString,
-  convertStoryParameter,
   exactArg,
   hasTweenDuration,
   tryConvertToBoolean,
@@ -23,19 +22,22 @@ function invalid(key: string): BattleEffectCommand {
 /** PC 2801 AVGBattleEffectPanel._ExecuteEffect / _ExcuteBgEffect.
  * Preload and execution must agree on whether a command can enqueue a show.
  */
-export function parseBattleEffect(
-  { args, argsInvalid, command }: ParsedCommandLine,
-  variables?: Readonly<Record<string, unknown>>,
-): BattleEffectCommand {
+export function parseBattleEffect({
+  args,
+  argsInvalid,
+  argsNull,
+  command,
+}: ParsedCommandLine): BattleEffectCommand {
   const background = command === "bgeffect";
   const kind = background ? "background" : "battle";
   if (argsInvalid) return invalid("arguments");
-  // _ExecuteEffect (0x184246ACA) clears only an empty dictionary.
-  if (!background && Object.keys(args).length === 0)
+  // _ExcuteBgEffect calls GetBool on the dictionary before checking name.
+  // A null receiver fails the read. _ExecuteEffect uses IsNullOrEmpty.
+  if (background && argsNull) return invalid("arguments");
+  if (!background && (argsNull || Object.keys(args).length === 0))
     return { type: "clear", kind, layer: 0, fadeMs: 0 };
 
-  const param = (key: string) =>
-    convertStoryParameter(exactArg(args, key), variables, "exact");
+  const param = (key: string) => exactArg(args, key);
   const int = (key: string, fallback = 0) => {
     const value = param(key);
     return value === undefined ? fallback : tryConvertToInt32(value);
@@ -43,12 +45,7 @@ export function parseBattleEffect(
   const single = (key: string) => {
     const value = param(key);
     if (value === undefined) return 0;
-    // Number.ParseSingle (0x18621F410) allows ASCII whitespace and a
-    // trailing NUL suffix. The shared converter uses a broader JS trim.
-    if (typeof value === "string" && /\P{ASCII}/u.test(value)) return null;
-    const n = tryConvertToSingle(
-      typeof value === "string" ? value.replace(/\0+$/, "") : value,
-    );
+    const n = tryConvertToSingle(value);
     return Number.isFinite(n) ? n : null;
   };
 
@@ -67,8 +64,6 @@ export function parseBattleEffect(
 
   // GetBool / GetFloat (0x18424574A / 0x184245766) precede IsNullOrEmpty.
   const rawFade = background ? param("fade") : undefined;
-  if (typeof rawFade === "number" && !Number.isFinite(rawFade))
-    return invalid("fade");
   const fade = rawFade === undefined ? false : tryConvertToBoolean(rawFade);
   if (fade === undefined) return invalid("fade");
   const fadeTime = background ? single("fadetime") : 0;

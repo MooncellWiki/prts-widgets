@@ -28,8 +28,8 @@ export interface ChoiceOption {
   /** 已剥掉 `&` 禁用前缀、展开变量后的显示文本 */
   label: string;
   optionIndex: OptionIndex;
-  /** runtime 中玩家选择该选项后写入 decisionSelectValue 的值 */
-  value: number;
+  /** 选择后写入 decisionSelectValue 的值。null 表示能显示但无法提交。 */
+  value: number | null;
 }
 
 /** 一个 decision 的静态定义（与路径无关） */

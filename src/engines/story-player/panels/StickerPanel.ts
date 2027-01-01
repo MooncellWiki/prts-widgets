@@ -1,29 +1,16 @@
 import { ExecutorComponent, type PanelExecutors } from "../ExecutorComponent";
 import {
-  boxedParamString,
-  describeParam,
-  exactArg as arg,
-  parseSubtitleAlignment,
-  parseVector2,
-  toBoolean,
-  toNumber,
-  toOptionalNumber,
-  toString,
-  tryConvertToInt32,
-  tryConvertToSingle,
+  readBooleanParam,
+  readStickerAction,
+  readStickerTweenParams,
+  readTimerClearParams,
+  readTimerStickerParams,
   TYPE_WRITER_ORIGIN_DELAY_MS,
 } from "../commandParams";
 import { AVGEvent, type EventPool } from "../eventPool";
 
 import type { WaitForClick } from "../commandRegistry";
-import type {
-  ParsedCommandLine,
-  StoryRenderer,
-  StickerInput,
-  StickerTweenInput,
-  TimerClearInput,
-  TimerStickerInput,
-} from "../types";
+import type { ParsedCommandLine, StoryRenderer, StickerInput } from "../types";
 
 interface StickerPlayback {
   animateRatio: () => number;
@@ -53,23 +40,6 @@ function afterResult<T>(
   complete: (result: T) => StickerResult,
 ): StickerResult | Promise<StickerResult> {
   return result instanceof Promise ? result.then(complete) : complete(result);
-}
-
-/** 2791 Command.TryGetParam (0x18419AF30 / 0x18419B2B0) propagates conversion errors. */
-function readTimerParam(
-  line: ParsedCommandLine,
-  key: string,
-  type: "Int32" | "Single" = "Single",
-): number | undefined {
-  const value = arg(line.args, key);
-  if (value === undefined) return undefined;
-  const number =
-    type === "Int32" ? tryConvertToInt32(value) : tryConvertToSingle(value);
-  if (number === null)
-    throw new RangeError(
-      `Invalid ${line.command} ${key}=${describeParam(value)}. Expected ${type}.`,
-    );
-  return number;
 }
 
 /**
@@ -168,9 +138,9 @@ export class StickerPanel extends ExecutorComponent {
    * DialogPanel's multiline applies the same ratio with the current delay
    * as its fallback.
    */
-  private stickerTypeDelayMs(value: unknown): number {
+  private stickerTypeDelayMs(value: number): number {
     const originDelaySeconds = TYPE_WRITER_ORIGIN_DELAY_MS / 1000;
-    const scale = toNumber(value, 1) / originDelaySeconds;
+    const scale = value / originDelaySeconds;
     // AVGTypeWriterText.Update (2791 @ 0x18424FA30) uses originDelay
     // when the scaled interval is negative.
     return this.playback.typeWriterDelayMs() * scale;
@@ -200,31 +170,22 @@ export class StickerPanel extends ExecutorComponent {
   private executeSticker(
     line: ParsedCommandLine,
   ): StickerResult | Promise<StickerResult> {
-    const args = line.args;
     switch (line.command) {
       case "sticker": {
-        // Native port: Torappu.AVG.StickerPanel._ExecuteSticker (2.7.61 VA
-        // 0x183e924f0). The state is a multi-id slot dictionary: a dict hit
-        // with multi=true appends, a dict hit with multi=false hides, and a
-        // miss shows.
-        const id = toString(arg(args, "id"));
-        if (!id) {
+        const action = readStickerAction(
+          line,
+          this.stickerSlots,
+          this.playback.translateText,
+        );
+        if (action.kind === "missingId") {
           this.playback.warn("sticker id is empty");
           return "continue";
         }
-
-        const multi = toBoolean(arg(args, "multi"), false);
-        const existing = this.stickerSlots.get(id);
-        // `block` defaults differ per branch: true when the id is new (show),
-        // false once the id already exists (append or hide).
-        const block = toBoolean(arg(args, "block"), !existing);
-        const duration = toNumber(arg(args, "duration"), -1);
-        // RenderSticker keeps `duration` verbatim when it is >= 0 (0 means an
-        // instant show) and only falls back to 0.15 when the parameter is
-        // absent. HideSticker is different: it uses 0.15 for anything <= 0.
-        const hideFadeMs = (duration > 0 ? duration : 0.15) * 1000;
-
-        if (existing && !multi) {
+        if (action.kind === "ignore") return "continue";
+        const { id, block } = action;
+        if (action.kind === "hide") {
+          const hideFadeMs =
+            (action.duration > 0 ? action.duration : 0.15) * 1000;
           // Hide branch: TryFinishType completes in-flight typing instantly
           // (renderer side), HideSticker fades out and writes its fade into
           // the view's m_duration, the view goes back to the recycle pool,
@@ -244,17 +205,16 @@ export class StickerPanel extends ExecutorComponent {
 
         // 全文跳到非阻塞贴纸时也要等玩家推进。上报显示行后 runtime
         // 会结束跳转，所以在显示或追加文字前确定本条命令的等待方式。
-        const text = this.playback.translateText(
-          boxedParamString(arg(args, "text")),
-        );
+        const { text } = action;
         const result =
           block || (text && this.playback.shouldHoldSeekTarget(line.lineNumber))
             ? this.clickWait
             : "continue";
-        if (existing) {
+        if (action.kind === "append") {
+          const existing = this.stickerSlots.get(id)!;
           // Append branch: the executor only calls
           // AVGStickerTextView.AppendText(view, text) — it never reads
-          // x/y/width/size/alignment/duration/delay, so the view keeps the
+          // the new layout or delay, so the view keeps the
           // layout and typewriter speed of its last show. Replaying the
           // stored layout (instead of re-defaulting to x=0/y=0) keeps the
           // letter appends in main 13-05, which omit x/y, in place.
@@ -272,15 +232,8 @@ export class StickerPanel extends ExecutorComponent {
           return afterResult(render, () => result);
         }
 
-        // Show branch (dict miss): _GenParam reads the full layout. An empty
-        // translated text or out-of-range coordinates produce an empty param,
-        // which _ExecuteSticker drops silently — no view, and the id never
-        // enters the dict, so a later command on the same id still shows.
-        const x = toNumber(arg(args, "x"), 0);
-        const y = toNumber(arg(args, "y"), 0);
-        if (x < 0 || x > 1280 || y < 0 || y > 720) return "continue";
-        if (!text || !this.playback.setDisplayedLine(line.lineNumber))
-          return "continue";
+        const { delay, duration, multi } = action;
+        if (!this.playback.setDisplayedLine(line.lineNumber)) return "continue";
 
         // _GenSticker (2.7.71 VA 0x183f3be10) takes the head of the shared
         // recycle pool (SafeGet(0) + RemoveAt(0)) whatever id it last served;
@@ -303,13 +256,9 @@ export class StickerPanel extends ExecutorComponent {
             : (duration >= 0 ? duration : 0.15) * 1000;
 
         const layout = {
-          alignment: parseSubtitleAlignment(arg(args, "alignment")) ?? "left",
-          delayMs: this.stickerTypeDelayMs(arg(args, "delay")),
+          ...action.layout,
+          delayMs: this.stickerTypeDelayMs(delay),
           fadeMs: showFadeMs,
-          sizePx: toNumber(arg(args, "size"), 24),
-          widthPx: Math.min(toNumber(arg(args, "width"), 1280), 1280 - x),
-          x,
-          y,
         };
         const render = this.setSticker(
           text,
@@ -320,138 +269,31 @@ export class StickerPanel extends ExecutorComponent {
       }
 
       case "stickertween": {
-        // Native port: Torappu.AVG.StickerPanel._ExecuteStickerTween
-        // (2791 VA 0x1841E2E40; 2.7.61 0x183e92110), registered under the
-        // plaintext key "stickertween" in StickerPanel.GetExecutors. It only
-        // tweens an already-shown sticker: `id` comes from TryGetParam and an
-        // empty id or a lookup miss in the slot dictionary silently continues
-        // -- no warning, no block (same silent-miss contract as hidecgitem).
-        const id = toString(arg(args, "id"));
-        if (!id || !this.stickerSlots.has(id)) return "continue";
-
-        const join = toBoolean(arg(args, "join"), false);
-        const isend = toBoolean(arg(args, "isend"), false);
-        const block = toBoolean(arg(args, "block"), false);
-
-        const pto = parseVector2(arg(args, "pto"));
-        // `ParseRotateParam` (0x183eae440) reads `rto`/`rfrom` with
-        // `TryGetParam(cmd, key, ref float)` and drops the value into the z
-        // component of a Vector3 whose x/y stay 0 -- it is a bare float, not
-        // a "x,y,z" triple, and anything that does not parse as a float
-        // leaves the whole group Empty.
-        const rto = toOptionalNumber(arg(args, "rto"));
-        const ato = arg(args, "ato");
-        // 2791 pushes a fourth group after alpha: `ParseScaleParam`
-        // (0x1841FF100) reads `sto` / `sfrom` / `sduration` as floats with the
-        // same Empty-unless-`sto` rule, and `_CreateScaleTween` (0x1841FDD40)
-        // drives a uniform x/y localScale (z kept). `sfrom` defaults to 0.
-        const sto = toOptionalNumber(arg(args, "sto"));
-        // With every group Empty, `ExecuteTween` returns before touching the
-        // builder, so nothing is pushed and nothing is flushed -- but the
-        // `block && isend` check at 0x183e92416 still runs.
+        const params = readStickerTweenParams(line, this.stickerSlots);
+        if (!params) return "continue";
+        const { block, tween } = params;
         const hasGroup =
-          ato !== undefined ||
-          pto !== undefined ||
-          rto !== undefined ||
-          sto !== undefined;
-        const durationMs = (key: string) =>
-          Math.max(0, toNumber(arg(args, key), 0) * 1000);
-        const tween: StickerTweenInput = {
-          // A group is emitted only when its `*to` key parses: native wraps
-          // each group in an IEmptyable param and ExecuteTween skips empty
-          // groups (missing `*to` yields Empty). `*from` is NOT "the current
-          // value": every CommandParser.Parse*Param initializes it to 0 and
-          // each AVGTweenFactory._Create*Tween snaps the transform to it
-          // before tweening, so an omitted `*from` really is 0.
-          ...(ato === undefined
-            ? {}
-            : {
-                alpha: {
-                  durationMs: durationMs("aduration"),
-                  from: toOptionalNumber(arg(args, "afrom")) ?? 0,
-                  to: toNumber(ato, 0),
-                },
-              }),
-          id,
-          isend,
-          join,
-          ...(pto === undefined
-            ? {}
-            : {
-                position: {
-                  durationMs: durationMs("pduration"),
-                  from: parseVector2(arg(args, "pfrom")) ?? {
-                    x: 0,
-                    y: 0,
-                  },
-                  to: pto,
-                },
-              }),
-          ...(rto === undefined
-            ? {}
-            : {
-                rotation: {
-                  durationMs: durationMs("rduration"),
-                  from: toOptionalNumber(arg(args, "rfrom")) ?? 0,
-                  to: rto,
-                },
-              }),
-          ...(sto === undefined
-            ? {}
-            : {
-                scale: {
-                  durationMs: durationMs("sduration"),
-                  from: toOptionalNumber(arg(args, "sfrom")) ?? 0,
-                  to: sto,
-                },
-              }),
-          // AVGStickerTextView.ExecuteTween (2791 @ 0x184486F10) sets the
-          // playback rate once, when the final command builds the sequence.
-          timeScale: this.playback.animateRatio(),
-        };
-        // Native registers the Event.Click advance only when `block && isend`
-        // both hold (0x183e92416); the other three combinations return false
-        // immediately and the tween keeps playing in the background.
-        const result = block && isend ? this.clickWait : "continue";
+          tween.position || tween.rotation || tween.alpha || tween.scale;
+        tween.timeScale = this.playback.animateRatio();
+        // Native registers the Event.Click advance only when both flags hold.
+        const result = block && tween.isend ? this.clickWait : "continue";
         return hasGroup
           ? afterResult(this.renderer.stickerTween(tween), () => result)
           : result;
       }
 
-      case "timersticker": {
-        // Native port: Torappu.AVG.StickerPanel._ExcuteTimerSticker. This is a
-        // single-slot, never-blocking executor (native returns hardcoded
-        // false): the timer view is created once and reused, and only
-        // time/x/y/width/size/duration/afrom/ato are read -- id/text/block
-        // are ignored.
-        this.renderer.setTimerSticker({
-          limitSeconds: readTimerParam(line, "time", "Int32"),
-          x: readTimerParam(line, "x") ?? 0,
-          y: readTimerParam(line, "y") ?? 0,
-          widthPx: readTimerParam(line, "width") ?? 1280,
-          sizePx: readTimerParam(line, "size", "Int32") ?? 24,
-          durationMs: (readTimerParam(line, "duration") ?? 1) * 1000,
-          fromAlpha: readTimerParam(line, "afrom") ?? 0,
-          toAlpha: readTimerParam(line, "ato") ?? 1,
-        } satisfies TimerStickerInput);
+      case "timersticker":
+        this.renderer.setTimerSticker(readTimerStickerParams(line));
         return "continue";
-      }
 
-      case "timerclear": {
-        // Native port: Torappu.AVG.StickerPanel._ExcuteTimerClier / AVGTimerView.
-        // StopTimer hides the reusable slot rather than destroying it.
-        this.renderer.clearTimerSticker({
-          durationMs: Math.max(
-            0,
-            (readTimerParam(line, "duration") ?? 0.13) * 1000,
-          ),
-        } satisfies TimerClearInput);
+      case "timerclear":
+        this.renderer.clearTimerSticker(readTimerClearParams(line));
         return "continue";
-      }
 
       case "stickerclear": {
         // Native port: Torappu.AVG.StickerPanel._ExcuteClear / _RecycleStickers.
         // It clears all sticker slots and also stops the timer-sticker path.
+        const block = readBooleanParam(line, "block") ?? false;
         // Every view enters the recycle pool with m_duration 0.15.
         for (let i = 0; i < this.stickerSlots.size; i += 1)
           this.stickerPoolFadeMs.push(150);
@@ -459,9 +301,7 @@ export class StickerPanel extends ExecutorComponent {
         this.currentSticker = null;
         void this.renderer.clearStickers(150);
         this.renderer.clearTimerSticker({ durationMs: 0 });
-        return toBoolean(arg(args, "block"), false)
-          ? this.clickWait
-          : "continue";
+        return block ? this.clickWait : "continue";
       }
 
       default:

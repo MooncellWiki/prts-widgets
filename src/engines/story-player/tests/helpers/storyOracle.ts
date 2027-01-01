@@ -12,9 +12,9 @@ import type { ParsedLine } from "@/engines/story-player/types";
  * 语义来源（与 runtime processLoop / DecisionPanel 逐条对齐）：
  * - 闸门：value≠0 且 references 非空时，只有 predicate 指令和命中
  *   references 的行能执行；
- * - decision 先重置 value=0/refs=null，options 参数缺失时不产生选择；
+ * - decision 先重置 value=0/refs=null，options 缺失或为空引用时不产生选择；
  * - 选项按钮按 options 下标渲染；
- * - 对白（含空对白）重置 multiline，空旁白不重置；
+ * - 非空对白或旁白重置 multiline，空文本不重置；
  * - multiline 空片段不动累积；sticker/subtitle 的 hidelog/multi 是
  *   web 日志侧规则，但两种累积不共用缓冲（原生在 sticker/subtitle 处
  *   会 _TryEndMultilineMode）；
@@ -77,6 +77,14 @@ function displayText(value: unknown): string {
       /e([+-])(\d+)$/,
       (_, sign, digits) => `E${sign}${digits.padStart(2, "0")}`,
     );
+}
+
+function flag(value: unknown): boolean {
+  if (typeof value === "string")
+    return /^[\p{White_Space}\0]*true[\p{White_Space}\0]*$/iu.test(value);
+  return typeof value === "number"
+    ? value !== 0
+    : value === true || (typeof value === "bigint" && Boolean(value));
 }
 
 const toIntList = (value: unknown): number[] =>
@@ -144,6 +152,13 @@ export function executeStoryPath(
     return !references.includes(selectedValue);
   };
 
+  const resolve = (value: unknown) =>
+    typeof value === "string" &&
+    value.startsWith("$") &&
+    Object.hasOwn(variables, value.slice(1))
+      ? variables[value.slice(1)]
+      : value;
+
   for (const line of lines) {
     if (line.kind === "command" && line.argsInvalid) continue;
     if (blocked(line)) continue;
@@ -151,7 +166,11 @@ export function executeStoryPath(
     if (line.kind === "dialogue") {
       // 空对白只隐藏对话框，不结束 multiline 累积
       if (!line.text) continue;
-      append(line.lineNumber, line.speaker, line.text, "dialogue");
+      const speaker = line.variablesResolved
+        ? line.speaker
+        : resolve(line.speaker);
+      if (speaker !== null)
+        append(line.lineNumber, displayText(speaker), line.text, "dialogue");
       continue;
     }
 
@@ -161,16 +180,23 @@ export function executeStoryPath(
       continue;
     }
 
+    const arg = (key: string) => {
+      if (!Object.hasOwn(line.args, key)) return undefined;
+      const value = line.args[key];
+      if (value !== null && typeof value === "object") return value.$values;
+      return line.variablesResolved ? value : resolve(value);
+    };
     switch (line.command) {
       case "decision": {
         flush();
-        if (line.args.options === undefined) {
+        const options = arg("options");
+        if (options === undefined || options === null) {
           selectedValue = 0;
           references = null;
           break;
         }
-        const labels = toStringValue(line.args.options).split(";");
-        const values = toIntList(line.args.values);
+        const labels = displayText(options).split(";");
+        const values = toIntList(arg("values"));
         const optionIndex = choose(line.lineNumber, labels.length);
         // values 缺项取 0，与原生 DecisionPanel._GetOptionValue 越界分支一致
         const value = values[optionIndex] ?? 0;
@@ -181,10 +207,9 @@ export function executeStoryPath(
       }
 
       case "predicate": {
+        if (arg("references") === null) break;
         references =
-          line.args.references === undefined
-            ? null
-            : toIntList(line.args.references);
+          arg("references") === undefined ? null : toIntList(arg("references"));
         break;
       }
 
@@ -194,11 +219,11 @@ export function executeStoryPath(
         switchAccumulation("multiline");
         pending = {
           lastLineIndex: line.lineNumber,
-          name: peek()?.name ?? displayText(line.args.name),
+          name: peek()?.name ?? displayText(arg("name")),
           source: "multiline",
           text: (peek()?.text ?? "") + text,
         };
-        if (line.args.end === true) flush();
+        if (flag(arg("end"))) flush();
         break;
       }
 
@@ -215,10 +240,14 @@ export function executeStoryPath(
 
       case "sticker":
       case "subtitle": {
-        if (line.args.hidelog === true) break;
-        const text = displayText(line.args.text);
+        if (flag(arg("hidelog"))) break;
+        const raw = displayText(arg("text"));
+        const text =
+          line.command === "sticker"
+            ? raw.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "")
+            : raw;
         if (!text) break;
-        if (line.args.multi === true) {
+        if (flag(arg("multi"))) {
           switchAccumulation(line.command);
           pending = {
             lastLineIndex: line.lineNumber,
@@ -233,10 +262,10 @@ export function executeStoryPath(
       }
 
       case "dialog": {
-        if (line.content)
+        if (line.content && arg("name") !== null)
           append(
             line.lineNumber,
-            displayText(line.args.name),
+            displayText(arg("name")),
             line.content,
             "dialogue",
           );

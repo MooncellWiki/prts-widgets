@@ -3,7 +3,7 @@ import {
   type ExecutorResult,
   type PanelExecutors,
 } from "../ExecutorComponent";
-import { exactArg, toString } from "../commandParams";
+import { skipNullArgs, exactArg, toString } from "../commandParams";
 import { createExecutionHandle, type ExecutionHandle } from "../execution";
 
 import type {
@@ -46,6 +46,8 @@ export class ShowItemPanel extends ExecutorComponent {
   }
 
   private executeShowItem(line: ParsedCommandLine): ExecutorResult {
+    if (skipNullArgs(line, this.playback.warnInvalidParameter))
+      return "continue";
     const animation = createExecutionHandle(true);
     const show = () => {
       try {
@@ -100,7 +102,8 @@ export class ShowItemPanel extends ExecutorComponent {
   private executeHideItem(line: ParsedCommandLine): ExecutorResult {
     // _ExecuteHideItem @ 0x1841B1910 returns immediately without a live slot.
     const slot = this.slotInUse;
-    if (!slot) return "continue";
+    if (!slot || skipNullArgs(line, this.playback.warnInvalidParameter))
+      return "continue";
     const animation = createExecutionHandle(true);
     this.hideItem(slot, line, () => animation.end());
     return { animation, block: true };

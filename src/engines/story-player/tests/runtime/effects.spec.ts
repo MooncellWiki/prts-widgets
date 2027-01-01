@@ -42,11 +42,7 @@ describe("StoryRuntime", () => {
     expect(runtime.getState()).toBe("waiting_input");
   });
 
-  it.each([
-    "[Effect(bogus)]",
-    '[Effect("unterminated=1)]',
-    '[Effect($id="/Date(253402300800000)/")]',
-  ])(
+  it.each(["[Effect(bogus)]", '[Effect("unterminated=1)]'])(
     "warns invalid_parameter and preserves pending battle effects for %s",
     async (command) => {
       const renderer = new FakeRenderer();

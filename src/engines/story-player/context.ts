@@ -3,6 +3,7 @@ import {
   resolveAssetUrl,
   resolveStoryVideoByKey,
 } from "./asset";
+import { parseVariableConfig } from "./commandArgs";
 import { isValidCommand, parseStory } from "./parser";
 
 import type {
@@ -87,9 +88,8 @@ export function normalizeCharacterMap(
   raw: unknown,
 ): Record<string, StoryLinkNode> {
   const root = asObject(raw);
-  if (!root) return {};
-
-  const output: Record<string, StoryLinkNode> = {};
+  const output: Record<string, StoryLinkNode> = Object.create(null);
+  if (!root) return output;
 
   for (const [base, rawNode] of Object.entries(root)) {
     const node = asObject(rawNode);
@@ -214,10 +214,13 @@ function variableMaps(storyVariables: Record<string, unknown>) {
 
 async function fetchOptionalJsonObject(
   url: string,
+  format: "metadata" | "variables" | "json" = "json",
 ): Promise<Record<string, unknown> | null> {
   try {
     const response = await fetch(url);
-    return response.ok ? asObject(await response.json()) : null;
+    if (!response.ok) return null;
+    if (format === "json") return asObject(await response.json());
+    return parseVariableConfig(await response.text(), format === "metadata");
   } catch {
     return null;
   }
@@ -228,6 +231,7 @@ let legacyStoryVariables: Promise<Record<string, unknown> | null> | undefined;
 async function fetchLegacyStoryVariables(): Promise<Record<string, unknown>> {
   const pending = (legacyStoryVariables ??= fetchOptionalJsonObject(
     storyUrl("story_variables.json"),
+    "variables",
   ));
   const variables = await pending;
   if (!variables && legacyStoryVariables === pending)
@@ -274,27 +278,21 @@ export function normalizeSpritePpuMap(raw: unknown): Record<string, number> {
 }
 
 async function fetchStoryAssetMetadata() {
-  const metadata = await fetchOptionalJsonObject(assetUrl("avg/metadata.json"));
-  const variables = asObject(metadata?.storyVariables);
-  const background = asObject(metadata?.backgroundPpuMap);
-  const images = asObject(metadata?.imagePpuMap);
-  if (variables && background && images) {
-    return {
-      ...variableMaps(variables),
-      backgroundPpuMap: normalizeSpritePpuMap(background),
-      imagePpuMap: normalizeSpritePpuMap(images),
-    };
-  }
-
-  // Older Torappu deployments expose the variables and background PPU separately.
-  const [legacyVariables, legacyBackground] = await Promise.all([
-    fetchLegacyStoryVariables(),
-    fetchOptionalJsonObject(assetUrl("avg/background.json")),
+  const metadata = await fetchOptionalJsonObject(
+    assetUrl("avg/metadata.json"),
+    "metadata",
+  );
+  // Older deployments expose the variables and background PPU separately.
+  // A partially populated metadata file still owns every table it provides.
+  const [variables, background] = await Promise.all([
+    asObject(metadata?.storyVariables) ?? fetchLegacyStoryVariables(),
+    asObject(metadata?.backgroundPpuMap) ??
+      fetchOptionalJsonObject(assetUrl("avg/background.json")),
   ]);
   return {
-    ...variableMaps(legacyVariables),
-    backgroundPpuMap: normalizeSpritePpuMap(legacyBackground),
-    imagePpuMap: {},
+    ...variableMaps(variables),
+    backgroundPpuMap: normalizeSpritePpuMap(background),
+    imagePpuMap: normalizeSpritePpuMap(metadata?.imagePpuMap),
   };
 }
 
@@ -340,12 +338,18 @@ export async function findMissingVideoUrls(
 export async function loadContextByScript(
   scriptText: string,
 ): Promise<Context> {
-  const { lines, metadata } = parseStory(scriptText);
-  const [assetMetadata, linkMap, missingVideoUrls] = await Promise.all([
-    fetchStoryAssetMetadata(),
-    fetchStoryCharacterMap(),
-    findMissingVideoUrls(lines),
-  ]);
+  const [{ assetMetadata, metadata, missingVideoUrls }, linkMap] =
+    await Promise.all([
+      fetchStoryAssetMetadata().then(async (assetMetadata) => {
+        const { lines, metadata } = parseStory(
+          scriptText,
+          assetMetadata.storyVariables,
+        );
+        const missingVideoUrls = await findMissingVideoUrls(lines);
+        return { assetMetadata, metadata, missingVideoUrls };
+      }),
+      fetchStoryCharacterMap(),
+    ]);
 
   return {
     script: scriptText.replace(/\r\n?/g, "\n").split("\n"),

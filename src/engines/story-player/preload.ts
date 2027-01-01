@@ -19,8 +19,19 @@ import {
 import { resolveAvgDisplayStyle } from "./avgDisplay";
 import { parseBattleEffect } from "./battleEffectCommand";
 import { describeCharacterPortrait } from "./characterPortrait";
-import { resolveCharacterRef, resolveNativeCharacterRef } from "./characterRef";
-import { boxedParamString, toString, tryConvertToInt32 } from "./commandParams";
+import {
+  lookupCharacter,
+  resolveCharacterRef,
+  resolveNativeCharacterRef,
+} from "./characterRef";
+import {
+  blockerStyle,
+  boxedParamString,
+  exactArg,
+  parseInterludeType,
+  toString,
+  tryConvertToInt32,
+} from "./commandParams";
 import {
   ANIMTEXT_MAIN_FONT,
   DIALOG_FONT,
@@ -41,7 +52,7 @@ export interface ContextAssetManifest {
 }
 
 function argAsString(raw: unknown): string {
-  return typeof raw === "string" ? raw.trim() : "";
+  return toString(raw).trim();
 }
 
 function addImageUrl(
@@ -55,15 +66,11 @@ function addImageUrl(
   urls.add(resolveAssetUrl(rawUrl));
 }
 
-function addAudioUrl(
-  urls: Set<string>,
-  context: Context,
-  rawKey: string,
-): void {
+function addAudioUrl(urls: Set<string>, rawKey: string): void {
   const key = rawKey.trim();
   if (!key) return;
 
-  const rawUrl = resolveStoryAudioByKey(key, context.audioVariables);
+  const rawUrl = resolveStoryAudioByKey(key);
   if (!rawUrl) return;
   urls.add(rawUrl);
 }
@@ -102,16 +109,19 @@ function addScriptImageUrls(
   for (const line of lines) {
     if (line.kind !== "command") continue;
 
-    const image = argAsString(line.args.image);
     if (line.command === "background") {
-      addImageUrl(urls, image, "background");
+      addImageUrl(
+        urls,
+        argAsString(exactArg(line.args, "image")),
+        "background",
+      );
       continue;
     }
     if (line.command === "charactercutin") {
       // AVGCharacterCutinPanel.InternalResRefCollector (2791 @ 0x1841B53A0).
       addImageUrl(
         urls,
-        boxedParamString(line.args.background),
+        boxedParamString(exactArg(line.args, "background")),
         "background",
         true,
       );
@@ -119,30 +129,46 @@ function addScriptImageUrls(
     }
     if (line.command === "avgdisplay") {
       // Unquoted `style=5` parses to a number; resolve it like the runtime.
-      const style = resolveAvgDisplayStyle(String(line.args.style ?? ""));
-      const name = argAsString(line.args.name);
+      const style = resolveAvgDisplayStyle(
+        String(exactArg(line.args, "style") ?? ""),
+      );
+      const name = argAsString(exactArg(line.args, "name"));
       if (style === "bg")
-        addImageUrl(urls, toString(line.args.name), "background");
+        addImageUrl(urls, toString(exactArg(line.args, "name")), "background");
       else if (style === "character") addCharacterUrl(urls, name);
       continue;
     }
-    if (line.command === "cgitem" && line.args.style === "blocker") continue;
+    if (
+      line.command === "cgitem" &&
+      toString(exactArg(line.args, "style"), "cg") === "blocker"
+    )
+      continue;
     if (line.command === "showitem" || line.command === "cgitem") {
-      addImageUrl(urls, toString(line.args.image), "image");
+      addImageUrl(urls, toString(exactArg(line.args, "image")), "image");
       continue;
     }
     if (line.command === "image" || line.command === "blocker") {
-      addImageUrl(urls, image, "image");
+      const image = exactArg(line.args, "image");
+      // AVGBlockerPanel._ExecuteBlocker (2801 @ 0x184248537) uses GetString.
+      addImageUrl(
+        urls,
+        line.command === "blocker"
+          ? boxedParamString(image)
+          : argAsString(image),
+        "image",
+      );
       continue;
     }
     if (line.command === "interlude") {
       // GatherResRefs (2791 @ 0x1841B53A0) converts the boxed value to Int32.
       // Only the Web preload also warms the aliases recognized by _GenCutinType.
-      const numericType = tryConvertToInt32(line.args.type);
-      const name = boxedParamString(line.args.name);
-      if (numericType === 2 || (preload && line.args.type === "bg"))
+      const rawType = exactArg(line.args, "type");
+      const numericType = tryConvertToInt32(rawType);
+      const renderedType = preload ? parseInterludeType(rawType) : null;
+      const name = boxedParamString(exactArg(line.args, "name"));
+      if (numericType === 2 || renderedType === 2)
         addImageUrl(urls, name, "background", true);
-      else if (numericType === 1 || (preload && line.args.type === "uichar"))
+      else if (numericType === 1 || renderedType === 1)
         addImageUrl(urls, cutinPortraitResourceKey(name), "cutin");
       continue;
     }
@@ -154,9 +180,9 @@ function addScriptImageUrls(
     ) {
       // LargeBackgroundPanel.GatherResRefs (2791 @ 0x1841D7A40) collects
       // both groups even though playback selects imagegroup first.
-      for (const key of toString(line.args.imagegroup).split("/"))
+      for (const key of toString(exactArg(line.args, "imagegroup")).split("/"))
         addImageUrl(urls, key, "background");
-      for (const key of toString(line.args.cggroup).split("/"))
+      for (const key of toString(exactArg(line.args, "cggroup")).split("/"))
         addImageUrl(urls, key, "image");
     }
   }
@@ -170,20 +196,16 @@ function addScriptImageUrls(
  * progress reporting are web-only behavior.
  *
  */
-function addScriptAudioUrls(
-  urls: Set<string>,
-  context: Context,
-  lines: ParsedLine[],
-): void {
+function addScriptAudioUrls(urls: Set<string>, lines: ParsedLine[]): void {
   for (const line of lines) {
     if (line.kind !== "command") continue;
 
     if (line.command !== "playmusic" && line.command !== "playsound") continue;
 
     // Match the executor's GetString conversion so every requested clip is warm.
-    addAudioUrl(urls, context, boxedParamString(line.args.key));
+    addAudioUrl(urls, boxedParamString(exactArg(line.args, "key")));
     if (line.command === "playmusic")
-      addAudioUrl(urls, context, boxedParamString(line.args.intro));
+      addAudioUrl(urls, boxedParamString(exactArg(line.args, "intro")));
   }
 }
 
@@ -231,18 +253,21 @@ function addCharacterUrls(
 
     const refs: string[] = [];
     if (line.command === "charactercutin")
-      refs.push(boxedParamString(line.args.name));
+      refs.push(boxedParamString(exactArg(line.args, "name")));
     else if (line.command === "charslot") {
       // CharacterslotPanel resolves the untrimmed value when playback starts.
-      refs.push(toString(line.args.name));
+      refs.push(toString(exactArg(line.args, "name")));
     } else if (line.command === "character")
-      refs.push(argAsString(line.args.name), argAsString(line.args.name2));
+      refs.push(
+        argAsString(exactArg(line.args, "name")),
+        argAsString(exactArg(line.args, "name2")),
+      );
     else if (
       line.command === "interlude" &&
-      (tryConvertToInt32(line.args.type) === 3 ||
-        (preload && line.args.type === "char"))
+      (tryConvertToInt32(exactArg(line.args, "type")) === 3 ||
+        (preload && parseInterludeType(exactArg(line.args, "type")) === 3))
     )
-      refs.push(boxedParamString(line.args.name));
+      refs.push(boxedParamString(exactArg(line.args, "name")));
     else continue;
 
     for (const nameRef of refs) {
@@ -256,7 +281,7 @@ function addCharacterUrls(
       if (ref.kind !== "found") continue;
       const resolved = ref.selection;
 
-      const link = context.linkMap[resolved.base];
+      const link = lookupCharacter(context.linkMap, resolved.base);
       if (!link) continue;
 
       const portrait = describeCharacterPortrait(link, resolved.expression);
@@ -286,9 +311,11 @@ function addCharacterUrls(
 }
 
 function parseContextScript(context: Context): ParsedLine[] {
-  return parseScript(context.scriptText ?? context.script).filter(
-    (line) => line.kind !== "command" || !line.argsInvalid,
-  );
+  return parseScript(
+    context.scriptText ?? context.script,
+    context.storyVariables ?? context.audioVariables,
+    context.audioVariables,
+  ).filter((line) => line.kind !== "command" || !line.argsInvalid);
 }
 
 function buildContextAssetManifest(
@@ -310,14 +337,11 @@ function buildContextAssetManifest(
       !["effect", "bgeffect"].includes(line.command)
     )
       continue;
-    const effect = parseBattleEffect(
-      line,
-      context.storyVariables ?? context.audioVariables,
-    );
+    const effect = parseBattleEffect(line);
     if (effect.type === "show") urls.add(effect.input.url);
   }
 
-  addScriptAudioUrls(urls, context, lines);
+  addScriptAudioUrls(urls, lines);
   addScriptImageUrls(urls, lines, preload);
 
   return { faceAssets, urls: [...urls] };
@@ -364,7 +388,7 @@ function collectPreloadAssetUrls(
       (line) =>
         line.kind === "command" &&
         line.command === "blocker" &&
-        (line.args.style === "slider" || line.args.style === "verticalslider"),
+        blockerStyle(line.args) !== "default",
     )
   )
     urls.add(SLIDE_MASK_TEXTURE_URL);
@@ -392,10 +416,10 @@ function showsSamiSpellSticker(lines: ParsedLine[]): boolean {
   return lines.some((line) => {
     if (line.kind !== "command" || line.command !== "spellsticker")
       return false;
-    const { action = "show", style = "sami" } = line.args;
     return (
-      String(action).toLowerCase() !== "hide" &&
-      String(style).toLowerCase() === "sami"
+      toString(exactArg(line.args, "action"), "show").toLowerCase() !==
+        "hide" &&
+      toString(exactArg(line.args, "style"), "sami").toLowerCase() === "sami"
     );
   });
 }
@@ -410,7 +434,7 @@ function collectPreloadFonts(lines: ParsedLine[]): FontSpec[] {
     (line) =>
       line.kind === "command" &&
       line.command === "interlude" &&
-      nativeBundleKey(boxedParamString(line.args.maskid)) ===
+      nativeBundleKey(boxedParamString(exactArg(line.args, "maskid"))) ===
         "group_interclude_square_common",
   );
   if (usesCommand(lines, "animtext") || hasSquareInterlude)

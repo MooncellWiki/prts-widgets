@@ -1,6 +1,7 @@
 import { CanvasSource, Container, Sprite, Texture } from "pixi.js";
 
 import { describeCharacterPortrait } from "../../characterPortrait";
+import { lookupCharacter } from "../../characterRef";
 import { hasTweenDuration, isZeroFloat } from "../../commandParams";
 import { createExecutionHandle, type ExecutionHandle } from "../../execution";
 import {
@@ -325,7 +326,7 @@ export class CharacterView {
     expression: string | undefined,
   ): CharacterArtLoad {
     if (!base || !expression) return null;
-    const link = this.linkMap[base];
+    const link = lookupCharacter(this.linkMap, base);
     if (!link) {
       this.onWarning?.(`missing character base: ${base}`);
       return null;

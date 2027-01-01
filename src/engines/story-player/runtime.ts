@@ -9,6 +9,7 @@ import {
   exactArg,
   getFiniteFloat,
   isZeroFloat,
+  skipNullArgs,
   toBoolean,
   toNumber,
   toString,
@@ -50,7 +51,7 @@ import { StickerPanel } from "./panels/StickerPanel";
 import { SubtitlePanel } from "./panels/SubtitlePanel";
 import { TheaterLabel } from "./panels/TheaterLabel";
 import { VideoPanel } from "./panels/VideoPanel";
-import { isValidCommand, parseScript } from "./parser";
+import { isValidCommand, parseStory } from "./parser";
 import { expandStoryText } from "./textVariables";
 
 import type { Context } from "./context";
@@ -81,7 +82,8 @@ interface AutoSpeed {
 // The same warp can make progress before a wait. StickerPanel._ExecuteSticker
 // (2801 @ 0x1842A6E10) can hide a slot on one pass and block on the next.
 // A seek/debug policy can also pick a different option on a later visit.
-const MAX_WARP_VISITS_WITHOUT_WAIT = 16;
+const MAX_WARPS_PER_FRAME = 16;
+const MAX_WARP_VISITS_WITHOUT_WAIT = 1024;
 
 const BUTTON_AUTO_SPEEDS: readonly AutoSpeed[] = [
   {
@@ -211,7 +213,7 @@ export class StoryRuntime {
     target: number;
   } | null = null;
   private destroyed = false;
-  private readonly lines: ReturnType<typeof parseScript>;
+  private readonly lines: ReturnType<typeof parseStory>["lines"];
   private processing = false;
   private processingCompletion: Promise<void> | null = null;
   private resolveProcessingCompletion: (() => void) | null = null;
@@ -221,6 +223,9 @@ export class StoryRuntime {
   private readonly skipLabelController: SkipLabelController;
   private readonly skipToIndex: number;
   private playbackGeneration = 0;
+  private frameWarps = 0;
+  private yieldingWarp = false;
+  private readonly warpVisits = new Map<string, number>();
   private quickSpeedLevel = 0;
   private state: PlayerState = "idle";
   private readonly blockerPanel: BlockerPanel;
@@ -249,7 +254,11 @@ export class StoryRuntime {
     options: RuntimeOptions = {},
   ) {
     this.context = context;
-    this.lines = parseScript(context.scriptText ?? context.script);
+    this.lines = parseStory(
+      context.scriptText ?? context.script,
+      context.storyVariables ?? context.audioVariables,
+      context.audioVariables,
+    ).lines;
     this.defaultSpeed = {
       animateRatio: Math.max(0, options.animateRatio ?? 1),
       autoWaitBaseTime: 1.5,
@@ -262,47 +271,44 @@ export class StoryRuntime {
     this.skipToIndex = this.lines.findIndex((line) =>
       isValidCommand(line, "skiptothis"),
     );
-    const storyVariables = context.storyVariables ?? context.audioVariables;
-    this.gotoLabelController = new GotoLabelController(
-      this.lines,
-      storyVariables,
-    );
+    this.gotoLabelController = new GotoLabelController(this.lines);
     this.skipLabelController = new SkipLabelController(
       this.lines,
       options.firstRead ?? true,
-      storyVariables,
+      (detail, line) =>
+        this.warn("invalid_parameter", detail, line.lineNumber, line.command),
     );
-    this.theaterLabel = new TheaterLabel(
-      {
-        applyAutoPlay: ({ buttonSpeedLevel, mode, quickSpeedLevel }) => {
-          this.buttonSpeedLevel = buttonSpeedLevel;
-          this.quickSpeedLevel = quickSpeedLevel;
-          this.applyScriptAutoPlayMode(mode);
-        },
-        cancelAutoClick: () => this.cancelAutoClick(),
-        readAutoPlay: () => this.getAutoPlayState(),
+    this.theaterLabel = new TheaterLabel({
+      applyAutoPlay: ({ buttonSpeedLevel, mode, quickSpeedLevel }) => {
+        this.buttonSpeedLevel = buttonSpeedLevel;
+        this.quickSpeedLevel = quickSpeedLevel;
+        this.applyScriptAutoPlayMode(mode);
       },
-      storyVariables,
-    );
+      cancelAutoClick: () => this.cancelAutoClick(),
+      readAutoPlay: () => this.getAutoPlayState(),
+    });
     this.audio = audio;
     this.onWarning = options.onWarning;
     this.onLineSeekActiveChange = options.onLineSeekActiveChange;
-    this.audioExecutors = new AudioExecutors(audio, context, (type, detail) =>
-      this.warn(type, detail),
+    this.audioExecutors = new AudioExecutors(audio, (type, detail, line) =>
+      this.warn(type, detail, line?.lineNumber, line?.command),
     );
-    this.blockerPanel = new BlockerPanel(renderer, (seconds) =>
-      this.calculateSignedFadeMs(seconds),
+    this.blockerPanel = new BlockerPanel(
+      renderer,
+      (seconds) => this.calculateSignedFadeMs(seconds),
+      this.warnInvalidParameter,
     );
     this.curtainPanel = new CurtainPanel(
       renderer,
       (seconds) => this.calculateSignedFadeMs(seconds),
-      (detail) => this.warn("invalid_parameter", detail),
+      this.warnInvalidParameter,
     );
     this.characterCutinPanel = new CharacterCutinPanel(renderer, {
       animateRatio: () => this.getCurrentSpeed().animateRatio,
       resolveCharacterName: (ref) =>
         resolveNativeCharacterRef(this.context.linkMap, ref),
-      warn: (type, detail) => this.warn(type, detail),
+      warn: (type, detail, line) =>
+        this.warn(type, detail, line?.lineNumber, line?.command),
     });
     this.decisionPanel = new DecisionPanel(
       this.decisionPredicator,
@@ -353,8 +359,7 @@ export class StoryRuntime {
     );
     this.showItemPanel = new ShowItemPanel(renderer, {
       resolveImageKey: normalizeImageKey,
-      warnInvalidParameter: (detail, line) =>
-        this.warn("invalid_parameter", detail, line.lineNumber, line.command),
+      warnInvalidParameter: this.warnInvalidParameter,
     });
     this.spellStickerPanel = new SpellStickerPanel(renderer, {
       scheduleAutoClick: (delayMs) => this.scheduleAutoClick(delayMs),
@@ -381,12 +386,12 @@ export class StoryRuntime {
       animateRatio: () => this.getCurrentSpeed().animateRatio,
       calculateFadeMs: (seconds, fallback) =>
         this.calculateFadeMs(seconds, fallback),
+      warnInvalidParameter: this.warnInvalidParameter,
       warnUnsupportedVisual: (detail) =>
         this.warn("unsupported_visual", detail),
     });
     new BattleEffectPanel(
       renderer,
-      storyVariables,
       () => this.autoPlayMode === "quick_play",
       (type, detail, line) =>
         this.warn(type, detail, line.lineNumber, line.command),
@@ -394,7 +399,8 @@ export class StoryRuntime {
     new CgItemPanel(renderer, {
       animateRatio: () => this.getCurrentSpeed().animateRatio,
       resolveImageKey: normalizeImageKey,
-      warn: (type, detail) => this.warn(type, detail),
+      warn: (type, detail, line) =>
+        this.warn(type, detail, line?.lineNumber, line?.command),
     }).register(this.commandRegistry);
     this.audioExecutors.register(this.commandRegistry);
     this.blockerPanel.register(this.commandRegistry);
@@ -442,9 +448,7 @@ export class StoryRuntime {
     // CommonExecutors._ExecuteDelayCommand (2791 @ 0x1841C3EF0) scales
     // time once and starts a WaitForSecondsRealtime, including at zero.
     this.commandRegistry.register("delay", ({ args }) => ({
-      delayMs: this.calculateFadeMs(
-        getFiniteFloat(args, "time", this.context.audioVariables),
-      ),
+      delayMs: this.calculateFadeMs(getFiniteFloat(args, "time")),
     }));
     for (const command of builtinCommandNames)
       this.commandRegistry.register(command, (line) =>
@@ -528,7 +532,14 @@ export class StoryRuntime {
   setDecisionPolicy(policy: DecisionPolicy | null): void {
     // 跳转期间策略归跳转所有，外部注入的先存着，等跳转收尾再接管
     if (this.lineSeek) this.lineSeek.previousPolicy = policy;
-    else this.decisionPolicy = policy;
+    else this.replaceDecisionPolicy(policy);
+  }
+
+  private replaceDecisionPolicy(policy: DecisionPolicy | null): void {
+    if (this.decisionPolicy === policy) return;
+    this.decisionPolicy = policy;
+    // A new plan may choose a different exit. Keep this frame's yield budget.
+    this.warpVisits.clear();
   }
 
   /**
@@ -573,7 +584,9 @@ export class StoryRuntime {
       target,
     };
     this.lineSeek = seek;
-    this.decisionPolicy = (decision) => choices.get(decision.decisionId) ?? 0;
+    this.replaceDecisionPolicy(
+      (decision) => choices.get(decision.decisionId) ?? 0,
+    );
     if (!previous) this.notifyLineSeekActiveChange(true);
     this.enterQuickSeekMode();
     seek.onUpdate({ phase: "seeking", target });
@@ -587,7 +600,7 @@ export class StoryRuntime {
     const seek = this.lineSeek;
     if (!seek) return null;
     this.lineSeek = null;
-    this.decisionPolicy = seek.previousPolicy;
+    this.replaceDecisionPolicy(seek.previousPolicy);
     return seek;
   }
 
@@ -942,6 +955,7 @@ export class StoryRuntime {
     // AVGController.OnSkipBtnClicked (2791 @ 0x18416B250) ignores quick play.
     if (this.autoPlayMode === "quick_play") return;
 
+    this.yieldingWarp = false;
     const activeProcessCompletion = this.processingCompletion;
     const skipToThis = this.skipToIndex >= 0;
     let shouldResume = false;
@@ -1108,6 +1122,11 @@ export class StoryRuntime {
   }
 
   private pollAfterUpdate(nowMs: number, readRealtimeMs: () => number): void {
+    // Only an actual renderer update starts another batch. The assetsReady
+    // fast path calls pollFrameWait directly, possibly in the same microtask.
+    this.frameWarps = 0;
+    if (!this.yieldingWarp) this.warpVisits.clear();
+    this.yieldingWarp = false;
     this.pollFrameWait(nowMs, readRealtimeMs);
     const resume = this.resumeCommands;
     this.resumeCommands = null;
@@ -1210,10 +1229,6 @@ export class StoryRuntime {
       this.resolveProcessingCompletion = resolve;
     });
 
-    // PC 2801 AVGParser.TryParse (0x184292150) rejects the whole story on
-    // parse errors. Skipping a bad line on Web can remove a loop's only wait.
-    // Each input, decision or frame wait resumes in a fresh processLoop.
-    let backwardWarps: Map<string, number> | undefined;
     try {
       while (!this.destroyed) {
         if (this.skipCleanup)
@@ -1244,17 +1259,23 @@ export class StoryRuntime {
 
         const gotoIndex = this.gotoLabelController.consumeGotoIndex();
         if (gotoIndex !== undefined) {
-          if (gotoIndex < this.cursor) {
-            backwardWarps ??= new Map();
-            const key = `${this.cursor}:${this.decisionPredicator.decisionValue}`;
-            const visits = (backwardWarps.get(key) ?? 0) + 1;
+          const from = this.cursor;
+          this.cursor = gotoIndex;
+          if (gotoIndex < from) {
+            // Skipping an invalid line can remove the loop's only wait on
+            // Web. Yield cooperatively before deciding it cannot progress.
+            const key = `${from}:${this.decisionPredicator.decisionValue}`;
+            const visits = (this.warpVisits.get(key) ?? 0) + 1;
             if (visits > MAX_WARP_VISITS_WITHOUT_WAIT)
               throw new Error(
-                `Repeated warp without a wait at line ${this.lines[this.cursor - 1].lineNumber}`,
+                `Repeated warp without a wait at line ${this.lines[from - 1].lineNumber}`,
               );
-            backwardWarps.set(key, visits);
+            this.warpVisits.set(key, visits);
+            if (++this.frameWarps >= MAX_WARPS_PER_FRAME) {
+              this.yieldingWarp = true;
+              return this.waitForFrame([{ delayMs: 0 }]);
+            }
           }
-          this.cursor = gotoIndex;
           // parseScript appends an endtip after the last label. Treat a
           // target past the command list as story completion defensively.
           if (this.cursor >= this.lines.length) {
@@ -1390,6 +1411,11 @@ export class StoryRuntime {
     return exactArg(args, key);
   }
 
+  private readonly warnInvalidParameter = (
+    detail: string,
+    line?: ParsedCommandLine,
+  ) => this.warn("invalid_parameter", detail, line?.lineNumber, line?.command);
+
   private warn(
     type: RuntimeWarning["type"],
     detail?: string,
@@ -1414,7 +1440,7 @@ export class StoryRuntime {
     if (line.argsInvalid) {
       this.warn(
         "invalid_parameter",
-        `${line.command}: invalid arguments`,
+        line.argsError ?? `${line.command}: invalid arguments`,
         line.lineNumber,
         line.command,
       );
@@ -1449,6 +1475,7 @@ export class StoryRuntime {
     switch (line.command) {
       case "gotopage":
       case "gotostage": {
+        skipNullArgs(line, this.warnInvalidParameter);
         // CommonExecutors._ExecuteGotoPageCommand (2801 @ 0x184288060)
         // and AVGGotoStagePanel._ExecuteGotoStage route within the game UI.
         // Web has no game shell or route-completion signal to wait for.
@@ -1496,6 +1523,7 @@ export class StoryRuntime {
       }
 
       case "backgroundtween": {
+        if (skipNullArgs(line, this.warnInvalidParameter)) return "continue";
         // Native port: Torappu.AVG.AVGImagePanel._ExecuteImageTween (2.7.71
         // VA 0x183f055b0). Duration bypasses CalculateFadetime/animateRatio
         // entirely and only takes effect while > 0 — <= 0 completes both
