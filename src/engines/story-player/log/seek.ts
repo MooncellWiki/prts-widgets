@@ -6,9 +6,8 @@ import type { DecisionId, OptionIndex, StoryFlowResult } from "./types";
  * 行号跳转规划：给定 analyzeStoryFlow 的产物与目标行号，求一份「到达该行
  * 需要的选择方案」——decisionId → optionIndex。
  *
- * 正确性来源是 Log All 的既有等价关系（LogAllList 的 exact 高亮同款）：
- * 满足某文本 emission audience 条件的赋值，对应一条能看到该文本的 runtime
- * 选择历史。赋值用 ConditionStore.satisfyingAssignment 的贪心取法，天然
+ * 阅读器可以保留播放失败后的文本。只在 seekAudience 中求可行选择，
+ * 再与点击行的阅读条件相交。ConditionStore.satisfyingAssignment 的贪心取法
  * 满足「不影响到达的选择一律选第一个」；不在方案里的 decision 由调用方
  * 在播放时默认选第 0 项。
  *
@@ -18,7 +17,7 @@ import type { DecisionId, OptionIndex, StoryFlowResult } from "./types";
 export interface SeekPlan {
   /** 到达目标行必须按方案选择的 decision；表外 decision 默认选第 0 项 */
   choices: Map<DecisionId, OptionIndex>;
-  /** 分析中途退化过（状态/条件超限）：方案可能不准，调用方应提示 */
+  /** 遇到回跳或状态、条件超限时，调用方应提示方案可能不准 */
   degraded: boolean;
 }
 
@@ -32,12 +31,14 @@ export function planChoicesForLine(
 ): SeekPlanResult {
   // 目标行必须是某个文本 emission 的 lineIndex。multiline 合成条目只落在
   // 段末行号上，中间片段行号查不到——调用方应引导用户改填段末行号。
-  const audiences = flow.emissions
-    .filter(
-      (emission) =>
-        emission.kind === "text" && emission.lineIndex === targetLineIndex,
+  const audiences: number[] = [];
+  for (const emission of flow.emissions)
+    if (
+      emission.kind === "text" &&
+      emission.lineIndex === targetLineIndex &&
+      emission.seekAudience !== null
     )
-    .map((emission) => emission.audience);
+      audiences.push(emission.seekAudience);
 
   if (audiences.length === 0) return { ok: false, reason: "not_found" };
 

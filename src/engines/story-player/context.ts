@@ -22,6 +22,8 @@ export interface Context {
   storyMetadata?: StoryMetadata;
   audioVariables?: Record<string, unknown>;
   storyVariables?: Readonly<Record<string, unknown>>;
+  /** Both variable sources failed. A successfully loaded empty table is valid. */
+  storyVariablesUnavailable?: boolean;
   charMap?: Record<string, string>; // Legacy fallback. New rendering path reads from linkMap(character.json).
   linkMap: Record<string, StoryLinkNode>;
   /**
@@ -200,8 +202,10 @@ export function normalizeCharacterMap(
   return output;
 }
 
-function variableMaps(storyVariables: Record<string, unknown>) {
+function variableMaps(loaded: Record<string, unknown> | null) {
+  const storyVariables = loaded ?? {};
   return {
+    ...(loaded === null ? { storyVariablesUnavailable: true } : {}),
     storyVariables,
     audioVariables: Object.fromEntries(
       Object.entries(storyVariables).map(([key, value]) => [
@@ -228,7 +232,10 @@ async function fetchOptionalJsonObject(
 
 let legacyStoryVariables: Promise<Record<string, unknown> | null> | undefined;
 
-async function fetchLegacyStoryVariables(): Promise<Record<string, unknown>> {
+async function fetchLegacyStoryVariables(): Promise<Record<
+  string,
+  unknown
+> | null> {
   const pending = (legacyStoryVariables ??= fetchOptionalJsonObject(
     storyUrl("story_variables.json"),
     "variables",
@@ -236,7 +243,7 @@ async function fetchLegacyStoryVariables(): Promise<Record<string, unknown>> {
   const variables = await pending;
   if (!variables && legacyStoryVariables === pending)
     legacyStoryVariables = undefined;
-  return { ...variables };
+  return variables === null ? null : { ...variables };
 }
 
 /**
@@ -275,6 +282,17 @@ export function normalizeSpritePpuMap(raw: unknown): Record<string, number> {
   }
 
   return output;
+}
+
+/** The reader can resolve $parameters without loading images, audio or character data. */
+export async function loadStoryVariables() {
+  const metadata = await fetchOptionalJsonObject(
+    assetUrl("avg/metadata.json"),
+    "metadata",
+  );
+  return variableMaps(
+    asObject(metadata?.storyVariables) ?? (await fetchLegacyStoryVariables()),
+  );
 }
 
 async function fetchStoryAssetMetadata() {

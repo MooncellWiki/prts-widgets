@@ -1,8 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import { resolveStoryAssetByKey } from "@/engines/story-player/asset";
 import { createExecutionHandle } from "@/engines/story-player/execution";
-import { buildLogAll, collectAllEntries } from "@/engines/story-player/log";
+import {
+  analyzeStoryFlow,
+  buildLogAll,
+  collectAllEntries,
+  needsLogVariables,
+  planChoicesForLine,
+} from "@/engines/story-player/log";
 import { parseStory } from "@/engines/story-player/parser";
 import { collectContextAssetUrls } from "@/engines/story-player/preload";
 import { StoryRuntime } from "@/engines/story-player/runtime";
@@ -12,6 +18,7 @@ import {
   FakeAudio,
   FakeRenderer,
 } from "../helpers/runtimeFakes";
+import { executeStoryPath } from "../helpers/storyOracle";
 
 function setup(script: string[], variables: Record<string, unknown> = {}) {
   const context = createContext(script);
@@ -271,6 +278,33 @@ describe("command parameter interpretation across consumers", () => {
     },
   );
 
+  it.each([
+    'meta={$ref:"2026-01-01T00:00:00+08:"}',
+    'meta={$ref:"2026-01-01T00:00:00.123456789"}',
+    'x="9999-12-31T24:00:00+00:"',
+    'meta={$ref:"/Date(0+0800x)/"}',
+    'x="/Date(253402300800000+0800x)/"',
+  ])(
+    "rejects %s before a background show, preload or clear",
+    async (params) => {
+      const { runtime, context, renderer, show, clear, onWarning } = setup([
+        '[BgEffect(name="live")]',
+        `[BgEffect(name="ignored",${params})]`,
+        `[BgEffect(${params})]`,
+        "after",
+      ]);
+      expect(collectContextAssetUrls(context)).toEqual([
+        expect.stringContaining("live.avgfx.tar"),
+      ]);
+      await runtime.start();
+      expect(show).toHaveBeenCalledTimes(1);
+      expect(clear).not.toHaveBeenCalled();
+      expect(onWarning).toHaveBeenCalledTimes(2);
+      expect(renderer.lastDialogue.text).toBe("after");
+      runtime.destroy();
+    },
+  );
+
   it("keeps scalar and array $values tokens on the System.Object path", async () => {
     const { runtime, context, renderer, show, log } = setup([
       '[BgEffect(name="rain",meta={"$values":1})]',
@@ -282,6 +316,22 @@ describe("command parameter interpretation across consumers", () => {
     expect(show).toHaveBeenCalledTimes(2);
     expect(renderer.lastDialogue.speaker).toBe("hero");
     expect(log()).toEqual([["hero", "hi"]]);
+    runtime.destroy();
+  });
+
+  it.each([
+    ['"2026-01-02T03:04:05Z"', '"01/02/2026 03:04:05"'],
+    ["{x:1}", '{"x": 1}'],
+    ["[1, {a:2}]", '[1,{"a":2}]'],
+  ])("matches Warp and Label by native text for %s", async (from, to) => {
+    const { runtime, renderer } = setup([
+      `[Warp(name=${from})]`,
+      "miss",
+      `[Label(name=${to})]`,
+      "hit",
+    ]);
+    await runtime.start();
+    expect(renderer.lastDialogue.text).toBe("hit");
     runtime.destroy();
   });
 
@@ -525,6 +575,52 @@ describe("PC 2801 parameter conversion and dispatch", () => {
     expect(onWarning.mock.calls.map(([w]) => w.lineNumber)).toEqual([
       3, 4, 5, 6, 7, 8,
     ]);
+    runtime.destroy();
+  });
+
+  it("tracks the reader buffer across keys and decoded strings", () => {
+    const name = (n: number, token = "/Date(0+08xx)/", key = "name") => {
+      const l = parseStory(`[Dialog(x="${"a".repeat(n)}",${key}="${token}")]hi`)
+        .lines[0]!;
+      return l.kind === "command" ? String(l.args.name) : undefined;
+    };
+    const ref = (n: number) => {
+      const l = parseStory(
+        `[BgEffect(x="${"a".repeat(n)}",q={$ref:"/Date(0+08xx)/"})]`,
+      ).lines[0]!;
+      return l.kind === "command" && !!l.argsInvalid;
+    };
+    expect([ref(906), ref(907)]).toEqual([true, false]);
+    expect(name(909)).toMatch(/1970|1969/);
+    expect(name(910)).toBe("/Date(0+08xx)/");
+    expect(name(909, "\\/Date(0+08xx)/")).toBe("/Date(0+08xx)/");
+    expect(name(910, undefined, '"name"')).toBe("/Date(0+08xx)/");
+    // The key itself can shift the buffer before the following string.
+    expect(name(916)).toMatch(/1970|1969/);
+    expect(name(915, undefined, '"name"')).toMatch(/1970|1969/);
+    expect(name(1024)).toMatch(/1970|1969/);
+    expect(name(1832)).toBe("/Date(0+08xx)/");
+  });
+
+  it.each([
+    ["[undefined]", "[null]", "hit"],
+    ["[,]", "[null]", "hit"],
+    ["[/*k*/]", '"[\\r\\n  /*k*/]"', "hit"],
+    ["[/*a*//*b*/]", '"[\\r\\n  /*a*/\\r\\n  /*b*/]"', "hit"],
+    ["[1/*k*/]", '"[\\r\\n  1\\r\\n  /*k*/\\r\\n]"', "hit"],
+    ["[/*k*/1]", "[1]", "miss"],
+    ["{x:[/*k*/1]}", "{x:[1]}", "hit"],
+    ["{$values:[/*k*/1]}", "[1]", "miss"],
+    ["[1.000030517578125]", '"[\\r\\n  1.000030517578125\\r\\n]"', "hit"],
+  ])("matches native JToken text for %s", async (from, to, text) => {
+    const { runtime, renderer } = setup([
+      `[Warp(name=${from})]`,
+      "miss",
+      `[Label(name=${to})]`,
+      "hit",
+    ]);
+    await runtime.start();
+    expect(renderer.lastDialogue.text).toBe(text);
     runtime.destroy();
   });
 
@@ -783,7 +879,589 @@ describe("PC 2801 parameter conversion and dispatch", () => {
   );
 });
 
-describe("display parameter validation", () => {
+describe("log reachability and playback", () => {
+  const choice = '[Decision(options="A;B",values="1;2")]';
+  const viaB = new Map([[1, 1]]);
+  const sticker = (id: string) =>
+    `[Sticker(id="${id}",text="live",hidelog=true,block=false,delay=0)]`;
+  const show = sticker("s");
+
+  async function checkRoute(
+    script: string[],
+    choices = new Map<number, number>(),
+    storyVariables: Record<string, unknown> = {},
+  ) {
+    const target = script.indexOf("target") + 1;
+    const flow = analyzeStoryFlow(
+      parseStory(script).lines,
+      {},
+      { storyVariables },
+    );
+    const result = planChoicesForLine(flow, target);
+    expect(result).toEqual({
+      ok: true,
+      plan: { choices, degraded: false },
+    });
+    if (!result.ok) throw new Error("missing route");
+    const { runtime, log } = setup(script, storyVariables);
+    const update = vi.fn();
+    try {
+      expect(log()).toContainEqual(["", "target"]);
+      runtime.seekToLine(target, result.plan.choices, update);
+      await runtime.start();
+      expect(update).toHaveBeenLastCalledWith({ phase: "reached", target });
+      expect(runtime.getDisplayedLineIndex()).toBe(target);
+      return runtime.getLogPosition().selections;
+    } finally {
+      runtime.destroy();
+    }
+  }
+
+  it.each([
+    '[Multiline("delay":"bad",end=true)]X',
+    "[Multiline(name=null)]X",
+    '[Multiline(end="bad")]X',
+    "[Dialog(name=null)]X",
+    '[Sticker(id="s",text="",width="bad")]',
+    '[Sticker(id="s",hidelog=true,text="hidden",delay="bad")]',
+    '[Subtitle(hidelog=true,text="hidden",width="bad")]',
+    "[StickerTween(id=null)]",
+    '[TimerSticker(time="bad")]',
+    '[TimerClear(duration="bad")]',
+    '[Theater(mode="bad")]',
+  ])(
+    "keeps text after %s but plans only through a playable branch",
+    async (bad) => {
+      await checkRoute(
+        [choice, "[Predicate(references=1)]", bad, "[Predicate]", "target"],
+        viaB,
+      );
+      const blocked = [bad, "target"];
+      const { runtime, log } = setup(blocked);
+      expect(log()).toContainEqual(["", "target"]);
+      expect(
+        planChoicesForLine(analyzeStoryFlow(parseStory(blocked).lines), 2).ok,
+      ).toBe(false);
+      runtime.destroy();
+    },
+  );
+
+  it.each([
+    '[StickerTween(id="s",ato="$Value")]',
+    '[TimerSticker(time="$Value")]',
+    '[TimerClear(duration="$Value")]',
+    '[Theater(mode="$Value")]',
+  ])("plans with resolved playback parameters for %s", async (line) => {
+    expect(needsLogVariables(parseStory([line]).lines)).toBe(true);
+    const script = [
+      choice,
+      "[Predicate(references=1)]",
+      show,
+      line,
+      "[Predicate]",
+      "target",
+    ];
+    await checkRoute(script, viaB, { Value: "bad" });
+    await checkRoute(script, new Map(), { Value: 0 });
+  });
+
+  it("requests variables only for playback keys read by the command", () => {
+    const needs = (line: string) => needsLogVariables(parseStory([line]).lines);
+    for (const key of [
+      "time",
+      "x",
+      "y",
+      "width",
+      "size",
+      "duration",
+      "afrom",
+      "ato",
+    ])
+      expect(needs(`[TimerSticker(${key}="$Read")]`), key).toBe(true);
+    expect(
+      needs('[TimerSticker(id="$Unused",block="$Unused",Time="$Unused")]'),
+    ).toBe(false);
+    expect(needs('[StickerTween(id="$Read")]')).toBe(true);
+    expect(needs('[StickerTween(id="",block="$Unused")]')).toBe(false);
+    const tween = (args: string) => needs(`[StickerTween(id="s",${args})]`);
+    for (const key of ["isend", "join", "block"])
+      expect(tween(`${key}="$Read"`), key).toBe(true);
+    for (const group of ["p", "r", "a", "s"]) {
+      expect(tween(`${group}to="$Read"`), group).toBe(true);
+      for (const suffix of ["from", "duration"]) {
+        const arg = `${group}${suffix}="$Read"`;
+        expect(tween(arg), arg).toBe(false);
+        expect(tween(`${group}to=1,${arg}`), arg).toBe(true);
+      }
+    }
+  });
+
+  it("stops looking for variables at the first literal playback failure", () => {
+    const needs = (line: string) => needsLogVariables(parseStory([line]).lines);
+    const tween = (args: string) => needs(`[StickerTween(id="s",${args})]`);
+    for (const key of ["pfrom", "pduration", "ato"])
+      expect(tween(`pto=null,${key}="$Unused"`), key).toBe(false);
+    expect(tween('pto="0,0",pfrom=null,pduration="$Unused"')).toBe(false);
+    expect(tween('isend="bad",join="$Unused"')).toBe(false);
+    expect(needs('[TimerSticker(time="bad",x="$Unused")]')).toBe(false);
+    expect(needs('[StickerTween(id="$Read",pto=null)]')).toBe(true);
+    expect(tween('block="$Read",pto=null')).toBe(true);
+    for (const group of ["r", "a", "s"])
+      expect(tween(`${group}to=null,${group}duration="$Read"`), group).toBe(
+        true,
+      );
+  });
+
+  it.each([
+    '[StickerTween(id="missing",block="bad",ato="bad")]',
+    '[StickerTween(id="s",afrom="bad",aduration="bad")]',
+    '[PlayMusic(key="a",volume="bad")]',
+    "[TimerSticker(time=)]",
+  ])("keeps the default route playable past %s", async (line) => {
+    const selections = await checkRoute([
+      choice,
+      "[Predicate(references=1)]",
+      show,
+      line,
+      "[Predicate]",
+      "target",
+    ]);
+    expect(selections).toMatchObject([{ optionIndex: 0 }]);
+  });
+
+  it("preserves reachable pending text and skips only malformed argument lines", async () => {
+    const script = ["[Multiline]first", "[Dialog(name=null)]X", "target"];
+    const flow = analyzeStoryFlow(parseStory(script).lines);
+    expect(planChoicesForLine(flow, 1).ok).toBe(true);
+    expect(planChoicesForLine(flow, 3).ok).toBe(false);
+    await checkRoute([
+      choice,
+      "[Predicate(references=1)]",
+      "[Multiline(bad)]X",
+      "[Predicate]",
+      "target",
+    ]);
+  });
+
+  it("resumes after the last matching forward label even across an impossible decision", async () => {
+    const dead = '[Decision(options="x;y",values=null)]';
+    const label = '[Label(name="done")]';
+    const warp = '[Warp("name":"done")]';
+    const direct = [warp, label, "skipped", dead, label, "target"];
+    await checkRoute(direct);
+    const oracle = (script: string[], index = 0) =>
+      executeStoryPath(parseStory(script).lines, () => index).entries.map(
+        (e) => e.text,
+      );
+    expect(oracle(direct)).toEqual(["target"]);
+    const gated = [
+      choice,
+      "[Predicate(references=2)]",
+      warp,
+      "[Predicate]",
+      dead,
+      label,
+      "[Predicate]",
+      "target",
+    ];
+    await checkRoute(gated, viaB);
+    expect(oracle(gated)).toEqual([]);
+    expect(oracle(gated, 1)).toEqual(["target"]);
+    const noWarp = [dead, label, "target"];
+    const { runtime, log } = setup(noWarp);
+    expect(log()).toEqual([]);
+    expect(oracle(noWarp)).toEqual([]);
+    expect(
+      planChoicesForLine(analyzeStoryFlow(parseStory(noWarp).lines), 3).ok,
+    ).toBe(false);
+    const update = vi.fn();
+    runtime.seekToLine(3, new Map(), update);
+    await runtime.start();
+    expect(update).toHaveBeenLastCalledWith({
+      phase: "missed",
+      reason: "error",
+      target: 3,
+    });
+    runtime.destroy();
+  });
+
+  it("resolves Warp variables, merges pending text and falls through missing targets", async () => {
+    const script = [
+      "[Multiline]one",
+      '[Warp(name="$Goto")]',
+      "miss",
+      '[Label(name="$Target")]',
+      "[Multiline(end=true)]two",
+    ];
+    const vars = { Goto: "here", Target: "here" };
+    const { runtime, log } = setup(script, vars);
+    expect(log()).toEqual([["", "onetwo"]]);
+    expect(
+      executeStoryPath(parseStory(script).lines, () => 0, vars).entries.map(
+        (e) => e.text,
+      ),
+    ).toEqual(["onetwo"]);
+    runtime.destroy();
+    await checkRoute(['[Warp(name="missing")]', "[Label(bad)]", "target"]);
+    const loop = ['[Label(name="back")]', '[Warp(name="back")]', "target"];
+    const flow = analyzeStoryFlow(parseStory(loop).lines);
+    expect(flow.stats.degraded).toBe(true);
+    expect(flow.emissions).toMatchObject([{ kind: "text", lineIndex: 3 }]);
+  });
+
+  function stickerBranches(count: number) {
+    return Array.from({ length: count }, (_, index) => [
+      choice,
+      "[Predicate(references=1)]",
+      sticker(`s${index}`),
+      "[Predicate]",
+    ]).flat();
+  }
+
+  it.each([
+    { count: 8, kind: "visible", mode: "triple", target: 44 },
+    { count: 9, kind: "visible", mode: "pair", target: 49 },
+    { count: 8, kind: "tween", mode: "triple", target: 44 },
+    { count: 10, kind: "visible", mode: "pair", target: 54 },
+  ])(
+    "projects complete sticker histories before the product cap ($kind-$mode-join-$count)",
+    async ({ count, kind, mode, target }) => {
+      const prefix = stickerBranches(count);
+      const decisionId = prefix.length + 1;
+      const triple = mode === "triple";
+      const script = [
+        ...prefix,
+        triple ? '[Decision(options="A;B;C",values="1;2;2")]' : choice,
+        "[Predicate(references=1)]",
+        ...Array.from({ length: count }, (_, i) =>
+          kind === "visible"
+            ? `[Sticker(id="s${i}",text="Y",block=false,delay=0)]`
+            : `[StickerTween(id="s${i}",ato="bad")]`,
+        ),
+        "[Predicate(references=2)]",
+        "target",
+        "[Predicate]",
+      ];
+      const flow = analyzeStoryFlow(parseStory(script).lines);
+      expect(flow.stats.degraded).toBe(false);
+      const row = flow.emissions.find((item) => item.lineIndex === target);
+      assert(row?.kind === "text" && row.seekAudience !== null);
+      const choices = [{ decisionId, optionIndexes: triple ? [1, 2] : [1] }];
+      for (const id of [row.audience, row.seekAudience])
+        expect(flow.conditions.describe(id)).toEqual({
+          alternatives: [{ choices }],
+          kind: "any",
+        });
+
+      // 选 A 能读到第一条贴纸，只有先前未创建 s0 才能跳到它。补间无日志。
+      const first = flow.emissions.filter(
+        (e) => e.lineIndex === decisionId + 2,
+      );
+      const a = flow.conditions.choice(decisionId, 0);
+      const visible = {
+        audience: a,
+        seekAudience: flow.conditions.and(a, flow.conditions.choice(1, 1)),
+      };
+      expect(first).toMatchObject(kind === "visible" ? [visible] : []);
+      const selections = await checkRoute(script, new Map([[decisionId, 1]]));
+      expect(selections.at(-1)).toMatchObject({ optionIndex: 1 });
+    },
+  );
+
+  it("keeps the product cap for incomplete choice domains", () => {
+    const analyze = (count: number, extra: boolean) => {
+      const options = Array.from({ length: count }, (_, i) => String(i));
+      const values = options.map(() => "1");
+      if (extra) {
+        options.push("other");
+        values.push("2");
+      }
+      return analyzeStoryFlow(
+        parseStory([
+          `[Decision(options="${options.join(";")}",values="${values.join(";")}")]`,
+          "[Predicate(references=1)]",
+          "target",
+        ]).lines,
+      );
+    };
+    expect(analyze(257, false).stats.degraded).toBe(false);
+    expect(analyze(256, true).stats.degraded).toBe(false);
+    expect(analyze(257, true).stats.degraded).toBe(true);
+  });
+
+  it.each(
+    [8, 9, 12].flatMap((count) => {
+      const target = ["[Predicate(references=2)]", "target", "[Predicate]"];
+      const rebuild = Array.from({ length: count }, (_, i) => sticker(`s${i}`));
+      const clear = "[StickerClear]";
+      const warp = '[Warp(name="end")]';
+      const label = '[Label(name="end")]';
+      const a = "[Predicate(references=1)]";
+      const b = "[Predicate(references=2)]";
+      const reset = "[Predicate]";
+      const variants = {
+        original: target,
+        resetAtDecision: [clear, ...target, ...rebuild],
+        resetAfterTarget: [...target, clear, ...rebuild],
+        skippedRebuild: [...target, warp, ...rebuild, label],
+        skippedPredicate: [
+          ...target,
+          warp,
+          "[Predicate(references=1)]",
+          label,
+          clear,
+          ...rebuild,
+        ],
+        sameGate: [b, clear, "target", ...rebuild, reset],
+        sameWarp: [b, warp, ...rebuild, label, "target", reset],
+        forkClears: [a, clear, b, clear, "target", reset, ...rebuild],
+        allValues: [
+          '[Predicate(references="1;2")]',
+          clear,
+          ...target,
+          ...rebuild,
+        ],
+        orphanLanding: [
+          warp,
+          '[Warp(name="x")]',
+          '[Label(name="x")]',
+          a,
+          label,
+          clear,
+          ...target,
+          ...rebuild,
+        ],
+      };
+      return Object.entries(variants).map(([variant, suffix]) => ({
+        count,
+        variant,
+        suffix,
+      }));
+    }),
+  )(
+    "retains only the last choice after $count sticker branches ($variant)",
+    async ({ count, suffix }) => {
+      const prefix = stickerBranches(count);
+      const script = [...prefix, choice, ...suffix];
+      const flow = analyzeStoryFlow(parseStory(script).lines);
+      expect(flow.stats.peakStateCount).toBe(2);
+      await checkRoute(script, new Map([[prefix.length + 1, 1]]));
+      // Visible stickers would distinguish show from hide if the old slot survived.
+      const visible = suffix.map((s) =>
+        s.replace("hidelog=true", "hidelog=false"),
+      );
+      const lines = parseStory([...prefix, choice, ...visible]).lines;
+      expect(analyzeStoryFlow(lines).stats.peakStateCount).toBe(2);
+    },
+  );
+
+  it("discards slot history only when it cannot affect a log row or a seek", async () => {
+    const prefix = [
+      ...stickerBranches(9),
+      choice,
+      "[Predicate(references=2)]",
+      "target",
+      "[Predicate]",
+    ];
+    const ids = Array.from({ length: 9 }, (_, i) => `s${i}`);
+    for (const tail of [
+      ids.map(sticker),
+      ids.map((id) => `[StickerTween(id="${id}",ato=1)]`),
+      ids.flatMap((id) => [
+        `[Sticker(id="${id}",multi=true,text="append")]`,
+        `[StickerTween(id="${id}",ato="bad")]`,
+      ]),
+    ]) {
+      const script = [...prefix, ...tail];
+      expect(
+        analyzeStoryFlow(parseStory(script).lines).stats.peakStateCount,
+      ).toBe(2);
+      await checkRoute(script, new Map([[37, 1]]));
+    }
+  });
+
+  it("retains slot history for visible rows and later reads after a silent toggle", async () => {
+    const prefix = stickerBranches(1);
+    const visible = '[Sticker(id="s0",text="target",block=false)]';
+    const flow = analyzeStoryFlow(parseStory([...prefix, visible]).lines);
+    expect(planChoicesForLine(flow, 5)).toEqual({
+      ok: true,
+      plan: { choices: viaB, degraded: false },
+    });
+    await checkRoute([
+      ...prefix,
+      sticker("s0"),
+      '[StickerTween(id="s0",ato="bad")]',
+      "target",
+    ]);
+  });
+
+  it("keeps a slot when a gate can skip a clear or a Warp", async () => {
+    const prefix = [...stickerBranches(1), choice, "[Predicate(references=2)]"];
+    const tween = '[StickerTween(id="s0",ato="bad")]';
+    const warp = '[Warp(name="end")]';
+    const label = '[Label(name="end")]';
+    const secondB = new Map([[5, 1]]);
+    for (const branch of [
+      ["[StickerClear]", "[Predicate]", tween],
+      [choice, "[StickerClear]", "[Predicate]", tween],
+      [warp, "[Predicate]", tween, label],
+    ])
+      await checkRoute(
+        [...prefix, ...branch, "[Predicate]", "target"],
+        secondB,
+      );
+
+    // On A the Warp bypasses the clear. Only the jump target reads the old slot.
+    const selections = await checkRoute(
+      [
+        ...stickerBranches(1),
+        choice,
+        "[Predicate(references=1)]",
+        warp,
+        "[Predicate]",
+        "[StickerClear]",
+        label,
+        "[Predicate]",
+        tween,
+        "target",
+      ],
+      secondB,
+    );
+    expect(selections.map((s) => s.optionIndex)).toEqual([0, 1]);
+  });
+
+  function warpChain(kind: "dead" | "reachable" | "forward", count: number) {
+    const label = (i: number) => `[Label(name="${i}")]`;
+    const warp = (i: number) => `[Warp(name="${i}")]`;
+    const ids = Array.from({ length: count }, (_, i) => i);
+    const reads = ids.map((i) => `[StickerTween(id="s${i}")]`);
+    const back = ids.flatMap((i) => [label(i + 1), warp(i), "[StickerClear]"]);
+    if (kind === "dead")
+      return [
+        warp(-1),
+        label(0),
+        ...reads,
+        "[StickerClear]",
+        ...back,
+        label(-1),
+        "target",
+      ];
+    if (kind === "reachable")
+      return [
+        warp(count),
+        label(0),
+        ...reads,
+        "target",
+        warp(-1),
+        ...back,
+        label(-1),
+      ];
+    return [...ids.flatMap((i) => [warp(i), label(i)]), ...reads, "target"];
+  }
+
+  it.each([
+    ["dead", 800],
+    ["reachable", 400],
+    ["forward", 2000],
+  ] as const)(
+    "bounds analysis of %s Warp chains with %i IDs",
+    (kind, count) => {
+      const script = warpChain(kind, count);
+      const { lines } = parseStory(script);
+      const start = performance.now();
+      const flow = analyzeStoryFlow(lines);
+      expect(performance.now() - start).toBeLessThan(500);
+      expect(flow.stats).toMatchObject({
+        degraded: kind === "reachable",
+        peakStateCount: 1,
+      });
+      // A single forward scan cannot visit the earlier target on a back jump.
+      expect(planChoicesForLine(flow, script.indexOf("target") + 1).ok).toBe(
+        kind !== "reachable",
+      );
+    },
+  );
+
+  it("retains a slot queried on the next iteration of a back edge", () => {
+    const script = [
+      '[Label(name="loop")]',
+      '[StickerTween(id="s0",ato="bad")]',
+      ...stickerBranches(1),
+      choice,
+      '[Warp(name="loop")]',
+    ];
+    const flow = analyzeStoryFlow(parseStory(script).lines);
+    // The second decision still distinguishes both incoming slot states.
+    expect(flow.stats).toMatchObject({ degraded: true, peakStateCount: 4 });
+  });
+
+  it("keeps the old slot when reverse propagation exhausts its budget", async () => {
+    // Each distinct failing tween is a real read, including the first one.
+    const reads = Array.from(
+      { length: 500 },
+      (_, i) => `[StickerTween(id="s${i}",ato="bad")]`,
+    );
+    const selections = await checkRoute(
+      [...stickerBranches(1), ...reads, "target"],
+      viaB,
+    );
+    expect(selections.map((s) => s.optionIndex)).toEqual([1]);
+  });
+
+  it("keeps the old ID queried by a tween after a forward Warp", async () => {
+    const selections = await checkRoute(
+      [
+        ...stickerBranches(9),
+        '[Warp(name="end")]',
+        "[StickerClear]",
+        '[Label(name="end")]',
+        '[StickerTween(id="$Id",ato="bad")]',
+        "target",
+      ],
+      viaB,
+      { Id: "s0" },
+    );
+    expect(selections.filter((s) => s.optionIndex === 1)).toMatchObject([
+      { decisionId: 1 },
+    ]);
+  });
+
+  it("tracks live sticker IDs across branches, reuse, removal and a second decision", async () => {
+    const reuse =
+      '[Sticker(id="s",multi=true,text="more",width="bad",delay="bad",block=false)]';
+    const hide = '[Sticker(id="s",width="bad")]';
+    const b = [
+      choice,
+      "[Predicate(references=2)]",
+      show,
+      "[Predicate]",
+      choice,
+    ];
+    expect(
+      (await checkRoute([...b, reuse, "target"], viaB)).map(
+        (choice) => choice.optionIndex,
+      ),
+    ).toEqual([1, 0]);
+    await checkRoute([...b, hide, "target"], viaB);
+    for (const clear of [hide, "[StickerClear]"]) {
+      await checkRoute(
+        [
+          choice,
+          show,
+          "[Predicate(references=1)]",
+          clear,
+          "[Predicate]",
+          reuse,
+          "target",
+        ],
+        viaB,
+      );
+    }
+  });
+});
+
+describe("display validation and log targets", () => {
   it.each([
     ['[Multiline(name=null,delay="bad",end="0")]X', "name"],
     ['[Multiline(delay="bad",end="0")]X', "delay"],
@@ -957,6 +1635,18 @@ describe("null decision parameters", () => {
         detail: "Invalid decision values=null. Expected String.",
       }),
     );
+    const flow = analyzeStoryFlow(parseStory(nullValues).lines);
+    expect(flow.emissions).toMatchObject([
+      {
+        kind: "choice",
+        options: [
+          { label: "A", value: null },
+          { label: "B", value: null },
+        ],
+      },
+    ]);
+    expect(planChoicesForLine(flow, 3).ok).toBe(false);
+    expect(planChoicesForLine(flow, 5).ok).toBe(false);
     runtime.destroy();
   });
 
@@ -975,6 +1665,22 @@ describe("null decision parameters", () => {
       }),
     );
     runtime.destroy();
+  });
+
+  it("preserves paths bypassing a decision whose selection would fail", () => {
+    const flow = analyzeStoryFlow(
+      parseStory([
+        '[Decision(options="enter;bypass",values="1;2")]',
+        "[Predicate(references=1)]",
+        '[Decision(options="bad",values=null)]',
+        "[Predicate]",
+        "after",
+      ]).lines,
+    );
+    expect(planChoicesForLine(flow, 5)).toEqual({
+      ok: true,
+      plan: { choices: new Map([[1, 1]]), degraded: false },
+    });
   });
 
   it("keeps the prior gate on an invalid predicate and distinguishes an empty string", async () => {
@@ -1050,7 +1756,8 @@ describe("one variable conversion before audio dispatch", () => {
       '[PlaySound(key={$values:"$A"})]',
       '[PlaySound(key="$X",channel={$values:"$A"})]',
       '[PlayMusic(key="$ALIAS",intro="$A")]',
-      "after",
+      '[Dialog(name="$Today")]one',
+      '[Dialog(name="$Obj")]two',
     ]);
     context.storyVariables = {
       A: "sound/upper",
@@ -1058,6 +1765,8 @@ describe("one variable conversion before audio dispatch", () => {
       F: 0.25,
       f: 0.75,
       X: "$A",
+      Today: "2026-01-01T00:00:00Z",
+      Obj: { x: 1 },
     };
     context.audioVariables = {
       a: "sound/lower",
@@ -1081,7 +1790,9 @@ describe("one variable conversion before audio dispatch", () => {
     expect(audio.playMusicCalls).toMatchObject([
       { key: "sound/alias", intro: "sound/upper" },
     ]);
-    expect(renderer.lastDialogue.text).toBe("after");
+    expect(renderer.lastDialogue.speaker).toBe("01/01/2026 00:00:00");
+    await runtime.advance();
+    expect(renderer.lastDialogue.speaker).toBe('{\r\n  "x": 1\r\n}');
     runtime.destroy();
   });
 });

@@ -25,8 +25,9 @@ export {
   collectAllEntries,
   formatConditionLabel,
   projectVisibleEntries,
+  remapLogAudience,
 } from "./document";
-export { analyzeStoryFlow } from "./symbolicFlow";
+export { analyzeStoryFlow, needsLogVariables } from "./symbolicFlow";
 export type { AnalyzeOptions } from "./symbolicFlow";
 export { planChoicesForLine } from "./seek";
 export type { SeekPlan, SeekPlanResult } from "./seek";

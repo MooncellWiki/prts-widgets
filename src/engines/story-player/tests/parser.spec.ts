@@ -207,7 +207,7 @@ describe("parser", () => {
     assert(resolved.kind === "command");
     expect(resolved.args.a).toBe("$Y");
     expect(resolved.args.b).toBe("$x");
-    expect(resolved.args.c).toBe('{x:"$X"}');
+    expect(boxedParamString(resolved.args.c)).toBe('{\r\n  "x": "$X"\r\n}');
     expect(boxedParamString(resolved.args.d)).toBe("$X");
     expect(exactArg(resolved.args, "__proto__")).toBe("$Y");
     expect(Object.getPrototypeOf(resolved.args)).toBe(Object.prototype);
@@ -435,7 +435,7 @@ describe("parser", () => {
     expect(boxedParamString(args.b)).toBe(
       "System.Collections.Generic.Dictionary`2[System.String,System.Object]",
     );
-    expect(args.c).toContain("x:2");
+    expect(boxedParamString(args.c)).toBe('{\r\n  "x": 2\r\n}');
     expect(parseCommand('[test(a={$ref:"1"})]').args.a).toBeNull();
   });
 
@@ -445,9 +445,9 @@ describe("parser", () => {
     );
     expect(boxedParamString(args.a)).toBe("1");
     expect(boxedParamString(args.b)).toBe("True");
-    expect(boxedParamString(args.c)).toBe("[1,2]");
+    expect(boxedParamString(args.c)).toBe("[\r\n  1,\r\n  2\r\n]");
     expect(args.d).toBeNull();
-    expect(args.e).toBe("{x:{$values:0}}");
+    expect(boxedParamString(args.e)).toContain('"$values": 0');
     for (const raw of [
       "$values=1",
       "$values=[]",
@@ -465,9 +465,12 @@ describe("parser", () => {
       "$type=null",
       "$values=[]",
       "meta={$ref:1}",
-      "meta={$ref:{}}",
-      "meta={$ref:[]}",
       'meta={$ref:"1",other:1}',
+      'meta={$ref:"2026-01-01T00:00:00Z"}',
+      'meta={$ref:"2026-01-01T24:00:00.000"}',
+      'meta={$ref:"2024\\u002d02-29T23:59:59.1234567+08:00"}',
+      'meta={$ref:"\\/Date(0)\\/"}',
+      "meta={$ref:'/Date(-1+0800)/'}",
     ]) {
       const rejected = parseCommand(`[test(${body})]`);
       expect(rejected.argsInvalid, body).toBe(true);
@@ -478,6 +481,168 @@ describe("parser", () => {
     ).toBeUndefined();
   });
 
+  it("leaves non-dates as strings and only restricts leading reference metadata", () => {
+    for (const body of [
+      'meta={$ref:"2026-02-29T00:00:00Z"}',
+      'meta={$ref:"2026-01-01T24:00:00.001Z"}',
+      'meta={$ref:"2026-01-01T00:00:00.12345678Z"}',
+      'meta={$ref:"2026-01-01"}',
+      'meta={$ref:"/Date(no)/"}',
+      'meta={$ref:"/Date(9223372036854775808)/"}',
+      'meta={x:0,$ref:"2026-01-01T00:00:00Z"}',
+      'meta={x:{$ref:"2026-01-01T00:00:00Z"}}',
+    ]) {
+      expect(parseCommand(`[test(${body})]`).argsInvalid, body).toBeUndefined();
+    }
+  });
+
+  it("reads a seven-digit fraction and then consumes the remaining zone characters", () => {
+    const prefix = "2026-01-01T00:00:00";
+    for (const suffix of [
+      "+08:",
+      ":",
+      "12",
+      ".123456789",
+      ".1234567Z",
+      "-99:99",
+    ])
+      expect(
+        parseCommand(`[test(a={$ref:"${prefix}${suffix}"})]`).argsInvalid,
+        suffix,
+      ).toBe(true);
+    for (const suffix of ["+08:0", ".12345678", ".123456789Z", ".", "Z:"])
+      expect(
+        parseCommand(`[test(a={$ref:"${prefix}${suffix}"})]`).args.a,
+        suffix,
+      ).toBeNull();
+    const { args } = parseCommand(
+      '[test(a="2024-02-29T24:00:00",b=["2026-01-01T00:00:00.123456789"])]',
+    );
+    expect(boxedParamString(args.a)).toBe("03/01/2024 00:00:00");
+    expect(boxedParamString(args.b)).toContain('"2026-01-01T00:00:00.1234567"');
+  });
+
+  it("validates Microsoft offsets at the StringReference buffer position", () => {
+    // Escapes select a buffer starting at zero, so +08xx needs valid minutes.
+    expect(parseCommand('[test(a={$ref:"/Date(0+08xx)/"})]').argsInvalid).toBe(
+      true,
+    );
+    expect(
+      parseCommand('[test(a={$ref:"\\/Date(0+08xx)\\/"})]').args.a,
+    ).toBeNull();
+    expect(
+      parseCommand('[test(a={$ref:"\\/Date(0+0800x)\\/"})]').argsInvalid,
+    ).toBe(true);
+    for (const offset of ["+1", "+xx", "+", "-12+34"])
+      expect(
+        parseCommand(`[test(a={$ref:"/Date(0${offset})/"})]`).args.a,
+        offset,
+      ).toBeNull();
+    expect(
+      boxedParamString(parseCommand('[test(a="/Date(-1)/")]').args.a),
+    ).toBe("12/31/1969 23:59:59");
+  });
+
+  it("formats boxed dates and ordered JTokens without rewriting property names or raw lines", () => {
+    const raw = '[name="2026-01-02T03:04:05Z"]hi';
+    expect(parseLine(raw)).toMatchObject({
+      raw,
+      kind: "dialogue",
+      speaker: "01/02/2026 03:04:05",
+    });
+    const { args } = parseCommand(
+      '[test(a={z:1.0,2:true,1:"/Date(0)/",a:[null,"b"]})]',
+    );
+    expect(boxedParamString(args.a)).toBe(
+      [
+        "{",
+        '  "z": 1.0,',
+        '  "2": true,',
+        '  "1": "1970-01-01T00:00:00Z",',
+        '  "a": [',
+        "    null,",
+        '    "b"',
+        "  ]",
+        "}",
+      ].join("\r\n"),
+    );
+  });
+
+  it("checks DateTime overflow before stripping metadata or retaining nested text", () => {
+    for (const body of [
+      '$id="/Date(253402300800000)/"',
+      '$type="\\/Date(-62135596800001+0800)\\/"',
+      'text="/Date(253402300800000)/"',
+      'items=[{x:"9999-12-31T24:00:00Z"}]',
+    ]) {
+      const rejected = parseCommand(`[test(${body},layer=1)]`);
+      expect(rejected.argsInvalid, body).toBe(true);
+      expect(rejected.args).toEqual({});
+    }
+    const valid = parseCommand(
+      '[test($id="/Date(-62135596800000)/",x="/Date(253402300799999)/","/Date(253402300800000)/":1)]',
+    );
+    expect(boxedParamString(valid.args.x)).toBe("12/31/9999 23:59:59");
+    expect(valid.args["/Date(253402300800000)/"]).toBe(1);
+  });
+
+  it("indents the end of an empty constructor but keeps empty arrays and objects compact", () => {
+    const { args } = parseCommand("[Warp(name=[new Pair(),[],{},[/*k*/]])]");
+    expect(boxedParamString(args.name)).toBe(
+      "[\r\n  new Pair(\r\n  ),\r\n  [],\r\n  {},\r\n  [\r\n    /*k*/]\r\n]",
+    );
+  });
+
+  it("copies nested constructors and requires a single Int64 timestamp for Date", () => {
+    const meta =
+      "[new Date(0,),{x:new Date ( -1 )},new Pair(2,new Date(0x1e))]";
+    const { args } = parseCommand(`[test(meta=${meta},layer=2)]`);
+    expect(args.layer).toBe(2);
+    expect(boxedParamString(args.meta)).toBe(
+      [
+        "[",
+        '  "1970-01-01T00:00:00Z",',
+        "  {",
+        '    "x": "1969-12-31T23:59:59.999Z"',
+        "  },",
+        "  new Pair(",
+        "    2,",
+        '    "1970-01-01T00:00:00.03Z"',
+        "  )",
+        "]",
+      ].join("\r\n"),
+    );
+    for (const value of [
+      "new Date(0)",
+      "[new Date()]",
+      "[new Date(0,1)]",
+      "[new Date(0,,)]",
+      "[new Date(0.0)]",
+      "[new Date(1e2)]",
+      '[new Date("0")]',
+      "[new Date(253402300800000)]",
+      "[new Date(9223372036854775808)]",
+      "[new Date(0]",
+      "[new Invalid_Name(0)]",
+      "[new Pair(0,new Date(0.1))]",
+    ]) {
+      const rejected = parseCommand(`[test(layer=2,meta=${value})]`);
+      expect(rejected.argsInvalid, value).toBe(true);
+      expect(rejected.args).toEqual({});
+    }
+  });
+
+  it("wraps the Int64 tick calculation before checking DateTime limits", () => {
+    // MaxValue milliseconds wraps to one millisecond before the Unix epoch.
+    const max = "9223372036854775807";
+    const line = parseCommand(
+      `[test($id="/Date(${max})/",meta=[new Date(${max})])]`,
+    );
+    expect(boxedParamString(line.args.meta)).toBe(
+      '[\r\n  "1969-12-31T23:59:59.999Z"\r\n]',
+    );
+  });
+
   it("rejects excessive nesting without leaking partially parsed arguments", () => {
     const script = (depth: number) =>
       `[BgEffect(name="rain",meta=${"[".repeat(depth)}1${"]".repeat(depth)})]`;
@@ -485,6 +650,8 @@ describe("parser", () => {
     const rejected = parseCommand(script(65));
     expect(rejected.argsInvalid).toBe(true);
     expect(rejected.args).toEqual({});
+    const nested = `${"new A(".repeat(64)}1${")".repeat(64)}`;
+    expect(parseCommand(`[test(meta=[${nested}])]`).argsInvalid).toBe(true);
   });
 
   it("applies the native double-quote scan before reading either quote style", () => {

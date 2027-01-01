@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   findMissingVideoUrls,
   loadContextByScript,
+  loadStoryVariables,
   normalizeCharacterMap,
   normalizeSpritePpuMap,
 } from "@/engines/story-player/context";
@@ -170,6 +171,37 @@ describe("loadContextByScript", () => {
     vi.unstubAllGlobals();
   });
 
+  it("distinguishes a failed variable request from a valid empty dictionary", async () => {
+    let available = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/avg/metadata.json"))
+          return Response.json({
+            backgroundPpuMap: {},
+            ...(available ? { storyVariables: {} } : {}),
+          });
+        if (url.endsWith("/story_variables.json"))
+          return new Response(null, { status: 503 });
+        return Response.json({});
+      }),
+    );
+    expect(await loadStoryVariables()).toMatchObject({
+      storyVariables: {},
+      storyVariablesUnavailable: true,
+    });
+    expect((await loadContextByScript("text")).storyVariablesUnavailable).toBe(
+      true,
+    );
+    available = true;
+    const context = await loadContextByScript("text");
+    expect(context.storyVariables).toEqual({});
+    expect(context.storyVariablesUnavailable).toBeUndefined();
+    expect(
+      (await loadStoryVariables()).storyVariablesUnavailable,
+    ).toBeUndefined();
+  });
+
   it("loads both sprite maps and story variables with one metadata request", async () => {
     const fetchMock = vi.fn(async (url: string) =>
       Response.json(
@@ -198,7 +230,7 @@ describe("loadContextByScript", () => {
 
   it("keeps partial metadata and parses variables before JSON loses Int64 precision", async () => {
     const raw =
-      '{"storyVariables":{"Big":9223372036854775807,"__proto__":"own"},"imagePpuMap":{"Sprite":80}}';
+      '{"storyVariables":{"Today":"2026-01-01T00:00:00Z","Obj":{"x":1},"Big":9223372036854775807,"Arr":[9007199254740993],"Opts":"A;B","__proto__":"own"},"imagePpuMap":{"Sprite":80}}';
     const fetchMock = vi.fn(
       async (url: string) =>
         new Response(
@@ -210,8 +242,15 @@ describe("loadContextByScript", () => {
         ),
     );
     vi.stubGlobal("fetch", fetchMock);
+    const reader = await loadStoryVariables();
     const ctx = await loadContextByScript("text");
+    expect(ctx.storyVariables).toEqual(reader.storyVariables);
     expect(ctx.storyVariables?.Big).toBe(BigInt("9223372036854775807"));
+    expect(String(ctx.storyVariables?.Obj)).toBe('{\r\n  "x": 1\r\n}');
+    expect(String(ctx.storyVariables?.Arr)).toBe(
+      "[\r\n  9007199254740993\r\n]",
+    );
+    expect(String(ctx.storyVariables?.Today)).toBe("01/01/2026 00:00:00");
     expect(ctx.storyVariables?.__proto__).toBe("own");
     expect(ctx.backgroundPpuMap).toEqual({ bg: 40 });
     expect(ctx.imagePpuMap).toEqual({ sprite: 80 });
@@ -261,6 +300,11 @@ describe("loadContextByScript", () => {
       );
     });
     vi.stubGlobal("fetch", fetchMock);
+    expect(await loadStoryVariables()).toMatchObject({
+      storyVariables: { Movie: "video/entry.mp4" },
+      audioVariables: { movie: "video/entry.mp4" },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const context = await loadContextByScript(
       '[HEADER(is_skippable="$Flag")]\n[Video(res="$Movie")]',
     );

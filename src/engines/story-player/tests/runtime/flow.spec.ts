@@ -911,7 +911,7 @@ describe("StoryRuntime", () => {
     ]);
   });
 
-  it.each(['{"x":1,"name":"","y":2}', '[1,{"layer":0}]'])(
+  it.each(['{"x":1,"name":"","y":2}', "[new Date(0)]"])(
     "shows and preloads the outer effect with meta=%s",
     async (meta) => {
       const context = createContext([
@@ -977,6 +977,7 @@ describe("StoryRuntime", () => {
     ['[BgEffect("name":"snow",meta=9223372036854775808)]', "arguments"],
     ["[BgEffect(meta={n:-9223372036854775809})]", "arguments"],
     ['[BgEffect("$ref":1)]', "arguments"],
+    ['[BgEffect(meta={$ref:"2026-01-01T00:00:00Z"})]', "arguments"],
     ["[BgEffect($values=[])]", "arguments"],
   ])(
     "warns and skips an invalid effect parameter in %s",

@@ -85,6 +85,8 @@ export interface TextEmission {
   lineIndex: number;
   /** 能看到这段文本的路径条件 */
   audience: number;
+  /** 快进时能实际显示这段文本的路径。null 表示仅能阅读。 */
+  seekAudience: number | null;
   entry: LogLineEntry;
 }
 
@@ -98,7 +100,7 @@ export interface FlowStats {
   /** 内化过的不同路径条件数 */
   conditionCount: number;
   emissionCount: number;
-  /** 状态数或条件乘积数超限、塌缩过：部分内容不再区分选择路线 */
+  /** 遇到回跳，或状态数、条件乘积数超限，部分路线无法精确预测 */
   degraded: boolean;
 }
 

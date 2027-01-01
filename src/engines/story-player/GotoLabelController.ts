@@ -12,7 +12,7 @@ function readName(args: StoryCommandArgs): string | undefined {
 /** PC 2801 PreprocessCommands / RegisterLabel / TryGotoLabel
  * (0x1842788B0 / 0x1842789C0 / 0x184278AA0). Later definitions win.
  * Resolve names after variable substitution and resume just after the label. */
-function buildWarpResolver(lines: readonly ParsedLine[]) {
+export function buildWarpResolver(lines: readonly ParsedLine[]) {
   const targets = new Map<string, number>();
   for (const [index, line] of lines.entries()) {
     if (!isValidCommand(line, "label")) continue;

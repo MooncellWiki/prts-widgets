@@ -1,4 +1,5 @@
 import {
+  CommandToken,
   STORY_HEIGHT,
   STORY_WIDTH,
   type InterludeElementType,
@@ -6,7 +7,6 @@ import {
   type ParsedCommandLine,
   type StickerTweenInput,
   type StoryCommandArgs,
-  type StoryCommandScalar,
   type StoryCommandValue,
   type TimerClearInput,
   type TimerStickerInput,
@@ -43,28 +43,6 @@ export function fitsInt64(token: string): boolean {
   return (
     digits.length < limit.length ||
     (digits.length === limit.length && digits <= limit)
-  );
-}
-
-export function isCommandScalar(value: unknown): value is StoryCommandScalar {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "bigint" ||
-    typeof value === "boolean"
-  );
-}
-
-export function isValuesWrapper(
-  value: unknown,
-): value is { readonly $values: StoryCommandScalar } {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    "$values" in value &&
-    Object.hasOwn(value, "$values") &&
-    isCommandScalar(value.$values)
   );
 }
 
@@ -202,7 +180,7 @@ export function tryParseEnum(
  * caller's fallback) is kept here instead of breaking playback.
  */
 export function toOptionalNumber(value: unknown): number | undefined {
-  if (isValuesWrapper(value)) value = value.$values;
+  if (value instanceof CommandToken) value = value.scalar;
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "bigint") return Number(value);
   if (typeof value === "boolean") return value ? 1 : 0;
@@ -248,7 +226,7 @@ export function roundHalfToEven(value: number): number {
 export function tryConvertToInt32(
   value: StoryCommandValue | undefined,
 ): number | null {
-  if (isValuesWrapper(value)) value = value.$values ?? undefined;
+  if (value instanceof CommandToken) value = value.scalar ?? undefined;
   if (typeof value === "string") return tryParseInt32(value);
   const integer =
     typeof value === "number" ? roundHalfToEven(value) : Number(value);
@@ -258,14 +236,14 @@ export function tryConvertToInt32(
 // The client sets InvariantCulture in _InitAPPDefaultCulture (2791).
 // Convert.ToSingle uses Single.Parse with group separators for strings.
 function parseSingleInput(value: StoryCommandValue): number | null {
-  if (isValuesWrapper(value)) {
-    if (value.$values == null) return null;
-    value = value.$values;
+  if (value instanceof CommandToken) {
+    if (value.scalar == null) return null;
+    value = value.scalar;
   }
   if (typeof value !== "string") return Number(value);
 
   // Number.ParseSingle (0x18621F410) trims ASCII space and permits
-  // trailing NULs only after the numeric input, including wrapped strings.
+  // trailing NULs only after the numeric input, including for JValue strings.
   let start = 0;
   let end = value.length;
   while (start < end && isDotNetWhite(value, start)) start++;
@@ -322,7 +300,7 @@ export function readTimingParam(
 }
 
 export function toBoolean(value: unknown, fallback = false): boolean {
-  if (isValuesWrapper(value)) value = value.$values;
+  if (value instanceof CommandToken) value = value.scalar;
   if (typeof value === "boolean") return value;
   if (typeof value === "string") {
     if (value === "true") return true;
@@ -339,8 +317,9 @@ export function getBool(args: StoryCommandArgs, key: string): boolean {
 export function tryConvertToBoolean(
   value: StoryCommandValue | undefined,
 ): boolean | undefined {
-  // An explicit null converts to false. An empty $values slot fails conversion.
-  if (isValuesWrapper(value)) value = value.$values ?? undefined;
+  // A present CLR null converts to false. JValue(Null) and containers
+  // do not implement this conversion and must not take the default.
+  if (value instanceof CommandToken) value = value.scalar ?? undefined;
   if (typeof value === "number") return value !== 0;
   if (typeof value === "bigint") return Boolean(value);
   if (typeof value === "string") {
@@ -354,7 +333,7 @@ export function tryConvertToBoolean(
 }
 
 export function toString(value: unknown, fallback = ""): string {
-  if (isValuesWrapper(value)) return boxedParamString(value.$values);
+  if (value instanceof CommandToken) return value.toString();
   if (typeof value === "string") return value;
   if (
     typeof value === "number" ||
@@ -367,10 +346,12 @@ export function toString(value: unknown, fallback = ""): string {
 
 /** Quote strings in conversion errors. JSON.stringify cannot encode bigint. */
 export function describeParam(value: StoryCommandValue): string {
-  if (isValuesWrapper(value))
-    return value.$values === null
-      ? "{$values:undefined}"
-      : describeParam(value.$values);
+  if (value instanceof CommandToken) {
+    if (value.scalar === null) return "JValue(Null)";
+    return value.scalar === undefined
+      ? value.toString()
+      : describeParam(value.scalar);
+  }
   return typeof value === "bigint" ||
     (typeof value === "number" && !Number.isFinite(value))
     ? String(value)
@@ -508,7 +489,7 @@ export function isOverlayVisible({ x, y }: OverlayTextLayout): boolean {
 }
 
 // StickerPanel._ExecuteSticker / _GenParam (2801 @ 0x1842A6E10 / 0x1842A7620).
-// Existing slots append or hide without reading a new layout.
+// Playback and log seeking must agree on which getters a live ID bypasses.
 export function readStickerAction(
   line: ParsedCommandLine,
   slots: Pick<ReadonlySet<string>, "has">,

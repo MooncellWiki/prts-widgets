@@ -16,7 +16,8 @@ import type { DecisionId, OptionIndex } from "./types";
  */
 
 /** 一个乘积：每个已约束 decision → 选中的 optionIndex；空乘积恒真 */
-type Product = Map<DecisionId, OptionIndex>;
+type Product = ReadonlyMap<DecisionId, OptionIndex>;
+type ChoiceDomains = ReadonlyMap<DecisionId, readonly OptionIndex[]>;
 
 /** id 0 保留给恒真 */
 export const TRUE_CONDITION = 0 as const;
@@ -47,7 +48,12 @@ export class ConditionStore {
   /** 每个 id 对应一组规范化乘积；id 0 = 恒真（单个空乘积） */
   private readonly conditions: Product[][] = [[new Map()]];
   private readonly cache = new Map<string, number>([["", TRUE_CONDITION]]);
+  /** 已投影到稳定形态的条件及其所用的只读选项数组。 */
+  private readonly normalized = new Map<number, ChoiceDomains>();
   private overflowed = false;
+
+  /** 符号执行随扫描补全选项域，状态和各类 audience 求并共用这份域。 */
+  constructor(private readonly domains?: ChoiceDomains) {}
 
   /** 有条件超过乘积上限被放宽成恒真 */
   get degraded(): boolean {
@@ -75,12 +81,17 @@ export class ConditionStore {
   }
 
   or(operands: readonly number[]): number {
-    const merged: Product[] = [];
-    for (const id of operands) {
-      if (id === TRUE_CONDITION) return TRUE_CONDITION;
-      merged.push(...this.products(id));
+    if (operands.includes(TRUE_CONDITION)) return TRUE_CONDITION;
+    if (operands.length && operands.every((id) => id === operands[0])) {
+      const id = operands[0]!;
+      return this.domains ? this.normalizeByDomains(id, this.domains) : id;
     }
-    return this.intern(merged);
+
+    // 先按完整选项域消去无关历史，再对剩下的乘积应用上限。
+    const merged = operands.flatMap((id) => this.products(id));
+    return this.domains
+      ? this.project(merged, this.domains)
+      : this.intern(merged);
   }
 
   /** 条件中引用过的全部 decision */
@@ -155,7 +166,9 @@ export class ConditionStore {
     const assignment = new Map<DecisionId, OptionIndex>();
 
     for (const decisionId of decisionIds) {
-      const domain = [...(domains.get(decisionId) ?? [])].sort((a, b) => a - b);
+      const domain = [...(uniqueOptions(domains.get(decisionId)) ?? [])].sort(
+        (a, b) => a - b,
+      );
       // domains 缺项时退化成条件里实际出现过的取值
       const candidates =
         domain.length > 0
@@ -200,7 +213,7 @@ export class ConditionStore {
     if (id === TRUE_CONDITION) return true;
     const decisions = [...this.referencedDecisions(id)];
     const domains = decisions.map(
-      (decisionId) => reachableOptions.get(decisionId) ?? [],
+      (decisionId) => uniqueOptions(reachableOptions.get(decisionId)) ?? [],
     );
 
     const consistent = (
@@ -231,61 +244,16 @@ export class ConditionStore {
     return dfs(0, this.products(id));
   }
 
-  /**
-   * 按 decision 的可达选项域做展示等价简化：
-   * 若条件在“把 d 投影掉”后于可达历史上等价（每个乘积组都覆盖 d 的
-   * 全部选项），则删掉对 d 的引用。典型收益：
-   * or(D1=A∧D2=x, D1=A∧D2=y) → D1=A（每个走到这的玩家都做了内层选择）。
-   */
-  normalizeByDomains(
-    id: number,
-    domains: Map<DecisionId, readonly OptionIndex[]>,
-  ): number {
-    let current: Product[] = this.products(id).map(
-      (product) => new Map(product),
-    );
-    let projected = false;
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const decisionId of new Set(current.flatMap((p) => [...p.keys()]))) {
-        const domain = domains.get(decisionId);
-        if (!domain || domain.length === 0) continue;
-        // 有乘积不约束该 decision：存在没执行过它的路径，不能投影
-        if (current.some((product) => !product.has(decisionId))) continue;
-
-        const groups = new Map<string, Set<OptionIndex>>();
-        for (const product of current) {
-          const rest = new Map(product);
-          const own = rest.get(decisionId)!;
-          rest.delete(decisionId);
-          const key = productKey(rest);
-          const covered = groups.get(key) ?? new Set<OptionIndex>();
-          covered.add(own);
-          groups.set(key, covered);
-        }
-        const full = new Set(domain);
-        const coverable = groups
-          .values()
-          .every(
-            (covered) =>
-              covered.size === full.size &&
-              covered.values().every((option) => full.has(option)),
-          );
-        if (!coverable) continue;
-
-        current = current.map((product) => {
-          const rest = new Map(product);
-          rest.delete(decisionId);
-          return rest;
-        });
-        projected = true;
-        changed = true;
-      }
-    }
-
-    // intern 负责去重、吸收与恒真判定
-    return projected ? this.intern(current) : id;
+  normalizeByDomains(id: number, domains: ChoiceDomains): number {
+    const used = this.normalized.get(id);
+    if (
+      used &&
+      used
+        .entries()
+        .every(([d, options]) => uniqueOptions(domains.get(d)) === options)
+    )
+      return id;
+    return this.project(this.products(id), domains, id);
   }
 
   /** 人类可读展示用的 DNF */
@@ -296,6 +264,32 @@ export class ConditionStore {
 
   private products(id: number): readonly Product[] {
     return this.conditions[id]!;
+  }
+
+  private project(
+    products: readonly Product[],
+    domains: ChoiceDomains,
+    original?: number,
+  ): number {
+    // 未知域可能稍后补齐。只缓存所用域均已登记的结果，其他决策的加入不影响它。
+    const used = new Map<DecisionId, readonly OptionIndex[]>();
+    let complete = true;
+    for (const product of products) {
+      for (const id of product.keys()) {
+        if (used.has(id)) continue;
+        const options = uniqueOptions(domains.get(id));
+        if (options) used.set(id, options);
+        else complete = false;
+      }
+    }
+    const projected = projectByDomains(products, used);
+    const result =
+      original !== undefined && projected === products
+        ? original
+        : this.intern(projected);
+    if (complete && result !== TRUE_CONDITION)
+      this.normalized.set(result, used);
+    return result;
   }
 
   private intern(products: readonly Product[]): number {
@@ -316,6 +310,148 @@ export class ConditionStore {
   }
 }
 
+// 同一只读域会在分裂出的每个状态中复用，大域只去重一次。
+const optionCache = new WeakMap<
+  readonly OptionIndex[],
+  readonly OptionIndex[]
+>();
+
+function uniqueOptions(
+  options: readonly OptionIndex[] | undefined,
+): readonly OptionIndex[] | undefined {
+  if (!options?.length) return undefined;
+  if (
+    options.length === 1 ||
+    (options.length === 2 && options[0] !== options[1])
+  )
+    return options;
+  let unique = optionCache.get(options);
+  if (!unique) {
+    unique = [...new Set(options)];
+    optionCache.set(options, unique);
+  }
+  return unique;
+}
+
+/**
+ * 只有长度和决策集合都相同的乘积才可能投影到同一余项。
+ * 新乘积只会变短。按原来的决策顺序化简，只重试收到新乘积的组。
+ */
+function projectByDomains(
+  products: readonly Product[],
+  domains: ChoiceDomains,
+): readonly Product[] {
+  const hasSingletonDomain = domains
+    .values()
+    .some((options) => options.length === 1);
+  if (!domains.size || (!hasSingletonDomain && products.length < 2))
+    return products;
+
+  const firstBySize = new Map<number, Product | null>();
+  const byDecisions = new Map<string, Product[]>();
+  const pending = new Map<DecisionId, Set<Product[]>>();
+  const enqueue = (product: Product) => {
+    const { decisions } = productInfo(product);
+    const key = decisions.join(",");
+    let group = byDecisions.get(key);
+    if (!group) {
+      group = [];
+      byDecisions.set(key, group);
+    }
+    group.push(product);
+    for (const id of decisions) {
+      const domain = domains.get(id);
+      if (!domain || group.length < domain.length) continue;
+      const groups = pending.get(id);
+      if (groups) groups.add(group);
+      else pending.set(id, new Set([group]));
+    }
+  };
+
+  // 多选项至少需要两个等长乘积。第一个只存引用，第二个到来时才分组。
+  // null 表示该长度的乘积已经按决策集合入组。
+  const add = (product: Product) => {
+    if (!hasSingletonDomain) {
+      const first = firstBySize.get(product.size);
+      if (first === undefined) {
+        firstBySize.set(product.size, product);
+        return;
+      }
+      if (first) {
+        enqueue(first);
+        firstBySize.set(product.size, null);
+      }
+    }
+    enqueue(product);
+  };
+  for (const product of products) add(product);
+  if (!pending.size) return products;
+
+  const decisions = [...domains.keys()].sort((a, b) => a - b);
+  let changed = false;
+  while (pending.size) {
+    for (const id of decisions) {
+      const groups = pending.get(id);
+      if (!groups) continue;
+      pending.delete(id);
+      for (const group of groups) {
+        const reduced = projectDecision(group, id, domains.get(id)!);
+        if (!reduced) continue;
+        changed = true;
+        for (const rest of reduced) {
+          if (!rest.size) return [rest];
+          add(rest);
+        }
+      }
+    }
+  }
+  if (!changed) return products;
+  const result = [...byDecisions.values()].flat();
+  for (const product of firstBySize.values()) if (product) result.push(product);
+  return result;
+}
+
+/** 从同一组中取出能合并的乘积，未覆盖全域的余项仍保留原有约束。 */
+function projectDecision(
+  group: Product[],
+  id: DecisionId,
+  domain: readonly OptionIndex[],
+): Product[] | undefined {
+  if (group.length < domain.length) return;
+  const seen = new Set<OptionIndex>();
+  for (const product of group) seen.add(product.get(id)!);
+  if (!domain.every((option) => seen.has(option))) return;
+
+  const { decisions } = productInfo(group[0]!);
+  const groups = new Map<string, Map<OptionIndex, Product>>();
+  for (const product of group) {
+    // 决策顺序固定，跳过当前决策，直接用其余下标构造键。
+    let key = "";
+    for (const other of decisions)
+      if (other !== id) key += `${product.get(other)},`;
+    const option = product.get(id)!;
+    const byOption = groups.get(key);
+    if (byOption) byOption.set(option, product);
+    else groups.set(key, new Map([[option, product]]));
+  }
+
+  const reduced: Product[] = [];
+  group.length = 0;
+  for (const byOption of groups.values()) {
+    if (
+      byOption.size === domain.length &&
+      domain.every((option) => byOption.has(option))
+    ) {
+      const rest = new Map(byOption.get(domain[0]!)!);
+      rest.delete(id);
+      reduced.push(rest);
+    } else {
+      for (const product of byOption.values()) group.push(product);
+    }
+  }
+  return reduced.length ? reduced : undefined;
+}
+
 /**
  * 规范化：去重、吸收（P ⊆ Q ⟹ Q 冗余）、按 key 排序。
  * 出现空乘积即恒真；超过乘积上限返回 null。
@@ -329,19 +465,26 @@ function canonicalize(products: readonly Product[]): Product[] | null {
 
   // 先看约束少的：更弱的乘积会吸收掉所有包含它的乘积
   const kept: Product[] = [];
-  for (const candidate of [...unique.values()].sort((a, b) => a.size - b.size))
+  for (const candidate of [...unique.values()].sort(
+    (a, b) => a.size - b.size,
+  )) {
     if (kept.every((weaker) => !covers(candidate, weaker)))
       kept.push(candidate);
-
-  if (kept.length > MAX_PRODUCTS) return null;
+    // 后续乘积约束只会更多，无法再吸收已保留的乘积。
+    if (kept.length > MAX_PRODUCTS) return null;
+  }
   return kept.sort((a, b) => productKey(a).localeCompare(productKey(b)));
 }
 
-/** product ⊇ weaker：product 的约束更强，蕴含 weaker */
+/** 判断已去重的两个乘积是否满足 product ⊋ weaker。 */
 function covers(product: Product, weaker: Product): boolean {
-  if (weaker.size > product.size) return false;
-  for (const [decisionId, optionIndex] of weaker)
-    if (product.get(decisionId) !== optionIndex) return false;
+  // 已经去重。嵌套选择的前缀相同，从最后一次选择开始比较更容易排除。
+  if (weaker.size >= product.size) return false;
+  const { decisions } = productInfo(weaker);
+  for (let i = decisions.length - 1; i >= 0; i--) {
+    const id = decisions[i]!;
+    if (product.get(id) !== weaker.get(id)) return false;
+  }
   return true;
 }
 
@@ -368,11 +511,24 @@ function crossJoin(
   return output;
 }
 
+// 乘积一旦参与求并就只读。排序和吸收会重复访问同一乘积。
+const productCache = new WeakMap<
+  Product,
+  { decisions: DecisionId[]; key: string }
+>();
+
+function productInfo(product: Product) {
+  const cached = productCache.get(product);
+  if (cached) return cached;
+  const decisions = [...product.keys()].sort((a, b) => a - b);
+  const key = decisions.map((id) => `${id}=${product.get(id)}`).join(";");
+  const info = { decisions, key };
+  productCache.set(product, info);
+  return info;
+}
+
 function productKey(product: Product): string {
-  return [...product.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([decisionId, optionIndex]) => `${decisionId}=${optionIndex}`)
-    .join(";");
+  return productInfo(product).key;
 }
 
 /** 恒真是「单个空乘积」→ ""；恒假是「没有乘积」，两者必须可区分 */

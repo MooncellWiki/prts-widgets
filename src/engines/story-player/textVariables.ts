@@ -3,6 +3,16 @@ const BUILTIN_TEXT_VARIABLES: Record<string, unknown> = {
   nbs: "\u00A0",
 };
 
+/** Text-only mode can resolve the built-ins without a network request. */
+export function needsStoryTextVariables(text: string): boolean {
+  for (const match of text.matchAll(TEXT_VARIABLE_RE)) {
+    const name = match[1]!.toLowerCase();
+    if (name !== "nickname" && !Object.hasOwn(BUILTIN_TEXT_VARIABLES, name))
+      return true;
+  }
+  return false;
+}
+
 export function getStoryNickname(): string {
   const mediaWiki = (
     globalThis as {

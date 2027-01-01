@@ -39,12 +39,17 @@ const stub = vi.hoisted(() => {
     },
   };
   return {
+    context: null as null | {
+      storyVariables: Record<string, unknown>;
+      storyVariablesUnavailable?: boolean;
+    },
     cancelSpy,
     emitLoadError: (message: string) => emitLoadError?.(message),
     emitReady: () => emitReady?.(player),
     listeners,
     player,
     reset() {
+      this.context = null;
       listeners.clear();
       emitReady = null;
       emitLoadError = null;
@@ -74,7 +79,7 @@ vi.mock("@/apps/StoryPlayer/App.vue", () => ({
         (message) => emit("loadError", message),
       );
       expose({
-        getContext: () => null,
+        getContext: () => stub.context,
         getPlayer: () => stub.player,
       });
       return () => h("div", { class: "story-player-stub" });
@@ -98,6 +103,78 @@ describe("StoryPlayerDebugShell UI smoke", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     stub.reset();
+  });
+
+  it.each([true, false])(
+    "rebuilds before retry only after a failed table load (failed=%s)",
+    async (failed) => {
+      window.location.search = "?path=story.txt&line=3";
+      const script =
+        '[Decision(options="$Opts",values="1;2")]\n[Predicate(references=2)]\ntarget\n[Predicate]\nfallback';
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(script)),
+      );
+      const host = document.createElement("div");
+      const app = createApp(StoryPlayerDebugShell);
+      app.mount(host);
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        await nextTick();
+        stub.context = {
+          storyVariables: {},
+          storyVariablesUnavailable: failed,
+        };
+        stub.emitReady();
+        await nextTick();
+        expect(stub.seekToLine).not.toHaveBeenCalled();
+        const old = host.querySelector(".story-player-stub");
+        stub.context = { storyVariables: { Opts: "A;B" } };
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent.includes("跳转到该行"))!
+          .click();
+        await nextTick();
+        expect(host.querySelector(".story-player-stub") !== old).toBe(failed);
+        stub.emitReady();
+        expect(
+          stub.seekToLine.mock.calls.map(([target, choices]) => [
+            target,
+            choices,
+          ]),
+        ).toEqual(failed ? [[3, new Map([[1, 1]])]] : []);
+      } finally {
+        app.unmount();
+      }
+    },
+  );
+
+  it("replans the URL target with the ready player's exact variables", async () => {
+    window.location.search = "?path=story.txt&line=3";
+    const script =
+      '[Decision(options="$Opts",values="1;2")]\n[Predicate(references=2)]\ntarget\n[Predicate]\nfallback';
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(script)),
+    );
+    const host = document.createElement("div");
+    const app = createApp(StoryPlayerDebugShell);
+    app.mount(host);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      await nextTick();
+      stub.context = { storyVariables: { Opts: "A;B" } };
+      stub.emitReady();
+      expect(stub.seekToLine).toHaveBeenCalledWith(
+        3,
+        new Map([[1, 1]]),
+        expect.any(Function),
+      );
+      expect(window).toMatchObject({
+        __storySeekPlan: { target: 3, choices: { 1: 1 } },
+      });
+    } finally {
+      app.unmount();
+    }
   });
 
   it("renders script lines, drives current-line highlight via ready event and unsubscribes on unmount", async () => {

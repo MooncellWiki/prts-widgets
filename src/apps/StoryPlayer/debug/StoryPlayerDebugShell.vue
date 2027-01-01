@@ -20,9 +20,13 @@ import {
 import { useMediaQuery } from "@vueuse/core";
 import { NSplit } from "naive-ui";
 
-import { resolveStoryScriptUrl } from "@/engines/story-player/context";
+import {
+  type Context,
+  resolveStoryScriptUrl,
+} from "@/engines/story-player/context";
 import {
   analyzeStoryFlow,
+  needsLogVariables,
   planChoicesForLine,
   type StoryFlowResult,
 } from "@/engines/story-player/log";
@@ -96,18 +100,29 @@ function isSeekActive(
 /** 一次脚本加载的静态分析缓存：行号面板和跳转规划共用 */
 interface ScriptAnalysis {
   flow: StoryFlowResult;
+  awaitingVariables: boolean;
   /** 文本 emission 的行号（可跳转目标；multiline 只有段末行） */
   seekableLines: Set<number>;
   /** decision 指令的行号 */
   decisionLines: Set<number>;
 }
 
-function analyzeScript(script: string): ScriptAnalysis {
-  const flow = analyzeStoryFlow(parseStory(script).lines);
+function analyzeScript(
+  script: string,
+  context?: Context | null,
+): ScriptAnalysis {
+  const { lines } = parseStory(script);
+  const flow = analyzeStoryFlow(lines, context?.audioVariables, {
+    storyVariables: context?.storyVariables,
+  });
   const seekableLines = new Set<number>();
   for (const emission of flow.emissions)
-    if (emission.kind === "text") seekableLines.add(emission.lineIndex);
+    if (emission.kind === "text" && emission.seekAudience !== null)
+      seekableLines.add(emission.lineIndex);
   return {
+    awaitingVariables:
+      (!context || Boolean(context.storyVariablesUnavailable)) &&
+      needsLogVariables(lines),
     decisionLines: new Set(flow.decisions.keys()),
     flow,
     seekableLines,
@@ -143,7 +158,7 @@ const seek = shallowRef<SeekState | null>(null);
 /** 播放器正在显示的源行号，右侧面板高亮用 */
 const currentLine = ref<number | null>(null);
 /** 已规划、等播放器就绪后武装的跳转（onSeek 重建播放器期间的中间态） */
-let pendingSeek: { choices: Map<number, number>; target: number } | null = null;
+let pendingSeek: number | null = null;
 /** 引擎侧进行中跳转的取消句柄；null = 未武装/已终态 */
 let cancelLineSeek: (() => void) | null = null;
 let disposeLineListener: (() => void) | null = null;
@@ -249,7 +264,11 @@ function onSeek(target?: number): void {
     return;
   }
 
-  const plan = planForLine(line);
+  // 等待当前播放器的精确变量表，未展开的 options 不能用于判定可达性。
+  const deferred = analysis.value?.awaitingVariables;
+  const plan = deferred
+    ? { choices: new Map<number, number>(), degraded: false }
+    : planForLine(line);
   if ("error" in plan) {
     resetSeek();
     seek.value = {
@@ -265,8 +284,8 @@ function onSeek(target?: number): void {
   // 跳转总是从头播放：方案的选择路径以脚本起点为前提。重建完成、
   // StoryPlayer 在 auto-start 调 start() 前触发 ready 时再武装 seekToLine。
   resetSeek();
-  pendingSeek = { choices: plan.choices, target: line };
-  exposeSeekPlan(line, plan.choices, plan.degraded);
+  pendingSeek = line;
+  if (!deferred) exposeSeekPlan(line, plan.choices, plan.degraded);
   scriptEpoch.value++;
   seek.value = {
     choices: plan.choices,
@@ -304,14 +323,17 @@ function resetSeek(message?: string): void {
 
 /** 武装挂起的跳转：策略注入、quick 模式、终态检测全在引擎侧编排 */
 function armPendingSeek(player: StoryPlayerFacade): void {
-  const pending = pendingSeek;
-  if (!pending) return;
+  const target = pendingSeek;
+  if (target === null || !seek.value) return;
   pendingSeek = null;
-  cancelLineSeek = player.seekToLine(
-    pending.target,
-    pending.choices,
-    onLineSeekUpdate,
-  );
+  const plan = planForLine(target);
+  if ("error" in plan) {
+    seek.value = { ...seek.value, phase: "error", message: plan.error };
+    return;
+  }
+  seek.value = { ...seek.value, ...plan };
+  exposeSeekPlan(target, plan.choices, plan.degraded);
+  cancelLineSeek = player.seekToLine(target, plan.choices, onLineSeekUpdate);
 }
 
 /** 引擎跳转推送 → UI 状态；文案归调试页，引擎只报事实 */
@@ -355,6 +377,10 @@ function seekMessage(update: LineSeekUpdate): string {
  * 此时挂载当前行订阅并武装挂起的跳转，确保首条音频命令也落在静音窗口内。
  */
 function onPlayerReady(player: StoryPlayerFacade): void {
+  // 每次重建都以本次播放的快照重算，避免沿用上一次加载或临时回退的分支。
+  const context = playerComponent.value?.getContext();
+  if (scriptText.value && context)
+    analysis.value = analyzeScript(scriptText.value, context);
   disposeLineListener?.();
   disposeLineListener = player.onDisplayedLineChange((lineIndex) => {
     if (currentLine.value === lineIndex) return;
@@ -428,7 +454,7 @@ function seekSummary(): string {
       ([decisionId, optionIndex]) => `L${decisionId}→第${optionIndex + 1}项`,
     );
   const suffix = state.degraded
-    ? "（剧本分支过多，分析退化，方案可能不准）"
+    ? "（部分路线无法预先确定，跳转方案可能不准确）"
     : "";
   if (picks.length === 0) return `全部选择按默认第 1 项走${suffix}`;
   return `${picks.join("，")}，其余选第 1 项${suffix}`;

@@ -2,9 +2,11 @@ import { createApp, nextTick } from "vue";
 
 import { describe, expect, it, vi } from "vitest";
 
+import StoryPlayerWidget from "@/apps/StoryPlayer/App.vue";
 import AssetListModal from "@/apps/StoryPlayer/ui/AssetListModal.vue";
 import LogAllList from "@/apps/StoryPlayer/ui/LogAllList.vue";
 import LogAllPanel from "@/apps/StoryPlayer/ui/LogAllPanel.vue";
+import { createStoryPlayer } from "@/engines/story-player/createStoryPlayer";
 import {
   analyzeStoryFlow,
   buildLogAll,
@@ -12,6 +14,24 @@ import {
   planChoicesForLine,
 } from "@/engines/story-player/log/index";
 import { parseScript } from "@/engines/story-player/parser";
+import { StoryRuntime } from "@/engines/story-player/runtime";
+import {
+  FakeAudio,
+  FakeRenderer,
+} from "@/engines/story-player/tests/helpers/runtimeFakes";
+
+// A text-only reader never bootstraps the canvas or the Pixi sound backend.
+vi.mock("@/engines/story-player/createStoryPlayer", () => ({
+  createStoryPlayer: vi.fn(),
+}));
+vi.mock("@/engines/story-player/preload", async (original) => ({
+  ...(await original()),
+  preloadContextAssets: vi.fn(async () => {}),
+}));
+vi.mock("@/engines/story-player/font", async (original) => ({
+  ...(await original()),
+  preloadDialogFont: vi.fn(async () => {}),
+}));
 
 function mountLogAll(props: InstanceType<typeof LogAllList>["$props"]) {
   const host = document.createElement("div");
@@ -21,6 +41,385 @@ function mountLogAll(props: InstanceType<typeof LogAllList>["$props"]) {
 }
 
 describe("LogAllList UI smoke", () => {
+  it.each([
+    ['[TimerSticker(text="$Unused")]', false],
+    ['[TimerClear(id="$Unused")]', false],
+    ['[Theater(other="$Unused")]', false],
+    ['[StickerTween(id="s",afrom="$Unused")]', false],
+    ['[StickerTween(id="s",pto=null,pduration="$Unused")]', false],
+    ['[StickerTween(id="s",ato=null,aduration="$Read")]', true],
+    ['[TimerSticker(time="$Read")]', true],
+    ["[TimerSticker(time=)]", false],
+  ])(
+    "loads only the metadata needed for %s in text mode",
+    async (line, needed) => {
+      const fetch = vi.fn(async () =>
+        Response.json({ storyVariables: { Read: 1 } }),
+      );
+      vi.stubGlobal("fetch", fetch);
+      const host = document.createElement("div");
+      const app = createApp(StoryPlayerWidget, {
+        script: `[Sticker(id="s",text="live",hidelog=true)]\n${line}\nafter`,
+      });
+      try {
+        app.mount(host);
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent.includes("只加载文本"))!
+          .click();
+        await vi.waitFor(() =>
+          expect(host.querySelector(".log-row")?.textContent).toContain(
+            "after",
+          ),
+        );
+        const metadata = [expect.stringMatching(/metadata\.json$/)];
+        expect(fetch.mock.calls).toEqual(needed ? [metadata] : []);
+      } finally {
+        app.unmount();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it.each([
+    "[Dialog(name=null)]X",
+    "[StickerTween(id=null)]",
+    '[TimerSticker(time="bad")]',
+    '[TimerClear(duration="bad")]',
+    '[Theater(mode="bad")]',
+  ])(
+    "keeps text after %s readable without loading playback on a failed jump",
+    async (line) => {
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      const host = document.createElement("div");
+      const app = createApp(StoryPlayerWidget, {
+        script: `${line}\nafter`,
+      });
+      try {
+        app.mount(host);
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent.includes("只加载文本"))!
+          .click();
+        await nextTick();
+        host.querySelector<HTMLButtonElement>(".log-jump")!.click();
+        await nextTick();
+        expect(host.querySelector(".log-row")?.textContent).toContain("after");
+        expect(host.textContent).toContain("无法快进到第 2 行");
+        expect(fetch).not.toHaveBeenCalled();
+        expect(createStoryPlayer).not.toHaveBeenCalled();
+      } finally {
+        app.unmount();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it("discards a pending lobby transcript after switching to full playback", async () => {
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockReturnValueOnce(pending)
+        .mockImplementation(async () => new Response(null, { status: 503 })),
+    );
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = document.createElement("div");
+    const app = createApp(StoryPlayerWidget, { script: "hello {@Actor}" });
+    try {
+      app.mount(host);
+      const buttons = Array.from(host.querySelectorAll("button"));
+      buttons.find((b) => b.textContent.includes("只加载文本"))!.click();
+      buttons.find((b) => b.textContent.includes("完整加载"))!.click();
+      await vi.waitFor(() =>
+        expect(host.textContent).toContain("资源加载失败"),
+      );
+      finish(Response.json({ storyVariables: { Actor: "Ada" } }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextTick();
+      expect(host.querySelector(".story-transcript-overlay")).toBeNull();
+      expect(host.textContent).toContain("资源加载失败");
+    } finally {
+      app.unmount();
+      error.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens the player transcript after a failed full load and caches an empty variable table", async () => {
+    let online = false;
+    const fetch = vi.fn(async () =>
+      online
+        ? Response.json({ storyVariables: {} })
+        : new Response(null, { status: 503 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = document.createElement("div");
+    const app = createApp(StoryPlayerWidget, { script: "hello {@Actor}" });
+    try {
+      app.mount(host);
+      const click = (label: string) =>
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent.trim() === label)!
+          .click();
+      click("完整加载");
+      await vi.waitFor(() =>
+        expect(host.textContent).toContain("资源加载失败"),
+      );
+      online = true;
+      fetch.mockClear();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        click("文本");
+        await vi.waitFor(() =>
+          expect(host.querySelector(".log-row")?.textContent).toContain(
+            "hello",
+          ),
+        );
+        host
+          .querySelector<HTMLButtonElement>('[aria-label="关闭剧情全文"]')!
+          .click();
+        await nextTick();
+      }
+      expect(fetch.mock.calls).toEqual([
+        [expect.stringMatching(/metadata\.json$/)],
+      ]);
+    } finally {
+      app.unmount();
+      error.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retries missing player variables for the transcript without replacing live choices", async () => {
+    let online = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("character.json") || url.endsWith("background.json"))
+          return Response.json({});
+        return online
+          ? Response.json({ storyVariables: { Opts: "A;B" } })
+          : new Response(null, { status: 503 });
+      }),
+    );
+    vi.mocked(createStoryPlayer).mockImplementationOnce((context) =>
+      Object.assign(
+        new StoryRuntime(context, new FakeRenderer(), new FakeAudio()),
+        {
+          mount: async () => {},
+          closeAfterStory: async () => {},
+          setVolumes: vi.fn(),
+          setCanvasResolutionLocked: vi.fn(),
+        },
+      ),
+    );
+    const script =
+      '[Decision(options="$Opts",values="1;2")]\n[Predicate(references=2)]\nreachable\n[Predicate]\ntail';
+    const host = document.createElement("div");
+    const app = createApp(StoryPlayerWidget, { script });
+    try {
+      const widget = app.mount(host) as InstanceType<typeof StoryPlayerWidget>;
+      const click = (label: string) =>
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent.trim() === label)!
+          .click();
+      click("完整加载");
+      await vi.waitFor(() =>
+        expect(widget.getPlayer()?.getState()).toBe("idle"),
+      );
+      const original = widget.getContext();
+      click("文本");
+      await vi.waitFor(() => expect(host.textContent).toContain("tail"));
+      expect(host.textContent).not.toContain("reachable");
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="关闭剧情全文"]')!
+        .click();
+      await nextTick();
+      online = true;
+      click("文本");
+      await vi.waitFor(() => expect(host.textContent).toContain("reachable"));
+      expect(widget.getContext()).toBe(original);
+      expect(original?.storyVariablesUnavailable).toBe(true);
+      expect(original?.storyVariables).not.toHaveProperty("Opts");
+    } finally {
+      app.unmount();
+      vi.unstubAllGlobals();
+      vi.mocked(createStoryPlayer).mockReset();
+    }
+  });
+
+  it("expands a body-only placeholder without loading media", async () => {
+    const fetch = vi.fn(async () =>
+      Response.json({ storyVariables: { Actor: "Alice" } }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const app = createApp(StoryPlayerWidget, {
+      script: '[name="A"]a{@actor}z',
+    });
+    const host = document.createElement("div");
+    try {
+      app.mount(host);
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent.includes("只加载文本"))!
+        .click();
+      await vi.waitFor(() => expect(host.textContent).toContain("aAlicez"));
+      expect(fetch.mock.calls).toEqual([
+        [expect.stringMatching(/metadata\.json$/)],
+      ]);
+    } finally {
+      app.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    {
+      name: "recovered table",
+      before: null,
+      after: "1;2",
+      target: 3,
+      text: "target",
+      index: 1,
+      body: ["[Predicate(references=2)]", "target", "[Predicate]", "fallback"],
+    },
+    {
+      name: "swapped branches sharing a line",
+      before: "1;2",
+      after: "2;1",
+      target: 7,
+      text: "乙结尾",
+      index: 0,
+      body: [
+        "[Predicate(references=1)]",
+        "[Multiline]甲",
+        "[Predicate(references=2)]",
+        "[Multiline]乙",
+        "[Predicate]",
+        "[Multiline(end=true)]结尾",
+      ],
+    },
+  ])(
+    "replans a clicked log row with the playback snapshot ($name)",
+    async ({ before, after, body, text, target, index }) => {
+      let playing = false;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          const values = playing ? after : before;
+          if (!values) return new Response(null, { status: 503 });
+          return Response.json(
+            url.endsWith("metadata.json")
+              ? { storyVariables: { Vals: values }, backgroundPpuMap: {} }
+              : {},
+          );
+        }),
+      );
+      const renderer = new FakeRenderer();
+      let runtime: StoryRuntime;
+      vi.mocked(createStoryPlayer).mockImplementationOnce((context) => {
+        runtime = new StoryRuntime(context, renderer, new FakeAudio());
+        return Object.assign(runtime, {
+          mount: async () => {},
+          closeAfterStory: async () => {},
+          setVolumes: vi.fn(),
+          setCanvasResolutionLocked: vi.fn(),
+        });
+      });
+      const script = ['[Decision(options="A;B",values="$Vals")]', ...body].join(
+        "\n",
+      );
+      const host = document.createElement("div");
+      const app = createApp(StoryPlayerWidget, { script });
+      try {
+        app.mount(host);
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent.includes("只加载文本"))!
+          .click();
+        const row = () =>
+          Array.from(host.querySelectorAll(".log-row")).find((r) =>
+            r.textContent.includes(text),
+          );
+        await vi.waitFor(() => expect(row()?.textContent).toContain(text));
+        playing = true;
+        row()!.querySelector("button")!.click();
+        await vi.waitFor(() => {
+          renderer.frames.elapse(500);
+          expect(runtime?.getDisplayedLineIndex()).toBe(target);
+        });
+        expect(renderer.lastDialogue.text).toBe(text);
+        expect(runtime!.getLogPosition().selections).toEqual([
+          { decisionId: 1, optionIndex: index, value: 2 },
+        ]);
+      } finally {
+        app.unmount();
+        vi.unstubAllGlobals();
+        vi.mocked(createStoryPlayer).mockReset();
+      }
+    },
+  );
+
+  it("loads the case-sensitive variable table for text-only mode without loading media", async () => {
+    const fetch = vi.fn(async () =>
+      Response.json({ storyVariables: { Actor: "Alice", Next: "$Actor" } }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const app = createApp(StoryPlayerWidget, {
+      script:
+        '[name="$Actor"]one\n[Dialog(name="$actor")]two\n[Sticker(text="$Next")]',
+    });
+    const host = document.createElement("div");
+    try {
+      app.mount(host);
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent.includes("只加载文本"))!
+        .click();
+      await vi.waitFor(() => expect(host.textContent).toContain("Alice"));
+      expect(host.textContent).toContain("$actor");
+      expect(host.textContent).toContain("$Actor");
+      expect(fetch.mock.calls).toEqual([
+        [expect.stringMatching(/\/avg\/metadata\.json$/)],
+      ]);
+    } finally {
+      app.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retries a temporary failure on reopening the text-only reader", async () => {
+    let ready = false;
+    const fetch = vi.fn(async () =>
+      ready
+        ? Response.json({ storyVariables: { Actor: "Alice" } })
+        : new Response(null, { status: 503 }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const app = createApp(StoryPlayerWidget, { script: '[name="$Actor"]one' });
+    const host = document.createElement("div");
+    const open = () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent.includes("只加载文本"))!
+        .click();
+    try {
+      app.mount(host);
+      open();
+      await vi.waitFor(() => expect(host.textContent).toContain("$Actor"));
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="关闭剧情全文"]')!
+        .click();
+      await nextTick();
+      ready = true;
+      open();
+      await vi.waitFor(() => expect(host.textContent).toContain("Alice"));
+    } finally {
+      app.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("renders blocks with labels and highlights current path", () => {
     const logDocument = buildLogAll(
       parseScript([

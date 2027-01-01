@@ -633,7 +633,7 @@ export class HtmlStoryAudio implements StoryAudio {
 
   private resolveAudioUrl(key: string, source?: "command"): string | null {
     // Direct Web calls can pass aliases. Parser output (including a literal
-    // "$name" obtained from a $values wrapper) must never go through a second lookup.
+    // "$name" obtained from a JValue) must never go through a second lookup.
     const raw = resolveStoryAudioByKey(
       key,
       source === "command" ? undefined : this.context.audioVariables,

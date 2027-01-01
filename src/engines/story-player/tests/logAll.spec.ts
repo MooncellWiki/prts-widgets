@@ -10,12 +10,13 @@ import {
   buildLogDocument,
   collectAllEntries,
   formatConditionLabel,
+  needsLogVariables,
   projectVisibleEntries,
 } from "@/engines/story-player/log/index";
 import type { LogBlock, LogDocument } from "@/engines/story-player/log/types";
 import { parseScript } from "@/engines/story-player/parser";
 
-import { enumerateOracleTraces } from "./helpers/storyOracle";
+import { enumerateOracleTraces, executeStoryPath } from "./helpers/storyOracle";
 
 const run = (source: string | readonly string[]) =>
   buildLogAll(parseScript(source));
@@ -54,6 +55,33 @@ const conditionalLabels = (document: LogDocument): string[] =>
   );
 
 describe("buildLogAll（线性内容）", () => {
+  it.each([
+    "narration {@name}",
+    '[name="A"]{@actor}',
+    '[name="{@actor}"]text',
+    "[Dialog]{@name}",
+    "[Aside]{@name}",
+    "[Multiline]{@a.b}",
+    "[AnimText]<p=1>{@name}</>",
+    '[Sticker(text={$values:"{@name}"})]',
+    '[Subtitle(text="{@name}")]',
+    '[Decision(options="A;{@name}")]',
+  ])("requests variables for display text in %s", (line) => {
+    expect(needsLogVariables(parseScript([line]))).toBe(true);
+  });
+
+  it("does not request variables for built-ins or non-text commands", () => {
+    expect(
+      needsLogVariables(
+        parseScript([
+          '[name="{@nickname}"]{@NBS}text',
+          '[Decision(options="A;{@NickName}")]',
+          '[Background(image="{@asset}")]',
+        ]),
+      ),
+    ).toBe(false);
+  });
+
   it("checks null options and references against an independent concrete trace", () => {
     const lines = parseScript([
       '[Decision(options="A;B",values="1;2")]',
@@ -80,6 +108,11 @@ describe("buildLogAll（线性内容）", () => {
         ),
       ).toEqual(expected);
     }
+    const failure = executeStoryPath(
+      parseScript(['[Decision(options="A",values=null)]', "hidden"]),
+      () => 0,
+    );
+    expect(failure).toEqual({ choices: [], entries: [] });
   });
 
   it("keeps boxed text and speaker names at their source lines", () => {
@@ -339,6 +372,10 @@ describe("buildLogAll（decision / predicate 语义）", () => {
       '[Predicate(references="$Ref")]',
       '[name="$Who"]hello',
     ];
+    expect(needsLogVariables(parseScript(source))).toBe(true);
+    expect(
+      needsLogVariables(parseScript(['[PlayMusic(key="$music")]', "plain"])),
+    ).toBe(false);
     const raw = buildLogAll(parseScript(source), variables);
     const resolved = buildLogAll(parseScript(source, variables), variables);
     expect(conditionalLabels(raw)).toEqual(["选择「B」"]);
@@ -633,6 +670,34 @@ describe("buildLogAll（decision / predicate 语义）", () => {
     expect(conditionalLabels(document)).toEqual(["选择「甲9」"]);
   });
 
+  it.each([32, 64, 128])(
+    "keeps each early exit distinct through %i nested choices",
+    (count) => {
+      const lines = Array.from({ length: count }, () => [
+        '[Decision(options="继续;退出",values="1;2")]',
+        "[Predicate(references=1)]",
+      ]).flat();
+      const flow = analyzeStoryFlow(parseScript([...lines, "target"]));
+      expect(flow.stats).toMatchObject({
+        degraded: false,
+        peakStateCount: 3,
+      });
+      const row = flow.emissions.at(-1);
+      assert(row?.kind === "text" && row.seekAudience !== null);
+      expect(row.lineIndex).toBe(lines.length + 1);
+      const choices = new Map<number, number>();
+      for (let i = 0; i < count; i++) {
+        const id = 2 * i + 1;
+        choices.set(id, 1);
+        expect(flow.conditions.evaluate(row.audience, choices)).toBe(false);
+        expect(flow.conditions.evaluate(row.seekAudience, choices)).toBe(false);
+        choices.set(id, 0);
+      }
+      expect(flow.conditions.evaluate(row.audience, choices)).toBe(true);
+      expect(flow.conditions.evaluate(row.seekAudience, choices)).toBe(true);
+    },
+  );
+
   it("resets runtime state for an invalid decision without emitting a choice", () => {
     // options 参数缺失：runtime 先重置 value/references 再 warn，不产生选择。
     // 只有通过 refs=1 闸门的玩家（选 A）会执行这次重置并看到后续文本；
@@ -845,6 +910,121 @@ describe("buildLogAll（decision / predicate 语义）", () => {
 });
 
 describe("ConditionStore", () => {
+  const binaryDomains = (count: number) =>
+    new Map<number, number[]>(
+      Array.from({ length: count }, (_, id) => [id, [0, 1]]),
+    );
+
+  it("retains the earlier choice when short and long paths converge", () => {
+    const store = new ConditionStore(
+      new Map([
+        [1, [0, 1]],
+        [2, [0, 1]],
+        [3, [0, 1]],
+      ]),
+    );
+    const a = store.choice(1, 0);
+    const b = store.choice(1, 1);
+    const x = store.choice(2, 0);
+    const y = store.choice(2, 1);
+    const by = store.and(b, y);
+    // A 后任选都可见，B 后必须选 Y。第三次选择只在 B→Y 上出现。
+    const paths = [
+      store.and(a, x),
+      store.and(y, a),
+      store.and(by, store.choice(3, 0)),
+      store.and(by, store.choice(3, 1)),
+    ];
+    const merged = store.or(paths);
+    expect(merged).toBe(store.or([a, by]));
+    expect(store.evaluatePartial(merged, new Map([[1, 0]]))).toBe(true);
+    expect(store.or([...paths].reverse())).toBe(merged);
+  });
+
+  it("keeps equally long products with different decision sets separate", () => {
+    const domains = binaryDomains(64);
+    const store = new ConditionStore(domains);
+    const paths = Array.from({ length: 64 }, (_, index) => {
+      // 每个乘积约束相同数量的决策，但跳过的决策各不相同。
+      let path: number = store.true();
+      for (let id = 0; id < 64; id++) {
+        if (id === index) continue;
+        path = store.and(path, store.choice(id, index % 2));
+      }
+      return path;
+    });
+    const merged = store.or(paths);
+    expect(store.degraded).toBe(false);
+    for (const [index, path] of paths.entries()) {
+      const history = store.satisfyingAssignment(path, domains)!;
+      expect(store.evaluate(merged, history)).toBe(true);
+      history.set((index + 1) % paths.length, 1 - (index % 2));
+      expect(store.evaluate(merged, history)).toBe(false);
+    }
+  });
+
+  it("rechecks previously missing and empty domains after registration", () => {
+    const domains = new Map<number, number[]>();
+    const store = new ConditionStore(domains);
+    const a = store.choice(1, 0);
+    const b = store.choice(1, 1);
+    const either = store.or([a, b]);
+    expect(store.or([either])).toBe(either);
+    domains.set(1, []);
+    expect(store.or([either])).toBe(either);
+    domains.set(1, [0, 1, 2]);
+    expect(store.or([either])).toBe(either);
+    domains.set(1, [0, 1, 1]);
+    expect(store.or([either])).toBe(TRUE_CONDITION);
+    expect(store.normalizeByDomains(either, domains)).toBe(TRUE_CONDITION);
+    expect(store.or([a])).toBe(a);
+    domains.set(2, [3, 3]);
+    expect(store.or([store.and(a, store.choice(2, 3))])).toBe(a);
+  });
+
+  it("deduplicates a full domain before applying the product cap", () => {
+    const options = Array.from({ length: 257 }, (_, i) => i);
+    const store = new ConditionStore(new Map([[1, [...options, 0]]]));
+    const choices = options.map((option) => store.choice(1, option));
+    expect(store.or(choices)).toBe(TRUE_CONDITION);
+    expect(store.degraded).toBe(false);
+  });
+
+  it("projects the 512 histories of visible-triple-join-8 before the cap", () => {
+    const domains = binaryDomains(8);
+    domains.set(33, [0, 1, 2]);
+    const store = new ConditionStore(domains);
+    const b = store.choice(33, 1);
+    const c = store.choice(33, 2);
+    const paths = Array.from({ length: 256 }, (_, mask) => {
+      let prefix: number = store.true();
+      for (let id = 0; id < 8; id++)
+        prefix = store.and(prefix, store.choice(id, (mask >> id) & 1));
+      return [store.and(prefix, b), store.and(c, prefix)];
+    }).flat();
+    expect(store.or(paths)).toBe(store.or([b, c]));
+    expect(store.degraded).toBe(false);
+  });
+
+  it("keeps the cap for 257 irreducible products even with full option coverage", () => {
+    // 最后一位补成偶数个 1，任意两个乘积至少相差两位。
+    const store = new ConditionStore(binaryDomains(10));
+    const paths = Array.from({ length: 257 }, (_, value) => {
+      let path: number = store.true();
+      let parity = 0;
+      for (let id = 0; id < 10; id++) {
+        const bit = id === 9 ? parity : (value >> id) & 1;
+        parity ^= bit;
+        path = store.and(path, store.choice(id, bit));
+      }
+      return path;
+    });
+    expect(store.or(paths.slice(0, 256))).not.toBe(TRUE_CONDITION);
+    expect(store.degraded).toBe(false);
+    expect(store.or(paths)).toBe(TRUE_CONDITION);
+    expect(store.degraded).toBe(true);
+  });
+
   it("absorbs A ∨ (A ∧ B) into A", () => {
     const store = new ConditionStore();
     const a = store.choice(1, 0);
@@ -928,11 +1108,12 @@ describe("ConditionStore", () => {
 describe("oracle 一致性（单元剧本）", () => {
   it.each([
     {
-      name: "boxed display values",
+      name: "boxed display values and a rejected date",
       pathCount: 1,
       script: [
         '[Sticker("id":"s","text":9007199254740993)]',
         '[Subtitle("text":false)]',
+        '[Dialog(name="/Date(253402300800000)/")]ignored',
         "[Multiline(name=1e-5,end=true)]first",
         "[Dialog(name=1e15)]second",
       ],

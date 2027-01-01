@@ -26,6 +26,7 @@ import {
 
 import {
   loadContextByScript,
+  loadStoryVariables,
   type Context,
 } from "@/engines/story-player/context";
 import { createStoryPlayer } from "@/engines/story-player/createStoryPlayer";
@@ -33,7 +34,9 @@ import { preloadDialogFont } from "@/engines/story-player/font";
 import {
   analyzeStoryFlow,
   buildLogDocument,
+  needsLogVariables,
   planChoicesForLine,
+  remapLogAudience,
 } from "@/engines/story-player/log";
 import { parseStory } from "@/engines/story-player/parser";
 import {
@@ -228,8 +231,38 @@ function sameSelections(
   );
 }
 
-function openLogAll(): void {
-  if (!scriptText.value) return;
+let readerVariables: ReturnType<typeof loadStoryVariables> | undefined;
+let logOpenRequest = 0;
+
+async function openLogAll(): Promise<void> {
+  const script = scriptText.value;
+  if (!script) return;
+  const request = ++logOpenRequest;
+  const mode = viewMode.value;
+  const source = context;
+  const { lines } = parseStory(script);
+  let variables: Pick<
+    Context,
+    "storyVariables" | "audioVariables" | "storyVariablesUnavailable"
+  > | null = source;
+  // 阅读可以单独恢复变量表。正在播放的脚本仍使用开始播放时的快照。
+  if (
+    (!source || source.storyVariablesUnavailable) &&
+    needsLogVariables(lines)
+  ) {
+    const pending = (readerVariables ??= loadStoryVariables());
+    variables = await pending;
+    if (readerVariables === pending && variables.storyVariablesUnavailable)
+      readerVariables = undefined;
+    if (
+      unmounted ||
+      request !== logOpenRequest ||
+      script !== scriptText.value ||
+      mode !== viewMode.value ||
+      source !== context
+    )
+      return;
+  }
   if (viewMode.value === "lobby") viewMode.value = "text";
   // 阅读时暂停自动推进，方便对照当前显示的句子。
   if (activeLogSeek) cancelLogSeek();
@@ -239,15 +272,15 @@ function openLogAll(): void {
     syncState();
   }
   logSeekError.value = null;
-  logAllFlow.value = analyzeStoryFlow(
-    parseStory(scriptText.value).lines,
-    context?.audioVariables,
-  );
+  logAllFlow.value = analyzeStoryFlow(lines, variables?.audioVariables, {
+    storyVariables: variables?.storyVariables,
+  });
   if (isFullscreen.value) hideHud();
   showLogAll.value = true;
 }
 
 async function closeLogAll(): Promise<void> {
+  logOpenRequest++;
   showLogAll.value = false;
   if (viewMode.value === "text") viewMode.value = "lobby";
   if (isFullscreen.value) showHud();
@@ -257,14 +290,14 @@ async function closeLogAll(): Promise<void> {
 
 function toggleLogAll(): void {
   if (showLogAll.value) void closeLogAll();
-  else openLogAll();
+  else void openLogAll();
 }
 
 async function seekFromLog(target: number, audience: number): Promise<void> {
   if (isPreloading.value || logSeekActive.value) return;
 
-  const result = planChoicesForLine(logAllFlow.value, target, audience);
-  if (!result.ok) {
+  const previous = logAllDocument.value;
+  if (!planChoicesForLine(logAllFlow.value, target, audience).ok) {
     logSeekError.value = `无法快进到第 ${target} 行`;
     return;
   }
@@ -272,7 +305,7 @@ async function seekFromLog(target: number, audience: number): Promise<void> {
   clearLogSeek();
   const request: { cancel?: () => void } = {};
   activeLogSeek = request;
-  const { choices, degraded } = result.plan;
+  let degraded = logAllFlow.value.stats.degraded;
   logSeekNotice.value = {
     phase: "preparing",
     target,
@@ -284,11 +317,37 @@ async function seekFromLog(target: number, audience: number): Promise<void> {
 
   try {
     // 分支方案从脚本起点计算，快进前要重建播放器。
-    stopStateSync();
-    player?.destroy();
+    if (context?.storyVariablesUnavailable) {
+      destroyPlayer();
+      context = null;
+    } else {
+      stopStateSync();
+      player?.destroy();
+    }
     const rebuilt = await onStartPlay();
     if (activeLogSeek !== request) return;
-    if (!rebuilt) throw new Error(preloadError.value ?? "播放器未能就绪");
+    if (!rebuilt || !context)
+      throw new Error(preloadError.value ?? "播放器未能就绪");
+
+    // 文本模式和播放可能拿到不同变量表，旧的选择方案和条件编号都不能沿用。
+    const { lines } = parseStory(context.scriptText ?? context.script);
+    const flow = analyzeStoryFlow(lines, context.audioVariables, {
+      storyVariables: context.storyVariables,
+    });
+    logAllFlow.value = flow;
+    degraded = flow.stats.degraded;
+    const current = remapLogAudience(
+      previous,
+      logAllDocument.value,
+      target,
+      audience,
+    );
+    const result =
+      current === undefined ? null : planChoicesForLine(flow, target, current);
+    if (!result?.ok)
+      throw new Error(`当前剧情无法到达第 ${target} 行的这条文本`);
+    const { choices } = result.plan;
+    if (logSeekNotice.value) logSeekNotice.value.degraded = degraded;
 
     request.cancel = rebuilt.seekToLine(target, choices, (update) => {
       if (activeLogSeek === request) updateLogSeek(update);
@@ -565,6 +624,7 @@ async function initAndPreload(): Promise<StoryPlayer | null> {
 
 async function onStartPlay(): Promise<StoryPlayer | null> {
   if (!scriptText.value) return null;
+  logOpenRequest++;
   destroyClosingPlayer();
   viewMode.value = "player";
   await nextTick();
@@ -793,7 +853,7 @@ defineExpose({
             class="story-seek-details"
           >
             <span v-if="logSeekNotice.degraded"
-              >分支组合过多，跳转可能无法到达目标行。</span
+              >部分路线无法预先确定，跳转可能无法到达目标行。</span
             >
             <AkButton v-if="logSeekActive" size="xs" @click="cancelLogSeek">
               取消跳转

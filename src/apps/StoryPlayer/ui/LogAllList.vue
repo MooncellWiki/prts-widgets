@@ -248,9 +248,14 @@ function rowSeekProps(lineIndex: number, audience: number) {
           >
             {{ option.label }}
           </span>
-          <p v-if="item.block.inert" class="log-note">
+          <p v-if="item.block.options[0]?.value === null" class="log-note">
+            选项值无效，无法继续播放
+          </p>
+          <p v-else-if="item.block.inert" class="log-note">
             {{
-              item.block.options.length > 1 ? "选择不影响后续剧情" : "无分支"
+              item.block.options.length > 1
+                ? "选择不影响后续全文内容"
+                : "无分支"
             }}
           </p>
           <p v-else-if="!choiceSelected(item.block)" class="log-note">

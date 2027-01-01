@@ -87,7 +87,7 @@ watch(
           class="log-all-notice"
           variant="warning"
         >
-          分支组合过多，部分内容未按选择路线区分。
+          部分路线无法预先确定，全文中的分支和跳转可能不准确。
         </AkMessage>
         <LogAllList
           :document="document"

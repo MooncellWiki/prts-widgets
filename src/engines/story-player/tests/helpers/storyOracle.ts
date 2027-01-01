@@ -159,7 +159,19 @@ export function executeStoryPath(
       ? variables[value.slice(1)]
       : value;
 
-  for (const line of lines) {
+  const labels = new Map<string, number>();
+  for (const [index, line] of lines.entries()) {
+    if (line.kind !== "command" || line.argsInvalid || line.command !== "label")
+      continue;
+    if (!Object.hasOwn(line.args, "name")) continue;
+    const name = line.variablesResolved
+      ? line.args.name
+      : resolve(line.args.name);
+    if (name != null) labels.set(displayText(name), index);
+  }
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
     if (line.kind === "command" && line.argsInvalid) continue;
     if (blocked(line)) continue;
 
@@ -168,9 +180,8 @@ export function executeStoryPath(
       if (!line.text) continue;
       const speaker = line.variablesResolved
         ? line.speaker
-        : resolve(line.speaker);
-      if (speaker !== null)
-        append(line.lineNumber, displayText(speaker), line.text, "dialogue");
+        : displayText(resolve(line.speaker));
+      append(line.lineNumber, speaker, line.text, "dialogue");
       continue;
     }
 
@@ -182,11 +193,17 @@ export function executeStoryPath(
 
     const arg = (key: string) => {
       if (!Object.hasOwn(line.args, key)) return undefined;
-      const value = line.args[key];
-      if (value !== null && typeof value === "object") return value.$values;
-      return line.variablesResolved ? value : resolve(value);
+      return line.variablesResolved ? line.args[key] : resolve(line.args[key]);
     };
     switch (line.command) {
+      case "warp": {
+        const name = arg("name");
+        const label = name == null ? undefined : labels.get(displayText(name));
+        // 循环末尾再自增，下一次从标签之后执行。回跳只做单遍阅读。
+        if (label !== undefined && label > index) index = label;
+        break;
+      }
+
       case "decision": {
         flush();
         const options = arg("options");
@@ -195,6 +212,8 @@ export function executeStoryPath(
           references = null;
           break;
         }
+        // 无法提交的选择没有成功路径，保留本次选择之前的文本。
+        if (arg("values") === null) return { choices, entries };
         const labels = displayText(options).split(";");
         const values = toIntList(arg("values"));
         const optionIndex = choose(line.lineNumber, labels.length);
@@ -262,7 +281,7 @@ export function executeStoryPath(
       }
 
       case "dialog": {
-        if (line.content && arg("name") !== null)
+        if (line.content)
           append(
             line.lineNumber,
             displayText(arg("name")),

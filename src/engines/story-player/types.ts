@@ -7,9 +7,21 @@ export const STORY_HEIGHT = 720;
 // Int64 values with 16+ digits use bigint to distinguish them from Double.
 export type StoryCommandScalar = boolean | number | bigint | string | null;
 
-// Keep an explicit $values wrapper distinct from a top-level $variable.
-export type StoryCommandValue =
-  StoryCommandScalar | { readonly $values: StoryCommandScalar };
+// Json.NET DateTime and JToken values have their own ToString. Keeping them
+// boxed also prevents AVGVariableConfig from treating JValue strings as $keys.
+export class CommandToken {
+  constructor(
+    private readonly text: string,
+    readonly json = text,
+    readonly scalar?: StoryCommandScalar,
+  ) {}
+
+  toString(): string {
+    return this.text;
+  }
+}
+
+export type StoryCommandValue = StoryCommandScalar | CommandToken;
 export type StoryCommandArgs = Record<string, StoryCommandValue>;
 
 export interface StoryFaceRect {

@@ -188,6 +188,26 @@ function flattenBlocks(
   return output;
 }
 
+/** audience 编号只在一份分析里有效。同一行的多条合并文本按内容匹配。 */
+export function remapLogAudience(
+  from: LogDocument,
+  to: LogDocument,
+  target: number,
+  audience: number,
+): number | undefined {
+  const rows = (doc: LogDocument) =>
+    flattenBlocks(doc.blocks).filter(({ entry }) => entry.lineIndex === target);
+  const previous = rows(from);
+  const clicked = previous.find((row) => row.audience === audience);
+  if (!clicked) return undefined;
+  const current = rows(to);
+  // 变量恢复后译文或署名可能变化。只有两边都唯一才允许只按行号定位。
+  if (previous.length === 1 && current.length === 1)
+    return current[0]!.audience;
+  const key = entryContentKey(clicked.entry);
+  return current.find(({ entry }) => entryContentKey(entry) === key)?.audience;
+}
+
 /**
  * 按一条完整选择历史过滤文档，得到该路径实际看到的文本序列。
  * assignment 必须覆盖历史中实际执行过的每个 decision。
