@@ -1,5 +1,5 @@
-import { FPS, summarize, type AnimSummary } from "./anims";
-import { AnimationBounds, type Bounds } from "./bounds";
+import { summarize, type AnimSummary } from "./anims";
+import { FALLBACK_BOUNDS, sampleAnimationBounds, type Bounds } from "./bounds";
 import spine from "./runtime/spine-webgl";
 
 export type { Bounds } from "./bounds";
@@ -36,8 +36,7 @@ export const RULER = 1000;
 /** 导出的边长（像素）：取景框原样出图，默认取景下正好 1 像素 / 单位，不随屏幕尺寸和像素比变 */
 export const EXPORT = 1000;
 
-const FALLBACK: Bounds = { x0: -200, y0: 0, x1: 200, y1: 400 };
-/** 取景时动作最多采这么多个时刻（短动作逐帧，长的隔几帧） */
+/** 取景时动作最多等距采这么多个间隔（短动作逐帧，长的隔几帧，另含终点） */
 const SAMPLES = 90;
 
 /**
@@ -66,8 +65,8 @@ export class Stage {
   private readonly mvp = new spine.webgl.Matrix4();
   private readonly assets: spine.webgl.AssetManager;
   private readonly cache: Record<string, Loaded> = {};
-  /** 各动作的包围盒（没有动作时以骨骼为键，存初始姿态的） */
-  private readonly boxes = new WeakMap<object, Bounds>();
+  /** 各动作的包围盒（没有动作时以骨骼为键，存初始姿态的；全程不可见时存 null） */
+  private readonly boxes = new WeakMap<object, Bounds | null>();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -163,29 +162,27 @@ export class Stage {
 
   /**
    * 取景用：动作全程逐帧（长的隔几帧）的包围盒并起来，骨骼单位、不算翻转。
-   * 只算看得见的附件——有的特效平时 alpha = 0 挂在老远，算进去框会被撑得很大
+   * 只算遮罩裁剪后看得见的附件——有的特效平时 alpha = 0 或藏在遮罩外，算进去框会被撑得很大。
+   * 动作全程没有可见几何时返回 null，由调用方在合并连播动作后再决定是否回退。
    */
-  bounds(anim: spine.Animation | null): Bounds {
+  visibleBounds(anim: spine.Animation | null): Bounds | null {
     const sk = this.cur?.skeleton;
-    if (!sk) return FALLBACK;
+    if (!sk) return null;
     const key = anim ?? sk;
-    const hit = this.boxes.get(key);
-    if (hit) return hit;
+    if (this.boxes.has(key)) return this.boxes.get(key) ?? null;
 
-    const sx = sk.scaleX;
-    sk.scaleX = 1;
-    const bounds = new AnimationBounds();
-    const frames = anim ? Math.round(anim.duration * FPS) : 0;
-    const step = Math.max(1, Math.ceil(frames / SAMPLES));
-    for (let f = 0; f <= frames; f += step) {
-      this.pose(anim, f / FPS);
-      bounds.addPose(sk);
-    }
-    sk.scaleX = sx;
-    const b = bounds.value;
-    const out = Number.isFinite(b.x0) && b.x1 > b.x0 ? b : FALLBACK;
+    const out = sampleAnimationBounds(
+      sk,
+      anim,
+      (a, t) => this.pose(a, t),
+      SAMPLES,
+    );
     this.boxes.set(key, out);
     return out;
+  }
+
+  bounds(anim: spine.Animation | null): Bounds {
+    return this.visibleBounds(anim) ?? FALLBACK_BOUNDS;
   }
 
   /** 取景框：舞台正中、边长取宽高里短的那个；舞台本身是正方形时就是整块舞台 */

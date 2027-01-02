@@ -13,7 +13,13 @@ import {
   sortSkins,
   summarize,
 } from "@/apps/SpineViewer/engine/anims";
-import { AnimationBounds } from "@/apps/SpineViewer/engine/bounds";
+import {
+  AnimationBounds,
+  FALLBACK_BOUNDS,
+  isValidBounds,
+  mergeBounds,
+  sampleAnimationBounds,
+} from "@/apps/SpineViewer/engine/bounds";
 import {
   hexToHsv,
   hsvToHex,
@@ -133,6 +139,200 @@ describe("Spine 动作取景", () => {
     bounds.addPose(sk);
     expect(bounds.value.x0).toBeCloseTo(-20);
     expect(bounds.value.x1).toBeCloseTo(10);
+  });
+
+  it("非激活骨骼和透明结束插槽与 SkeletonRenderer.draw 行为一致", () => {
+    const data = new spine.SkeletonData();
+    const root = new spine.BoneData(0, "root", null!);
+    const maskBone = new spine.BoneData(1, "maskBone", root);
+    const endBone = new spine.BoneData(2, "endBone", root);
+    data.bones.push(root, maskBone, endBone);
+    data.slots.push(
+      new spine.SlotData(0, "mask", maskBone),
+      new spine.SlotData(1, "background", root),
+      new spine.SlotData(2, "end", endBone),
+      new spine.SlotData(3, "foreground", root),
+    );
+    const sk = new spine.Skeleton(data);
+    sk.updateWorldTransform();
+    const [mask, background, end, foreground] = sk.slots;
+    const clip = new spine.ClippingAttachment("mask");
+    clip.vertices = [0, 0, 0, 10, 10, 10, 10, 0];
+    clip.worldVerticesLength = clip.vertices.length;
+    clip.endSlot = end.data;
+    mask.setAttachment(clip);
+    background.setAttachment(region(100, 120));
+    end.setAttachment(region(4, 15));
+    foreground.setAttachment(region(20, 25));
+
+    // 结束插槽骨骼未激活时：不计入结束插槽本身，但仍解除遮罩
+    sk.bones[2].active = false;
+    const b1 = new AnimationBounds();
+    b1.addPose(sk);
+    expect(b1.value).toEqual({
+      x0: expect.closeTo(20),
+      y0: expect.closeTo(2),
+      x1: expect.closeTo(25),
+      y1: expect.closeTo(6),
+    });
+
+    // 结束插槽透明时：跳过结束插槽本身，但仍解除遮罩
+    sk.bones[2].active = true;
+    end.color.a = 0;
+    const b2 = new AnimationBounds();
+    b2.addPose(sk);
+    expect(b2.value).toEqual({
+      x0: expect.closeTo(20),
+      y0: expect.closeTo(2),
+      x1: expect.closeTo(25),
+      y1: expect.closeTo(6),
+    });
+
+    // 遮罩骨骼未激活时：不启动裁剪
+    sk.bones[1].active = false;
+    const b3 = new AnimationBounds();
+    b3.addPose(sk);
+    expect(b3.value).toEqual({
+      x0: expect.closeTo(20),
+      y0: expect.closeTo(2),
+      x1: expect.closeTo(120),
+      y1: expect.closeTo(6),
+    });
+  });
+
+  it("按最终有效透明度乘积过滤不可见附件", () => {
+    const { sk, background, foreground } = scene();
+    sk.setSlotsToSetupPose();
+    const hidden = region(5000, 5100);
+    hidden.color.a = 0.1;
+    background.color.a = 0.1; // 乘积 0.01 < 0.02
+    background.setAttachment(hidden);
+    foreground.setAttachment(region(10, 20));
+    const bounds = new AnimationBounds();
+    bounds.addPose(sk);
+    expect(bounds.value).toEqual({
+      x0: expect.closeTo(10),
+      y0: expect.closeTo(2),
+      x1: expect.closeTo(20),
+      y1: expect.closeTo(6),
+    });
+  });
+
+  it("凹多边形与嵌套遮罩的裁剪结果与 SkeletonRenderer.draw 一致", () => {
+    const fakeRegion = {
+      renderObject: { texture: {} },
+    } as unknown as spine.TextureRegion;
+    const { sk, mask, background, end, foreground } = scene();
+    // L 形凹遮罩
+    const concave = new spine.ClippingAttachment("concave");
+    concave.vertices = [0, 0, 0, 10, 4, 10, 4, 4, 10, 4, 10, 0];
+    concave.worldVerticesLength = concave.vertices.length;
+    concave.endSlot = end.data;
+    mask.setAttachment(concave);
+
+    // 内层嵌套遮罩（按 Spine runtime 语义会被忽略）
+    const innerClip = new spine.ClippingAttachment("inner");
+    innerClip.vertices = [0, 0, 0, 2, 2, 2, 2, 0];
+    innerClip.worldVerticesLength = innerClip.vertices.length;
+    background.setAttachment(innerClip);
+
+    const endReg = region(-5, 15);
+    endReg.region = fakeRegion;
+    end.setAttachment(endReg);
+
+    const fgReg = region(20, 25);
+    fgReg.region = fakeRegion;
+    foreground.setAttachment(fgReg);
+
+    const ab = new AnimationBounds();
+    ab.addPose(sk);
+
+    // 直接对照 SkeletonRenderer.draw 实际提交的裁剪顶点
+    const renderer = new spine.webgl.SkeletonRenderer(
+      null as unknown as spine.webgl.ManagedWebGLRenderingContext,
+      true,
+    );
+    renderer.premultipliedAlpha = true;
+    const drawn = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const batcher = {
+      setBlendMode() {},
+      draw(
+        _tex: unknown,
+        verts: ArrayLike<number>,
+        triangles: ArrayLike<number>,
+      ) {
+        for (let i = 0; i < triangles.length; i++) {
+          const base = triangles[i] * 12;
+          if (verts[base + 5] < 0.02) continue;
+          drawn.x0 = Math.min(drawn.x0, verts[base]);
+          drawn.x1 = Math.max(drawn.x1, verts[base]);
+          drawn.y0 = Math.min(drawn.y0, verts[base + 1]);
+          drawn.y1 = Math.max(drawn.y1, verts[base + 1]);
+        }
+      },
+    } as unknown as spine.webgl.PolygonBatcher;
+    renderer.draw(batcher, sk);
+
+    expect(ab.value.x0).toBeCloseTo(drawn.x0, 3);
+    expect(ab.value.y0).toBeCloseTo(drawn.y0, 3);
+    expect(ab.value.x1).toBeCloseTo(drawn.x1, 3);
+    expect(ab.value.y1).toBeCloseTo(drawn.y1, 3);
+  });
+
+  it("采样显式覆盖末帧，异常时恢复 scaleX，空动作不污染连播包围盒", () => {
+    const { sk, background } = scene();
+    sk.scaleX = -1;
+    // 91 帧在 samples=90 时 step=2，循环只走到 90，末帧 91 仍必须被采到
+    const anim91 = new spine.Animation("Skill_91", [], 91 / 30);
+    const sampled: number[] = [];
+    const clipped = sampleAnimationBounds(
+      sk,
+      anim91,
+      (_a, t) => {
+        sampled.push(t);
+        background.setAttachment(
+          Math.abs(t - anim91.duration) < 1e-6
+            ? region(3, 8)
+            : region(7000, 7100),
+        );
+      },
+      90,
+    );
+    expect(sampled.at(-1)).toBeCloseTo(anim91.duration);
+    expect(sk.scaleX).toBe(-1);
+    expect(clipped).toEqual({
+      x0: expect.closeTo(3),
+      y0: expect.closeTo(2),
+      x1: expect.closeTo(8),
+      y1: expect.closeTo(6),
+    });
+
+    // 全程被遮罩裁空返回 null；连播合并时忽略 null，仅全部为空时才回退到 FALLBACK_BOUNDS
+    const empty = sampleAnimationBounds(
+      sk,
+      null,
+      () => background.setAttachment(region(7000, 7100)),
+      90,
+    );
+    expect(empty).toBeNull();
+    expect(
+      mergeBounds([empty, { x0: 3000, y0: 0, x1: 3100, y1: 100 }]),
+    ).toEqual({ x0: 3000, y0: 0, x1: 3100, y1: 100 });
+    expect(mergeBounds([empty])).toEqual(FALLBACK_BOUNDS);
+    expect(isValidBounds({ x0: 0, x1: 10, y0: Number.NaN, y1: 5 })).toBe(false);
+
+    // 采样过程抛出异常时，scaleX 仍然恢复
+    expect(() =>
+      sampleAnimationBounds(
+        sk,
+        null,
+        () => {
+          throw new Error("broken pose");
+        },
+        90,
+      ),
+    ).toThrow("broken pose");
+    expect(sk.scaleX).toBe(-1);
   });
 });
 
