@@ -1,12 +1,13 @@
-import { readdirSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { edit, getContent, login } from "../api";
+import { discoverApps } from "../../build/apps.ts";
+import { edit, getContent, login } from "../api.ts";
 
-import { syncDevPage } from "./widget";
+import { syncDevPage, unescapedSmartyParams } from "./widget.ts";
 
 const SUMMARY = "dev 页面改为按 URL 的 vitePort 连接本地 Vite";
+const ROOT_DIR = path.resolve(import.meta.dirname, "../..");
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -20,9 +21,8 @@ async function main(): Promise<void> {
 
   if (!dryRun) await login(username, password);
 
-  const names = readdirSync(path.join(import.meta.dirname, "../../templates/"))
-    .filter((file) => file.endsWith(".html"))
-    .map((file) => file.slice(0, -5));
+  const { widgets } = await discoverApps(ROOT_DIR);
+  const names = widgets.map((widget) => widget.name);
 
   for (const name of names) {
     const title = `Widget:${name}/dev`;
@@ -30,6 +30,13 @@ async function main(): Promise<void> {
     if (page === undefined) {
       console.log(`[跳过] ${title} 不存在`);
       continue;
+    }
+
+    const unescaped = unescapedSmartyParams(page);
+    if (unescaped.length > 0) {
+      console.warn(
+        `[警告] ${title} 存在未做 HTML 转义的 Smarty 参数：${unescaped.join("、")}`,
+      );
     }
 
     let synced: string;
@@ -49,4 +56,4 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+await main();

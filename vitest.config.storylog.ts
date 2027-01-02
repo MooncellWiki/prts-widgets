@@ -11,7 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: "happy-dom",
-    include: ["tests/story-player/story-log-corpus.spec.ts"],
+    include: ["src/engines/story-player/tests/story-log-corpus.spec.ts"],
     testTimeout: 600_000,
   },
 });

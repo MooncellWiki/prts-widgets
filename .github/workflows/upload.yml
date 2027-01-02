@@ -5,12 +5,40 @@ on:
     branches:
       - main
 
+# 与 prune.yml 共用一个组：发布和清理不能同时进行，也不能中途打断。
+# 默认只保留一个排队的任务，后来的清理会顶掉排队中的发布，所以要 queue: max。
 concurrency:
-  group: upload-dist-${{ github.ref }}
-  cancel-in-progress: true
+  group: production-deploy
+  queue: max
 
 jobs:
+  # GitHub 不保证排队任务按顺序执行：已经不是 main 最新提交的就不发布，免得旧版本盖掉新版本
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      latest: ${{ steps.compare.outputs.latest }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare with the head of main
+        id: compare
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::读不到 main 的最新提交"
+            exit 1
+          fi
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main 已经是 $head，跳过 $GITHUB_SHA 的发布"
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.latest == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -38,6 +66,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # 防止在旧 run 上点击 Re-run failed jobs 时绕过 check、把旧产物盖回线上
+      - name: Verify commit is still head of main
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::读不到 main 的最新提交"
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main 已经是 $head，拒绝用过期的 $GITHUB_SHA 覆盖 OSS"
+            exit 1
+          fi
 
       - name: Setup pnpm and Node.js
         uses: pnpm/setup@v3
@@ -67,6 +108,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # 同样防止部分重跑 deploy 时把旧模板盖回 Wiki
+      - name: Verify commit is still head of main
+        run: |
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::读不到 main 的最新提交"
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main 已经是 $head，拒绝用过期的 $GITHUB_SHA 覆盖 Wiki 页面"
+            exit 1
+          fi
+
       - name: Setup pnpm and Node.js
         uses: pnpm/setup@v3
         with:
@@ -79,4 +133,7 @@ jobs:
           path: dist
 
       - name: Update PRTS Website
-        run: pnpm run update ${{ secrets.PRTS_USERNAME }} ${{ secrets.PRTS_PASSWORD }}
+        run: pnpm run update
+        env:
+          PRTS_USERNAME: ${{ secrets.PRTS_USERNAME }}
+          PRTS_PASSWORD: ${{ secrets.PRTS_PASSWORD }}
