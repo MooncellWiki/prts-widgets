@@ -35,6 +35,8 @@ export class EffectLifetime {
   readonly canMove: boolean;
   private readonly lifetimeSeconds?: number;
   private readonly fadeType?: number;
+  private readonly itemEnabled: boolean;
+  private manualTimeMs = 0;
   private fade?: {
     elapsedMs: number;
     lastTickMs: number;
@@ -48,10 +50,11 @@ export class EffectLifetime {
 
   constructor(
     input: BattleEffectInput,
-    asset: Pick<EffectPrefab, "durationMs" | "fadeType">,
+    asset: Pick<EffectPrefab, "durationMs" | "fadeType" | "itemEnabled">,
     private readonly now?: () => number,
   ) {
     this.fadeType = asset.fadeType;
+    this.itemEnabled = asset.itemEnabled;
     if (input.kind === "battle") {
       // _TryGenEffect registers the root first. Missing AVGEffectItem or
       // zero prefab duration returns null (0x1842475E9). The null check
@@ -62,6 +65,9 @@ export class EffectLifetime {
           input.durationMs,
         );
     } else if (this.fadeType === tween && input.fadeMs > 0) {
+      // InitEffectShow calls _ProcessTween even on a disabled item. It
+      // writes zero (0x184302F7B) and restores the full cap for zero time.
+      this.capacity = 0;
       this.startFade(input.fadeMs, false);
     }
     this.canMove =
@@ -72,7 +78,7 @@ export class EffectLifetime {
     // ScaledStopwatch.Reset (0x186A89AA0) can run between two frames.
     this.fade = {
       elapsedMs: 0,
-      lastTickMs: this.now?.() ?? 0,
+      lastTickMs: this.now?.() ?? this.manualTimeMs,
       durationSeconds: f32(ms / 1000),
       hiding,
     };
@@ -88,10 +94,15 @@ export class EffectLifetime {
     seconds: number,
     deltaMs: number,
     timeScale = seconds === 0 ? 0 : 1,
+    rootActive = true,
   ) {
     // TweenManager.Update (0x18452B3F0) snapshots its active count before
     // the callback registers DOLocalMove and the destruction sequence.
-    if (this.started && seconds >= MIN_TWEEN_STEP_SECONDS) {
+    if (!this.started) {
+      this.started = true;
+      return;
+    }
+    if (seconds >= MIN_TWEEN_STEP_SECONDS) {
       this.sinceSpawn = f32(this.sinceSpawn + seconds);
       if (
         this.lifetimeSeconds !== undefined &&
@@ -101,26 +112,28 @@ export class EffectLifetime {
         return;
       }
     }
+    // Only an active, enabled MonoBehaviour registers for Update
+    // (0x355077, 0x64D087). A timed hide also needs Update to destroy
+    // the object (0x184301E4E). Battle sequences above run independently.
     const fade = this.fade;
-    if (this.started && fade) {
-      // Tick (0x186A89AE0) samples realtime. Manual stepping has no wall clock.
-      const tick = this.now?.() ?? fade.lastTickMs + deltaMs;
-      fade.elapsedMs += Math.max(0, tick - fade.lastTickMs) * timeScale;
-      fade.lastTickMs = tick;
-    }
-    this.started = true;
-    if (!fade) return;
+    if (!fade || !this.itemEnabled) return;
+    // Tick (0x186A89AE0) measures realtime since the last sample, including
+    // any gap while inactive. Manual stepping supplies the same clock.
+    if (!this.now) this.manualTimeMs += deltaMs;
+    if (!rootActive) return;
+    const tick = this.now?.() ?? this.manualTimeMs;
+    fade.elapsedMs += Math.max(0, tick - fade.lastTickMs) * timeScale;
+    fade.lastTickMs = tick;
     // ScaledStopwatch.TotalSeconds (0x186A89B70) narrows only when read.
     const elapsed = f32(fade.elapsedMs / 1000);
     // SmoothStep.GetValue (0x186AAEFBA) checks MathUtil.LE(elapsed, 0)
     // before testing completion, even for a very short fade.
     const t = isZeroFloat(elapsed) ? 0 : f32(elapsed / fade.durationSeconds);
-    if (fade.hiding && t >= 1) {
-      this.finished = true;
-      return;
-    }
     const progress = smoothStep(t);
     this.capacity = fade.hiding ? f32(1 - progress) : progress;
-    if (t >= 1) this.fade = undefined;
+    if (t >= 1) {
+      this.fade = undefined;
+      if (fade.hiding) this.finished = true;
+    }
   }
 }

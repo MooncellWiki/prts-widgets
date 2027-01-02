@@ -5,12 +5,22 @@ import {
   LayerGraph,
   setSceneDepth,
 } from "@/engines/story-player/rendering/core/LayerGraph";
-import { propertyId } from "@/engines/story-player/rendering/effects/animation";
+import {
+  property,
+  propertyId,
+  type Clip,
+} from "@/engines/story-player/rendering/effects/animation";
 import type { EffectAsset } from "@/engines/story-player/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/engines/story-player/rendering/effects/effectInstance";
-import { readEffectPrefab } from "@/engines/story-player/rendering/effects/effectPrefab";
+import {
+  bindParticle,
+  readEffectPrefab,
+} from "@/engines/story-player/rendering/effects/effectPrefab";
 import { createEffectSimulation } from "@/engines/story-player/rendering/effects/effectSimulation";
-import { geometryBatch } from "@/engines/story-player/rendering/effects/material";
+import {
+  geometryBatch,
+  paint,
+} from "@/engines/story-player/rendering/effects/material";
 import { proceduralBoundsCenter } from "@/engines/story-player/rendering/effects/particleBounds";
 import {
   curveIntegral,
@@ -45,86 +55,11 @@ import {
 import { BattleEffectView } from "@/engines/story-player/rendering/panels/BattleEffectView";
 import type { BattleEffectInput } from "@/engines/story-player/types";
 
-function constant(scalar: number): Curve {
-  return {
-    minMaxState: 0,
-    scalar,
-    minScalar: scalar,
-    maxCurve: { m_Curve: [] },
-  };
-}
-
-// A zero-angle cone at the origin moves at one unit per second along Z.
-// The linear alpha ramp is quantized to a Color32 before material tinting.
-function burstSettings(): ParticleSystem {
-  const origin = { x: 0, y: 0, z: 0 };
-  const white = { r: 1, g: 1, b: 1, a: 1 };
-  return {
-    lengthInSec: 1,
-    looping: false,
-    prewarm: false,
-    playOnAwake: true,
-    simulationSpeed: 1,
-    startDelay: constant(0),
-    moveWithTransform: 1,
-    emitterVelocityMode: 0,
-    scalingMode: 1,
-    InitialModule: {
-      maxNumParticles: 1,
-      customEmitterVelocity: origin,
-      size3D: false,
-      startSizeY: constant(1),
-      rotation3D: false,
-      startRotationX: constant(0),
-      startRotationY: constant(0),
-      startRotation: constant(0),
-      randomizeRotationDirection: 0,
-      gravityModifier: constant(0),
-      startLifetime: constant(0.04),
-      startSize: constant(1),
-      startSpeed: constant(1),
-      startColor: { minMaxState: 0, minColor: white, maxColor: white },
-    },
-    EmissionModule: {
-      rateOverTime: constant(0),
-      rateOverDistance: constant(0),
-      m_Bursts: [
-        { time: 0, countCurve: constant(1), cycleCount: 1, probability: 1 },
-      ],
-    },
-    ShapeModule: {
-      type: 4,
-      length: 0,
-      angle: 0,
-      radius: { value: 0 },
-      radiusThickness: 1,
-      arc: { value: 360, mode: 0, spread: 0 },
-      m_Position: origin,
-      m_Rotation: origin,
-      m_Scale: { x: 1, y: 1, z: 1 },
-      m_Texture: null,
-      alignToDirection: false,
-      randomDirectionAmount: 0,
-      sphericalDirectionAmount: 0,
-      randomPositionAmount: 0,
-    },
-    ColorModule: {
-      gradient: {
-        minMaxState: 1,
-        maxGradient: {
-          m_Mode: 0,
-          m_NumColorKeys: 1,
-          m_NumAlphaKeys: 2,
-          key0: { ...white, a: 0 },
-          key1: white,
-          ctime0: 0,
-          atime0: 0,
-          atime1: 65535,
-        },
-      },
-    },
-  };
-}
+import {
+  constant,
+  burstSettings,
+  localBurst,
+} from "../helpers/particleFixture";
 
 function burst(settings = burstSettings()) {
   return createParticleSystem(settings, () => ({
@@ -150,7 +85,7 @@ function mockBirths(...samples: Partial<particleRandom.BirthSamples>[]) {
 
 function emitter(position = vec(), angles = vec()) {
   const local = { position, rotation: euler(angles), scale: vec(1, 1, 1) };
-  return { local, world: world(local), visible: true };
+  return { local, world: world(local), activeInHierarchy: true };
 }
 
 function particleFixture(
@@ -785,27 +720,15 @@ it("keeps a delayed particle batch in the layer and reorders it as it crosses an
   node.world = emitter(vec(0, 0, -10)).world;
   advance(0.01);
   expect(order()).toEqual(["mesh", "particles"]);
-  node.visible = false;
+  node.activeInHierarchy = false;
   advance(0.02);
-  node.visible = true;
+  node.activeInHierarchy = true;
   advance(0.005);
   expect(batch.mesh.visible).toBe(false);
   advance(0.01);
   expect(batch.mesh.visible).toBe(true);
   expect(order()).toEqual(["mesh", "particles"]);
 });
-
-function localBurst() {
-  const s = burstSettings();
-  delete s.ShapeModule;
-  delete s.ColorModule;
-  s.moveWithTransform = 0;
-  s.InitialModule.startLifetime = constant(1);
-  s.InitialModule.startSpeed = constant(0);
-  s.InitialModule.size3D = true;
-  s.InitialModule.startSize = constant(2);
-  return s;
-}
 
 function drawParticle(
   node: ReturnType<typeof emitter>,
@@ -852,10 +775,10 @@ it("drops emitter motion history on reactivation during a delay", () => {
   const node = emitter();
   const draw = drawParticle(node, s, billboard);
   draw.advance(0.005);
-  node.visible = false;
+  node.activeInHierarchy = false;
   draw.advance(0.016);
   node.world = emitter(vec(90)).world;
-  node.visible = true;
+  node.activeInHierarchy = true;
   draw.advance(0.09);
   const p = draw.batch.mesh.geometry.positions;
   expect((p[0] + p[4]) / 2).toBeCloseTo(90, 3);
@@ -1441,7 +1364,7 @@ it.each([
       },
       prefab,
     );
-    const frame = simulation.nodes[0].particle!;
+    const frame = simulation.nodes[0].particle!.emitter!;
     const { renderer } = prefab.nodes[0].draws[0];
     const draw = drawBurst({
       ...createParticleRenderer(frame, renderer),
@@ -1741,6 +1664,61 @@ function billboardDraw(flip = vec()) {
   };
 }
 
+function activeBinding(path: string) {
+  return {
+    typeID: 1,
+    path: propertyId(path),
+    attribute: propertyId("m_IsActive"),
+    isPPtrCurve: 0,
+  };
+}
+
+function positionBinding(path: string) {
+  return { typeID: 4, path: propertyId(path), attribute: 1, isPPtrCurve: 0 };
+}
+
+function materialBinding(path: string, name: string, component = 0) {
+  const type = name === "_Amount" ? 2 : name === "_TintColor" ? 1 : 0;
+  return {
+    typeID: 199,
+    customType: 22,
+    isPPtrCurve: 0,
+    path: propertyId(path),
+    attribute:
+      ((type << 30) | (component << 28) | (propertyId(name) & 0xfffffff)) >>> 0,
+  };
+}
+
+// An optional streamed first scalar followed by constant channels.
+function testClip(
+  genericBindings: Clip["m_ClipBindingConstant"]["genericBindings"],
+  constants: number[],
+  keys: number[][] = [],
+): Clip {
+  return {
+    m_Name: "test",
+    m_ClipBindingConstant: { genericBindings },
+    m_MuscleClip: {
+      m_StartTime: 0,
+      m_StopTime: 1,
+      m_LoopTime: false,
+      m_Clip: {
+        data: {
+          m_DenseClip: { m_CurveCount: 0 },
+          m_ConstantClip: { data: constants },
+          m_StreamedClip: {
+            curveCount: keys.length ? 1 : 0,
+            frames: keys.map(([time, value, slope = 0]) => ({
+              time,
+              keys: [[0, 0, 0, slope, value]],
+            })),
+          },
+        },
+      },
+    },
+  };
+}
+
 function delayedEffect({
   flip = vec(),
   unscaledAnimation = false,
@@ -1757,6 +1735,7 @@ function delayedEffect({
 } = {}): [BattleEffectInput, EffectAsset] {
   const system = localBurst();
   system.startDelay = constant(startDelay);
+  const draw = billboardDraw(flip);
   const local = emitter().local;
   const url = "https://test.invalid/battle/late.avgfx.tar";
   return [
@@ -1776,6 +1755,7 @@ function delayedEffect({
     {
       durationMs: 1000,
       fadeType: undefined,
+      itemEnabled: false,
       fadeSystems: new Set(),
       meshes: new Map(),
       textures: new Map(),
@@ -1791,37 +1771,11 @@ function delayedEffect({
           delay: 0,
           draws: [],
           unscaledAnimation,
-          clip: {
-            m_Name: "activate",
-            m_ClipBindingConstant: {
-              genericBindings: [
-                {
-                  typeID: 1,
-                  path: propertyId(animateParent ? "gate" : "gate/blade"),
-                  attribute: propertyId("m_IsActive"),
-                  isPPtrCurve: 0,
-                },
-              ],
-            },
-            m_MuscleClip: {
-              m_StartTime: 0,
-              m_StopTime: 1,
-              m_LoopTime: false,
-              m_Clip: {
-                data: {
-                  m_DenseClip: { m_CurveCount: 0 },
-                  m_ConstantClip: { data: [] },
-                  m_StreamedClip: {
-                    curveCount: 1,
-                    frames: activation.map(([time, value]) => ({
-                      time,
-                      keys: [[0, 0, 0, 0, value]],
-                    })),
-                  },
-                },
-              },
-            },
-          },
+          clip: testClip(
+            [activeBinding(animateParent ? "gate" : "gate/blade")],
+            [],
+            activation,
+          ),
         },
         {
           name: "gate",
@@ -1837,8 +1791,9 @@ function delayedEffect({
           active: animateParent,
           local,
           delay: bladeDelay,
-          system,
-          draws: [billboardDraw(flip)],
+          particle: { mode: "simulate", system },
+          renderer: { typeID: 199, material: draw.surface },
+          draws: [draw],
         },
       ],
     },
@@ -1871,8 +1826,8 @@ it("simulates two playbacks of one prefab independently without a scene", () => 
   const first = createEffectSimulation(input, asset);
   expect(first.nodes[2].world.position).toEqual(vec(3, 0));
   const second = createEffectSimulation(input, asset);
-  const a = first.nodes[2].particle!;
-  const b = second.nodes[2].particle!;
+  const a = first.nodes[2].particle!.emitter!;
+  const b = second.nodes[2].particle!.emitter!;
   first.advanceTime(0.125);
   expect(a.particles).toHaveLength(1);
   expect(b.particles).toHaveLength(0);
@@ -1898,7 +1853,7 @@ it("draws prewarmed random flips before the first advance and across skipped dra
   const s = prewarmed(constant(5), 4);
   s.autoRandomSeed = false;
   s.randomSeed = 1111111;
-  asset.nodes[2].system = s;
+  asset.nodes[2].particle = { mode: "simulate", system: s };
   const root = new Container();
   const playback = instantiateEffect(input, asset, root);
   onTestFinished(playback.dispose);
@@ -2007,6 +1962,654 @@ it("preserves the pending child callback when a parent toggles during its wait",
   expect(advance(1 / 32)).toBe(true);
 });
 
+it.each([1 / 8, 5 / 32])(
+  "runs the pending child Invoke before the Animator restores the parent at %s s",
+  (restore) => {
+    const advance = delayedEmitter({
+      animateParent: true,
+      activation: [
+        [0, 1],
+        [1 / 16, 0],
+        [restore, 1],
+      ],
+    });
+    expect(advance(0)).toBe(false);
+    expect(advance(1 / 16)).toBe(false);
+    // The pending child callback sees an inactive parent. OnEnable runs
+    // later on this very frame and schedules a second 125 ms wait.
+    expect(advance(restore - 1 / 16)).toBe(false);
+    expect(advance(1 / 16)).toBe(false);
+    expect(advance(1 / 16)).toBe(true);
+  },
+);
+
+it("lets the Animator reactivate the same object during its pending FxDelay", () => {
+  const advance = delayedEmitter({
+    activation: [
+      [0, 0],
+      [1 / 32, 1],
+      [2 / 32, 0],
+      [3 / 32, 1],
+    ],
+  });
+  expect(advance(0)).toBe(false);
+  expect(advance(1 / 32)).toBe(false);
+  expect(advance(1 / 32)).toBe(false);
+  // OnEnable sees m_isWaiting and leaves the Animator's SetActive(true) intact.
+  expect(advance(1 / 32)).toBe(true);
+});
+
+it("reapplies a held true during FxDelay without replacing the pending Invoke", () => {
+  const sim = createEffectSimulation(
+    ...delayedEffect({
+      activation: [
+        [0, 0],
+        [1 / 32, 1],
+      ],
+    }),
+  );
+  const blade = sim.nodes[2];
+  sim.advanceTime(1 / 32);
+  expect(blade.activeSelf).toBe(false);
+  sim.advanceTime(1 / 32);
+  expect(blade.activeInHierarchy).toBe(true);
+  expect(blade.invokeAt).toBe(5 / 32);
+  expect(blade.particle!.emitter!.particles).toHaveLength(1);
+  const first = blade.particle!.emitter!.particles[0];
+  sim.advanceTime(3 / 32);
+  expect(blade.invokeAt).toBeUndefined();
+  expect(blade.particle!.emitter!.particles[0]).toBe(first);
+});
+
+it("reapplies a held false after FxDelay reopens the object", () => {
+  const sim = createEffectSimulation(
+    ...delayedEffect({
+      activation: [
+        [0, 0],
+        [1 / 32, 1],
+        [2 / 32, 0],
+      ],
+    }),
+  );
+  const blade = sim.nodes[2];
+  sim.advanceTime(1 / 32);
+  sim.advanceTime(1 / 32);
+  expect(blade.invokeAt).toBe(5 / 32);
+  sim.advanceTime(3 / 32);
+  expect(blade.invokeAt).toBeUndefined();
+  expect(blade.activeSelf).toBe(false);
+  expect(blade.particle!.emitter!.liveCount).toBe(0);
+});
+
+// SetBoundCurveFloatValue (0x8E488E, 0x8E48A3) compares float32 values.
+it.each([
+  [-0.0011, true],
+  [-0.001, false],
+  [0.001, false],
+  [Math.fround(0.001) + 1e-12, false],
+  [0.0011, true],
+  [0.5, true],
+] as const)("samples m_IsActive at %s as %s", (value, expected) => {
+  const advance = delayedEmitter({ bladeDelay: 0, activation: [[0, value]] });
+  expect(advance(1 / 32)).toBe(expected);
+});
+
+it.each([
+  { ...positionBinding("gate"), attribute: 5 },
+  { path: 0, attribute: propertyId("m_IsActive") },
+  { path: propertyId("gate"), attribute: propertyId("m_Name") },
+  {
+    path: propertyId("gate"),
+    attribute: propertyId("m_IsActive"),
+    customType: 1,
+  },
+  {
+    path: propertyId("gate"),
+    attribute: propertyId("m_IsActive"),
+    isPPtrCurve: 1,
+  },
+])("ignores an invalid binding %o without shifting later curves", (binding) => {
+  const [input, asset] = delayedEffect({
+    activation: [[0, 0]],
+    bladeDelay: 0,
+  });
+  const clip = asset.nodes[0].clip!;
+  // The invalid streamed binding must still consume the first scalar.
+  const bindings = clip.m_ClipBindingConstant.genericBindings;
+  bindings.unshift({ ...bindings[0], ...binding });
+  clip.m_MuscleClip.m_Clip.data.m_ConstantClip.data.push(1);
+  const sim = createEffectSimulation(input, asset);
+  sim.advanceTime(1 / 32);
+  expect(sim.nodes[1].activeInHierarchy).toBe(true);
+  expect(sim.nodes[2].activeInHierarchy).toBe(true);
+});
+
+it("writes a duplicate activation key only once without shifting later curves", () => {
+  const [input, asset] = delayedEffect({ bladeDelay: 0 });
+  const binding = activeBinding("gate/blade");
+  asset.nodes[0].clip = testClip(
+    [binding, { ...binding }, positionBinding("gate")],
+    [0, 1, 12, 0, 0],
+  );
+  const sim = createEffectSimulation(input, asset);
+  const frame = sim.nodes[2].particle!.emitter!;
+  sim.advanceTime(1 / 32);
+  expect(sim.nodes[1].local.position.x).toBe(12);
+  expect(frame.liveCount).toBe(1);
+  const first = frame.particles[0];
+  sim.advanceTime(1 / 32);
+  expect(frame.particles[0]).toBe(first);
+});
+
+// BindingSort (0x8EF4B2) visits gate/leaf (639522073) before gate
+// (3089864852). The child must already be off when its parent opens.
+it.each([false, true])(
+  "orders activation writes independently of the streamed channels (leaf first=%s)",
+  (leafFirst) => {
+    const [input, asset] = delayedEffect({ animateParent: true });
+    const [root, gate, leaf] = asset.nodes;
+    gate.active = false;
+    leaf.name = "leaf";
+    const paths = leafFirst ? ["gate/leaf", "gate"] : ["gate", "gate/leaf"];
+    root.clip = testClip(paths.map(activeBinding), []);
+    const stream = root.clip.m_MuscleClip.m_Clip.data.m_StreamedClip;
+    stream.curveCount = 2;
+    stream.frames = [0, 2 / 32].map((time) => ({
+      time,
+      keys: paths.map((path, i) => [
+        i,
+        0,
+        0,
+        0,
+        Number(path === "gate" || time > 0),
+      ]),
+    }));
+    const original = structuredClone(root.clip);
+    const sim = createEffectSimulation(input, asset);
+    const child = sim.nodes[2];
+    sim.advanceTime(1 / 32);
+    expect(sim.nodes[1].activeSelf).toBe(true);
+    expect(child.activeSelf).toBe(false);
+    expect(child.invokeAt).toBeUndefined();
+    sim.advanceTime(1 / 32);
+    expect(child.invokeAt).toBe(6 / 32);
+    expect(child.activeSelf).toBe(false);
+    expect(child.particle!.emitter!.liveCount).toBe(0);
+    sim.advanceTime(1 / 32);
+    expect(child.invokeAt).toBe(6 / 32);
+    expect(child.particle!.emitter!.liveCount).toBe(1);
+    expect(root.clip).toEqual(original);
+  },
+);
+
+// DirectorManager::ExecuteStage (0x622147, 0x62217C) processes new play
+// commands after the batch. The child first writes on the next frame.
+it.each([false, true])(
+  "starts a child Animator one batch after its parent enables it (unscaled=%s)",
+  (unscaled) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      activation: [[0, 1]],
+      bladeDelay: 0,
+    });
+    const gate = asset.nodes[1];
+    gate.active = false;
+    gate.unscaledAnimation = unscaled;
+    gate.clip = testClip([positionBinding("blade")], [0, 0], [[0, 0, 1]]);
+    const sim = createEffectSimulation(input, asset);
+    const blade = sim.nodes[2];
+    sim.advanceTime(1 / 32, { unscaledSeconds: 1 / 16 });
+    expect(blade.activeInHierarchy).toBe(true);
+    expect(blade.local.position.x).toBe(0);
+    sim.advanceTime(1 / 32, { unscaledSeconds: 1 / 16 });
+    expect(blade.local.position.x).toBe(unscaled ? 1 / 16 : 1 / 32);
+  },
+);
+
+it("allows a burst before a newly enabled Animator can close its child", () => {
+  const [input, asset] = delayedEffect({
+    animateParent: true,
+    activation: [[0, 1]],
+    bladeDelay: 0,
+  });
+  const gate = asset.nodes[1];
+  gate.active = false;
+  gate.clip = testClip([activeBinding("blade")], [0]);
+  const sim = createEffectSimulation(input, asset);
+  const frame = sim.nodes[2].particle!.emitter!;
+  sim.advanceTime(1 / 32);
+  expect(frame.liveCount).toBe(1);
+  sim.advanceTime(1 / 32);
+  expect(frame.liveCount).toBe(0);
+});
+
+// SetVectorIndexed starts a missing override at zero (0x396F2F), including
+// the first write after Animator::Deactivate drops the property sheet.
+it.each([false, true])(
+  "draws the surface until the first vector write of each activation (full=%s)",
+  (full) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      activation: [
+        [0, 1],
+        [3 / 32, 0],
+        [4 / 32, 1],
+      ],
+      bladeDelay: 0,
+    });
+    const [, gate, blade] = asset.nodes;
+    gate.active = false;
+    const channels = (name: string, index: number) =>
+      (full ? [0, 1, 2, 3] : [index]).map((i) =>
+        materialBinding("blade", name, i),
+      );
+    gate.clip = testClip(
+      [...channels("_TintColor", 3), ...channels("_MainTex_ST", 2)],
+      full ? [1, 0.25, 0.5, 0.5, 1, 2, 0.75, 0.25] : [0.5, 0.75],
+    );
+    const surface = blade.draws[0].surface;
+    surface.colors._TintColor = { r: 0.5, g: 1, b: 0.25, a: 1 };
+    surface.maps._MainTex = {
+      m_Texture: null,
+      m_Scale: vec(2, 3),
+      m_Offset: vec(0.25, 0.5),
+    };
+    const root = new Container();
+    const playback = instantiateEffect(input, asset, root);
+    onTestFinished(playback.dispose);
+    const mesh = root.children[0] as Mesh;
+    function frame(tint: number[], uv: number[]) {
+      playback.advanceTime(1 / 32);
+      playback.draw();
+      expect(mesh.visible).toBe(true);
+      expect(Array.from(mesh.geometry.getBuffer("aTint").data)).toEqual(
+        Array(4).fill(tint).flat(),
+      );
+      expect(Array.from(mesh.geometry.uvs)).toEqual(uv);
+    }
+    function activation() {
+      frame([1, 2, 0.5, 2], [0.25, 3.5, 2.25, 3.5, 2.25, 0.5, 0.25, 0.5]);
+      if (full)
+        frame([2, 0.5, 1, 1], [0.75, 2.25, 1.75, 2.25, 1.75, 0.25, 0.75, 0.25]);
+      else frame([0, 0, 0, 1], [0.75, 0, 0.75, 0, 0.75, 0, 0.75, 0]);
+    }
+    activation();
+    playback.advanceTime(1 / 32);
+    playback.draw();
+    expect(mesh.visible).toBe(false);
+    activation();
+  },
+);
+
+// Animator::Deactivate (0x9000A7) drops just the bound renderers' custom
+// properties, even if the controller will keep its time.
+it.each([false, true])(
+  "clears the bound renderer until its Animator next samples (keep=%s)",
+  (keep) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      bladeDelay: 0,
+    });
+    const [root, gate, blade] = asset.nodes;
+    const otherDraw = billboardDraw();
+    asset.nodes.push({
+      ...blade,
+      name: "other",
+      renderer: { typeID: 199, material: otherDraw.surface },
+      draws: [otherDraw],
+    });
+    root.clip = testClip(
+      [activeBinding("gate"), materialBinding("gate/other", "_Amount")],
+      [0.875],
+      [
+        [0, 1],
+        [2 / 32, 0],
+        [3 / 32, 1],
+      ],
+    );
+    gate.keepAnimatorStateOnDisable = keep;
+    gate.clip = testClip(
+      [materialBinding("blade", "_Amount"), activeBinding("other")],
+      [1],
+      [[0, 0.5, 1]],
+    );
+    const surface = blade.draws[0].surface;
+    surface.floats._Amount = 0.25;
+    const sim = createEffectSimulation(input, asset);
+    const second = createEffectSimulation(input, asset);
+    const [, , target, other] = sim.nodes;
+    const amount = () => paint(target, surface, sim.time).threshold;
+    expect(target.properties.size).toBe(0);
+    sim.advanceTime(1 / 32);
+    second.advanceTime(1 / 32);
+    const old = property(target, "_Amount");
+    const unrelated = property(other, "_Amount");
+    expect(old).toEqual([0.5 + 1 / 32]);
+    expect(unrelated).toEqual([0.875]);
+    expect(property(second.nodes[2], "_Amount")).not.toBe(old);
+
+    sim.advanceTime(1 / 32);
+    expect(target.properties.size).toBe(0);
+    expect(property(other, "_Amount")).toBe(unrelated);
+    sim.advanceTime(1 / 32);
+    expect(target.activeInHierarchy).toBe(true);
+    expect(target.properties.size).toBe(0);
+    expect(amount()).toBe(0.25);
+    sim.advanceTime(1 / 32);
+    expect(amount()).toBe(0.5 + (keep ? 3 : 1) / 32);
+    expect(property(target, "_Amount")).not.toBe(old);
+    expect(property(second.nodes[2], "_Amount")).toEqual([0.5 + 1 / 32]);
+    expect(surface.floats._Amount).toBe(0.25);
+  },
+);
+
+it.each([false, true])(
+  "drops stale writes when two Animators disable and re-enable a host in one batch (keep=%s)",
+  (keep) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      bladeDelay: 0,
+    });
+    const [root, gate, blade] = asset.nodes;
+    // The outer Animator closes the gate on frame one, the inner reopens it.
+    root.clip = testClip(
+      [activeBinding("inner/gate")],
+      [],
+      [
+        [0, 0],
+        [1 / 16, 1],
+      ],
+    );
+    asset.nodes.splice(1, 0, {
+      ...gate,
+      name: "inner",
+      clip: testClip([activeBinding("gate")], [1]),
+    });
+    gate.parent = 1;
+    blade.parent = 2;
+    gate.keepAnimatorStateOnDisable = keep;
+    gate.clip = testClip(
+      [positionBinding("blade"), activeBinding("blade")],
+      [0, 0, 0],
+      [[0, 0, 1]],
+    );
+    const sim = createEffectSimulation(input, asset);
+    const child = sim.nodes[3];
+    sim.advanceTime(1 / 32);
+    expect(sim.nodes[2].activeInHierarchy).toBe(true);
+    expect(child.local.position.x).toBe(1 / 32);
+    expect(child.activeSelf).toBe(true);
+    expect(child.particle!.emitter!.liveCount).toBe(1);
+    sim.advanceTime(1 / 32);
+    expect(child.local.position.x).toBe(keep ? 2 / 32 : 1 / 32);
+    expect(child.activeSelf).toBe(false);
+  },
+);
+
+// Awake queues 16 and 18 run for the entire subtree before the parent
+// FxDelay can close it in queue 21 (0x69CBE7, 0x69CB0B, 0x69ABAC).
+it.each([
+  { keep: true, initial: true },
+  { keep: true, initial: false },
+  { keep: false, initial: true },
+  { keep: false, initial: false },
+])(
+  "binds child defaults before a parent delay (keep=$keep, initial=$initial)",
+  ({ keep, initial }) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      bladeDelay: 0,
+    });
+    const [root, gate, leaf] = asset.nodes;
+    const path = "middle/parent";
+    // BindingSort opens parent, writes gate, then changes leaf while the
+    // parent is waiting. Middle reopens gate after root closes it on F3.
+    root.clip = testClip(
+      [
+        activeBinding(`${path}/gate`),
+        activeBinding(path),
+        activeBinding(`${path}/gate/leaf`),
+      ],
+      [1, Number(!initial)],
+      [
+        [0, 1],
+        [3 / 32, 0],
+        [4 / 32, 1],
+      ],
+    );
+    asset.nodes.splice(
+      1,
+      0,
+      {
+        ...gate,
+        name: "middle",
+        clip: testClip([activeBinding("parent/gate")], [1]),
+      },
+      { ...gate, name: "parent", parent: 1, active: false, delay: 1 / 8 },
+    );
+    gate.parent = 2;
+    gate.keepAnimatorStateOnDisable = keep;
+    gate.clip = testClip(
+      [activeBinding("leaf"), materialBinding("leaf", "_Amount")],
+      [Number(!initial), 0.75],
+    );
+    leaf.name = "leaf";
+    leaf.parent = 3;
+    leaf.active = initial;
+    leaf.draws[0].surface.floats._Amount = 0.25;
+    const sim = createEffectSimulation(input, asset);
+    const [, , parent, host, child] = sim.nodes;
+    const particle = child.particle!;
+    sim.advanceTime(1 / 32);
+    expect(parent.invokeAt).toBe(5 / 32);
+    expect(host.activeInHierarchy).toBe(false);
+    expect(child.activeSelf).toBe(!initial);
+    expect(child.activeInHierarchy).toBe(false);
+    expect(particle.emitter!.totalBorn).toBe(0);
+    expect(particle.emitter!.liveCount).toBe(0);
+
+    sim.advanceTime(1 / 32);
+    expect(host.activeInHierarchy).toBe(true);
+    expect(parent.invokeAt).toBe(5 / 32);
+    expect(property(child, "_Amount")).toBeUndefined();
+    sim.advanceTime(1 / 32);
+    const restored = keep ? initial : !initial;
+    expect(child.activeInHierarchy).toBe(restored);
+    expect(particle.emitter!.liveCount).toBe(Number(restored));
+    expect(property(child, "_Amount")).toEqual([0.25]);
+    sim.advanceTime(1 / 32);
+    expect(child.activeInHierarchy).toBe(!initial);
+    expect(property(child, "_Amount")).toEqual([0.75]);
+    expect(parent.invokeAt).toBe(5 / 32);
+    sim.advanceTime(1 / 32);
+    expect(parent.invokeAt).toBeUndefined();
+    expect(host.activeInHierarchy).toBe(true);
+  },
+);
+
+// UpdateAvatars (0x90B6D8) reloads the current binding/output pointers of
+// an already scheduled Animator. A host reopened next frame has no job.
+it.each([
+  { keep: true, initial: true, sameFrame: true, reopened: true },
+  { keep: true, initial: false, sameFrame: true, reopened: false },
+  { keep: false, initial: true, sameFrame: true, reopened: false },
+  { keep: false, initial: false, sameFrame: true, reopened: true },
+  { keep: true, initial: true, sameFrame: false, reopened: false },
+  { keep: true, initial: false, sameFrame: false, reopened: true },
+  { keep: false, initial: true, sameFrame: false, reopened: false },
+  { keep: false, initial: false, sameFrame: false, reopened: true },
+])(
+  "restores only a scheduled Animator's defaults (keep=$keep, initial=$initial, sameFrame=$sameFrame)",
+  ({ keep, initial, sameFrame, reopened }) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      bladeDelay: 0,
+      activation: [
+        [0, 1],
+        [2 / 32, 0],
+        [3 / 32, 1],
+      ],
+    });
+    const [root, gate, blade] = asset.nodes;
+    root.clip!.m_ClipBindingConstant.genericBindings[0] =
+      activeBinding("inner/gate");
+    asset.nodes.splice(1, 0, {
+      ...gate,
+      name: "inner",
+      clip: sameFrame ? testClip([activeBinding("gate")], [1]) : undefined,
+    });
+    gate.parent = 1;
+    blade.parent = 2;
+    blade.active = initial;
+    const surface = blade.draws[0].surface;
+    surface.colors._TintColor = { r: 1, g: 0.5, b: 1, a: 0.25 };
+    gate.keepAnimatorStateOnDisable = keep;
+    gate.clip = testClip(
+      [activeBinding("blade"), materialBinding("blade", "_TintColor", 3)],
+      [Number(!initial), 0.75],
+    );
+    const sim = createEffectSimulation(input, asset);
+    const child = sim.nodes.at(-1)!;
+    const tint = () => paint(child, surface, sim.time).tint;
+    sim.advanceTime(1 / 32);
+    expect(child.activeSelf).toBe(!initial);
+    expect(tint()).toEqual([0, 0, 0, 0.75]);
+    sim.advanceTime(1 / 32);
+    expect(sim.nodes[2].activeInHierarchy).toBe(sameFrame);
+    expect(child.activeSelf).toBe(reopened);
+    expect(child.particle!.emitter!.liveCount).toBe(
+      Number(sameFrame && reopened),
+    );
+    const surfaceTint = [1, 0.5, 1, 0.25];
+    expect(tint()).toEqual(sameFrame ? [0, 0, 0, 0.25] : surfaceTint);
+    expect(property(child, "_TintColor")).toEqual(
+      sameFrame ? [0, 0, 0, 0.25] : undefined,
+    );
+    sim.advanceTime(1 / 32);
+    expect(sim.nodes[2].activeInHierarchy).toBe(true);
+    expect(child.activeSelf).toBe(!initial);
+    expect(child.particle!.emitter!.liveCount).toBe(Number(!initial));
+    expect(tint()).toEqual(sameFrame ? [0, 0, 0, 0.75] : surfaceTint);
+    expect(property(child, "_TintColor")).toEqual(
+      sameFrame ? [0, 0, 0, 0.75] : undefined,
+    );
+    sim.advanceTime(1 / 32);
+    expect(child.activeSelf).toBe(!initial);
+    expect(tint()).toEqual([0, 0, 0, 0.75]);
+  },
+);
+
+it.each([false, true])(
+  "captures defaults at rebind before a third ancestor overwrites them (keep=%s)",
+  (keep) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      bladeDelay: 0,
+    });
+    const [root, gate, blade] = asset.nodes;
+    blade.draws[0].surface.floats._Amount = 0.25;
+    // On frame two, the root closes the gate and writes a new material
+    // override. The middle Animator reopens it and the third changes both
+    // values before the gate's own pending job runs.
+    root.clip = testClip(
+      [
+        activeBinding("middle/third/gate"),
+        materialBinding("middle/third/gate/blade", "_Amount"),
+      ],
+      [0.375],
+      [
+        [0, 1],
+        [2 / 32, 0],
+      ],
+    );
+    const keys = [
+      [0, 1],
+      [2 / 32, 0],
+    ];
+    asset.nodes.splice(
+      1,
+      0,
+      {
+        ...gate,
+        name: "middle",
+        clip: testClip([activeBinding("third/gate")], [1]),
+      },
+      {
+        ...gate,
+        name: "third",
+        parent: 1,
+        clip: testClip(
+          [
+            activeBinding("gate/blade"),
+            materialBinding("gate/blade", "_Amount"),
+          ],
+          [0.875],
+          keys,
+        ),
+      },
+    );
+    gate.parent = 2;
+    blade.parent = 3;
+    gate.keepAnimatorStateOnDisable = keep;
+    gate.clip = testClip(
+      [activeBinding("blade"), materialBinding("blade", "_Amount")],
+      [0.75],
+      keys,
+    );
+    const sim = createEffectSimulation(input, asset);
+    const child = sim.nodes[4];
+    sim.advanceTime(1 / 32);
+    expect(property(child, "_Amount")).toEqual([0.75]);
+    expect(child.activeSelf).toBe(true);
+    sim.advanceTime(1 / 32);
+    expect(child.activeSelf).toBe(true);
+    expect(child.particle!.emitter!.liveCount).toBe(1);
+    expect(property(child, "_Amount")).toEqual([keep ? 0.25 : 0.375]);
+  },
+);
+
+it.each([false, true])(
+  "writes the closing frame's transform and skips the reopening frame (keep=%s)",
+  (keep) => {
+    const [input, asset] = delayedEffect({
+      animateParent: true,
+      bladeDelay: 0,
+      activation: [
+        [0, 1],
+        [2 / 32, 0],
+        [3 / 32, 1],
+      ],
+    });
+    const gate = asset.nodes[1];
+    gate.keepAnimatorStateOnDisable = keep;
+    gate.clip = testClip([positionBinding("blade")], [0, 0], [[0, 0, 1]]);
+    const sim = createEffectSimulation(input, asset);
+    const blade = sim.nodes[2];
+    sim.advanceTime(1 / 32);
+    expect(blade.local.position.x).toBe(1 / 32);
+    sim.advanceTime(1 / 32);
+    expect(blade.activeInHierarchy).toBe(false);
+    expect(blade.local.position.x).toBe(2 / 32);
+    sim.advanceTime(1 / 32);
+    expect(blade.activeInHierarchy).toBe(true);
+    expect(blade.local.position.x).toBe(2 / 32);
+    sim.advanceTime(1 / 32);
+    expect(blade.local.position.x).toBe(keep ? 3 / 32 : 1 / 32);
+  },
+);
+
+it("skips activation writes from an inactive Animator owner", () => {
+  const [input, asset] = delayedEffect({ activation: [[0, 1]] });
+  const [root, gate] = asset.nodes;
+  gate.active = false;
+  gate.clip = root.clip!;
+  delete root.clip;
+  gate.clip.m_ClipBindingConstant.genericBindings[0].path = propertyId("blade");
+  const sim = createEffectSimulation(input, asset);
+  sim.advanceTime(1 / 32);
+  expect(sim.nodes[2].activeSelf).toBe(false);
+});
+
 it("starts a fresh wait if the callback ran while the parent was inactive", () => {
   const advance = delayedEmitter({
     animateParent: true,
@@ -2023,21 +2626,131 @@ it("starts a fresh wait if the callback ran while the parent was inactive", () =
   expect(advance(1 / 8)).toBe(true);
 });
 
-// DelayedCallManager::Update (0x3583D0) dispatches the parent at 281.25 ms.
-it("starts the child wait when the delayed parent actually becomes active", () => {
-  const advance = delayedEmitter({
+function overlappingDelays(bladeDelay: number, middle = false) {
+  const [input, asset] = delayedEffect({
+    animateParent: true,
     parentDelay: 1 / 8,
+    bladeDelay,
     activation: [
-      [0, 0],
-      [1 / 16, 1],
+      [0, 1],
+      [3 / 16, 0],
+      [1 / 4, 1],
     ],
   });
-  expect(advance(0)).toBe(false);
-  expect(advance(1 / 16)).toBe(false); // Child enabled under an inactive parent.
-  expect(advance(7 / 32)).toBe(false); // Parent callback. Child wait starts now.
-  expect(advance(1 / 16)).toBe(false);
-  expect(advance(1 / 16)).toBe(true); // Child callback at 406.25 ms.
-  expect(advance(1 / 32)).toBe(true);
+  const [, gate, child] = asset.nodes;
+  gate.active = false;
+  child.active = false;
+  if (middle) {
+    asset.nodes.splice(2, 0, {
+      name: "middle",
+      parent: 1,
+      active: true,
+      local: gate.local,
+      delay: 0,
+      draws: [],
+    });
+    child.parent = 2;
+  }
+  const sim = createEffectSimulation(input, asset);
+  const blade = sim.nodes.at(-1)!;
+  sim.advanceTime(0);
+  blade.activeSelf = true; // External activation under the waiting parent.
+  sim.advanceTime(1 / 8); // Parent callback starts the child's wait.
+  sim.advanceTime(1 / 16); // Close the parent.
+  sim.advanceTime(1 / 16); // Reopen it and schedule its second Invoke.
+  expect(blade.invokeAt).toBe(1 / 8 + bladeDelay);
+  expect(sim.nodes[1].invokeAt).toBe(3 / 8);
+  return { sim, blade };
+}
+
+// DelayedCallManager::Update (0x3583D0) visits the earlier deadline
+// first. At equal deadlines the child was registered first, at 125 ms.
+it.each([3 / 16, 1 / 4])(
+  "dispatches the child's earlier or tied Invoke first (delay %s)",
+  (delay) => {
+    const { sim, blade } = overlappingDelays(delay);
+    sim.advanceTime(5 / 32); // 406.25 ms, both callbacks are due.
+    expect(blade.activeInHierarchy).toBe(false);
+    expect(blade.particle!.emitter!.liveCount).toBe(0);
+    expect(blade.invokeAt).toBe(13 / 32 + delay);
+    sim.advanceTime(delay);
+    expect(blade.particle!.emitter!.liveCount).toBe(1);
+  },
+);
+
+it("propagates activation through an intermediate node before the next due Invoke", () => {
+  const { sim, blade } = overlappingDelays(9 / 32, true);
+  // The parent (375 ms) and child (406.25 ms) are both overdue.
+  sim.advanceTime(3 / 16);
+  expect(blade.activeInHierarchy).toBe(true);
+  expect(blade.invokeAt).toBeUndefined();
+  expect(blade.particle!.emitter!.liveCount).toBe(1);
+});
+
+it("keeps the child Invoke from a transient activation before Animator writes", () => {
+  const sim = createEffectSimulation(
+    ...delayedEffect({
+      parentDelay: 1 / 8,
+      bladeDelay: 1 / 4,
+      activation: [
+        [0, 1],
+        [1 / 8, 0],
+        [3 / 16, 1],
+      ],
+    }),
+  );
+  const blade = sim.nodes[2];
+  sim.advanceTime(1 / 32);
+  sim.advanceTime(3 / 32); // Parent callback, then the Animator writes false.
+  expect(blade.activeSelf).toBe(false);
+  expect(blade.invokeAt).toBe(3 / 8);
+  sim.advanceTime(1 / 16);
+  expect(blade.activeInHierarchy).toBe(true);
+  expect(blade.particle!.emitter!.liveCount).toBe(1);
+  expect(blade.invokeAt).toBe(3 / 8);
+});
+
+it("clears particles when the parent turns off and on within one frame", () => {
+  const sim = createEffectSimulation(
+    ...delayedEffect({
+      bladeDelay: 0,
+      activation: [[0, 1]],
+    }),
+  );
+  const [, gate, blade] = sim.nodes;
+  const emitter = blade.particle!.emitter!;
+  sim.advanceTime(1 / 32);
+  expect(emitter.particles).toHaveLength(1);
+  const first = emitter.particles[0];
+  gate.activeSelf = false;
+  expect(emitter.liveCount).toBe(0);
+  gate.activeSelf = true;
+  sim.advanceTime(1 / 32);
+  expect(emitter.liveCount).toBe(1);
+  expect(emitter.particles[0]).not.toBe(first);
+});
+
+// At 281.25 ms the parent Invoke runs before the Animator writes true again.
+it("lets the held key reopen the child in the parent's callback frame", () => {
+  const sim = createEffectSimulation(
+    ...delayedEffect({
+      parentDelay: 1 / 8,
+      activation: [
+        [0, 0],
+        [1 / 16, 1],
+      ],
+    }),
+  );
+  const blade = sim.nodes[2];
+  sim.advanceTime(1 / 16);
+  expect(blade.activeSelf).toBe(true);
+  expect(blade.activeInHierarchy).toBe(false);
+  sim.advanceTime(7 / 32);
+  expect(blade.invokeAt).toBe(13 / 32);
+  expect(blade.particle!.emitter!.liveCount).toBe(1);
+  sim.advanceTime(1 / 8);
+  expect(blade.invokeAt).toBeUndefined();
+  expect(blade.activeInHierarchy).toBe(true);
 });
 
 it("gives a child without FxDelay the full frame when its parent activates", () => {
@@ -2066,14 +2779,38 @@ it("starts a fresh FxDelay each time the Animator enables the emitter", () => {
   expect(advance(1 / 64)).toBe(true);
 });
 
-it("waits for the parent, then FxDelay, then the particle start delay", () => {
-  const advance = delayedEmitter({ parentDelay: 0.375, startDelay: 6 / 32 });
-  expect(advance(0.25)).toBe(false);
-  expect(advance(0.125)).toBe(false); // Parent callback starts the child wait.
-  expect(advance(5 / 32)).toBe(false); // Child callback leaves 1/32 s of startDelay.
-  expect(advance(1 / 32)).toBe(false);
-  expect(advance(1 / 64)).toBe(true);
+it("waits for the parent, FxDelay and startDelay without an Animator override", () => {
+  const [input, asset] = delayedEffect({
+    parentDelay: 0.375,
+    startDelay: 6 / 32,
+  });
+  delete asset.nodes[0].clip;
+  asset.nodes[2].active = true;
+  const sim = createEffectSimulation(input, asset);
+  const blade = sim.nodes[2];
+  const emitter = blade.particle!.emitter!;
+  sim.advanceTime(0.25);
+  expect(blade.invokeAt).toBeUndefined();
+  sim.advanceTime(0.125);
+  expect(blade.invokeAt).toBe(0.5);
+  sim.advanceTime(5 / 32); // Child callback leaves 1/32 s of startDelay.
+  expect(emitter.liveCount).toBe(0);
+  sim.advanceTime(1 / 32);
+  expect(emitter.liveCount).toBe(0);
+  sim.advanceTime(1 / 64);
+  expect(emitter.liveCount).toBe(1);
 });
+
+// SimulateParticles (0xAD3F00) keeps ring-buffer particles alive beyond
+// one lifetime. The ordinary free-list path must not claim these modes.
+it.each([1, 2])(
+  "rejects unsupported ring buffer mode %i before simulation",
+  (ringBufferMode) => {
+    expect(unsupportedModule({ ...localBurst(), ringBufferMode })).toBe(
+      "ParticleSystem ring buffer",
+    );
+  },
+);
 
 it.each([4, 8])(
   "keeps forward velocity when shape %i collapses the entire direction",
@@ -2478,7 +3215,7 @@ function bindWeatherPrefab(system: ParticleSystem, m_SortMode = 0) {
 
 function bindWeather(system: ParticleSystem) {
   const prefab = bindWeatherPrefab(system);
-  const bound = prefab.nodes[0].system!;
+  const bound = prefab.nodes[0].particle!.system;
   expect(prefab.fadeSystems.has(bound)).toBe(true);
   return bound;
 }
@@ -3219,14 +3956,14 @@ it.each([true, undefined])(
     const sim = createParticleEmitter(node, s);
     for (const seed of [1111109, 573051754]) {
       random.mockReturnValueOnce(seed / 0x100000000);
-      node.visible = true;
+      node.activeInHierarchy = true;
       const replay = burst({ ...s, autoRandomSeed: false, randomSeed: seed });
       for (let i = 0; i < 2; i++) {
         sim.advanceTime(0.01);
         replay.advanceTime(0.01);
         expect(sim.frame.particles).toEqual(replay.particles);
       }
-      node.visible = false;
+      node.activeInHierarchy = false;
       sim.advanceTime(0.01);
     }
     expect(random).toHaveBeenCalledTimes(2);
@@ -4441,7 +5178,11 @@ it.each([
     const parent = world(pose(a));
     const local = pose(b);
     local.scale = vec(scale, scale, scale);
-    const node = { local, world: world(local, parent), visible: true };
+    const node = {
+      local,
+      world: world(local, parent),
+      activeInHierarchy: true,
+    };
     const draw = drawParticle(node, bindWeather(s), billboard);
     draw.advance(1 / 32);
     draw.advance(1 / 32);
@@ -6740,9 +7481,9 @@ it("prewarms sunlight before the initial fade and uses the current cap on reacti
   advance(0.016, 0);
   expect(batch.mesh.visible).toBe(true);
 
-  node.visible = false;
+  node.activeInHierarchy = false;
   advance(0.016, 0);
-  node.visible = true;
+  node.activeInHierarchy = true;
   advance(0.016, 0);
   expect(batch.mesh.visible).toBe(false);
   advance(1, 1);
@@ -6758,6 +7499,197 @@ function prewarmed(rate: Curve, capacity: number) {
   s.EmissionModule.m_Bursts = [];
   return s;
 }
+
+function worldEffect(bladeDelay: number, prewarm = true) {
+  const [input, asset] = delayedEffect({ animateParent: true, bladeDelay });
+  asset.nodes[0].clip = testClip(
+    [positionBinding("gate")],
+    [0, 0],
+    [
+      [0, 0],
+      [1 / 4, 100],
+    ],
+  );
+  const system = prewarm ? prewarmed(constant(16), 16) : localBurst();
+  system.moveWithTransform = 1;
+  system.scalingMode = 0;
+  system.autoRandomSeed = false;
+  system.randomSeed = 77;
+  asset.nodes[2].particle = { mode: "simulate", system };
+  asset.fadeSystems.add(system);
+  return [input, asset] as const;
+}
+
+// UpdateAvatars (0x90B66E, 0x90B6E9) completes all Transform jobs before
+// any Animator can enable a particle system via a generic property.
+it.each([
+  { prewarm: false, count: 1, age: (1e-6 * 100) / 32, precision: 10 },
+  { prewarm: true, count: 16, age: 96.875, precision: 3 },
+])(
+  "activates at another Animator's new world position (prewarm=$prewarm)",
+  ({ prewarm, count, age, precision }) => {
+    const [input, asset] = worldEffect(0, prewarm);
+    asset.nodes[0].clip = testClip(
+      [activeBinding("gate/blade")],
+      [],
+      [
+        [0, 0],
+        [1 / 16, 1],
+      ],
+    );
+    asset.nodes[1].clip = testClip(
+      [positionBinding("blade")],
+      [0, 0],
+      [
+        [0, 0],
+        [1 / 16, 100],
+      ],
+    );
+    const sim = createEffectSimulation(input, asset);
+    const blade = sim.nodes[2];
+    const frame = blade.particle!.emitter!;
+    sim.advanceTime(1 / 32);
+    expect(frame.liveCount).toBe(0);
+    sim.advanceTime(1 / 32);
+    expect(blade.world.position.x).toBe(100);
+    expect(frame.liveCount).toBe(count);
+    expect(frame.particles[0].position.x).toBe(1);
+    expect(frame.particles[0].agePercent).toBeCloseTo(age, precision);
+  },
+);
+
+it.each([false, true])(
+  "prewarms after the same clip's parent transform (activation first=%s)",
+  (activationFirst) => {
+    const [input, asset] = worldEffect(0);
+    asset.nodes[1].active = false;
+    const active = activeBinding("gate");
+    const position = positionBinding("gate");
+    asset.nodes[0].clip = activationFirst
+      ? testClip(
+          [active, position],
+          [100, 0, 0],
+          [
+            [0, 0],
+            [1 / 32, 1],
+          ],
+        )
+      : testClip([position, active], [100, 0, 0, 1]);
+    const sim = createEffectSimulation(input, asset);
+    const frame = sim.nodes[2].particle!.emitter!;
+    for (let i = 0; i < 2; i++) {
+      sim.advanceTime(1 / 32);
+      expect(frame.liveCount).toBe(16);
+      expect(frame.particles[0].position.x).toBe(1);
+    }
+  },
+);
+
+it("preserves quaternion and scale channels when activation comes first", () => {
+  const [input, asset] = worldEffect(0);
+  const [root, gate, blade] = asset.nodes;
+  gate.active = false;
+  blade.local = emitter(vec(25, 0)).local;
+  const position = positionBinding("gate");
+  const rotation = [0, 0, 2, 0]; // Normalizes to a half turn around Z.
+  const scale = [2, 1, 1];
+  root.clip = testClip(
+    [
+      activeBinding("gate"),
+      { ...position, attribute: 2 },
+      { ...position, attribute: 3 },
+      position,
+    ],
+    [1, ...rotation, ...scale, 150, 0, 0],
+  );
+  const sim = createEffectSimulation(input, asset);
+  sim.advanceTime(1 / 32);
+  const child = sim.nodes[2];
+  expect(child.world.position.x).toBe(100); // 150 - 2 * 25 pixels
+  expect(child.particle!.emitter!.particles[0].position.x).toBe(1);
+});
+
+// An Invoke calls Play -> Simulate (0xACF1B1) before the Animator batch.
+it("prewarms at the moved world origin before animating the parent, then advances once", () => {
+  const [input, asset] = worldEffect(1 / 4);
+  input.move = { x: 200, y: 0, delay: 7 / 32, duration: 0 };
+  const sim = createEffectSimulation(input, asset);
+  const blade = sim.nodes[2];
+  const frame = blade.particle!.emitter!;
+  sim.advanceTime(7 / 32);
+  expect(frame.liveCount).toBe(0);
+  sim.advanceTime(1 / 32);
+  expect(blade.world.position.x).toBe(300);
+  expect(frame.liveCount).toBe(16);
+  expect(frame.particles[0].position.x).toBe(2);
+  expect(frame.particles[0].agePercent).toBeCloseTo(96.875, 3);
+});
+
+it("restarts an active BgEffect at full capacity before TWEEN", () => {
+  const [input, asset] = worldEffect(0);
+  const request = {
+    ...input,
+    kind: "background" as const,
+    fade: true,
+    fadeMs: 1000,
+  };
+  asset.fadeType = 2;
+  asset.itemEnabled = true;
+  asset.nodes[2].particle!.system.autoRandomSeed = true;
+  const random = vi.spyOn(Math, "random");
+  onTestFinished(() => random.mockRestore());
+  const prepareSeeds = () =>
+    random.mockReturnValueOnce(0.25).mockReturnValueOnce(0.75);
+  prepareSeeds();
+  const original = createEffectSimulation(
+    { ...request, fade: false, fadeMs: 0 },
+    asset,
+  );
+  const frame = original.nodes[2].particle!.emitter!;
+  const first = frame.particles[0].seed;
+  original.nodes[0].activeSelf = false;
+  original.nodes[0].activeSelf = true;
+  const second = frame.particles[0].seed;
+  expect(second).not.toBe(first);
+
+  prepareSeeds();
+  const sim = createEffectSimulation(request, asset);
+  sim.advanceTime(0, { capacity: 0 });
+  const restarted = sim.nodes[2].particle!.emitter!;
+  expect(restarted.liveCount).toBe(15);
+  expect(restarted.particles[0].seed).toBe(second);
+});
+
+it("applies the current TWEEN limit before a delayed Play but after initial Play", () => {
+  const initial = createEffectSimulation(...worldEffect(0));
+  const delayed = createEffectSimulation(...worldEffect(1 / 4));
+  const first = initial.nodes[2].particle!.emitter!;
+  const second = delayed.nodes[2].particle!.emitter!;
+  expect(first.totalBorn).toBe(15);
+  initial.advanceTime(0, { capacity: 0 });
+  expect(first.liveCount).toBe(15);
+  delayed.advanceTime(7 / 32, { capacity: 0 });
+  expect(second.totalBorn).toBe(0);
+  delayed.advanceTime(1 / 32, { capacity: 0.25 });
+  expect(second.liveCount).toBe(4);
+  expect(second.particles[0].position.x).toBe(0);
+});
+
+it("mirrors the stop-emitting bit across deactivation and immediate prewarm", () => {
+  const sim = createEffectSimulation(...worldEffect(0));
+  const node = sim.nodes[2];
+  const state = node.particle!;
+  const frame = state.emitter!;
+  expect(state.stopEmitting).toBe(false);
+  sim.advanceTime(1 / 32, { capacity: 0.5 });
+  node.activeSelf = false;
+  expect(state.stopEmitting).toBe(true);
+  expect(frame.totalBorn).toBe(0);
+  node.activeSelf = true;
+  expect(state.stopEmitting).toBe(false);
+  expect(frame.liveCount).toBe(8);
+  expect(frame.totalBorn).toBe(8);
+});
 
 function prewarmedSheet(capacity: number, key: number) {
   const s = prewarmed(constant(3), capacity);
@@ -6817,10 +7749,10 @@ it("keeps drawn UV segments on reactivation and isolates another emitter", () =>
     [3, 3],
   ]);
   const first = view.frame.particles.map((p) => [p.seed, p.agePercent]);
-  node.visible = false;
+  node.activeInHierarchy = false;
   view.advanceTime(1 / 60);
   expect(view.frame.particles).toHaveLength(0);
-  node.visible = true;
+  node.activeInHierarchy = true;
   view.advanceTime(1 / 60);
   expect(view.frame.particles.map((p) => [p.seed, p.agePercent])).toEqual(
     first,
@@ -6853,9 +7785,9 @@ it("keeps the rate segment but clears live particles on reactivation", () => {
   expect(sim.frame.particles).toHaveLength(0);
   sim.advanceTime(0.02);
   expect(sim.frame.particles).toHaveLength(2);
-  node.visible = false;
+  node.activeInHierarchy = false;
   sim.advanceTime(0.02);
-  node.visible = true;
+  node.activeInHierarchy = true;
   sim.advanceTime(0.02);
   expect(sim.frame.particles).toHaveLength(2);
 });
@@ -6992,6 +7924,33 @@ it.each([
     s.InitialModule.startLifetime = linearRamp(1);
     expect(unsupportedModule(s)).toBeUndefined();
     expect(burst(s).particles.filter((p) => p.alive)).toHaveLength(survivors);
+  },
+);
+
+// DetermineSupportsProcedural (0xACA0E0) excludes per-particle trails
+// even when the trail dies with its particle. Ribbon mode can still fold.
+it.each([
+  { mode: -1, normalized: 0, survivors: 2 },
+  { mode: 0, normalized: 0, survivors: 2 },
+  { mode: 0.125, normalized: 0, survivors: 2 },
+  { mode: 0.5, normalized: 0, survivors: 2 },
+  { mode: 1, normalized: 1, survivors: 0 },
+  { mode: 2, normalized: 1, survivors: 0 },
+  { mode: NaN, normalized: 0, survivors: 2 },
+])(
+  "prewarms local trail mode $mode with two slots",
+  ({ mode, normalized, survivors }) => {
+    const s = prewarmed(constant(8), 2);
+    s.InitialModule.startLifetime = linearRamp(1);
+    s.TrailModule = { mode, dieWithParticles: true };
+    const system = readParticleSystem(s);
+    expect(system.TrailModule!.mode).toBe(normalized);
+    expect(burst(system).liveCount).toBe(survivors);
+    system.TrailModule!.dieWithParticles = false;
+    expect(bindParticle(system).mode).toBe(
+      normalized === 0 ? "unsupported" : "simulate",
+    );
+    expect(s.TrailModule).toEqual({ mode, dieWithParticles: true });
   },
 );
 
@@ -7232,9 +8191,9 @@ it("keeps the whole rate group when a procedural burst fills the last slot", () 
   expect(particles).toHaveLength(64);
   for (const p of particles.slice(59)) expect(p.agePercent).toBeCloseTo(50, 3);
   const node = emitter();
-  node.visible = false;
+  node.activeInHierarchy = false;
   const draw = drawParticle(node, s, billboard);
-  node.visible = true;
+  node.activeInHierarchy = true;
   draw.advance(0);
   const positions = draw.batch.mesh.geometry.positions;
   expect(positions[63 * 8]).toBeCloseTo(-100);
@@ -7255,9 +8214,9 @@ it("draws all quads after a delayed burst whose count jumps then decreases", () 
   // FindMinMax misses the jump. The sampled burst still fills slot 60.
   expect(curveRange(countCurve)).toEqual([0, 0]);
   const node = emitter();
-  node.visible = false;
+  node.activeInHierarchy = false;
   const draw = drawParticle(node, bindWeather(s), billboard);
-  node.visible = true;
+  node.activeInHierarchy = true;
   draw.advance(0);
   expect(draw.frame.particles).toHaveLength(64);
   const geometry = draw.batch.mesh.geometry;
@@ -8028,6 +8987,7 @@ function drawTimedEffect(
   const asset: EffectAsset = {
     durationMs: 1000,
     fadeType: 2,
+    itemEnabled: true,
     fadeSystems: new Set([system]),
     meshes: new Map(),
     textures: new Map(),
@@ -8049,7 +9009,7 @@ function drawTimedEffect(
         active: true,
         local: emitter().local,
         delay: nodeDelay,
-        system,
+        particle: { mode: "simulate", system },
         draws: [billboardDraw()],
       },
     ],

@@ -43,8 +43,8 @@ export function instantiateEffect(
         );
         const { positions: p, uv, colors: c } = data;
         draws.push(() => {
-          batch.mesh.visible = node.visible;
-          if (!node.visible) return;
+          batch.mesh.visible = node.activeInHierarchy;
+          if (!node.activeInHierarchy) return;
           setSceneDepth(batch.mesh, point(node.world, data.boundsCenter).z);
           const style = paint(node, surface, simulation.time);
           for (let j = 0; j < data.count; j++) {
@@ -71,7 +71,7 @@ export function instantiateEffect(
           batch.upload();
         });
       } else {
-        const emitter = node.particle;
+        const emitter = node.particle?.emitter;
         if (!emitter)
           throw new Error(
             `Missing particle simulation for ${input.url} (${n.name})`,
@@ -87,7 +87,7 @@ export function instantiateEffect(
         );
         if (particles.prepare) prepare.push(particles.prepare);
         draws.push(() => {
-          if (node.visible)
+          if (node.activeInHierarchy)
             particles.draw(batch, paint(node, surface, simulation.time));
           else batch.mesh.visible = false;
         });
@@ -118,7 +118,12 @@ export function instantiateEffect(
       } = {},
     ) {
       if (life.finished) return;
-      life.advanceTime(seconds, deltaMs, timeScale);
+      life.advanceTime(
+        seconds,
+        deltaMs,
+        timeScale,
+        simulation.nodes[0].activeInHierarchy,
+      );
       if (life.finished) return;
       // New emitters receive a full frame even when sinceSpawn is zero.
       simulation.advanceTime(seconds, {

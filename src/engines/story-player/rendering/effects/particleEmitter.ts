@@ -29,7 +29,7 @@ export const planeDistance = 100;
 interface EmitterNode {
   local: Pose;
   world: World;
-  visible: boolean;
+  activeInHierarchy: boolean;
 }
 
 // One lifetime per active interval, independent of how many passes draw it.
@@ -60,22 +60,36 @@ export function createParticleEmitter(
     hierarchy
       ? sortInverse(node.world, 1 / pixelsPerUnit)
       : sortInverse(scaledBasis(node.world.rotation, node.local.scale));
+  let stopped = false;
   const emitter = () => ({
+    stopped,
     position: local ? vec() : origin(),
     toLocalVector: local ? toLocalVector : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
   });
   // Retain field caches across activations, never on the shared prefab.
   let curves: ReturnType<typeof prepareParticleCurves> | undefined;
-  const create = (capacity?: number) => {
+  const create = (capacity: number) => {
     curves ??= prepareParticleCurves(system);
     return createParticleSystem(system, emitter, capacity, curves);
   };
+  let instance: ReturnType<typeof create> | undefined;
+  function activate(capacity: number) {
+    // Play (0xACF1F0) clears the previous lifetime's stop flag.
+    stopped = false;
+    if (system.looping && system.prewarm) instance = create(capacity);
+  }
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
-  // lowers the cap. Delayed activations below use the cap at that time.
-  let instance =
-    node.visible && system.looping && system.prewarm ? create() : undefined;
+  // lowers the cap. The initial world transform is already available.
+  if (node.activeInHierarchy) activate(system.InitialModule.maxNumParticles);
+  // ParticleSystem::Deactivate (0xAC9FC0) clears the current lifetime
+  // even when the same object will be reactivated before BeginUpdateAll.
+  function deactivate() {
+    instance = undefined;
+  }
   return {
+    activate,
+    deactivate,
     frame: {
       node,
       system,
@@ -83,6 +97,12 @@ export function createParticleEmitter(
         return hierarchy
           ? mul(hierarchyScale(node.world), 1 / pixelsPerUnit)
           : node.local.scale;
+      },
+      get totalBorn() {
+        return instance?.totalBorn ?? 0;
+      },
+      get liveCount() {
+        return instance?.liveCount ?? 0;
       },
       origin,
       toWorldVector,
@@ -97,11 +117,10 @@ export function createParticleEmitter(
     advanceTime(
       seconds: number,
       capacity = system.InitialModule.maxNumParticles,
+      stopEmitting = false,
     ) {
-      if (!node.visible) {
-        instance = undefined;
-        return;
-      }
+      stopped = stopEmitting;
+      if (!node.activeInHierarchy) return deactivate();
       instance ??= create(capacity);
       instance.advanceTime(seconds, capacity);
     },

@@ -1,12 +1,17 @@
 import { packTar } from "modern-tar";
-import { Assets, Container, type Mesh } from "pixi.js";
+import { Assets, Container, Ticker, UPDATE_PRIORITY, type Mesh } from "pixi.js";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import { collectContextAssetUrls } from "@/engines/story-player/preload";
 import { LayerGraph } from "@/engines/story-player/rendering/core/LayerGraph";
-import type { EffectAsset } from "@/engines/story-player/rendering/effects/effectAsset";
+import {
+  property,
+  propertyId,
+} from "@/engines/story-player/rendering/effects/animation";
+import type { LoadedEffect } from "@/engines/story-player/rendering/effects/effectAsset";
 import { instantiateEffect } from "@/engines/story-player/rendering/effects/effectInstance";
 import { EffectLifetime } from "@/engines/story-player/rendering/effects/effectLifetime";
+import { createEffectSimulation } from "@/engines/story-player/rendering/effects/effectSimulation";
 import { BattleEffectView } from "@/engines/story-player/rendering/panels/BattleEffectView";
 import { StoryRuntime } from "@/engines/story-player/runtime";
 import type {
@@ -21,6 +26,7 @@ import {
 } from "../helpers/runtimeFakes";
 
 const url = "https://example.org/battle/test.avgfx.tar";
+const animatedUrl = "https://example.org/background/animated.avgfx.tar";
 const input = {
   url,
   kind: "battle" as const,
@@ -34,17 +40,35 @@ const input = {
   delayMs: 0,
   durationMs: 0,
 };
+const animatedInput = {
+  ...input,
+  kind: "background" as const,
+  url: animatedUrl,
+};
 const ref = ($ref: number) => ({ $ref });
 const zero = { x: 0, y: 0, z: 0 };
+const amountKey = propertyId("_Amount") & 0xfffffff;
+
+interface AnimatorFixture {
+  clips: readonly ("clip" | null)[];
+  enabled: boolean;
+  curve: "ConstantClip" | "StreamedClip" | "DenseClip";
+  controller?: { m_StateMachineArray: unknown[] };
+}
 
 // Like the 2801 slashes, a disabled particle renderer precedes the mesh
 // renderers in sorting order. Use nonconsecutive orders to test compression.
-async function loadEffect(
+async function loadArchive(
   colors = [255, 128, 0, 255],
   {
     fadeType = 0,
     rect = false,
-  }: { fadeType?: number | null; rect?: boolean } = {},
+    animator,
+  }: {
+    fadeType?: number | null;
+    rect?: boolean;
+    animator?: AnimatorFixture;
+  } = {},
 ) {
   const objects: { type: string; data: unknown }[] = [];
   function add(type: string, data: unknown) {
@@ -109,9 +133,58 @@ async function loadEffect(
         }),
       ]).transform,
   );
+  function addAnimator({ clips, enabled, curve, controller }: AnimatorFixture) {
+    const dense = curve === "DenseClip";
+    const clip = add("AnimationClip", {
+      m_Name: "dissolve",
+      m_ClipBindingConstant: {
+        genericBindings: [
+          {
+            path: propertyId("8"),
+            typeID: 23,
+            customType: 22,
+            attribute: ((2 << 30) | amountKey) >>> 0,
+            isPPtrCurve: 0,
+          },
+        ],
+      },
+      m_MuscleClip: {
+        m_StartTime: 0,
+        m_StopTime: 1,
+        m_LoopTime: false,
+        m_Clip: {
+          data: {
+            m_StreamedClip:
+              curve === "StreamedClip"
+                ? {
+                    curveCount: 1,
+                    frames: [{ time: 0, keys: [[0, 0, 0, -1, 1]] }],
+                  }
+                : { curveCount: 0, frames: [] },
+            m_DenseClip: {
+              m_CurveCount: dense ? 1 : 0,
+              m_FrameCount: 2,
+              m_SampleRate: 1,
+              m_BeginTime: 0,
+              m_SampleArray: dense ? [0.25, 0.75] : [],
+            },
+            m_ConstantClip: { data: curve === "ConstantClip" ? [0.75] : [] },
+          },
+        },
+      },
+    });
+    return add("Animator", {
+      m_Enabled: enabled,
+      m_Controller: add("AnimatorController", {
+        m_Controller: controller,
+        m_AnimationClips: clips.map((entry) => entry && clip),
+      }),
+    });
+  }
   const root = node(
     "root",
     [
+      ...(animator ? [addAnimator(animator)] : []),
       ...(fadeType !== null
         ? [
             add("MonoBehaviour", {
@@ -128,7 +201,7 @@ async function loadEffect(
   );
   const manifest = {
     schemaVersion: 1,
-    key: "battle/test",
+    key: animator ? "background/animated" : "battle/test",
     root: root.go.$ref,
     objects,
   };
@@ -162,7 +235,13 @@ async function loadEffect(
     "createImageBitmap",
     vi.fn(async () => new Bitmap()),
   );
-  return Assets.load<EffectAsset>(url);
+  return Assets.load<LoadedEffect>(animator ? animatedUrl : url);
+}
+
+async function loadEffect(...args: Parameters<typeof loadArchive>) {
+  const asset = await loadArchive(...args);
+  if ("unsupported" in asset) throw new Error(asset.unsupported);
+  return asset;
 }
 
 beforeAll(async () => {
@@ -172,6 +251,7 @@ beforeAll(async () => {
 });
 afterEach(async () => {
   if (Assets.cache.has(url)) await Assets.unload(url);
+  if (Assets.cache.has(animatedUrl)) await Assets.unload(animatedUrl);
   vi.unstubAllGlobals();
 });
 
@@ -378,6 +458,135 @@ it("replaces the old layer at activation even if the new archive has unsupported
     layers.world.destroy({ children: true });
     Assets.cache.remove(next);
   }
+});
+
+const mixedSlots = [
+  [null, "clip"],
+  ["clip", null],
+  [null, "clip", null],
+] as const;
+const mixedAnimators = (
+  ["ConstantClip", "StreamedClip", "DenseClip"] as const
+).flatMap((curve) => mixedSlots.map((clips) => ({ clips, curve })));
+
+function cameraController() {
+  // avg_067_camara_01 with the start clip removed. Only End leads to slot 1.
+  const motion = (m_ClipID: number) => [
+    { data: { m_NodeArray: [{ data: { m_ClipID } }] } },
+  ];
+  const exit = {
+    m_DestinationState: 1,
+    m_ConditionConstantArray: [
+      { data: { m_ConditionMode: 1, m_EventID: propertyId("End") } },
+    ],
+  };
+  const states = [
+    {
+      m_BlendTreeConstantArray: motion(0),
+      m_TransitionConstantArray: [{ data: exit }],
+    },
+    { m_BlendTreeConstantArray: motion(1) },
+    { m_BlendTreeConstantArray: [] },
+  ];
+  const machine = {
+    m_DefaultState: 0,
+    m_StateConstantArray: states.map((data) => ({ data })),
+  };
+  return { m_StateMachineArray: [{ data: machine }] };
+}
+
+it.each([
+  {
+    name: "a single DenseClip",
+    animator: { clips: ["clip"], curve: "DenseClip" },
+    reason: "Dense animation curves",
+  },
+  ...mixedAnimators.map((animator) => ({
+    name: `${animator.curve} ${JSON.stringify(animator.clips)}`,
+    animator,
+    reason: "Animator states",
+  })),
+  {
+    name: "an empty initial state and an exit clip in avg_067_camara_01",
+    animator: {
+      clips: [null, "clip"],
+      curve: "StreamedClip",
+      controller: cameraController(),
+    },
+    reason: "Animator states",
+  },
+] as const)(
+  "replaces the old layer without interrupting the ticker for $name",
+  async ({ animator, reason }) => {
+    await loadEffect();
+    const asset = await loadArchive(undefined, {
+      animator: { ...animator, enabled: true },
+    });
+    expect(asset).toEqual({ unsupported: reason });
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    const layers = new LayerGraph();
+    layers.attach(new Container());
+    const warn = vi.fn();
+    const view = new BattleEffectView(layers, warn);
+    const weather = { ...input, kind: "background" as const };
+    const ticker = new Ticker();
+    const afterUpdate = vi.fn();
+    vi.useFakeTimers();
+    try {
+      view.show(weather);
+      view.advanceTime(16);
+      const [old] = layers.battleEffects.children;
+      view.show(animatedInput);
+      expect(old.destroyed).toBe(false);
+      ticker.add((tick) => view.advanceTime(tick.elapsedMS, tick.speed));
+      ticker.add(afterUpdate, undefined, UPDATE_PRIORITY.LOW);
+      ticker.start();
+      vi.advanceTimersToNextFrame();
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        `unsupported battle effect: ${animatedUrl} (${reason})`,
+      );
+      expect(old.destroyed).toBe(true);
+      expect(layers.battleEffects.children).toHaveLength(0);
+      expect(afterUpdate).toHaveBeenCalledTimes(1);
+      view.show(weather);
+      vi.advanceTimersToNextFrame();
+      expect(afterUpdate).toHaveBeenCalledTimes(2);
+      expect(layers.battleEffects.children).toHaveLength(1);
+    } finally {
+      ticker.destroy();
+      vi.useRealTimers();
+      view.clear();
+      layers.world.destroy({ children: true });
+    }
+  },
+);
+
+it.each(mixedAnimators)(
+  "binds a disabled Animator with mixed $curve slots $clips and clears without sampling",
+  async (animator) => {
+    const asset = await loadEffect(undefined, {
+      animator: { ...animator, enabled: false },
+    });
+    const sim = createEffectSimulation(animatedInput, asset);
+    const [root, child] = sim.nodes;
+    child.properties.set(amountKey, [0.5]);
+    sim.advanceTime(1 / 32);
+    expect(property(child, "_Amount")).toEqual([0.5]);
+    root.activeSelf = false;
+    expect(property(child, "_Amount")).toBeUndefined();
+  },
+);
+
+it.each([
+  { curve: "ConstantClip", expected: 0.75 },
+  { curve: "StreamedClip", expected: 31 / 32 },
+] as const)("plays a single $curve", async ({ curve, expected }) => {
+  const asset = await loadEffect(undefined, {
+    animator: { clips: ["clip"], enabled: true, curve },
+  });
+  const sim = createEffectSimulation(animatedInput, asset);
+  sim.advanceTime(1 / 32);
+  expect(property(sim.nodes[1], "_Amount")).toEqual([expected]);
 });
 
 it("clears only layers 0 through 4 when no layer is specified", async () => {
@@ -694,7 +903,7 @@ it("holds the SmoothStep start through 10 µs for both fade directions", () => {
   let now = 0;
   const life = new EffectLifetime(
     { ...input, kind: "background", fadeMs: 0.02 },
-    { durationMs: 0, fadeType: 2 },
+    { durationMs: 0, fadeType: 2, itemEnabled: true },
     () => now,
   );
   const advance = () => {

@@ -43,6 +43,7 @@ const birthFraction = f32(1e-6);
 const minLengthSq = Math.fround(1e-30);
 
 export interface EmitterSpace {
+  stopped?: boolean;
   position: Vector3;
   gravity?: Vector3;
   toLocalVector?: (v: Vector3) => Vector3;
@@ -846,6 +847,7 @@ export function createParticleSystem(
   const particles: State[] = [];
   const births: State[] = [];
   let liveCount = 0;
+  let totalBorn = 0;
   let carry = 0;
   // Play (0xACF090) skips CalculateStartDelay on the prewarm flag alone.
   let delay = system.prewarm
@@ -1021,7 +1023,9 @@ export function createParticleSystem(
       // Even without curve history a replacement needs the full batch.
       if (p.agePercent > 100) lanes = aligned;
     }
+    const previous = liveCount;
     commitBirths(born);
+    totalBorn += liveCount - previous;
   }
 
   function updateAppearance() {
@@ -1073,6 +1077,7 @@ export function createParticleSystem(
     if (delta <= 0 || (!liveCount && !system.looping && systemTime >= duration))
       return;
     const space = emitter();
+    const stopped = space.stopped;
     if (system.moveWithTransform === 1) trackEmitter(space.position, seconds);
     // 0xACDA60 selects the fixed step even for a smaller prewarm delta.
     const step = fixed
@@ -1120,7 +1125,7 @@ export function createParticleSystem(
       const phase = f32(systemTime / duration);
       if (!procedural) updateExisting(frame, phase, active);
       // Update1Incremental (0xAD6F40) stops emitting on the terminal tick.
-      if (!system.looping && systemTime >= duration) continue;
+      if (stopped || (!system.looping && systemTime >= duration)) continue;
 
       // Update1Incremental nudges the left endpoint when a step spans an
       // entire cycle, distinguishing a wrap from an empty interval.
@@ -1162,6 +1167,7 @@ export function createParticleSystem(
         );
         integrateProcedural(system, p, frame, age, remainingLifetime);
         particles[liveCount++] = p;
+        totalBorn++;
       },
     );
     // UpdateProcedural (0xADB103) pads before Size. On regular steps Size
@@ -1204,5 +1210,15 @@ export function createParticleSystem(
   ) {
     simulate(seconds, capacity, false);
   }
-  return { particles, advanceTime, prepareForRender: () => updateSheet(true) };
+  return {
+    particles,
+    advanceTime,
+    prepareForRender: () => updateSheet(true),
+    get totalBorn() {
+      return totalBorn;
+    },
+    get liveCount() {
+      return liveCount;
+    },
+  };
 }
