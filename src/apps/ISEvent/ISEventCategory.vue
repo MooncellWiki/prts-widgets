@@ -51,9 +51,13 @@ const changeTab = (name: string) => {
 };
 
 function checkFloorAvil(ename: string) {
+  const floors = Object.hasOwn(floorSortStore.floorSort.eventFloorList, ename)
+    ? floorSortStore.floorSort.eventFloorList[ename]
+    : undefined;
+  if (!floors) return false;
   return (
     floorSortStore.floorSort.curFloorTab === 0 ||
-    floorSortStore.floorSort.eventFloorList[ename].includes(
+    floors.includes(
       floorSortStore.floorSort.floorList[floorSortStore.floorSort.curFloorTab],
     )
   );
@@ -160,8 +164,13 @@ onMounted(() => {
                         size="small"
                         quaternary
                         tag="a"
-                        :href="`#${eventName}`"
+                        :href="
+                          checkFloorAvil(eventName)
+                            ? `#${encodeURIComponent(eventName)}`
+                            : undefined
+                        "
                         :disabled="!checkFloorAvil(eventName)"
+                        :aria-disabled="!checkFloorAvil(eventName) || undefined"
                       >
                         <span
                           :class="{
