@@ -34,6 +34,7 @@ import {
   sortModels,
   sortSkins,
 } from "../engine/anims";
+import { mergeBounds } from "../engine/bounds";
 import {
   GIF_SCALE,
   canvasReader,
@@ -306,14 +307,11 @@ function aim(): View {
   const { x: X, y: Y, s } = stage!.box;
   const p = s * PAD;
   const list = anim.value ? chainMembers(c.anims, anim.value) : [];
-  const b = (list.length ? list : [null])
-    .map((a) => stage!.bounds(a?.anim ?? null))
-    .reduce((u, b) => ({
-      x0: Math.min(u.x0, b.x0),
-      y0: Math.min(u.y0, b.y0),
-      x1: Math.max(u.x1, b.x1),
-      y1: Math.max(u.y1, b.y1),
-    }));
+  const b = mergeBounds(
+    (list.length ? list : [null]).map((a) =>
+      stage!.visibleBounds(a?.anim ?? null),
+    ),
+  );
   const [x0, x1] = flip.value ? [-b.x1, -b.x0] : [b.x0, b.x1];
   const z = Math.min(
     s / RULER,

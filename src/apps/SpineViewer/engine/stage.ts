@@ -1,5 +1,8 @@
-import { FPS, summarize, type AnimSummary } from "./anims";
+import { summarize, type AnimSummary } from "./anims";
+import { FALLBACK_BOUNDS, sampleAnimationBounds, type Bounds } from "./bounds";
 import spine from "./runtime/spine-webgl";
+
+export type { Bounds } from "./bounds";
 
 export interface AnimInfo extends AnimSummary {
   anim: spine.Animation;
@@ -18,13 +21,6 @@ export interface View {
   z: number;
 }
 
-export interface Bounds {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-
 /** 取景框：舞台正中的正方形（CSS 像素，自舞台左上角），导出的就是它 */
 export interface Box {
   x: number;
@@ -40,8 +36,7 @@ export const RULER = 1000;
 /** 导出的边长（像素）：取景框原样出图，默认取景下正好 1 像素 / 单位，不随屏幕尺寸和像素比变 */
 export const EXPORT = 1000;
 
-const FALLBACK: Bounds = { x0: -200, y0: 0, x1: 200, y1: 400 };
-/** 取景时动作最多采这么多个时刻（短动作逐帧，长的隔几帧） */
+/** 取景时动作最多等距采这么多个间隔（短动作逐帧，长的隔几帧，另含终点） */
 const SAMPLES = 90;
 
 /**
@@ -70,9 +65,8 @@ export class Stage {
   private readonly mvp = new spine.webgl.Matrix4();
   private readonly assets: spine.webgl.AssetManager;
   private readonly cache: Record<string, Loaded> = {};
-  /** 各动作的包围盒（没有动作时以骨骼为键，存初始姿态的） */
-  private readonly boxes = new WeakMap<object, Bounds>();
-  private readonly verts: number[] = [];
+  /** 各动作的包围盒（没有动作时以骨骼为键，存初始姿态的；全程不可见时存 null） */
+  private readonly boxes = new WeakMap<object, Bounds | null>();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -168,54 +162,27 @@ export class Stage {
 
   /**
    * 取景用：动作全程逐帧（长的隔几帧）的包围盒并起来，骨骼单位、不算翻转。
-   * 只算看得见的附件——有的特效平时 alpha = 0 挂在老远，算进去框会被撑得很大
+   * 只算遮罩裁剪后看得见的附件——有的特效平时 alpha = 0 或藏在遮罩外，算进去框会被撑得很大。
+   * 动作全程没有可见几何时返回 null，由调用方在合并连播动作后再决定是否回退。
    */
-  bounds(anim: spine.Animation | null): Bounds {
+  visibleBounds(anim: spine.Animation | null): Bounds | null {
     const sk = this.cur?.skeleton;
-    if (!sk) return FALLBACK;
+    if (!sk) return null;
     const key = anim ?? sk;
-    const hit = this.boxes.get(key);
-    if (hit) return hit;
+    if (this.boxes.has(key)) return this.boxes.get(key) ?? null;
 
-    const sx = sk.scaleX;
-    sk.scaleX = 1;
-    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-    const frames = anim ? Math.round(anim.duration * FPS) : 0;
-    const step = Math.max(1, Math.ceil(frames / SAMPLES));
-    for (let f = 0; f <= frames; f += step) {
-      this.pose(anim, f / FPS);
-      this.extend(sk, b);
-    }
-    sk.scaleX = sx;
-    const out = Number.isFinite(b.x0) && b.x1 > b.x0 ? b : FALLBACK;
+    const out = sampleAnimationBounds(
+      sk,
+      anim,
+      (a, t) => this.pose(a, t),
+      SAMPLES,
+    );
     this.boxes.set(key, out);
     return out;
   }
 
-  private extend(sk: spine.Skeleton, b: Bounds): void {
-    const v = this.verts;
-    for (const slot of sk.drawOrder) {
-      if (!slot.bone.active || slot.color.a < 0.02) continue;
-      const att = slot.getAttachment();
-      let n = 0;
-      if (att instanceof spine.RegionAttachment) {
-        if (att.color.a < 0.02) continue;
-        n = 8;
-        spine.Utils.setArraySize(v, n, 0);
-        att.computeWorldVertices(slot.bone, v, 0, 2);
-      } else if (att instanceof spine.MeshAttachment) {
-        if (att.color.a < 0.02) continue;
-        n = att.worldVerticesLength;
-        spine.Utils.setArraySize(v, n, 0);
-        att.computeWorldVertices(slot, 0, n, v, 0, 2);
-      }
-      for (let i = 0; i < n; i += 2) {
-        b.x0 = Math.min(b.x0, v[i]);
-        b.x1 = Math.max(b.x1, v[i]);
-        b.y0 = Math.min(b.y0, v[i + 1]);
-        b.y1 = Math.max(b.y1, v[i + 1]);
-      }
-    }
+  bounds(anim: spine.Animation | null): Bounds {
+    return this.visibleBounds(anim) ?? FALLBACK_BOUNDS;
   }
 
   /** 取景框：舞台正中、边长取宽高里短的那个；舞台本身是正方形时就是整块舞台 */
