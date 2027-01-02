@@ -4,7 +4,6 @@ import { onBeforeMount, onBeforeUpdate, onMounted, ref, watch } from "vue";
 import { AkSpinner } from "@mooncellwiki/prts-design-vue";
 
 import { useWikiDark } from "@/hosts/wiki/useHostTheme";
-import { isMobile } from "@/shared/device";
 import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 import { getImagePath } from "@/shared/wikiImage";
 
@@ -24,10 +23,12 @@ const props = withDefaults(
     data: Record<string, string>[];
     simple?: boolean;
     simplemode?: string;
+    narrow?: boolean;
   }>(),
   {
     simple: false,
     simplemode: "stats",
+    narrow: false,
   },
 );
 
@@ -103,7 +104,7 @@ const modeMission = () => props.simplemode === "mission";
       v-for="e in content"
       :key="e.name"
       class="modbody"
-      :class="{ simple, mobile: isMobile(), 'mod-dark': isDark }"
+      :class="{ simple, 'mod-narrow': narrow, 'mod-dark': isDark }"
     >
       <div
         class="linebox modbody-latest"
@@ -380,7 +381,7 @@ const modeMission = () => props.simplemode === "mission";
   border: 1px solid #54595d;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
 }
-:deep(.modbody.mobile) {
+:deep(.modbody.mod-narrow) {
   font-size: min(95%, var(--ak-fs-sm));
 }
 :deep(.modbody.simple) {
@@ -435,7 +436,9 @@ const modeMission = () => props.simplemode === "mission";
   align-items: center;
   justify-content: center;
   flex: 75 75 75%;
-  height: 60px;
+  min-width: 0;
+  min-height: 60px;
+  overflow-wrap: anywhere;
 }
 :deep(.modname__link) {
   font-weight: 700;
@@ -454,10 +457,10 @@ const modeMission = () => props.simplemode === "mission";
 :deep(.typepic) {
   height: 30px;
 }
-:deep(.mobile .rankpic) {
+:deep(.mod-narrow .rankpic) {
   height: 36px;
 }
-:deep(.mobile .typepic) {
+:deep(.mod-narrow .typepic) {
   height: 27px;
 }
 :deep(.ranktext) {
@@ -476,6 +479,7 @@ const modeMission = () => props.simplemode === "mission";
 :deep(.linebox) {
   display: flex;
   width: 100%;
+  min-width: 0;
   flex-wrap: wrap;
   margin: 5px 0;
 }
@@ -485,6 +489,8 @@ const modeMission = () => props.simplemode === "mission";
 :deep(.lineparta) {
   flex: 75 75 75%;
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 :deep(.lineparta--col) {
   flex-direction: column;
@@ -510,12 +516,15 @@ const modeMission = () => props.simplemode === "mission";
 :deep(.consume) {
   display: flex;
   align-items: center;
+  min-width: 0;
   margin: 5px;
 }
 .consume__row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .consume__items {
   display: flex;
@@ -550,11 +559,15 @@ const modeMission = () => props.simplemode === "mission";
   flex: 90 90 90%;
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 :deep(.talent) {
   flex: 83.5 83.5 83.5%;
   display: flex;
   align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 :deep(.talent__label) {
   font-weight: 700;

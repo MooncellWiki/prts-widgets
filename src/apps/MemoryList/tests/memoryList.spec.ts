@@ -873,4 +873,103 @@ describe("Memory & MemoryList 组件渲染", () => {
       vi.useRealTimers();
     }
   });
+
+  it("移除多余外层容器，且按容器宽度 639/640 同步切换筛选、分页与卡片窄排布", async () => {
+    let callback: ResizeObserverCallback | undefined;
+    let target: Element | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          callback = cb;
+        }
+        observe(el: Element) {
+          target = el;
+        }
+        disconnect() {}
+      },
+    );
+    const resize = (width: number) => {
+      callback!(
+        [
+          {
+            target: target!,
+            borderBoxSize: [{ inlineSize: width, blockSize: 400 }],
+            contentBoxSize: [{ inlineSize: width, blockSize: 400 }],
+            contentRect: {
+              width,
+              height: 400,
+              x: 0,
+              y: 0,
+              top: 0,
+              left: 0,
+              bottom: 400,
+              right: width,
+              toJSON: () => ({}),
+            },
+            devicePixelContentBoxSize: [],
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      );
+    };
+
+    stubFetch({
+      "光荣之路/data": () => new Response(JSON.stringify({ medal: {} })),
+      "干员密录一览/time": () => new Response(JSON.stringify({})),
+      cargoquery: () =>
+        new Response(
+          JSON.stringify({
+            cargoquery: [
+              {
+                title: makeCargoRow({
+                  page: "阿米娅",
+                  charID: "1",
+                  storySetName: "回忆",
+                }),
+              },
+              {
+                title: makeCargoRow({
+                  page: "九色鹿",
+                  charID: "219",
+                  storySetName: "大慈恻隐",
+                }),
+              },
+            ],
+          }),
+        ),
+    });
+
+    const host = mountWidget(MemoryList);
+    await settle();
+
+    // 不再存在多余的 .ml-layout 外层留白容器
+    expect(host.querySelector(".ml-layout")).toBeNull();
+    const rootEl = host.querySelector<HTMLElement>(".ml-root")!;
+    const probeEl = host.querySelector<HTMLElement>(".ml-width-probe")!;
+    expect(rootEl).not.toBeNull();
+    expect(probeEl).not.toBeNull();
+    expect(target).toBe(probeEl);
+
+    // 640px 宽排布
+    resize(640);
+    await nextTick();
+    expect(rootEl.classList.contains("ml--narrow")).toBe(false);
+    expect(host.querySelectorAll(".ml-card--narrow")).toHaveLength(0);
+    expect(host.querySelectorAll(".ml-pager--narrow")).toHaveLength(0);
+
+    // 639px 切窄排布
+    resize(639);
+    await nextTick();
+    expect(rootEl.classList.contains("ml--narrow")).toBe(true);
+    expect(host.querySelectorAll(".ml-card--narrow")).toHaveLength(2);
+    expect(host.querySelectorAll(".ml-pager--narrow")).toHaveLength(2);
+
+    // 640px 恢复宽排布
+    resize(640);
+    await nextTick();
+    expect(rootEl.classList.contains("ml--narrow")).toBe(false);
+    expect(host.querySelectorAll(".ml-card--narrow")).toHaveLength(0);
+    expect(host.querySelectorAll(".ml-pager--narrow")).toHaveLength(0);
+  });
 });
