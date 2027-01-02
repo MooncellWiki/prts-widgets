@@ -1,4 +1,9 @@
 import {
+  hasEmissionRate,
+  type ParticleSystem,
+  type Vector3,
+} from "./particleModules";
+import {
   createParticleSystem,
   prepareParticleCurves,
   type Particle,
@@ -18,8 +23,6 @@ import {
   type World,
 } from "./transform";
 
-import type { ParticleSystem, Vector3 } from "./particleModules";
-
 // PC 2801 sharedassets1.assets: AVGCamera_Scene #1708 (orthographic
 // half-height 3.6 on a 720px canvas) and EffectCanvas #2492.
 export const pixelsPerUnit = 100;
@@ -38,6 +41,8 @@ export function createParticleEmitter(
   system: ParticleSystem,
 ) {
   const local = system.moveWithTransform === 0;
+  const distance = hasEmissionRate(system.EmissionModule.rateOverDistance);
+  const needsWorldOnActivate = distance || (system.looping && system.prewarm);
   const origin = () =>
     add(
       mul(node.world.position, 1 / pixelsPerUnit),
@@ -64,6 +69,7 @@ export function createParticleEmitter(
   const emitter = () => ({
     stopped,
     position: local ? vec() : origin(),
+    worldPosition: local && distance ? origin() : undefined,
     toLocalVector: local ? toLocalVector : undefined,
     transformVector: (v: Vector3) => (local ? v : toWorldVector(v)),
   });
@@ -77,7 +83,8 @@ export function createParticleEmitter(
   function activate(capacity: number) {
     // Play (0xACF1F0) clears the previous lifetime's stop flag.
     stopped = false;
-    if (system.looping && system.prewarm) instance = create(capacity);
+    // Track motion from activation, including movement before the first tick.
+    if (needsWorldOnActivate) instance = create(capacity);
   }
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
   // lowers the cap. The initial world transform is already available.
@@ -88,6 +95,7 @@ export function createParticleEmitter(
     instance = undefined;
   }
   return {
+    needsWorldOnActivate,
     activate,
     deactivate,
     frame: {

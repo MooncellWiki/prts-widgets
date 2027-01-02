@@ -1,16 +1,17 @@
 import { curveIntegral, curveRange } from "./particleCurveRange";
+import { prepareEmission, type EmissionBatch } from "./particleEmission";
 import { inverseLifetime, particleReciprocal } from "./particleLifetime";
 import {
   colorByte,
   createCurveSampler,
   createSheetSampler,
-  emitsOverTime,
   linearVelocity,
   mix,
   normalizedAge,
   prepareLifetimeColor,
   sample,
   sampleColor,
+  truncateInt32,
   type Color,
   type Curve,
   type ParticleSystem,
@@ -29,7 +30,6 @@ import {
   forceSamples,
   lifetimeSamples,
   type BirthSamples,
-  type RandomStream,
 } from "./particleRandom";
 import { vec, add, scale, mul, rotate, euler } from "./transform";
 
@@ -43,6 +43,7 @@ const birthFraction = f32(1e-6);
 const minLengthSq = Math.fround(1e-30);
 
 export interface EmitterSpace {
+  worldPosition?: Vector3;
   stopped?: boolean;
   position: Vector3;
   gravity?: Vector3;
@@ -670,98 +671,6 @@ function compactParticles(
   return liveCount;
 }
 
-// cvttss2si eax returns INT_MIN for an invalid or out-of-range float.
-function truncateInt32(value: number) {
-  const x = f32(value);
-  return x >= -0x80000000 && x < 0x80000000 ? Math.trunc(x) : -0x80000000;
-}
-
-// EmissionModule::EmitOverTime (0xAF19F0) shares the transferred
-// rate and burst curves across the trial and live simulation.
-function prepareEmission(system: ParticleSystem) {
-  const { rateOverTime, m_Bursts } = system.EmissionModule;
-  const duration = f32(system.lengthInSec);
-  const sampleRate = emitsOverTime(rateOverTime)
-    ? createCurveSampler(rateOverTime)
-    : undefined;
-  const burst = m_Bursts[0];
-  const burstCount = burst && createCurveSampler(burst.countCurve);
-
-  // EmitBursts (0xAF0D60) includes the left endpoint only.
-  function emitBurst(from: number, to: number, stream?: RandomStream) {
-    if (!burst || burst.time < from || burst.time >= to) return 0;
-    // AccumulateBurst (0xAF0B80) draws an inclusive integer for two constants.
-    const curve = burst.countCurve;
-    if (curve.minMaxState === 0) return truncateInt32(curve.scalar);
-    if (curve.minMaxState === 3) {
-      const lo = truncateInt32(Math.min(curve.minScalar, curve.scalar));
-      const hi = truncateInt32(Math.max(curve.minScalar, curve.scalar));
-      // An overflowing upper endpoint can reverse the draw (0xAF0C8A).
-      const width = hi + 1 - lo;
-      if (!width) return lo;
-      return lo + Math.sign(width) * ((stream?.word() ?? 0) % Math.abs(width));
-    }
-    return truncateInt32(burstCount(f32(to / duration), stream?.value() ?? 0));
-  }
-
-  // EmitOverTime samples the right endpoint of each part of a wrapped
-  // interval. EmitCommon (0xAF17A0) carries only the fractional rate count.
-  function emit(
-    from: number,
-    to: number,
-    carry: number,
-    stream?: RandomStream,
-  ) {
-    // A rounded prewarm start can be negative. Clamp the interval for
-    // rates and bursts (0xAF1AB8, 0xAF1B9F) without changing the clock.
-    from = Math.max(0, from);
-    to = Math.max(0, to);
-    // 0xAF19F0 consumes one draw even for a constant rate, before bursts.
-    const random = stream?.value() ?? 0;
-    const rate = (at: number) => {
-      const value = sampleRate?.(f32(at / duration), random) ?? 0;
-      // Both 0xAF1B06 and 0xAF1B77 select zero for a NaN sample.
-      return value > 0 ? f32(value) : 0;
-    };
-    // 0xAF1AFD evaluates the new endpoint before the old tail (0xAF1B4A).
-    // Even a zero-length head refreshes the shared segment cache.
-    const endRate = rate(to);
-    const wrap = from > to;
-    const amount = wrap
-      ? f32(f32(rate(duration) * f32(duration - from)) + f32(endRate * to))
-      : f32(endRate * f32(to - from));
-    const total = f32(carry + amount);
-    // EmitCommon (0xAF17D5) truncates toward zero even for a negative
-    // wrap tail. Keep the low bits for clipping, then subtract the
-    // unsigned count rounded back to float (0xAF17EC–0xAF180E).
-    const continuous =
-      total >= -(2 ** 63) && total < 2 ** 64 ? Math.trunc(total) : 2 ** 63;
-    const emitted = continuous < 0 ? f32(2 ** 64 + continuous) : continuous;
-    carry = f32(total - emitted);
-    const spacing = amount >= f32(1e-4) ? f32(1 / amount) : 1;
-    // On wrap, extend the tail to include a burst exactly at duration.
-    const extra = wrap
-      ? emitBurst(from, f32(duration + 1e-4), stream) + emitBurst(0, to, stream)
-      : emitBurst(from, to, stream);
-    // 0xAF1BFB sign-extends the burst. Keep it separate until clipping
-    // so even a rate above 2^53 cannot lose small burst groups.
-    return { burst: extra, continuous, spacing, carry };
-  }
-
-  // ComputePrewarmStartParameters (0xAC8EF1–0xAC8F9C) steps on the
-  // unwrapped clock. Only the sampled segments escape the trial. Both
-  // curves of a range are always visited, regardless of its random weight.
-  function trial(from: number, to: number) {
-    if (!sampleRate?.dependsOnHistory && !burstCount?.dependsOnHistory) return;
-    for (let t = from; f32(t + f32(1e-4)) < to;) {
-      const next = f32(t + maxParticleStep);
-      emit(f32(t % duration), f32(next % duration), 0);
-      t = next;
-    }
-  }
-  return { emit, trial };
-}
-
 // Deactivate -> Clear (0xAC9FC0 -> 0xAC8650) keeps the component's
 // transferred curves. AwakeFromLoad (0xAC70D0) reuses their segments.
 export function prepareParticleCurves(system: ParticleSystem) {
@@ -849,6 +758,7 @@ export function createParticleSystem(
   let liveCount = 0;
   let totalBorn = 0;
   let carry = 0;
+  let stopped = false;
   // Play (0xACF090) skips CalculateStartDelay on the prewarm flag alone.
   let delay = system.prewarm
     ? 0
@@ -858,8 +768,13 @@ export function createParticleSystem(
   let previousPosition: Vector3 | undefined;
   let emitterVelocity: Vector3 | undefined;
 
-  // Update1b (0xAD7530) tracks world motion even while waiting for the burst.
-  // A new or reactivated system has no previous frame to interpolate from.
+  // Distance emission measures the first frame from the activation pose.
+  if (emission.emitDistance) {
+    const initial = emitter();
+    previousPosition = { ...(initial.worldPosition ?? initial.position) };
+  }
+
+  // Update1b (0xAD7530) tracks world motion even during the start delay.
   function trackEmitter(position: Vector3, seconds: number) {
     if (seconds > 0.0001) {
       if (system.emitterVelocityMode === 2)
@@ -964,15 +879,24 @@ export function createParticleSystem(
     phase: number,
     active: number,
     rest: number,
-    born: number,
-    continuous: number,
-    spacing: number,
-  ) {
+    capacity: number,
+    { burst, continuous, spacing, carry }: EmissionBatch,
     // StartParticles (0xAD5A00) multiplies by the reciprocal. This is
     // separate from EmitOverTime's division and the procedural path.
-    const initialPhase = f32(systemTime * inverseDuration);
+    initialPhase = f32(systemTime * inverseDuration),
+    fromPhase = f32(f32(systemTime - active) * inverseDuration),
+  ) {
+    const born = clippedBirths(liveCount, capacity, continuous + burst);
+    if (born < 0) {
+      // A negative request can wrap back below the current slot count.
+      // AddNewParticles lowers the destination (0xAC6751), then
+      // CopyParticlesToUnalignedDst adds the same delta (0xAC9968).
+      const end = Math.max(0, liveCount + 2 * born);
+      while (liveCount > end) particles[--liveCount].alive = false;
+      return;
+    }
+    if (!born) return;
     // StartModules interpolates the normalized endpoints for StartVelocity.
-    const fromPhase = f32(f32(systemTime - active) * inverseDuration);
     const phaseDelta = f32(fromPhase - initialPhase);
     // AddNewParticles (0xAC66A0) reserves whole SIMD groups. StartModules
     // checks all rate lanes for expiry, even if capacity clipped the count.
@@ -1011,7 +935,7 @@ export function createParticleSystem(
         previousDt = dt;
       }
       integrate(p, frame, phase, dt);
-      if (emitterVelocity) {
+      if (emitterVelocity && system.moveWithTransform === 1) {
         const rewind = (active * (rest + fraction)) / system.simulationSpeed;
         p.position.x -= emitterVelocity.x * rewind;
         p.position.y -= emitterVelocity.y * rewind;
@@ -1077,8 +1001,9 @@ export function createParticleSystem(
     if (delta <= 0 || (!liveCount && !system.looping && systemTime >= duration))
       return;
     const space = emitter();
-    const stopped = space.stopped;
-    if (system.moveWithTransform === 1) trackEmitter(space.position, seconds);
+    stopped = !!space.stopped;
+    if (system.moveWithTransform === 1 || emission.emitDistance)
+      trackEmitter(space.worldPosition ?? space.position, seconds);
     // 0xACDA60 selects the fixed step even for a smaller prewarm delta.
     const step = fixed
       ? maxParticleStep
@@ -1104,6 +1029,38 @@ export function createParticleSystem(
         ? space.transformVector(vec(0, 0, 1))
         : vec(),
     };
+    // EmitOverDistance (0xAF1840) sees the full frame before any expiry
+    // or delay consumption. Its births participate in the first substep.
+    if (
+      emission.emitDistance &&
+      !stopped &&
+      delay === 0 &&
+      emitterVelocity &&
+      (system.looping || systemTime < duration)
+    ) {
+      const end = f32(systemTime + delta);
+      const phase = f32(
+        (system.looping ? end % duration : Math.min(duration, end)) / duration,
+      );
+      const batch = emission.emitDistance(
+        phase,
+        delta,
+        emitterVelocity,
+        carry,
+        streams.emission,
+      );
+      carry = batch.carry;
+      startParticles(
+        frame,
+        phase,
+        delta,
+        0,
+        capacity,
+        batch,
+        phase,
+        f32(systemTime * inverseDuration),
+      );
+    }
     // Update1b (0xAD7530) leaves a partial fixed step for the next frame.
     pending = f32(pending + delta);
     let elapsed = step;
@@ -1129,7 +1086,7 @@ export function createParticleSystem(
 
       // Update1Incremental nudges the left endpoint when a step spans an
       // entire cycle, distinguishing a wrap from an empty interval.
-      const emitted = emission.emit(
+      const emitted = emission.emitTime(
         elapsed >= duration ? f32(from + 1e-6) : from,
         systemTime,
         carry,
@@ -1140,18 +1097,7 @@ export function createParticleSystem(
         procedural.record(systemTime, active, emitted);
         continue;
       }
-      const { burst, continuous, spacing } = emitted;
-      const born = clippedBirths(liveCount, capacity, continuous + burst);
-      if (born < 0) {
-        // A negative request can wrap back below the current slot count.
-        // AddNewParticles lowers the destination (0xAC6751), then
-        // CopyParticlesToUnalignedDst adds the same delta (0xAC9968).
-        const end = Math.max(0, liveCount + 2 * born);
-        while (liveCount > end) particles[--liveCount].alive = false;
-        continue;
-      }
-      if (!born) continue;
-      startParticles(frame, phase, active, rest, born, continuous, spacing);
+      startParticles(frame, phase, active, rest, capacity, emitted);
     }
     procedural?.generate(
       duration,
@@ -1195,7 +1141,7 @@ export function createParticleSystem(
     // stops and clears (0xAD3A15). The outer Play on the active object
     // resumes emission at the phase already stored above (0xACF1E5).
     if (f32(from + maxParticleStep) > from && f32(to + maxParticleStep) > to) {
-      emission.trial(from, to);
+      emission.trial(from, to, streams.seed);
       simulate(
         f32(span / Math.max(f32(0.001), f32(system.simulationSpeed))),
         initialCapacity,
@@ -1219,6 +1165,19 @@ export function createParticleSystem(
     },
     get liveCount() {
       return liveCount;
+    },
+    get carry() {
+      return carry;
+    },
+    get phase() {
+      return systemTime;
+    },
+    get stopped() {
+      return stopped || (!system.looping && systemTime >= duration);
+    },
+    resetPosition() {
+      previousPosition = undefined;
+      emitterVelocity = undefined;
     },
   };
 }

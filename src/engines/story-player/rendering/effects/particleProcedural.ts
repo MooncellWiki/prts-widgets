@@ -1,5 +1,11 @@
-import { repeats, type Curve, type ParticleSystem } from "./particleModules";
+import {
+  hasEmissionRate,
+  repeats,
+  type Curve,
+  type ParticleSystem,
+} from "./particleModules";
 
+import type { EmissionBatch } from "./particleEmission";
 import type { BirthSamples, ParticleRandom } from "./particleRandom";
 
 const f32 = Math.fround;
@@ -60,6 +66,7 @@ export function supportsProcedural(system: ParticleSystem) {
   } = system;
   return !(
     system.moveWithTransform !== 0 ||
+    hasEmissionRate(system.EmissionModule.rateOverDistance) ||
     system.stopAction ||
     system.TrailModule?.mode === 0 ||
     (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
@@ -131,16 +138,7 @@ export class ProceduralPrewarm {
     this.steps = 0;
   }
 
-  record(
-    time: number,
-    dt: number,
-    emission: {
-      burst: number;
-      continuous: number;
-      spacing: number;
-      carry: number;
-    },
-  ) {
+  record(time: number, dt: number, emission: EmissionBatch) {
     if (dt !== this.step) {
       this.finishRun();
       this.step = dt;

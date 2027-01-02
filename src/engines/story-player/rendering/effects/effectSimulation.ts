@@ -215,7 +215,7 @@ export function createEffectSimulation(
         if (!active) return emitter.deactivate();
         // AwakeFromLoad -> Play -> Simulate (0xAC71C9, 0xACF1B1) reads
         // the transform before SetActive returns, including earlier writes.
-        if (system.prewarm && system.looping) updateWorld(i, true);
+        if (emitter.needsWorldOnActivate) updateWorld(i, true);
         emitter.activate(state.capacity);
       };
       systems.push((seconds, unscaledSeconds) => {

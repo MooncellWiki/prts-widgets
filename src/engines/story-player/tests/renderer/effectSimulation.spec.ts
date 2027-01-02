@@ -261,6 +261,29 @@ function pair(
   };
 }
 
+it("measures distance from the current world position on each activation", () => {
+  const asset = pair("visible");
+  const system = asset.nodes[1].particle!.system;
+  system.EmissionModule.m_Bursts = [];
+  system.EmissionModule.rateOverDistance = constant(1);
+  const sim = createEffectSimulation(input, asset);
+  const child = sim.nodes[1];
+  const frame = child.particle!.emitter!;
+  child.local.position = vec(100);
+  sim.advanceTime(1 / 32);
+  expect(frame.liveCount).toBe(1);
+  expect(frame.particles[0].position.x).toBe(0);
+
+  child.activeSelf = false;
+  child.local.position = vec(500);
+  child.activeSelf = true;
+  sim.advanceTime(1 / 32);
+  expect(frame.liveCount).toBe(0);
+  child.local.position = vec(600);
+  sim.advanceTime(1 / 32);
+  expect(frame.liveCount).toBe(1);
+});
+
 it.each([
   ["disabled", 1],
   ["none", 1],

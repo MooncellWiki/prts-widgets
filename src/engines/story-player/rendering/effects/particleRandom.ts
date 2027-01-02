@@ -17,7 +17,7 @@ function first(seed: number) {
 }
 
 // Scalar Rand and each lane of Rand4 use the same four-word state.
-function stream(seed: number) {
+export function createRandomStream(seed: number) {
   let a = seed,
     b = nextWord(a),
     c = nextWord(b),
@@ -33,7 +33,7 @@ function stream(seed: number) {
   return { word, value: () => unit(word()) };
 }
 
-export type RandomStream = ReturnType<typeof stream>;
+export type RandomStream = ReturnType<typeof createRandomStream>;
 
 // Each Rand4 draw advances every lane, even for a partial group.
 function sampleGroup<T>(sample: (lane: number) => T) {
@@ -82,7 +82,7 @@ export function createParticleRandom(system: ParticleSystem) {
       : Math.floor(Math.random() * 0x100000000);
   const { InitialModule: initial, ShapeModule: shape } = system;
   const lanes = () =>
-    Array.from({ length: 4 }, (_, i) => stream(seed + 0x16f * i));
+    Array.from({ length: 4 }, (_, i) => createRandomStream(seed + 0x16f * i));
   const attributes = lanes();
   const positions = shape && lanes();
   const position = sampleGroup((i) => {
@@ -101,7 +101,7 @@ export function createParticleRandom(system: ParticleSystem) {
   return {
     seed,
     delay: unit(first(seed)),
-    emission: stream(seed),
+    emission: createRandomStream(seed),
     birth(index: number) {
       return { ...regular(index), ...position(index) };
     },

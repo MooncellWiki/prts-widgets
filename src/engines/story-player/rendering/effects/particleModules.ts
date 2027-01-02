@@ -135,6 +135,7 @@ export interface ParticleSystem {
       time: number;
       countCurve: Curve;
       cycleCount: number;
+      repeatInterval?: number;
       probability: number;
     }[];
   };
@@ -580,19 +581,31 @@ export function linearVelocity({ VelocityModule: v }: ParticleSystem) {
   };
 }
 
+// cvttss2si eax returns INT_MIN for an invalid or out-of-range float.
+export function truncateInt32(value: number) {
+  const x = f32(value);
+  return x >= -0x80000000 && x < 0x80000000 ? Math.trunc(x) : -0x80000000;
+}
+
 // EmitOverTime (0xAF19F0) gates sampling on the serialized scalar, even
 // for a two-constant range with a positive minScalar.
-export function emitsOverTime(rate: Curve) {
+export function hasEmissionRate(rate: Curve) {
   return rate.scalar > 0;
 }
 
 // A one-shot burst only needs its own slots. Continuous or repeating
 // emitters reuse the same batch up to the serialized particle limit.
 export function particleCapacity(system: ParticleSystem) {
-  const { rateOverTime, m_Bursts } = system.EmissionModule;
+  const { rateOverTime, rateOverDistance, m_Bursts } = system.EmissionModule;
   const count = m_Bursts[0]?.countCurve;
   const max = system.InitialModule.maxNumParticles;
-  if (!system.looping && !emitsOverTime(rateOverTime) && count) {
+  if (
+    !system.looping &&
+    !hasEmissionRate(rateOverTime) &&
+    !hasEmissionRate(rateOverDistance) &&
+    m_Bursts.length === 1 &&
+    m_Bursts[0].cycleCount === 1
+  ) {
     if (count.minMaxState === 0)
       return Math.min(max, Math.max(0, Math.trunc(f32(count.scalar))));
     if (count.minMaxState === 3)
@@ -665,17 +678,27 @@ export function unsupportedSimulation(
     !supportedColor(initial.startColor)
   )
     return "InitialModule";
-  const burst = emission?.m_Bursts[0];
   if (
     !emission ||
-    emission.m_Bursts.length > 1 ||
     !overLifetime(emission.rateOverTime) ||
-    !constant(emission.rateOverDistance, 0) ||
-    (burst &&
-      (burst.cycleCount !== 1 ||
-        burst.probability !== 1 ||
+    !overLifetime(emission.rateOverDistance) ||
+    emission.m_Bursts.some(
+      (burst) =>
+        !Number.isFinite(burst.time) ||
+        burst.time < 0 ||
+        !Number.isInteger(burst.cycleCount) ||
+        burst.cycleCount < 0 ||
+        (burst.cycleCount !== 1 &&
+          !(
+            Number.isFinite(burst.repeatInterval) &&
+            f32(burst.repeatInterval ?? 0) > 0
+          )) ||
+        !(burst.probability >= 0 && burst.probability <= 1) ||
         !overLifetime(burst.countCurve) ||
-        (burst.countCurve.minMaxState === 0 && burst.countCurve.scalar < 0)))
+        (burst.countCurve.minMaxState === 0 &&
+          (!Number.isFinite(burst.countCurve.scalar) ||
+            burst.countCurve.scalar < 0)),
+    )
   )
     return "EmissionModule";
   const velocity = system.VelocityModule;
