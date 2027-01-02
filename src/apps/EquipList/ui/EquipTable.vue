@@ -9,7 +9,6 @@ import {
 
 import ListPager from "@/features/list/ListPager.vue";
 import { useWidgetLayout } from "@/shared/composables/useWidgetLayout";
-import { isMobile } from "@/shared/device";
 import { TORAPPU_ENDPOINT } from "@/shared/endpoints";
 import { getImagePath } from "@/shared/wikiImage";
 
@@ -25,9 +24,13 @@ const props = defineProps<{
 }>();
 
 const store = useEquipListStore();
-const root = useTemplateRef<HTMLElement>("root");
-// 模组表列数少，< 640 才切卡片（对应 useWidgetLayout 的 narrow 档），< 480 再收窄分页和紧凑表格
-const { width, narrow: cards } = useWidgetLayout(root);
+const widthProbe = useTemplateRef<HTMLElement>("widthProbe");
+// 模组表列数少：< 640 切卡片，640..999 用紧凑表格，< 480 再收窄分页；用 0 高探针避免高度变动触发 ResizeObserver 循环提示
+const {
+  width,
+  narrow: cards,
+  cards: compactTable,
+} = useWidgetLayout(widthProbe);
 const narrow = computed(() => width.value < 480);
 const page = ref(1);
 const pageSize = defineModel<number>("pageSize", { default: 10 });
@@ -76,10 +79,8 @@ function toggleRow(row: EquipRow) {
 </script>
 
 <template>
-  <div
-    ref="root"
-    :class="['ep-table-wrap', { 'ep-table-wrap--narrow': narrow }]"
-  >
+  <div :class="['ep-table-wrap', { 'ep-table-wrap--narrow': narrow }]">
+    <div ref="widthProbe" class="ep-table-probe" aria-hidden="true" />
     <div class="ep-table-top">
       <ListPager
         :page="page"
@@ -91,7 +92,7 @@ function toggleRow(row: EquipRow) {
     </div>
     <div v-if="!cards" class="ep-table-scroll">
       <table
-        :class="['ak-table', 'ep-table', { 'ak-table--compact': isMobile() }]"
+        :class="['ak-table', 'ep-table', { 'ak-table--compact': compactTable }]"
         aria-label="模组列表"
       >
         <colgroup>
@@ -201,11 +202,17 @@ function toggleRow(row: EquipRow) {
             :data="[row.data]"
             simple
             :simplemode="store.simple"
+            :narrow="cards"
           />
         </div>
 
         <div v-if="isExpanded(row)" class="ep-card__detail">
-          <Equip :key="row.name" :name="row.operator" :data="[row.data]" />
+          <Equip
+            :key="row.name"
+            :name="row.operator"
+            :data="[row.data]"
+            :narrow="cards"
+          />
         </div>
       </article>
     </div>
@@ -233,6 +240,11 @@ function toggleRow(row: EquipRow) {
 .ep-table-wrap {
   width: 100%;
   min-width: 0;
+}
+
+.ep-table-probe {
+  height: 0;
+  overflow: hidden;
 }
 
 .ep-cards {
@@ -435,48 +447,6 @@ function toggleRow(row: EquipRow) {
 }
 
 .ep-table-wrap--narrow {
-  .ep-table__col-expand {
-    width: 30px;
-  }
-
-  .ep-table__col-operator {
-    width: 55px;
-  }
-
-  .ep-table__expand {
-    width: 30px;
-    padding: 0 !important;
-  }
-
-  .ep-table__operator,
-  .ep-table__operator-head {
-    width: 50px;
-    padding-left: 3px;
-    padding-right: 3px;
-  }
-
-  .ep-table__op {
-    min-width: 0;
-
-    img {
-      width: 45px !important;
-      height: auto !important;
-    }
-  }
-
-  .ep-table__type {
-    margin: 3px 0;
-  }
-
-  .ep-table th,
-  .ep-table td {
-    padding: var(--ak-space-1) 6px;
-  }
-
-  .ep-table__data {
-    overflow-wrap: anywhere;
-  }
-
   .ep-table-top,
   .ep-table-foot {
     gap: 6px;

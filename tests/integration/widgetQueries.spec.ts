@@ -218,6 +218,7 @@ describe("小部件的 Pinia Colada 查询", () => {
     ["HrCalculator", "ak-spinner"],
     ["BaseSkillList", "ak-spinner"],
     ["MemoryList", "ak-spinner"],
+    ["EquipList", "ak-spinner"],
     ["GachaSimulatorV2", "n-spin"],
   ])("外壳预渲染不取数，停在加载中（%s）", async (name, loading) => {
     const count = stubFetch({});
@@ -227,6 +228,20 @@ describe("小部件的 Pinia Colada 查询", () => {
     expect(shell?.html).not.toContain("读取失败");
     expect(shell?.html).not.toContain("加载失败");
   });
+
+  it.each([
+    ["MemoryList", ["ml-layout", "ml--narrow"]],
+    ["EquipList", ["ep-page", "ep--narrow"]],
+  ])(
+    "列表外壳预渲染不含冗余外层容器且默认按宽排布（%s）",
+    async (name, forbidden) => {
+      stubFetch({});
+      const shell = await renderShell(name);
+      for (const token of forbidden) {
+        expect(shell?.html).not.toContain(token);
+      }
+    },
+  );
 
   describe("特勤经验计算", () => {
     const table = (charId: string, expMap: number[][]) =>

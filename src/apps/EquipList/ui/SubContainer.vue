@@ -22,10 +22,12 @@ const props = withDefaults(
     title: string;
     chars?: CharEquips[];
     groupby?: string;
+    narrow?: boolean;
   }>(),
   {
     chars: () => [],
     groupby: () => "sub",
+    narrow: false,
   },
 );
 
@@ -87,6 +89,7 @@ const dateTime = computed(() => date.value.toISOString());
         :key="ind"
         :show="store.isShown(char)"
         :char="char"
+        :narrow="narrow"
       />
     </div>
   </AkPanel>

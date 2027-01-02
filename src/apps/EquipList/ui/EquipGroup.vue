@@ -9,10 +9,14 @@ import SubContainer from "./SubContainer.vue";
 
 import type { CharEquips } from "../model/types";
 
-const props = defineProps<{
-  group: string;
-  data: CharEquips[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    group: string;
+    data: CharEquips[];
+    narrow?: boolean;
+  }>(),
+  { narrow: false },
+);
 const groupedEquipData = computed<Record<string, CharEquips[]>>(() => {
   const result: Record<string, CharEquips[]> = {};
   const term = props.group;
@@ -94,6 +98,7 @@ const groupedEquipData = computed<Record<string, CharEquips[]>>(() => {
       :chars="chars"
       :title="subtype"
       :groupby="group"
+      :narrow="narrow"
     />
   </div>
   <AkEmpty

@@ -15,9 +15,11 @@ const props = withDefaults(
   defineProps<{
     char: CharEquips;
     show?: boolean;
+    narrow?: boolean;
   }>(),
   {
     show: false,
+    narrow: false,
   },
 );
 const emit = defineEmits<{
@@ -77,6 +79,7 @@ const toggleShow = (c: CharEquips) => {
         :key="char.equips.map((equip) => equip.name).join('|')"
         :name="char.char.name"
         :data="char.equips"
+        :narrow="narrow"
       ></Equip>
     </div>
   </div>
@@ -87,6 +90,7 @@ const toggleShow = (c: CharEquips) => {
   display: flex;
   flex: none;
   flex-direction: column;
+  min-width: 0;
 }
 
 .sub-avatar__row {
@@ -133,5 +137,6 @@ const toggleShow = (c: CharEquips) => {
 
 .sub-avatar__meta {
   width: 100%;
+  min-width: 0;
 }
 </style>

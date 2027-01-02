@@ -266,17 +266,6 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
   width: 100%;
 }
 
-.ep-time__menu--inline {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 360px;
-  max-height: none;
-  margin-top: var(--ak-space-1);
-  padding: var(--ak-space-2);
-  background: var(--ak-bg-surface);
-  border: 1px solid var(--ak-border);
-}
-
 .ep-time__trigger {
   position: relative;
   box-sizing: border-box;
@@ -351,7 +340,20 @@ const clearMode = (mode: ActiveEquipFilterMode) => setModeValues(mode, []);
   overflow: auto;
 }
 
-.ep--narrow .ep-time__trigger {
+.ep-time__menu--inline {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 360px;
+  max-height: none;
+  margin-top: var(--ak-space-1);
+  padding: var(--ak-space-2);
+  background: var(--ak-bg-surface);
+  border: 1px solid var(--ak-border);
+}
+
+.ep--narrow .ep-time__trigger,
+.ep--narrow .ep-time__menu--inline {
   max-width: none;
 }
 

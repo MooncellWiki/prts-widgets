@@ -148,8 +148,8 @@ function clear() {
     }
   }
 
-  // 窄排布：标签在上、选项在下
-  @media (max-width: 639px) {
+  // 窄排布：标签在上、选项在下（按微件容器宽度，不看视口）
+  .ml--narrow & {
     grid-template-columns: minmax(0, 1fr);
 
     &__label {
