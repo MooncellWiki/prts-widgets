@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, useTemplateRef } from "vue";
+
+import { useElementSize } from "@vueuse/core";
 
 import Block from "./Block.vue";
+import { getMapColumnCount, type LevelData } from "./model";
 
 import type { XbConstData } from "./data";
-import type { LevelData } from "./model";
 
 export interface Props {
   map: LevelData;
@@ -67,68 +69,68 @@ function getToken(row: number, col: number) {
   return tokens.value[`${row}-${col}`];
 }
 
-const rootRef = ref<HTMLElement>();
-const fontsize = ref("");
-const bordersize = ref("");
-const width = computed(() => {
-  const mapData = props.map.mapData;
-  return mapData.width ?? mapData.map[0].length;
-});
+// 模板里的 id、.xbmap 和各地块的类名别改：地块配色在 wiki 的 微件:XbMapViewer/style 里，按它们选
+const rootRef = useTemplateRef<HTMLElement>("rootRef");
+const { width: mapWidth } = useElementSize(rootRef);
+const columnCount = computed(() => getMapColumnCount(props.map?.mapData));
 
-onMounted(() => {
-  if (!rootRef.value || !props.map) return;
-
-  fontsize.value = `${
-    (rootRef.value.getBoundingClientRect().width /
-      width.value /
-      (props.embed ? 5 : 9)) *
-    5
-  }px`;
-
-  bordersize.value = width.value <= 25 ? "2px" : "1px";
-});
+// 图标字号和格子边框跟着地图实际宽度走；窗口缩放、侧栏切换或数据变更时自动重算
+const cellSize = computed(() =>
+  columnCount.value > 0 ? mapWidth.value / columnCount.value : 0,
+);
+const fontsize = computed(() => `${(cellSize.value / 9) * 5}px`);
+const compactBorder = computed(
+  () => columnCount.value > 25 || (cellSize.value > 0 && cellSize.value < 32),
+);
 </script>
 
 <template>
-  <div :id="embed ? 'mapmodal' : 'map'" ref="rootRef" class="xbmap w-full">
-    <div v-for="(row, i) in map.mapData.map" :key="i" class="row">
-      <Block
-        v-for="(board, n) in row"
-        :key="i * row.length + n"
-        :tile="getTile(board)"
-        :tile-height-type="map.mapData.tiles[board].heightType.toString()"
-        :tokens="getToken(map.mapData.map.length - 1 - i, n)"
-        :black="black && black[`${map.mapData.map.length - 1 - i}-${n}`]"
-        :blockmap="xbMapConst.blockmap"
-      />
-    </div>
+  <div
+    :id="embed ? 'mapmodal' : 'map'"
+    ref="rootRef"
+    :class="['xbmap', { 'xbmap--compact-border': compactBorder }]"
+    :style="{ '--xb-cols': columnCount, '--xb-fontsize': fontsize }"
+  >
+    <template v-if="columnCount > 0">
+      <div v-for="(row, i) in map.mapData.map" :key="i" class="row">
+        <Block
+          v-for="(board, n) in row"
+          :key="i * row.length + n"
+          :tile="getTile(board)"
+          :tile-height-type="map.mapData.tiles[board].heightType.toString()"
+          :tokens="getToken(map.mapData.map.length - 1 - i, n)"
+          :black="black && black[`${map.mapData.map.length - 1 - i}-${n}`]"
+          :blockmap="xbMapConst.blockmap"
+        />
+      </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
-#map .row {
-  display: grid;
-  grid-template-columns: repeat(v-bind(width), 1fr);
+.xbmap {
+  width: 100%;
 }
 
-#map :deep(.block span) {
-  font-size: v-bind(fontsize);
+/* 放大查看：格子至少 28px，窄屏下在弹窗内容区横向滚动 */
+#mapmodal {
+  min-width: calc(var(--xb-cols) * 28px);
 }
 
-#map :deep(.block) {
-  border-width: v-bind(bordersize);
-}
-
+#map .row,
 #mapmodal .row {
   display: grid;
-  grid-template-columns: repeat(v-bind(width), 1fr);
+  grid-template-columns: repeat(var(--xb-cols), minmax(0, 1fr));
 }
 
+#map :deep(.block span),
 #mapmodal :deep(.block span) {
-  font-size: v-bind(fontsize);
+  font-size: var(--xb-fontsize);
 }
 
-#mapmodal :deep(.block) {
-  border-width: v-bind(bordersize);
+/* 特指度高于线上 Widget:XbMapViewer/style 的 .xbmap#map .road (1,2,0)，不加 !important 以保留 .icetur_* 特殊边框 */
+.xbmap#map.xbmap--compact-border :deep(.block),
+.xbmap#mapmodal.xbmap--compact-border :deep(.block) {
+  border-width: 1px;
 }
 </style>
