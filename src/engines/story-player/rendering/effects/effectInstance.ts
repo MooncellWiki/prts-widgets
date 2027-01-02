@@ -118,7 +118,12 @@ export function instantiateEffect(
       } = {},
     ) {
       if (life.finished) return;
-      life.advanceTime(seconds, deltaMs, timeScale);
+      life.advanceTime(
+        seconds,
+        deltaMs,
+        timeScale,
+        simulation.nodes[0].activeInHierarchy,
+      );
       if (life.finished) return;
       // New emitters receive a full frame even when sinceSpawn is zero.
       simulation.advanceTime(seconds, {

@@ -849,7 +849,6 @@ export function createParticleSystem(
   let liveCount = 0;
   let totalBorn = 0;
   let carry = 0;
-  let stopped = false;
   // Play (0xACF090) skips CalculateStartDelay on the prewarm flag alone.
   let delay = system.prewarm
     ? 0
@@ -1078,7 +1077,7 @@ export function createParticleSystem(
     if (delta <= 0 || (!liveCount && !system.looping && systemTime >= duration))
       return;
     const space = emitter();
-    stopped = !!space.stopped;
+    const stopped = space.stopped;
     if (system.moveWithTransform === 1) trackEmitter(space.position, seconds);
     // 0xACDA60 selects the fixed step even for a smaller prewarm delta.
     const step = fixed
@@ -1220,9 +1219,6 @@ export function createParticleSystem(
     },
     get liveCount() {
       return liveCount;
-    },
-    get stopped() {
-      return stopped || (!system.looping && systemTime >= duration);
     },
   };
 }

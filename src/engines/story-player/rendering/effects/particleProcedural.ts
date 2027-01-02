@@ -49,8 +49,8 @@ function procedural(curve: Curve) {
   );
 }
 
-// PC 2801 DetermineSupportsProcedural (0xACA0E0) for modules admitted by
-// unsupportedModule. Prewarm and bounds use the same predicate.
+// PC 2801 DetermineSupportsProcedural (0xACA0E0). Prewarm and bounds
+// both use incremental simulation for per-particle trails.
 export function supportsProcedural(system: ParticleSystem) {
   const {
     InitialModule: initial,
@@ -61,6 +61,7 @@ export function supportsProcedural(system: ParticleSystem) {
   return !(
     system.moveWithTransform !== 0 ||
     system.stopAction ||
+    system.TrailModule?.mode === 0 ||
     (velocity && ![velocity.x, velocity.y, velocity.z].every(procedural)) ||
     (rotation && !procedural(rotation.curve)) ||
     (shape && shape.type !== 5 && shape.arc.mode !== 0) ||

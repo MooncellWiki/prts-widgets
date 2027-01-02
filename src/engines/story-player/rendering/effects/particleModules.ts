@@ -139,6 +139,11 @@ export interface ParticleSystem {
     }[];
   };
   ShapeModule?: Shape;
+  TrailModule?: {
+    mode: number;
+    dieWithParticles: boolean;
+    sizeAffectsLifetime?: boolean;
+  };
   SizeModule?: { curve: Curve; y: Curve; separateAxes: boolean };
   ColorModule?: { gradient: ColorCurve };
   ClampVelocityModule?: {
@@ -246,6 +251,13 @@ export function readParticleSystem(source: ParticleSystem): ParticleSystem {
     emitterVelocityMode: clampValue(source.emitterVelocityMode, 0, 2),
     scalingMode: clampValue(source.scalingMode, 0, 2),
   };
+  // TrailModule::Transfer (0xB0B5D6) reads an integer. Truncate fractional
+  // manifest values after clamping so both trail checks see the same enum.
+  if (source.TrailModule)
+    system.TrailModule = {
+      ...source.TrailModule,
+      mode: Math.trunc(clampValue(source.TrailModule.mode, 0, 1)),
+    };
   // CheckConsistency (0xAF1760 -> 0xAD08E0) resets a looping prewarm's
   // delay to a single zero before checking the supported timing modes.
   if (system.prewarm)
@@ -597,8 +609,8 @@ export function unsupportedModule(system: ParticleSystem): string | undefined {
   return unsupportedVisual(system) ?? unsupportedSimulation(system);
 }
 
-// Neither module changes an AVG parent's particle positions or births.
-// Keep the missing draw capability explicit even for a disabled renderer.
+// Keep missing draw capabilities explicit even for a disabled renderer.
+// Some trail configurations also affect the simulation below.
 const visualModules = new Set(["TrailModule", "CustomDataModule"]);
 export function unsupportedVisual(system: ParticleSystem) {
   return Object.keys(system).find((k) => visualModules.has(k));
@@ -634,6 +646,7 @@ export function unsupportedSimulation(
     ClampVelocityModule: limit,
     ColorModule: color,
     SizeModule: size,
+    TrailModule: trail,
   } = system;
   if (
     !initial ||
@@ -729,6 +742,12 @@ export function unsupportedSimulation(
   )
     return "SizeModule";
   if (color && !supportedColor(color.gradient)) return "ColorModule";
+  // SimulateParticles (0xAD3F00) and KillParticles (0xAC0659) retain the
+  // slot of a dead particle until its last trail point has expired.
+  if (trail?.mode === 0 && !trail.dieWithParticles) return "TrailModule";
+  // RequiresIncrementalSize (0xAD0870) makes StartModules and each
+  // incremental step sample SizeModule. Web samples it once per frame.
+  if (trail?.sizeAffectsLifetime && size) return "TrailModule";
 }
 
 export function mix(a: number, b: number, t: number): number {

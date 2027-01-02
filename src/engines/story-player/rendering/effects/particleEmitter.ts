@@ -69,17 +69,27 @@ export function createParticleEmitter(
   });
   // Retain field caches across activations, never on the shared prefab.
   let curves: ReturnType<typeof prepareParticleCurves> | undefined;
-  const create = (capacity?: number) => {
+  const create = (capacity: number) => {
     curves ??= prepareParticleCurves(system);
     return createParticleSystem(system, emitter, capacity, curves);
   };
+  let instance: ReturnType<typeof create> | undefined;
+  function activate(capacity: number) {
+    // Play (0xACF1F0) clears the previous lifetime's stop flag.
+    stopped = false;
+    if (system.looping && system.prewarm) instance = create(capacity);
+  }
   // _ExcuteBgEffect (0x184261C70) activates the prefab before _ProcessTween
-  // lowers the cap. Delayed activations below use the cap at that time.
-  let instance =
-    node.activeInHierarchy && system.looping && system.prewarm
-      ? create()
-      : undefined;
+  // lowers the cap. The initial world transform is already available.
+  if (node.activeInHierarchy) activate(system.InitialModule.maxNumParticles);
+  // ParticleSystem::Deactivate (0xAC9FC0) clears the current lifetime
+  // even when the same object will be reactivated before BeginUpdateAll.
+  function deactivate() {
+    instance = undefined;
+  }
   return {
+    activate,
+    deactivate,
     frame: {
       node,
       system,
@@ -110,10 +120,7 @@ export function createParticleEmitter(
       stopEmitting = false,
     ) {
       stopped = stopEmitting;
-      if (!node.activeInHierarchy) {
-        instance = undefined;
-        return;
-      }
+      if (!node.activeInHierarchy) return deactivate();
       instance ??= create(capacity);
       instance.advanceTime(seconds, capacity);
     },
