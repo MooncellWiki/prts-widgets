@@ -73,13 +73,20 @@ const { theme, themeOverrides, isDark } = useTheme({
   Button: { textColor: "#fff" },
 });
 function isPrtsInfo(sceneId: number) {
-  return props.sceneData[sceneId].prtsinfo !== "";
+  return (props.sceneData[sceneId]?.prtsinfo ?? "") !== "";
 }
 const isCurScenePrtsInfo = computed(() => {
   return isPrtsInfo(currentSceneId.value);
 });
+function encodeAnchorId(value: string) {
+  return encodeURI(value).replace(/%/g, ".");
+}
+function scrollToAnchor(id: string) {
+  if (!id) return;
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+}
 function jump(id: number) {
-  if (!id) {
+  if (!id || !props.sceneData[id]) {
     return;
   }
 
@@ -88,18 +95,10 @@ function jump(id: number) {
   else if (index + 1 < sceneNav.value.length) sceneNav.value.splice(index + 1);
 
   currentSceneId.value = id;
-
-  const name = props.sceneData[0].ename || props.sceneData[0].name || "";
-  const element = document.querySelector(`#${name}`);
-  if (element) {
-    element.scrollIntoView({ behavior: "smooth" });
-  }
+  scrollToAnchor(title.value);
 }
 function jumpToNav() {
-  const element = document.querySelector(`#ISEventNavHeader`);
-  if (element) {
-    element.scrollIntoView({ behavior: "smooth" });
-  }
+  scrollToAnchor("ISEventNavHeader");
 }
 function navJump(index: number) {
   if (index === sceneNav.value.length - 1) return;
@@ -147,7 +146,7 @@ function optionsToNavDrop(options: Array<Option>) {
             key: `s-${o.index}-${d[1]}`,
             navData: {
               isSubChoose: true,
-              destScene: d[1],
+              destScene: Number.parseInt(d[1], 10) || 0,
             },
           };
         }),
@@ -168,8 +167,10 @@ function dropJump(
   navIndex: number,
   ndropoption: SceneNavDropdownOption,
 ) {
+  const dest = ndropoption.navData?.destScene || 0;
+  if (!dest || !props.sceneData[dest]) return;
   navJump(navIndex);
-  jump(ndropoption.navData?.destScene || 0);
+  jump(dest);
 }
 function getSubChooseData(scStr: string) {
   if (scStr === "") {
@@ -180,19 +181,19 @@ function getSubChooseData(scStr: string) {
   });
 }
 onMounted(() => {
-  const ename = props.sceneData[0].ename || props.sceneData[0].name || "";
-  floorSortStore.floorSort.eventFloorList[ename] =
-    props.sceneData[0].efloor || [];
+  if (!title.value) return;
+  floorSortStore.floorSort.eventFloorList[title.value] =
+    props.sceneData[0]?.efloor || [];
 });
 
 const etype = computed(() => {
-  return props.sceneData[0].etype || "";
+  return props.sceneData[0]?.etype || "";
 });
 
 const isVisible = computed(() => {
   return (
     floorSortStore.floorSort.curFloorTab === 0 ||
-    (!!props.sceneData[0].efloor &&
+    (!!props.sceneData[0]?.efloor &&
       props.sceneData[0].efloor.includes(
         floorSortStore.floorSort.floorList[
           floorSortStore.floorSort.curFloorTab
@@ -202,21 +203,29 @@ const isVisible = computed(() => {
 });
 
 const title = computed(() => {
-  return props.sceneData[0].ename || props.sceneData[0].name || "";
+  return props.sceneData[0]?.ename || props.sceneData[0]?.name || "";
 });
+
+const encodedEtype = computed(() =>
+  etype.value ? encodeAnchorId(etype.value) : "",
+);
+
+const encodedTitle = computed(() =>
+  title.value ? encodeAnchorId(title.value) : "",
+);
 </script>
 
 <template>
   <h2 v-if="etype">
-    <span :id="etype" />
-    <span :id="encodeURI(etype).replace(/%/g, '.')" class="mw-headline">
+    <span v-if="encodedEtype !== etype" :id="etype" />
+    <span :id="encodedEtype" class="mw-headline">
       {{ etype }}
     </span>
   </h2>
   <div v-if="isVisible">
     <h3>
-      <span :id="title" />
-      <span :id="encodeURI(title!).replace(/%/g, '.')" class="mw-headline">
+      <span v-if="title && encodedTitle !== title" :id="title" />
+      <span :id="encodedTitle || undefined" class="mw-headline">
         {{ title }}
       </span>
     </h3>
