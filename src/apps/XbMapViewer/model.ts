@@ -138,6 +138,13 @@ export interface MapData {
   width?: number;
 }
 
+export function getMapColumnCount(
+  mapData?: Pick<MapData, "width" | "map">,
+): number {
+  const raw = mapData?.width ?? mapData?.map?.[0]?.length ?? 0;
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+}
+
 export interface CharacterDataUniqueEquipPair {
   key: string;
   level: number;

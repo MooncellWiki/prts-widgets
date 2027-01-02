@@ -8,6 +8,7 @@ import { useTheme } from "@/hosts/wiki/legacy-naive/theme";
 
 import Map, { type Props } from "./Map.vue";
 import { getConstData, type XbConstData } from "./data";
+import { getMapColumnCount } from "./model";
 import { mapDarkKey } from "./state";
 
 const xbMapConst = ref<XbConstData>();
@@ -21,11 +22,14 @@ const i18nConfig = getNaiveUILocale();
 
 const props = defineProps<Pick<Props, "map">>();
 
-const width = computed(() => {
-  const mapData = props.map.mapData;
-  return mapData.width ?? mapData.map[0].length;
-});
+const columnCount = computed(() => getMapColumnCount(props.map?.mapData));
 const showModal = ref(false);
+const modalContentStyle = {
+  minWidth: 0,
+  minHeight: 0,
+  overflow: "auto",
+  overscrollBehavior: "contain",
+};
 </script>
 
 <template>
@@ -38,21 +42,19 @@ const showModal = ref(false);
   >
     <div v-if="xbMapConst" :class="[isDark && 'prts-widget-dark']">
       <Map :map="map" :xb-map-const="xbMapConst"></Map>
-      <div v-if="width >= 25">
-        <NButton
-          quaternary
-          class="float-right mt-1 h-2em justify-end lt-sm:hidden"
-          @click="showModal = true"
-        >
-          <i class="mdi mdi-magnify-plus-outline"></i> 放大查看
-        </NButton>
+      <div v-if="columnCount >= 25">
+        <div class="mt-1 flex justify-end">
+          <NButton quaternary class="h-2em" @click="showModal = true">
+            <i class="mdi mdi-magnify-plus-outline"></i> 放大查看
+          </NButton>
+        </div>
         <NModal
           v-model:show="showModal"
-          class="custom-card h-full max-w-[1200px] w-full"
+          class="custom-card xb-map-modal"
           preset="card"
           size="small"
           :bordered="false"
-          :block-scroll="false"
+          :content-style="modalContentStyle"
         >
           <template #header>
             <i class="mdi mdi-map"></i>
@@ -67,4 +69,13 @@ const showModal = ref(false);
 
 <style scoped>
 @import "@/hosts/wiki/legacy-naive/dark-mode.scss";
+
+/* NModal 经 Teleport 挂载到 body，组合 .n-modal 保证特指度高于 .n-card { width: 100% } */
+:global(.n-modal.xb-map-modal) {
+  width: calc(100% - 16px);
+  max-width: 1200px;
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  min-width: 0;
+}
 </style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 
 import { getImagePath } from "@/shared/wikiImage";
 
@@ -20,8 +20,9 @@ const props = withDefaults(
   },
 );
 
-const self = ref();
+const self = ref<HTMLElement>();
 const isDark = inject(mapDarkKey)!;
+let tippyInstance: { destroy: () => void } | undefined;
 
 const style = computed(() => {
   const result: Record<string, string> = {};
@@ -63,14 +64,20 @@ onMounted(() => {
 
   // 这里的内容不是 .mc-tooltips 结构，仍要自己挂；tippy6 由 src/site/Tooltip/index.ts 注入
   if (content.length > 0 && self.value) {
-    window.tippy6?.(self.value, {
+    const created = window.tippy6?.(self.value, {
       allowHTML: true,
       content,
       arrow: true,
       theme: isDark.value ? "dark-border" : "light-border",
       maxWidth: 250,
     });
+    tippyInstance = Array.isArray(created) ? created[0] : created;
   }
+});
+
+onBeforeUnmount(() => {
+  tippyInstance?.destroy();
+  tippyInstance = undefined;
 });
 </script>
 
@@ -105,14 +112,6 @@ onMounted(() => {
   display: inline-block;
   position: relative;
   background-color: gray;
-}
-
-@media screen and (max-width: 540px) {
-  .block {
-    border-width: 1px !important;
-    border-style: none;
-    border-color: transparent;
-  }
 }
 
 .block:before {
